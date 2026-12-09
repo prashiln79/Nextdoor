@@ -18,6 +18,7 @@ import {
 } from '../../design-system';
 import { useLocalityStore } from '../../store/localityStore';
 import { useAuth } from '../auth/context/AuthContext';
+import { AuthorPostsSection } from '../feed/components/AuthorPostsSection';
 import { fetchUserBookmarks } from './services/profileService';
 
 type ProfileTab = 'posts' | 'reports' | 'bookmarks';
@@ -147,7 +148,9 @@ export function ProfileScreen(): React.JSX.Element {
           />
         </View>
 
-        {activeTab === 'bookmarks' ? (
+        {activeTab === 'posts' ? (
+          <AuthorPostsSection userId={profile.id} isSelf />
+        ) : activeTab === 'bookmarks' ? (
           bookmarksQuery.isLoading ? (
             <LoadingSkeleton count={2} />
           ) : (bookmarksQuery.data?.length ?? 0) === 0 ? (
@@ -188,12 +191,8 @@ export function ProfileScreen(): React.JSX.Element {
           )
         ) : (
           <EmptyState
-            title={activeTab === 'posts' ? 'No posts published yet' : 'No citizen reports yet'}
-            body={
-              activeTab === 'posts'
-                ? 'Your neighbourhood posts and questions will appear here once Step 5 feed publishing is connected.'
-                : 'Local civic issues you submit will appear here with live status updates.'
-            }
+            title="No citizen reports yet"
+            body="Local civic issues you submit will appear here with live status updates in Step 6."
           />
         )}
       </View>

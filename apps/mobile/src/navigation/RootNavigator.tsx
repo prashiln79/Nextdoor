@@ -15,16 +15,17 @@ import {
 import { LoginScreen } from '../features/auth/screens/LoginScreen';
 import { RegisterScreen } from '../features/auth/screens/RegisterScreen';
 import { WelcomeScreen } from '../features/auth/screens/WelcomeScreen';
+import { CreatePostScreen } from '../features/feed/screens/CreatePostScreen';
+import { PostDetailScreen } from '../features/feed/screens/PostDetailScreen';
 import { LocalityPrivacyAndFollowScreen } from '../features/onboarding/screens/LocalityPrivacyAndFollowScreen';
 import { NameAndAvatarScreen } from '../features/onboarding/screens/NameAndAvatarScreen';
 import { SelectLocalityHierarchyScreen } from '../features/onboarding/screens/SelectLocalityHierarchyScreen';
 import {
   CreateCitizenReportShellScreen,
-  CreatePostShellScreen,
   GenericDetailShellScreen,
   NotificationsInboxScreen,
-  SearchScreen,
 } from '../features/placeholders/DetailRouteShells';
+import { SearchScreen } from '../features/search/SearchScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
 import { SettingsAndPrivacyScreen } from '../features/profile/screens/SettingsAndPrivacyScreen';
 import { UserProfileScreen } from '../features/profile/screens/UserProfileScreen';
@@ -168,7 +169,7 @@ export function RootNavigator(): React.JSX.Element {
           />
           <RootStack.Screen
             name="CreatePost"
-            component={CreatePostShellScreen}
+            component={CreatePostScreen}
             options={{ title: 'Create post', presentation: 'modal' }}
           />
           <RootStack.Screen
@@ -176,9 +177,11 @@ export function RootNavigator(): React.JSX.Element {
             component={CreateCitizenReportShellScreen}
             options={{ title: 'Report local issue', presentation: 'modal' }}
           />
-          <RootStack.Screen name="PostDetail" options={{ title: 'Post' }}>
-            {() => <GenericDetailShellScreen title="Post Details" />}
-          </RootStack.Screen>
+          <RootStack.Screen
+            name="PostDetail"
+            component={PostDetailScreen}
+            options={{ title: 'Post' }}
+          />
           <RootStack.Screen name="NewsDetail" options={{ title: 'Local News' }}>
             {() => <GenericDetailShellScreen title="News Story" />}
           </RootStack.Screen>

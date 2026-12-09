@@ -37,7 +37,7 @@ export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Search: undefined;
   Notifications: undefined;
-  CreatePost: { initialType?: PostType; openPicker?: boolean } | undefined;
+  CreatePost: { initialType?: PostType; openPicker?: boolean; editPostId?: string } | undefined;
   CreateCitizenReport: undefined;
   PostDetail: { postId: string };
   NewsDetail: { newsId: string };

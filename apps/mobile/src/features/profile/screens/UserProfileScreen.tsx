@@ -3,7 +3,6 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  EmptyState,
   ErrorState,
   LoadingSkeleton,
   ProfileHeader,
@@ -12,6 +11,7 @@ import {
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
+import { AuthorPostsSection } from '../../feed/components/AuthorPostsSection';
 import {
   fetchUserPublicProfile,
   isFollowingUser,
@@ -89,10 +89,7 @@ export function UserProfileScreen(): React.JSX.Element {
       />
 
       <View style={{ padding: spacing.lg }}>
-        <EmptyState
-          title="Public posts"
-          body="Public posts from this neighbour appear here once Step 5 is connected."
-        />
+        <AuthorPostsSection userId={userQuery.data.id} isSelf={isSelf} />
       </View>
     </ScrollView>
   );

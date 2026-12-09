@@ -8,7 +8,7 @@
     "android": "expo run:android",
     "web": "expo start --web",
     "ts:check": "tsc --noEmit",
-    "test": "tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts",
+    "test": "tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts",
     "prebuild:android": "npx expo prebuild --platform android",
     "build:dev": "eas build -p android --profile development",
     "build:preview": "eas build -p android --profile preview",

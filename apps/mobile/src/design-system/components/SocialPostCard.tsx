@@ -20,6 +20,7 @@ export interface SocialPostCardProps {
   bookmarked?: boolean;
   onPressCard?: () => void;
   onPressAuthor?: () => void;
+  onPressMedia?: (index: number) => void;
   onPressLike?: () => void;
   onPressComment?: () => void;
   onPressShare?: () => void;
@@ -33,6 +34,7 @@ export function SocialPostCard({
   bookmarked = false,
   onPressCard,
   onPressAuthor,
+  onPressMedia,
   onPressLike,
   onPressComment,
   onPressShare,
@@ -142,23 +144,35 @@ export function SocialPostCard({
 
       {/* Media Preview */}
       {post.media.length === 1 && post.media[0] ? (
-        <Image
-          source={{ uri: post.media[0].thumbUrl ?? post.media[0].url }}
-          accessibilityLabel="Post attachment"
-          style={[
-            styles.singleMedia,
-            {
-              marginTop: spacing.md,
-              borderRadius: radii.md,
-              backgroundColor: colors.surfaceMuted,
-            },
-          ]}
-          resizeMode="cover"
-        />
+        <Pressable
+          onPress={() => (onPressMedia ? onPressMedia(0) : onPressCard?.())}
+          accessibilityRole="button"
+          accessibilityLabel="View attached photo"
+        >
+          <Image
+            source={{ uri: post.media[0].thumbUrl ?? post.media[0].url }}
+            accessibilityLabel="Post attachment"
+            style={[
+              styles.singleMedia,
+              {
+                marginTop: spacing.md,
+                borderRadius: radii.md,
+                backgroundColor: colors.surfaceMuted,
+              },
+            ]}
+            resizeMode="cover"
+          />
+        </Pressable>
       ) : post.media.length > 1 ? (
         <View style={[styles.multiGrid, { marginTop: spacing.md, gap: spacing.xs }]}>
           {post.media.slice(0, 2).map((item, idx) => (
-            <View key={item.storagePath || idx} style={styles.gridCell}>
+            <Pressable
+              key={item.storagePath || idx}
+              style={styles.gridCell}
+              onPress={() => (onPressMedia ? onPressMedia(idx) : onPressCard?.())}
+              accessibilityRole="button"
+              accessibilityLabel={`View photo ${idx + 1} of ${post.media.length}`}
+            >
               <Image
                 source={{ uri: item.thumbUrl ?? item.url }}
                 accessibilityLabel={`Post image ${idx + 1}`}
@@ -175,7 +189,7 @@ export function SocialPostCard({
                   </Text>
                 </View>
               ) : null}
-            </View>
+            </Pressable>
           ))}
         </View>
       ) : null}

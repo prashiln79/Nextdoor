@@ -35,10 +35,10 @@
 - [x] Profile, Edit Profile, Follow/Unfollow atomic batch, Resident/Publisher verification request upload, Settings, Delete Account
 
 ## Step 5: Home Feed & Social Posts (Mobile)
-- [ ] Home feed filters (`For You`, `Nearby`, `Following`, `Latest`) + Today's local news carousel
-- [ ] Cursor pagination, pull-to-refresh, offline banner, optimistic likes/bookmarks
-- [ ] Post composer (Text, Photo, Multi-photo compressed, Question, Recommendation, Announcement), Edit/Delete own post
-- [ ] PostDetail with threaded comments, replies, share, follow author, content reporting
+- [x] Home feed filters (`For You`, `Nearby`, `Following`, `Latest`, `My Locality`) + Today's local news carousel
+- [x] Cursor pagination, pull-to-refresh, offline banner, optimistic likes/bookmarks
+- [x] Post composer (Text, Photo, Multi-photo compressed, Question, Recommendation, Announcement), Edit/Delete own post
+- [x] PostDetail with threaded comments, replies, share, follow author, content reporting, plus Search & Author posts views
 
 ## Step 6: News, Citizen Reports & Notifications (Mobile)
 - [ ] News tab (12 categories, label badges, publisher attribution, excerpt + Read Article link, correction log, follow publisher)

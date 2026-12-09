@@ -37,8 +37,8 @@ function ndCol(db: TestFirestore, ...segments: string[]) {
 }
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
-const FIRESTORE_RULES_PATH = path.join(ROOT_DIR, 'firebase/firestore.rules');
-const STORAGE_RULES_PATH = path.join(ROOT_DIR, 'firebase/storage.rules');
+const FIRESTORE_RULES_PATH = path.join(ROOT_DIR, 'firebase/firestore.production.rules');
+const STORAGE_RULES_PATH = path.join(ROOT_DIR, 'firebase/storage.production.rules');
 
 const PROJECT_ID = 'goa-connect-rules-test';
 const LOC_GOA = 'loc_in_ga';

@@ -1,5 +1,6 @@
 import {
   deleteDoc,
+  getDoc,
   getDocs,
   orderBy,
   query,
@@ -26,6 +27,50 @@ function mapSeedToLocality(node: (typeof GOA_LOCALITIES_SEED)[number]): Locality
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function getSeedLocalityById(localityId: string): Locality | null {
+  const node = seedById.get(localityId);
+  return node ? mapSeedToLocality(node) : null;
+}
+
+/**
+ * Resolves full ancestor IDs for a locality ID using the bundled Goa seed first,
+ * falling back to Firestore `localities/{localityId}` for admin-added localities.
+ */
+export async function resolveLocalityAncestors(localityId: string): Promise<string[]> {
+  const seeded = seedById.get(localityId);
+  if (seeded?.ancestors?.length) {
+    return [...seeded.ancestors];
+  }
+
+  try {
+    const db = getFirebaseDb();
+    const snap = await getDoc(appDoc(db, 'localities', localityId));
+    if (snap.exists()) {
+      const data = snap.data() as Locality;
+      if (Array.isArray(data.ancestors) && data.ancestors.length > 0) {
+        return data.ancestors;
+      }
+    }
+  } catch {
+    // Offline fallback below
+  }
+
+  return ['loc_in', 'loc_in_ga', localityId];
+}
+
+export function searchSeedLocalities(queryText: string, limitCount = 12): Locality[] {
+  const normalized = queryText.trim().toLowerCase();
+  const matches = GOA_LOCALITIES_SEED.filter((loc) => {
+    if (!loc.isActive || loc.level === 'country') return false;
+    if (!normalized) return loc.level === 'city_village' || loc.level === 'taluka';
+    return (
+      loc.name.toLowerCase().includes(normalized) ||
+      loc.slug.toLowerCase().includes(normalized)
+    );
+  });
+  return matches.slice(0, limitCount).map(mapSeedToLocality);
 }
 
 export function getSeedLocalitiesByLevelAndParent(
