@@ -1,0 +1,32 @@
+@use '@angular/material' as mat;
+
+html {
+  color-scheme: light;
+  @include mat.theme((
+    color: (
+      primary: mat.$green-palette,
+    ),
+    typography: Inter,
+    density: 0,
+  ));
+}
+
+:root {
+  --gc-primary: #16834a;
+  --gc-primary-dark: #0d6538;
+  --gc-primary-light: #e6f4eb;
+  --gc-bg: #f6f8f6;
+  --gc-surface: #ffffff;
+  --gc-text: #202720;
+  --gc-text-secondary: #68736b;
+  --gc-border: #e8ece8;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background-color: var(--gc-bg);
+  color: var(--gc-text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}

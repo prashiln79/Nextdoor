@@ -1,0 +1,212 @@
+import React from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import {
+  DefaultTheme,
+  NavigationContainer,
+  type Theme as NavigationTheme,
+} from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useTheme } from '../design-system';
+import { useAuth } from '../features/auth/context/AuthContext';
+import {
+  ForgotPasswordScreen,
+  SuspendedAccountScreen,
+} from '../features/auth/screens/ForgotPasswordScreen';
+import { LoginScreen } from '../features/auth/screens/LoginScreen';
+import { RegisterScreen } from '../features/auth/screens/RegisterScreen';
+import { WelcomeScreen } from '../features/auth/screens/WelcomeScreen';
+import { LocalityPrivacyAndFollowScreen } from '../features/onboarding/screens/LocalityPrivacyAndFollowScreen';
+import { NameAndAvatarScreen } from '../features/onboarding/screens/NameAndAvatarScreen';
+import { SelectLocalityHierarchyScreen } from '../features/onboarding/screens/SelectLocalityHierarchyScreen';
+import {
+  CreateCitizenReportShellScreen,
+  CreatePostShellScreen,
+  GenericDetailShellScreen,
+  NotificationsInboxScreen,
+  SearchScreen,
+} from '../features/placeholders/DetailRouteShells';
+import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
+import { SettingsAndPrivacyScreen } from '../features/profile/screens/SettingsAndPrivacyScreen';
+import { UserProfileScreen } from '../features/profile/screens/UserProfileScreen';
+import { VerificationRequestScreen } from '../features/profile/screens/VerificationRequestScreen';
+import { APP_LINKING_CONFIG } from './linking';
+import { MainTabNavigator } from './MainTabNavigator';
+import type {
+  AuthStackParamList,
+  OnboardingStackParamList,
+  RootStackParamList,
+} from './types';
+
+const AuthStack = createNativeStackNavigator<AuthStackParamList>();
+const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
+const RootStack = createNativeStackNavigator<RootStackParamList>();
+
+function AuthNavigator(): React.JSX.Element {
+  const { colors } = useTheme();
+  return (
+    <AuthStack.Navigator
+      screenOptions={{
+        headerStyle: { backgroundColor: colors.surface },
+        headerTintColor: colors.textPrimary,
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.background },
+      }}
+    >
+      <AuthStack.Screen
+        name="Welcome"
+        component={WelcomeScreen}
+        options={{ headerShown: false }}
+      />
+      <AuthStack.Screen name="Login" component={LoginScreen} options={{ title: 'Sign in' }} />
+      <AuthStack.Screen
+        name="Register"
+        component={RegisterScreen}
+        options={{ title: 'Create account' }}
+      />
+      <AuthStack.Screen
+        name="ForgotPassword"
+        component={ForgotPasswordScreen}
+        options={{ title: 'Reset password' }}
+      />
+    </AuthStack.Navigator>
+  );
+}
+
+function OnboardingNavigator(): React.JSX.Element {
+  const { colors } = useTheme();
+  return (
+    <OnboardingStack.Navigator
+      screenOptions={{
+        headerStyle: { backgroundColor: colors.surface },
+        headerTintColor: colors.textPrimary,
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.background },
+      }}
+    >
+      <OnboardingStack.Screen
+        name="NameAndAvatar"
+        component={NameAndAvatarScreen}
+        options={{ title: 'Your Profile' }}
+      />
+      <OnboardingStack.Screen
+        name="SelectLocalityHierarchy"
+        component={SelectLocalityHierarchyScreen}
+        options={{ title: 'Home Locality' }}
+      />
+      <OnboardingStack.Screen
+        name="LocalityPrivacyAndFollow"
+        component={LocalityPrivacyAndFollowScreen}
+        options={{ title: 'Privacy & Follow' }}
+      />
+    </OnboardingStack.Navigator>
+  );
+}
+
+export function RootNavigator(): React.JSX.Element {
+  const { isDark, colors } = useTheme();
+  const { status, logout } = useAuth();
+
+  const navTheme: NavigationTheme = {
+    ...DefaultTheme,
+    dark: isDark,
+    colors: {
+      ...DefaultTheme.colors,
+      primary: colors.primary,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.textPrimary,
+      border: colors.border,
+      notification: colors.error,
+    },
+  };
+
+  if (status === 'initializing') {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.background,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  return (
+    <NavigationContainer
+      theme={navTheme}
+      linking={status === 'authenticated' ? APP_LINKING_CONFIG : undefined}
+    >
+      {status === 'unauthenticated' ? (
+        <AuthNavigator />
+      ) : status === 'needs_onboarding' ? (
+        <OnboardingNavigator />
+      ) : status === 'suspended' ? (
+        <SuspendedAccountScreen onSignOut={logout} />
+      ) : (
+        <RootStack.Navigator
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.textPrimary,
+            headerShadowVisible: false,
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <RootStack.Screen
+            name="MainTabs"
+            component={MainTabNavigator}
+            options={{ headerShown: false }}
+          />
+          <RootStack.Screen name="Search" component={SearchScreen} options={{ title: 'Search' }} />
+          <RootStack.Screen
+            name="Notifications"
+            component={NotificationsInboxScreen}
+            options={{ title: 'Notifications' }}
+          />
+          <RootStack.Screen
+            name="CreatePost"
+            component={CreatePostShellScreen}
+            options={{ title: 'Create post', presentation: 'modal' }}
+          />
+          <RootStack.Screen
+            name="CreateCitizenReport"
+            component={CreateCitizenReportShellScreen}
+            options={{ title: 'Report local issue', presentation: 'modal' }}
+          />
+          <RootStack.Screen name="PostDetail" options={{ title: 'Post' }}>
+            {() => <GenericDetailShellScreen title="Post Details" />}
+          </RootStack.Screen>
+          <RootStack.Screen name="NewsDetail" options={{ title: 'Local News' }}>
+            {() => <GenericDetailShellScreen title="News Story" />}
+          </RootStack.Screen>
+          <RootStack.Screen name="CitizenReportDetail" options={{ title: 'Citizen Report' }}>
+            {() => <GenericDetailShellScreen title="Citizen Report Timeline" />}
+          </RootStack.Screen>
+          <RootStack.Screen
+            name="UserProfile"
+            component={UserProfileScreen}
+            options={{ title: 'Neighbour Profile' }}
+          />
+          <RootStack.Screen
+            name="EditProfile"
+            component={EditProfileScreen}
+            options={{ title: 'Edit profile' }}
+          />
+          <RootStack.Screen
+            name="VerificationRequest"
+            component={VerificationRequestScreen}
+            options={{ title: 'Resident Verification' }}
+          />
+          <RootStack.Screen
+            name="SettingsAndPrivacy"
+            component={SettingsAndPrivacyScreen}
+            options={{ title: 'Settings & Privacy' }}
+          />
+        </RootStack.Navigator>
+      )}
+    </NavigationContainer>
+  );
+}

@@ -1,0 +1,46 @@
+import { reportNonFatalError } from '../config/firebase';
+
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  'auth/invalid-email': 'Please enter a valid email address.',
+  'auth/user-disabled': 'This account has been suspended. Please contact support.',
+  'auth/user-not-found': 'No account found with those details.',
+  'auth/wrong-password': 'Incorrect password. Please try again.',
+  'auth/invalid-credential': 'Incorrect email or password. Please check and try again.',
+  'auth/email-already-in-use': 'An account with this email already exists.',
+  'auth/weak-password': 'Choose a stronger password (at least 6 characters).',
+  'auth/too-many-requests': 'Too many attempts. Please wait a minute and try again.',
+  'auth/network-request-failed': 'Network error. Please check your internet connection.',
+  'auth/invalid-verification-code': 'Invalid OTP code. Please check the 6 digits and try again.',
+  'auth/code-expired': 'This OTP code has expired. Request a new one.',
+  'auth/invalid-phone-number': 'Enter a valid mobile number including country code (e.g. +91).',
+  'auth/requires-recent-login': 'For your security, please sign in again before deleting your account.',
+};
+
+const FIRESTORE_ERROR_MESSAGES: Record<string, string> = {
+  'firestore/permission-denied': 'You do not have permission to perform this action.',
+  'permission-denied': 'You do not have permission to perform this action.',
+  'firestore/unavailable': 'Service temporarily unavailable. Check your connection and retry.',
+  'unavailable': 'Service temporarily unavailable. Check your connection and retry.',
+  'firestore/not-found': 'The requested record could not be found.',
+};
+
+export function getFriendlyErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  if (!error) return fallback;
+  const errObj = error as { code?: string; message?: string };
+  const code = typeof errObj.code === 'string' ? errObj.code : '';
+
+  if (code && AUTH_ERROR_MESSAGES[code]) {
+    return AUTH_ERROR_MESSAGES[code];
+  }
+  if (code && FIRESTORE_ERROR_MESSAGES[code]) {
+    return FIRESTORE_ERROR_MESSAGES[code];
+  }
+
+  reportNonFatalError(error, 'getFriendlyErrorMessage');
+
+  if (typeof errObj.message === 'string' && errObj.message.trim().length > 0) {
+    // Strip verbose Firebase prefix brackets for clean UI display
+    return errObj.message.replace(/^\[[^\]]+\]\s*/, '').trim() || fallback;
+  }
+  return fallback;
+}

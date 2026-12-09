@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import {
+  CONTENT_LIMITS,
+  FIRESTORE_NAMESPACE_PREFIX,
+  GOA_LOCALITIES_SEED,
+  STORAGE_NAMESPACE_PREFIX,
+  buildLocalitySnapshot,
+  createCitizenReportSchema,
+  createNewsSchema,
+  createPostSchema,
+  firestoreCollectionSegments,
+  firestoreDocPath,
+  formatINR,
+  formatRelativeTime,
+  getDeterministicNotificationId,
+  isValidCitizenReportTransition,
+  localityNodeSchema,
+  storageAvatarPath,
+  storagePostMediaPath,
+  storageReportMediaPath,
+  storageVerificationProofPath,
+} from '../src/index';
+
+console.log('--- RUNNING @goa-connect/shared TESTS ---');
+
+// 1. Verify Goa locality hierarchy integrity & non-name IDs
+{
+  const byId = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+  assert.equal(byId.size, GOA_LOCALITIES_SEED.length, 'Locality IDs must be unique');
+
+  for (const loc of GOA_LOCALITIES_SEED) {
+    const parsed = localityNodeSchema.safeParse(loc);
+    assert.equal(parsed.success, true, `Invalid locality node ${loc.id}`);
+    assert.ok(loc.id.startsWith('loc_'), `Locality ID must be structured, got ${loc.id}`);
+    assert.ok(
+      loc.ancestors.length <= CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX,
+      `Locality ${loc.id} ancestors exceeds bound`
+    );
+    assert.equal(
+      loc.ancestors[loc.ancestors.length - 1],
+      loc.id,
+      `Locality ${loc.id} ancestors must terminate with self`
+    );
+    if (loc.parentId !== null) {
+      assert.ok(byId.has(loc.parentId), `Missing parentId ${loc.parentId} for ${loc.id}`);
+    }
+  }
+
+  const panaji = byId.get('loc_in_ga_ng_tiswadi_panaji');
+  assert.ok(panaji);
+  const snapshot = buildLocalitySnapshot(panaji, byId);
+  assert.equal(snapshot.name, 'Panaji');
+  assert.equal(snapshot.talukaName, 'Tiswadi');
+  assert.equal(snapshot.districtName, 'North Goa');
+  assert.equal(snapshot.stateName, 'Goa');
+  console.log('PASS 1: Goa locality hierarchy seed & snapshots valid');
+}
+
+// 2. Verify Zod post & news copyright constraints
+{
+  const oversizedNews = createNewsSchema.safeParse({
+    headline: 'Road repair work starts near Mapusa market',
+    excerpt: 'x'.repeat(CONTENT_LIMITS.NEWS_EXCERPT_MAX + 1),
+    category: 'roads',
+    label: 'verified_news',
+    sourceType: 'publisher',
+    publisherId: 'pub_1',
+    sourceName: 'Goa Herald',
+    sourceUrl: 'https://example.com/article',
+    thumbnailUrl: null,
+    localityId: 'loc_in_ga_ng_bardez_mapusa',
+    localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa'],
+    localitySnapshot: { id: 'loc_in_ga_ng_bardez_mapusa', name: 'Mapusa', level: 'city_village' },
+    sourcePublishedAt: Date.now(),
+  });
+  assert.equal(oversizedNews.success, false, 'Oversized news excerpt must be rejected');
+
+  const groupPostWithoutId = createPostSchema.safeParse({
+    type: 'text',
+    body: 'Testing group visibility guard',
+    media: [],
+    localityId: 'loc_in_ga_sg_salcete_margao',
+    localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao'],
+    localitySnapshot: { id: 'loc_in_ga_sg_salcete_margao', name: 'Margao', level: 'city_village' },
+    visibility: 'group',
+    groupId: null,
+    categoryTag: null,
+  });
+  assert.equal(groupPostWithoutId.success, false, 'Group post must require groupId');
+  console.log('PASS 2: Post & News Zod validators enforced');
+}
+
+// 3. Verify Citizen Report disclaimer & state transitions
+{
+  const missingDisclaimer = createCitizenReportSchema.safeParse({
+    title: 'Broken water pipe near Ponda bus stand',
+    description: 'Continuous water leakage observed since morning.',
+    category: 'water_supply',
+    media: [],
+    localityId: 'loc_in_ga_ng_ponda_ponda_town',
+    localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_ponda', 'loc_in_ga_ng_ponda_ponda_town'],
+    localitySnapshot: { id: 'loc_in_ga_ng_ponda_ponda_town', name: 'Ponda Town', level: 'city_village' },
+    incidentCoords: null,
+    incidentAt: Date.now(),
+    disclaimerAccepted: false,
+  });
+  assert.equal(missingDisclaimer.success, false, 'Disclaimer acceptance must be mandatory');
+  assert.equal(isValidCitizenReportTransition('submitted', 'under_review'), true);
+  assert.equal(isValidCitizenReportTransition('submitted', 'resolved'), false);
+  assert.equal(isValidCitizenReportTransition('resolved', 'submitted'), false);
+  console.log('PASS 3: Citizen report transitions & disclaimer enforced');
+}
+
+// 4. Verify Indian formatting & deterministic notification IDs
+{
+  assert.equal(formatINR(1500), '₹1,500');
+  assert.equal(formatRelativeTime(10_000, 70_000), '1m');
+  const idA = getDeterministicNotificationId('post_like', 'post123', 'userABC');
+  const idB = getDeterministicNotificationId('post_like', 'post123', 'userABC');
+  assert.equal(idA, idB);
+  assert.ok(idA.startsWith('notif_'));
+  console.log('PASS 4: Indian formatters & deterministic notification IDs verified');
+}
+
+// 5. Verify nextdoor/ Firestore & Storage namespace path helpers
+{
+  assert.equal(FIRESTORE_NAMESPACE_PREFIX, 'nextdoor/data');
+  assert.equal(STORAGE_NAMESPACE_PREFIX, 'nextdoor');
+  assert.deepEqual(firestoreCollectionSegments('users', 'u1'), [
+    'nextdoor',
+    'data',
+    'users',
+    'u1',
+  ]);
+  assert.equal(firestoreDocPath('posts', 'p1'), 'nextdoor/data/posts/p1');
+  assert.equal(storageAvatarPath('u1', 'a.jpg'), 'nextdoor/public/avatars/u1/a.jpg');
+  assert.equal(storagePostMediaPath('u1', 'p1', 'img.jpg'), 'nextdoor/public/posts/u1/p1/img.jpg');
+  assert.equal(storageReportMediaPath('u1', 'r1', 'rep.jpg'), 'nextdoor/public/reports/u1/r1/rep.jpg');
+  assert.equal(
+    storageVerificationProofPath('u1', 'v1', 'doc.pdf'),
+    'nextdoor/private/verifications/u1/v1/doc.pdf'
+  );
+  console.log('PASS 5: nextdoor/ Firestore & Storage namespace helpers verified');
+}

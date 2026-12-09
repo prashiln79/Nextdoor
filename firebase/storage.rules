@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isStaff() {
+      return isAuthenticated() &&
+        'role' in request.auth.token &&
+        (request.auth.token.role == 'admin' || request.auth.token.role == 'moderator');
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        'role' in request.auth.token &&
+        request.auth.token.role == 'admin';
+    }
+
+    function isActiveAccount() {
+      return isAuthenticated() &&
+        (!('accountStatus' in request.auth.token) || request.auth.token.accountStatus == 'active');
+    }
+
+    function isValidImage(maxBytes) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= maxBytes &&
+        request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isValidMedia(maxImageBytes, maxVideoBytes) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        (
+          (request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') &&
+            request.resource.size <= maxImageBytes) ||
+          (request.resource.contentType == 'video/mp4' &&
+            request.resource.size <= maxVideoBytes)
+        );
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // All Goa Connect files live under /nextdoor/... to avoid colliding in shared projects.
+    match /nextdoor {
+      // User avatars (readable by authenticated users; write scoped to owner)
+      match /public/avatars/{userId}/{fileName} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId) && isActiveAccount() && isValidImage(5 * 1024 * 1024);
+      }
+
+      // Post attachments (images <= 10MB, mp4 video <= 50MB)
+      match /public/posts/{userId}/{postId}/{fileName} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId) && isActiveAccount() && isValidMedia(10 * 1024 * 1024, 50 * 1024 * 1024);
+      }
+
+      // Citizen report evidence photos (<= 10MB)
+      match /public/reports/{userId}/{reportId}/{fileName} {
+        allow read: if isAuthenticated();
+        allow write: if isOwner(userId) && isActiveAccount() && isValidImage(10 * 1024 * 1024);
+      }
+
+      // News thumbnails (approved publishers & admins only)
+      match /public/news/{publisherId}/{fileName} {
+        allow read: if isAuthenticated();
+        allow write: if isAuthenticated() &&
+          (isAdmin() || ('verifiedPublisher' in request.auth.token && request.auth.token.verifiedPublisher == true)) &&
+          isValidImage(10 * 1024 * 1024);
+      }
+
+      // Private resident/publisher/business verification documents
+      // Strictly private: owner and admins/moderators only.
+      match /private/verifications/{userId}/{requestId}/{fileName} {
+        allow read: if isOwner(userId) || isStaff();
+        allow write: if isOwner(userId) && isActiveAccount() &&
+          request.resource != null &&
+          request.resource.size > 0 &&
+          request.resource.size <= 10 * 1024 * 1024 &&
+          (
+            request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') ||
+            request.resource.contentType == 'application/pdf'
+          );
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets
+.env
+.env*.local
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+service-account*.json
+firebase-adminsdk*.json
+firebase-service-account*.json
+.firebaserc
+!.firebaserc.example
+
+# Firebase Mobile Google Services Config (keep *.example.json tracked)
+google-services*.json
+!**/google-services.example.json
+GoogleService-Info*.plist
+
+# Expo & React Native
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/build/
+apps/mobile/dist/
+*.apk
+*.aab
+expo-env.d.ts
+
+# Angular
+apps/admin/.angular/
+apps/admin/dist/
+
+# Functions build & logs
+functions/lib/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+pubsub-debug.log*
+
+# OS & IDE
+.DS_Store
+.idea/
+*.tsbuildinfo
+*.log

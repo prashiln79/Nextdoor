@@ -1,0 +1,2397 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Goa Connect (Nextdoor-style Local Community)
+// ===============================================================
+//
+// Namespace Isolation (Shared Firebase Project):
+//   - All Firestore collections live under `/nextdoor/data/<collection>/...`
+//   - All Firebase Storage objects live under `/nextdoor/<public|private>/...`
+//   - Root collections outside `/nextdoor/data` are strictly denied by default deny.
+//
+// Authority & RBAC Model:
+//   - All elevated privileges derive strictly from Firebase Auth Custom Claims:
+//     * request.auth.token.role: 'user' | 'moderator' | 'admin' (absent defaults to 'user')
+//     * request.auth.token.accountStatus: 'active' | 'suspended' | 'deleted' (absent defaults to 'active')
+//     * request.auth.token.verifiedResident: bool
+//     * request.auth.token.verifiedLocalityId: string | null
+//     * request.auth.token.verifiedPublisher: bool
+//     * request.auth.token.verifiedBusiness: bool
+//   - Clients NEVER assign or escalate role, badges, accountStatus, moderationStatus,
+//     engagement counters, news.status (except approved publishers/admin), or citizenReports.status.
+//   - Timestamps accept either Firestore `timestamp` (e.g., serverTimestamp()) or positive
+//     `int` epoch milliseconds (`TimestampMillis` in @goa-connect/shared). Creation/update
+//     audit timestamps must be recent relative to `request.time`.
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/users/{userId}  (Public Profile — NO PII)
+// ---------------------------------------------------------------
+// Fields:
+//   - id: string (required, == userId, immutable)
+//   - displayName: string (required, 2..50 chars)
+//   - handle: string (required, 2..40 chars, ^[a-zA-Z0-9._-]+$, immutable)
+//   - avatarUrl: string (http/https URL <= 2048) | null (required)
+//   - bio: string (required, 0..250 chars)
+//   - homeLocalityId: string (2..120) | null (required)
+//   - homeLocalitySnapshot: LocalitySnapshot | null (required, consistent with homeLocalityId)
+//   - role: 'user' | 'moderator' | 'admin' (required, 'user' on create, immutable to client)
+//   - badges: UserBadges (required, all false/null on create, immutable to client)
+//   - followerCount: int >= 0 (required, 0 on create, immutable to client)
+//   - followingCount: int >= 0 (required, 0 on create, immutable to client)
+//   - postCount: int >= 0 (required, 0 on create, immutable to client)
+//   - accountStatus: 'active' | 'suspended' | 'deleted' (required, 'active' on create, immutable to client)
+//   - createdAt: timestamp | int > 0 (required, recent on create, immutable)
+//   - updatedAt: timestamp | int > 0 (required, recent)
+//
+// Subcollection: nextdoor/data/users/{userId}/private/{docId}  (docId == 'profile' — PII)
+// Fields:
+//   - email: string (valid email <= 254) | null (required)
+//   - phone: string (valid phone 7..20) | null (required)
+//   - preferredLanguage: 'en' | 'kok' | 'mr' | 'hi' (required)
+//   - verificationStatus: 'unverified' | 'pending' | 'approved' | 'rejected' (required, 'unverified' on create, immutable to owner)
+//   - notificationPrefs: NotificationPreferences map of 11 booleans (required)
+//   - updatedAt: timestamp | int > 0 (required, recent)
+//
+// Subcollection: nextdoor/data/users/{userId}/devices/{deviceId}
+// Fields:
+//   - token: string (required, 10..512 chars)
+//   - platform: 'android' | 'ios' | 'web' (required)
+//   - appVersion: string (optional, 1..32 chars)
+//   - createdAt: timestamp | int > 0 (optional, immutable if set)
+//   - updatedAt: timestamp | int > 0 (required, recent)
+//
+// Subcollection: nextdoor/data/users/{userId}/followedLocalities/{localityId}
+// Fields:
+//   - localityId: string (required, == localityId, 2..120 chars, immutable)
+//   - localitySnapshot: LocalitySnapshot (required, id == localityId)
+//   - ancestors: list<string> (required, 1..6 valid IDs, ends with localityId)
+//   - notificationsEnabled: bool (required)
+//   - createdAt: timestamp | int > 0 (required, recent on create, immutable)
+//
+// Subcollection: nextdoor/data/users/{userId}/bookmarks/{bookmarkId}
+// Fields:
+//   - id: string (required, == bookmarkId, 1..128 chars, immutable)
+//   - targetType: 'post' | 'news' | 'event' (required, immutable)
+//   - targetId: string (required, 1..128 chars, immutable)
+//   - titleSnapshot: string (required, 0..200 chars)
+//   - localityName: string (required, 1..100 chars)
+//   - createdAt: timestamp | int > 0 (required, recent on create, immutable)
+//
+// Subcollection: nextdoor/data/users/{userId}/notifications/{notifId}  (Active users / staff create; owner read, mark readAt, delete)
+// Subcollection: nextdoor/data/users/{userId}/notificationMeta/{docId}  (Owner read; server-only write)
+// Subcollection: nextdoor/data/users/{userId}/following/{targetUid}  (Owner create/delete; auth read)
+// Subcollection: nextdoor/data/users/{userId}/followers/{followerUid}  (Auth read; follower create/delete paired with following via getAfter)
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/localities/{localityId}  (Auth read; admin write)
+// ---------------------------------------------------------------
+// Fields:
+//   - id, name, slug, level, parentId, ancestors, localizedNames?, isActive, createdAt, updatedAt
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/posts/{postId} (+ comments, reactions)
+// ---------------------------------------------------------------
+// Fields:
+//   - id, authorId, authorSnapshot, type, body (1..3000), media (0..10 scoped to nextdoor/public/posts/{authorId}/),
+//     localityId, localityAncestors (1..6), localitySnapshot, visibility ('public' | 'locality' | 'group'),
+//     groupId, groupVisibility ('public' | 'private' | null), categoryTag, moderationStatus,
+//     engagement, isEdited, editedAt, createdAt, updatedAt
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/publishers/{publisherId}
+// ---------------------------------------------------------------
+// Fields:
+//   - id, name, type, logoUrl, bio, websiteUrl, approvedLocalityIds, ownerUserIds,
+//     rssFeedUrl, rssApproved, isVerified, status, createdAt, updatedAt
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/news/{newsId} (+ comments, reactions, corrections)
+// ---------------------------------------------------------------
+// Fields:
+//   - id, headline (5..160), excerpt (10..500), category, label, sourceType,
+//     publisherId, publisherSnapshot, authorId, sourceName, sourceUrl (http/https),
+//     thumbnailUrl, localityId, localityAncestors, localitySnapshot,
+//     sourcePublishedAt, ingestedAt, status, engagement, createdAt, updatedAt
+//
+// ---------------------------------------------------------------
+// Collection: nextdoor/data/citizenReports/{reportId} (+ statusHistory, comments, subscribers)
+// ---------------------------------------------------------------
+// Fields:
+//   - id, reporterId, reporterDisplay, title (5..140), description (10..2500),
+//     category, media (0..5 items scoped to nextdoor/public/reports/{reporterId}/),
+//     localityId, localityAncestors, localitySnapshot, incidentCoords, incidentAt,
+//     status ('submitted' on create; staff-validated 7-stage lifecycle transitions),
+//     disclaimerAccepted (true), subscriberCount (0 on create; atomic ±1 with subscribers),
+//     commentCount (0 on create; server-only), createdAt, updatedAt
+//
+// ---------------------------------------------------------------
+// Phase-2 Collections (all under nextdoor/data/...):
+//   - groups/{groupId} (+ groupMembers/{userId})
+//   - events/{eventId} (+ rsvps/{userId})
+//   - businesses/{businessId} (+ recommendations/{userId}, enquiries/{enquiryId})
+//   - marketplaceListings/{listingId} (media scoped to nextdoor/public/marketplace/{sellerId}/)
+//
+// Governance, Alerts, Logs & Settings (all under nextdoor/data/...):
+//   - verificationRequests/{requestId} (proofs scoped to nextdoor/private/verifications/{userId}/)
+//   - contentReports/{reportId}
+//   - localityAlerts/{alertId}
+//   - moderationLogs/{logId}
+//   - analyticsDaily/{dateId}
+//   - appSettings/{settingId}
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Default Deny (Fallback for all unmodeled paths)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Core Auth, RBAC & Primitive Validation Helpers
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isActiveAccount() {
+      return request.auth != null &&
+        request.auth.token.get('accountStatus', 'active') in [null, 'active'];
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isActiveAccount() &&
+        'role' in request.auth.token &&
+        request.auth.token.role == 'admin';
+    }
+
+    function isModerator() {
+      return isActiveAccount() &&
+        'role' in request.auth.token &&
+        request.auth.token.role == 'moderator';
+    }
+
+    function isStaff() {
+      return isActiveAccount() &&
+        'role' in request.auth.token &&
+        (request.auth.token.role == 'admin' || request.auth.token.role == 'moderator');
+    }
+
+    function isVerifiedPublisher() {
+      return isActiveAccount() &&
+        'verifiedPublisher' in request.auth.token &&
+        request.auth.token.verifiedPublisher == true;
+    }
+
+    function uidUnchanged(field) {
+      return request.resource.data[field] == request.auth.uid;
+    }
+
+    function uidNotModified(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().size() == fields.size() && data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 128;
+    }
+
+    function isValidLocalityId(val) {
+      return val is string && val.size() >= 2 && val.size() <= 120;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.matches('^https?://.{3,999}.{0,999}.{0,45}$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string &&
+        phone.size() >= 7 &&
+        phone.size() <= 20 &&
+        phone.matches('^\\+?[0-9\\s-]{7,20}$');
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isTimestampValue(val) {
+      return val is timestamp || (val is int && val > 0);
+    }
+
+    function isRecentTime(val) {
+      return (
+        val is timestamp &&
+        val >= request.time - duration.value(10, 'm') &&
+        val <= request.time + duration.value(5, 'm')
+      ) || (
+        val is int &&
+        val >= request.time.toMillis() - 600000 &&
+        val <= request.time.toMillis() + 300000
+      );
+    }
+
+    function isNotFutureTime(val) {
+      return (
+        val is timestamp &&
+        val <= request.time + duration.value(5, 'm')
+      ) || (
+        val is int &&
+        val > 0 &&
+        val <= request.time.toMillis() + 300000
+      );
+    }
+
+    // ===============================================================
+    // Shared Nested Schema & Domain Helpers
+    // ===============================================================
+
+    function isValidLocalityAncestors(ancestors) {
+      return ancestors is list &&
+        ancestors.size() >= 1 &&
+        ancestors.size() <= 6 &&
+        ancestors.join('|').matches('^[a-zA-Z0-9._:-]{2,120}(\\|[a-zA-Z0-9._:-]{2,120}){0,5}$');
+    }
+
+    function isValidLocalitySnapshot(snap) {
+      return snap is map &&
+        snap.keys().hasOnly(['id', 'name', 'level', 'talukaName', 'districtName', 'stateName']) &&
+        snap.name.matches('^.{1,100}$') &&
+        snap.level.matches('^(country|state|district|taluka|city_village|ward)$') &&
+        (snap.get('talukaName', '') + snap.get('districtName', '') + snap.get('stateName', '')).matches('^.{0,300}$');
+    }
+
+    function isValidLocalityContext(localityId, ancestors, snap) {
+      return ancestors is list &&
+        ancestors.size() >= 1 &&
+        ancestors[ancestors.size() - 1] == localityId &&
+        ancestors.join('|').matches('^[a-zA-Z0-9._:-]{2,120}(\\|[a-zA-Z0-9._:-]{2,120}){0,5}$') &&
+        snap is map &&
+        snap.keys().hasOnly(['id', 'name', 'level', 'talukaName', 'districtName', 'stateName']) &&
+        snap.id == localityId &&
+        snap.name.matches('^.{1,100}$') &&
+        snap.level.matches('^(country|state|district|taluka|city_village|ward)$') &&
+        (snap.get('talukaName', '') + snap.get('districtName', '') + snap.get('stateName', '')).matches('^.{0,300}$');
+    }
+
+    function isZeroedUserBadges(badges) {
+      return badges == {
+        'verifiedResident': false,
+        'verifiedLocalityId': null,
+        'verifiedPublisher': false,
+        'verifiedBusiness': false
+      };
+    }
+
+    function isValidUserBadges(badges) {
+      return isZeroedUserBadges(badges) || (
+        badges is map &&
+        badges.keys().size() == 4 &&
+        badges.verifiedResident is bool &&
+        (badges.verifiedLocalityId == null || badges.verifiedLocalityId.matches('^.{2,120}$')) &&
+        badges.verifiedPublisher is bool &&
+        badges.verifiedBusiness is bool
+      );
+    }
+
+    function authorBadgesMatchToken(badges) {
+      return isZeroedUserBadges(badges) || (
+        (!badges.verifiedResident || request.auth.token.get('verifiedResident', false)) &&
+        (badges.verifiedLocalityId == null || request.auth.token.get('verifiedLocalityId', null) == badges.verifiedLocalityId) &&
+        (!badges.verifiedPublisher || request.auth.token.get('verifiedPublisher', false)) &&
+        (!badges.verifiedBusiness || request.auth.token.get('verifiedBusiness', false))
+      );
+    }
+
+    function isValidAuthorSnapshot(snap) {
+      return snap is map &&
+        snap.keys().size() == 3 &&
+        snap.displayName.matches('^.{1,50}$') &&
+        (snap.avatarUrl == null || isValidUrl(snap.avatarUrl)) &&
+        isValidUserBadges(snap.badges);
+    }
+
+    function isZeroedEngagementCounters(eng) {
+      return eng == {
+        'likeCount': 0,
+        'commentCount': 0,
+        'shareCount': 0,
+        'bookmarkCount': 0
+      };
+    }
+
+    function isValidEngagementCounters(eng) {
+      return isZeroedEngagementCounters(eng) || (
+        eng is map &&
+        eng.keys().size() == 4 &&
+        eng.likeCount is int && eng.likeCount >= 0 &&
+        eng.commentCount is int && eng.commentCount >= 0 &&
+        eng.shareCount is int && eng.shareCount >= 0 &&
+        eng.bookmarkCount is int && eng.bookmarkCount >= 0
+      );
+    }
+
+    function isValidMediaItemFull(item, pathRx, urlRx, allowedKeys) {
+      return item is map &&
+        item.keys().hasOnly(allowedKeys) &&
+        item.storagePath.matches(pathRx) &&
+        item.url.matches(urlRx) &&
+        item.type.matches('^(image|video)$') &&
+        item.get('thumbUrl', 'https://a.co').matches(urlRx) &&
+        item.get('width', 1) is int &&
+        item.get('height', 1) is int &&
+        item.get('durationSec', 1) <= 180;
+    }
+
+    function isValidMediaItemThumb(item, pathRx, urlRx, allowedKeys) {
+      return item is map &&
+        item.keys().hasOnly(allowedKeys) &&
+        item.storagePath.matches(pathRx) &&
+        item.url.matches(urlRx) &&
+        item.type.matches('^(image|video)$') &&
+        item.get('thumbUrl', 'https://a.co').matches(urlRx);
+    }
+
+    function isValidMediaItemCore(item, pathRx, urlRx, allowedKeys) {
+      return item.keys().hasOnly(allowedKeys) &&
+        item.storagePath.matches(pathRx) &&
+        item.url.matches(urlRx) &&
+        item.type.matches('^(image|video)$');
+    }
+
+    function checkMediaItems5(media, pathRx, urlRx, allowedKeys) {
+      return media is list &&
+        media.size() <= 5 &&
+        (media.size() < 1 || isValidMediaItemFull(media[0], pathRx, urlRx, allowedKeys)) &&
+        (media.size() < 2 || isValidMediaItemFull(media[1], pathRx, urlRx, allowedKeys)) &&
+        (media.size() < 3 || isValidMediaItemFull(media[2], pathRx, urlRx, allowedKeys)) &&
+        (media.size() < 4 || isValidMediaItemFull(media[3], pathRx, urlRx, allowedKeys)) &&
+        (media.size() < 5 || isValidMediaItemFull(media[4], pathRx, urlRx, allowedKeys));
+    }
+
+    function isValidMediaListMax5(media, prefix) {
+      return checkMediaItems5(
+        media,
+        '^' + prefix + '([a-zA-Z0-9_/-]|\\.[a-zA-Z0-9_/-]){1,250}$',
+        '^https?://.{3,999}.{0,999}.{0,45}$',
+        ['storagePath', 'url', 'thumbUrl', 'type', 'width', 'height', 'durationSec']
+      );
+    }
+
+    function checkMediaItems8(media, pathRx, urlRx, allowedKeys) {
+      return media is list &&
+        media.size() <= 8 &&
+        (
+          media.size() <= 4 ? (
+            (media.size() < 1 || isValidMediaItemFull(media[0], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 2 || isValidMediaItemFull(media[1], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 3 || isValidMediaItemFull(media[2], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 4 || isValidMediaItemFull(media[3], pathRx, urlRx, allowedKeys))
+          ) : (
+            isValidMediaItemThumb(media[0], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemThumb(media[1], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemThumb(media[2], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemThumb(media[3], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemThumb(media[4], pathRx, urlRx, allowedKeys) &&
+            (media.size() < 6 || isValidMediaItemThumb(media[5], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 7 || isValidMediaItemThumb(media[6], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 8 || isValidMediaItemThumb(media[7], pathRx, urlRx, allowedKeys))
+          )
+        );
+    }
+
+    function isValidMediaListMax8(media, prefix) {
+      return checkMediaItems8(
+        media,
+        '^' + prefix + '([a-zA-Z0-9_/-]|\\.[a-zA-Z0-9_/-]){1,250}$',
+        '^https?://.{3,999}.{0,999}.{0,45}$',
+        ['storagePath', 'url', 'thumbUrl', 'type', 'width', 'height', 'durationSec']
+      );
+    }
+
+    function isValidMediaListMax10(media, pathRx, urlRx, allowedKeys) {
+      return media is list &&
+        media.size() <= 10 &&
+        (
+          media.size() <= 4 ? (
+            (media.size() < 1 || isValidMediaItemFull(media[0], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 2 || isValidMediaItemFull(media[1], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 3 || isValidMediaItemFull(media[2], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 4 || isValidMediaItemFull(media[3], pathRx, urlRx, allowedKeys))
+          ) : (
+            isValidMediaItemCore(media[0], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemCore(media[1], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemCore(media[2], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemCore(media[3], pathRx, urlRx, allowedKeys) &&
+            isValidMediaItemCore(media[4], pathRx, urlRx, allowedKeys) &&
+            (media.size() < 6 || isValidMediaItemCore(media[5], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 7 || isValidMediaItemCore(media[6], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 8 || isValidMediaItemCore(media[7], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 9 || isValidMediaItemCore(media[8], pathRx, urlRx, allowedKeys)) &&
+            (media.size() < 10 || isValidMediaItemCore(media[9], pathRx, urlRx, allowedKeys))
+          )
+        );
+    }
+
+    // Group membership lookup helpers
+    function groupExists(groupId) {
+      return exists(/databases/$(database)/documents/nextdoor/data/groups/$(groupId));
+    }
+
+    function isActiveGroupWithVisibility(groupId, vis) {
+      return get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data.visibility == vis;
+    }
+
+    function isActiveGroupMemberOnly(groupId) {
+      return get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/groupMembers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isActiveGroupMember(groupId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/groupMembers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/groupMembers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isGroupAdmin(groupId) {
+      return isActiveGroupMember(groupId) &&
+        get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/groupMembers/$(request.auth.uid)).data.role == 'group_admin';
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserPublic(data, userId) {
+      return hasExactFields(data, [
+          'id', 'displayName', 'handle', 'avatarUrl', 'bio',
+          'homeLocalityId', 'homeLocalitySnapshot', 'role', 'badges',
+          'followerCount', 'followingCount', 'postCount',
+          'accountStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == userId &&
+        isValidId(data.id) &&
+        isValidString(data.displayName, 2, 50) &&
+        isValidString(data.handle, 2, 40) &&
+        data.handle.matches('^[a-zA-Z0-9._-]+$') &&
+        (data.avatarUrl == null || isValidUrl(data.avatarUrl)) &&
+        isValidString(data.bio, 0, 250) &&
+        (
+          (data.homeLocalityId == null && data.homeLocalitySnapshot == null) ||
+          (isValidLocalityId(data.homeLocalityId) &&
+           isValidLocalitySnapshot(data.homeLocalitySnapshot) &&
+           data.homeLocalitySnapshot.id == data.homeLocalityId)
+        ) &&
+        data.role in ['user', 'moderator', 'admin'] &&
+        isValidUserBadges(data.badges) &&
+        data.followerCount is int && data.followerCount >= 0 &&
+        data.followingCount is int && data.followingCount >= 0 &&
+        data.postCount is int && data.postCount >= 0 &&
+        data.accountStatus in ['active', 'suspended', 'deleted'] &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidNotificationPreferences(prefs) {
+      return prefs is map &&
+        hasExactFields(prefs, [
+          'postLikes', 'postComments', 'commentReplies', 'newFollowers',
+          'localityPosts', 'localNews', 'citizenReportUpdates',
+          'emergencyAlerts', 'eventReminders', 'groupActivity', 'pushEnabled'
+        ]) &&
+        prefs.postLikes is bool &&
+        prefs.postComments is bool &&
+        prefs.commentReplies is bool &&
+        prefs.newFollowers is bool &&
+        prefs.localityPosts is bool &&
+        prefs.localNews is bool &&
+        prefs.citizenReportUpdates is bool &&
+        prefs.emergencyAlerts is bool &&
+        prefs.eventReminders is bool &&
+        prefs.groupActivity is bool &&
+        prefs.pushEnabled is bool;
+    }
+
+    function isValidUserPrivate(data) {
+      return hasExactFields(data, [
+          'email', 'phone', 'preferredLanguage', 'verificationStatus',
+          'notificationPrefs', 'updatedAt'
+        ]) &&
+        (data.email == null || isValidEmail(data.email)) &&
+        (data.phone == null || isValidPhone(data.phone)) &&
+        data.preferredLanguage in ['en', 'kok', 'mr', 'hi'] &&
+        data.verificationStatus in ['unverified', 'pending', 'approved', 'rejected'] &&
+        isValidNotificationPreferences(data.notificationPrefs) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidDevice(data) {
+      return hasRequiredFields(['token', 'platform', 'updatedAt']) &&
+        hasOnlyAllowedFields(['token', 'platform', 'appVersion', 'createdAt', 'updatedAt']) &&
+        isValidString(data.token, 10, 512) &&
+        data.platform in ['android', 'ios', 'web'] &&
+        (!('appVersion' in data) || isValidString(data.appVersion, 1, 32)) &&
+        (!('createdAt' in data) || isTimestampValue(data.createdAt)) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidFollowedLocality(data, localityId) {
+      return hasExactFields(data, [
+          'localityId', 'localitySnapshot', 'ancestors',
+          'notificationsEnabled', 'createdAt'
+        ]) &&
+        data.localityId == localityId &&
+        isValidLocalityContext(data.localityId, data.ancestors, data.localitySnapshot) &&
+        data.notificationsEnabled is bool &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidBookmark(data, bookmarkId) {
+      return hasExactFields(data, [
+          'id', 'targetType', 'targetId', 'titleSnapshot', 'localityName', 'createdAt'
+        ]) &&
+        data.id == bookmarkId &&
+        isValidString(data.id, 1, 140) &&
+        data.targetType in ['post', 'news', 'event'] &&
+        isValidId(data.targetId) &&
+        isValidString(data.titleSnapshot, 0, 200) &&
+        isValidString(data.localityName, 1, 100) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidNotification(data, notifId) {
+      return hasExactFields(data, [
+          'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+          'targetType', 'targetId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
+        ]) &&
+        data.id == notifId &&
+        isValidId(data.id) &&
+        data.type in [
+          'post_like', 'post_comment', 'comment_reply', 'new_follower',
+          'locality_post', 'local_news', 'emergency_alert',
+          'citizen_report_update', 'verification_update', 'event_reminder', 'group_activity'
+        ] &&
+        isValidId(data.actorId) &&
+        isValidString(data.actorName, 1, 100) &&
+        (data.actorAvatarUrl == null || isValidUrl(data.actorAvatarUrl)) &&
+        data.targetType in ['post', 'news', 'citizenReport', 'user', 'alert', 'verification'] &&
+        isValidId(data.targetId) &&
+        isValidString(data.deepLink, 1, 300) &&
+        data.deepLink.matches('^(/|goaconnect://).*') &&
+        !data.deepLink.matches('^//.*') &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.body, 1, 500) &&
+        (data.readAt == null || isTimestampValue(data.readAt)) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidFollowEdge(data, targetUid) {
+      return hasExactFields(data, ['userId', 'displayName', 'avatarUrl', 'createdAt']) &&
+        data.userId == targetUid &&
+        isValidId(data.userId) &&
+        isValidString(data.displayName, 1, 50) &&
+        (data.avatarUrl == null || isValidUrl(data.avatarUrl)) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidLocalizedNames(names) {
+      return isValidMap(names, ['kok', 'mr', 'hi']) &&
+        (!('kok' in names) || isValidString(names.kok, 1, 120)) &&
+        (!('mr' in names) || isValidString(names.mr, 1, 120)) &&
+        (!('hi' in names) || isValidString(names.hi, 1, 120));
+    }
+
+    function isValidLocality(data, localityId) {
+      return data.keys().hasAll([
+          'id', 'name', 'slug', 'level', 'parentId',
+          'ancestors', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'slug', 'level', 'parentId', 'ancestors',
+          'localizedNames', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == localityId &&
+        data.id is string &&
+        data.id.matches('^[a-z0-9_]{3,120}$') &&
+        isValidString(data.name, 2, 100) &&
+        data.slug is string &&
+        data.slug.matches('^[a-z0-9-]{2,100}$') &&
+        data.level in ['country', 'state', 'district', 'taluka', 'city_village', 'ward'] &&
+        (data.parentId == null || isValidLocalityId(data.parentId)) &&
+        isValidLocalityAncestors(data.ancestors) &&
+        data.ancestors[data.ancestors.size() - 1] == data.id &&
+        (!('localizedNames' in data) || isValidLocalizedNames(data.localizedNames)) &&
+        data.isActive is bool &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidPostCore(data, postId) {
+      return data.keys().size() == 19 &&
+        data.id == postId &&
+        data.id.size() <= 128 &&
+        data.authorId.matches('^.{1,128}$') &&
+        isValidAuthorSnapshot(data.authorSnapshot) &&
+        data.type.matches('^(text|photo|multi_photo|video|question|recommendation|announcement|poll)$') &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 3000 &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        (
+          (data.visibility.matches('^(public|locality)$') &&
+           data.groupId == null &&
+           data.groupVisibility == null) ||
+          (data.visibility == 'group' &&
+           data.groupId.matches('^.{2,120}$') &&
+           data.groupVisibility.matches('^(public|private)$'))
+        ) &&
+        (data.categoryTag == null || data.categoryTag.matches('^.{1,40}$')) &&
+        data.moderationStatus.matches('^(active|under_review|hidden|removed)$') &&
+        isValidEngagementCounters(data.engagement) &&
+        (
+          (data.isEdited == false && data.editedAt == null) ||
+          (data.isEdited == true && isTimestampValue(data.editedAt))
+        ) &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidPost(data, postId) {
+      return isValidPostCore(data, postId) &&
+        isValidMediaListMax10(
+          data.media,
+          '^nextdoor/public/posts/' + data.authorId + '/([a-zA-Z0-9_/-]|\\.[a-zA-Z0-9_/-]){1,250}$',
+          '^https?://.{3,999}.{0,999}.{0,45}$',
+          ['storagePath', 'url', 'thumbUrl', 'type', 'width', 'height', 'durationSec']
+        );
+    }
+
+    function isValidPostOnUpdate(data, oldData, postId) {
+      return isValidPostCore(data, postId) &&
+        (
+          data.media == oldData.media ||
+          isValidMediaListMax10(
+            data.media,
+            '^nextdoor/public/posts/' + data.authorId + '/([a-zA-Z0-9_/-]|\\.[a-zA-Z0-9_/-]){1,250}$',
+            '^https?://.{3,999}.{0,999}.{0,45}$',
+            ['storagePath', 'url', 'thumbUrl', 'type', 'width', 'height', 'durationSec']
+          )
+        );
+    }
+
+    function isValidComment(data, commentId) {
+      return hasExactFields(data, [
+          'id', 'authorId', 'authorSnapshot', 'parentCommentId',
+          'body', 'replyCount', 'moderationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == commentId &&
+        isValidId(data.id) &&
+        isValidId(data.authorId) &&
+        isValidAuthorSnapshot(data.authorSnapshot) &&
+        (data.parentCommentId == null || isValidString(data.parentCommentId, 1, 120)) &&
+        isValidString(data.body, 1, 1000) &&
+        data.replyCount is int && data.replyCount >= 0 &&
+        data.moderationStatus in ['active', 'under_review', 'hidden', 'removed'] &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidReaction(data, userId) {
+      return hasExactFields(data, ['userId', 'type', 'createdAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.type == 'like' &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidIdListMax20(items, minLen, maxLen) {
+      return items is list &&
+        items.size() <= 20 &&
+        minLen >= 1 &&
+        maxLen <= 128 &&
+        (items.size() == 0 || items.join('|').matches('^[a-zA-Z0-9._:-]{1,128}(\\|[a-zA-Z0-9._:-]{1,128}){0,19}$')) &&
+        (items.size() == 0 || minLen == 1 || items[0].size() >= minLen);
+    }
+
+    function isValidPublisher(data, publisherId) {
+      return data.keys().size() == 14 &&
+        data.id == publisherId &&
+        isValidLocalityId(data.id) &&
+        isValidString(data.name, 2, 120) &&
+        data.type.matches('^(organization|journalist|official)$') &&
+        (data.logoUrl == null || isValidUrl(data.logoUrl)) &&
+        isValidString(data.bio, 0, 500) &&
+        isValidUrl(data.websiteUrl) &&
+        isValidIdListMax20(data.approvedLocalityIds, 2, 120) &&
+        data.ownerUserIds is list && data.ownerUserIds.size() >= 1 &&
+        isValidIdListMax20(data.ownerUserIds, 1, 128) &&
+        (data.rssFeedUrl == null || isValidUrl(data.rssFeedUrl)) &&
+        data.rssApproved is bool &&
+        data.isVerified is bool &&
+        data.status.matches('^(pending|active|suspended)$') &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidPublisherSnapshot(snap) {
+      return snap is map &&
+        hasExactFields(snap, ['name', 'logoUrl', 'isVerified']) &&
+        isValidString(snap.name, 2, 120) &&
+        (snap.logoUrl == null || isValidUrl(snap.logoUrl)) &&
+        snap.isVerified is bool;
+    }
+
+    function isValidNews(data, newsId) {
+      return hasExactFields(data, [
+          'id', 'headline', 'excerpt', 'category', 'label', 'sourceType',
+          'publisherId', 'publisherSnapshot', 'authorId', 'sourceName', 'sourceUrl',
+          'thumbnailUrl', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'sourcePublishedAt', 'ingestedAt', 'status', 'engagement',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == newsId &&
+        isValidId(data.id) &&
+        isValidString(data.headline, 5, 160) &&
+        isValidString(data.excerpt, 10, 500) &&
+        data.category in [
+          'goa_news', 'local_news', 'government', 'infrastructure',
+          'roads', 'education', 'tourism', 'environment',
+          'business', 'agriculture', 'sports', 'events'
+        ] &&
+        data.label in [
+          'verified_news', 'official_update', 'citizen_report', 'under_review', 'sponsored'
+        ] &&
+        data.sourceType in ['publisher', 'journalist', 'official', 'admin', 'citizen'] &&
+        (data.publisherId == null || isValidLocalityId(data.publisherId)) &&
+        isValidPublisherSnapshot(data.publisherSnapshot) &&
+        isValidId(data.authorId) &&
+        isValidString(data.sourceName, 2, 120) &&
+        isValidUrl(data.sourceUrl) &&
+        (data.thumbnailUrl == null || isValidUrl(data.thumbnailUrl)) &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        isTimestampValue(data.sourcePublishedAt) &&
+        isTimestampValue(data.ingestedAt) &&
+        data.status in ['pending_review', 'published', 'rejected', 'removed', 'corrected'] &&
+        isValidEngagementCounters(data.engagement) &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidNewsCorrection(data, correctionId) {
+      return data.keys().hasAll(['id', 'summary', 'correctedBy', 'correctedAt']) &&
+        data.keys().hasOnly(['id', 'summary', 'previousHeadline', 'correctedBy', 'correctedAt']) &&
+        data.id == correctionId &&
+        isValidId(data.id) &&
+        isValidString(data.summary, 5, 500) &&
+        (!('previousHeadline' in data) || isValidString(data.previousHeadline, 5, 160)) &&
+        isValidId(data.correctedBy) &&
+        isTimestampValue(data.correctedAt);
+    }
+
+    function isValidReporterDisplay(disp) {
+      return disp is map &&
+        disp.keys().size() == 3 &&
+        disp.displayName.matches('^.{1,50}$') &&
+        (disp.avatarUrl == null || isValidUrl(disp.avatarUrl)) &&
+        disp.isVerifiedResident is bool;
+    }
+
+    function isValidIncidentCoords(coords) {
+      return coords is map &&
+        coords.keys().size() == 2 &&
+        coords.lat is number && coords.lat >= -90 && coords.lat <= 90 &&
+        coords.lng is number && coords.lng >= -180 && coords.lng <= 180;
+    }
+
+    function isValidCitizenReport(data, reportId) {
+      return data.keys().size() == 18 &&
+        data.id == reportId &&
+        isValidId(data.id) &&
+        data.reporterId.matches('^.{1,128}$') &&
+        isValidReporterDisplay(data.reporterDisplay) &&
+        isValidString(data.title, 5, 140) &&
+        isValidString(data.description, 10, 2500) &&
+        data.category.matches('^(road_damage|water_supply|electricity|garbage|streetlight|traffic|infrastructure|environment|public_safety)$') &&
+        isValidMediaListMax5(data.media, 'nextdoor/public/reports/' + data.reporterId + '/') &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        (data.incidentCoords == null || isValidIncidentCoords(data.incidentCoords)) &&
+        isTimestampValue(data.incidentAt) &&
+        isNotFutureTime(data.incidentAt) &&
+        data.status.matches('^(submitted|under_review|verified|forwarded_to_authority|action_taken|resolved|rejected)$') &&
+        data.disclaimerAccepted is bool &&
+        data.disclaimerAccepted == true &&
+        data.subscriberCount is int && data.subscriberCount >= 0 &&
+        data.commentCount is int && data.commentCount >= 0 &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidSubscriber(data, userId) {
+      return hasExactFields(data, ['userId', 'createdAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidGroup(data, groupId) {
+      return hasExactFields(data, [
+          'id', 'name', 'description', 'coverUrl', 'localityId',
+          'localityAncestors', 'localitySnapshot', 'visibility', 'category',
+          'memberCount', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == groupId &&
+        isValidLocalityId(data.id) &&
+        isValidString(data.name, 2, 100) &&
+        isValidString(data.description, 0, 1000) &&
+        (data.coverUrl == null || isValidUrl(data.coverUrl)) &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        data.visibility in ['public', 'private'] &&
+        isValidString(data.category, 2, 50) &&
+        data.memberCount is int && data.memberCount >= 0 &&
+        data.status in ['active', 'archived', 'removed'] &&
+        isValidId(data.createdBy) &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidGroupMember(data, userId) {
+      return hasExactFields(data, ['userId', 'role', 'status', 'joinedAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.role in ['member', 'group_admin'] &&
+        data.status in ['active', 'pending', 'banned'] &&
+        isTimestampValue(data.joinedAt);
+    }
+
+    function selfGroupJoinMatchesGroup(grp, data) {
+      return grp.status == 'active' &&
+        (
+          (grp.createdBy == request.auth.uid &&
+           data.role == 'group_admin' &&
+           data.status == 'active') ||
+          (grp.createdBy != request.auth.uid &&
+           data.role == 'member' &&
+           (
+             (grp.visibility == 'public' && data.status == 'active') ||
+             (grp.visibility == 'private' && data.status == 'pending')
+           ))
+        );
+    }
+
+    function isValidSelfGroupJoin(groupId, data) {
+      return existsAfter(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)) &&
+        selfGroupJoinMatchesGroup(getAfter(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data, data);
+    }
+
+    function isValidEvent(data, eventId) {
+      return hasExactFields(data, [
+          'id', 'title', 'description', 'category', 'startAt', 'endAt', 'venue',
+          'localityId', 'localityAncestors', 'localitySnapshot', 'coverUrl',
+          'organizerId', 'organizerName', 'groupId', 'status', 'rsvpCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == eventId &&
+        isValidId(data.id) &&
+        isValidString(data.title, 3, 140) &&
+        isValidString(data.description, 10, 2500) &&
+        data.category in [
+          'festivals', 'cultural', 'sports', 'workshops',
+          'music', 'community_meetings', 'religious_social', 'educational'
+        ] &&
+        isTimestampValue(data.startAt) &&
+        (
+          data.endAt == null ||
+          (data.endAt is int && data.startAt is int && data.endAt >= data.startAt) ||
+          (data.endAt is timestamp && data.startAt is timestamp && data.endAt >= data.startAt)
+        ) &&
+        isValidString(data.venue, 2, 200) &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        (data.coverUrl == null || isValidUrl(data.coverUrl)) &&
+        isValidId(data.organizerId) &&
+        isValidString(data.organizerName, 2, 100) &&
+        (data.groupId == null || isValidLocalityId(data.groupId)) &&
+        data.status in ['upcoming', 'ongoing', 'cancelled', 'completed'] &&
+        data.rsvpCount is int && data.rsvpCount >= 0 &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidEventRsvp(data, userId) {
+      return hasExactFields(data, ['userId', 'status', 'createdAt', 'updatedAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.status in ['going', 'interested'] &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidBusiness(data, businessId) {
+      return hasExactFields(data, [
+          'id', 'ownerId', 'name', 'logoUrl', 'coverUrl', 'description',
+          'category', 'serviceAreaText', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'contactPhone', 'websiteUrl', 'openingHours',
+          'isVerified', 'recommendationCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == businessId &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.name, 2, 120) &&
+        (data.logoUrl == null || isValidUrl(data.logoUrl)) &&
+        (data.coverUrl == null || isValidUrl(data.coverUrl)) &&
+        isValidString(data.description, 10, 2000) &&
+        data.category in [
+          'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
+          'mechanics', 'healthcare', 'travel_operators', 'local_professionals', 'home_services'
+        ] &&
+        isValidString(data.serviceAreaText, 2, 200) &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        (data.contactPhone == null || isValidPhone(data.contactPhone)) &&
+        (data.websiteUrl == null || isValidUrl(data.websiteUrl)) &&
+        (data.openingHours == null || isValidString(data.openingHours, 1, 200)) &&
+        data.isVerified is bool &&
+        data.recommendationCount is int && data.recommendationCount >= 0 &&
+        data.status in ['pending', 'active', 'suspended'] &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidBusinessRecommendation(data, userId) {
+      return hasExactFields(data, ['userId', 'comment', 'createdAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        (data.comment == null || isValidString(data.comment, 0, 500)) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidBusinessEnquiry(data, enquiryId) {
+      return hasExactFields(data, [
+          'id', 'senderId', 'senderName', 'contactPhone', 'message',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == enquiryId &&
+        isValidId(data.id) &&
+        isValidId(data.senderId) &&
+        isValidString(data.senderName, 2, 60) &&
+        (data.contactPhone == null || isValidPhone(data.contactPhone)) &&
+        isValidString(data.message, 5, 1000) &&
+        data.status in ['open', 'replied', 'closed'] &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidMarketplaceListing(data, listingId) {
+      return data.keys().size() == 15 &&
+        data.id == listingId &&
+        isValidId(data.id) &&
+        data.sellerId.matches('^.{1,128}$') &&
+        isValidAuthorSnapshot(data.sellerSnapshot) &&
+        isValidString(data.title, 3, 120) &&
+        isValidString(data.description, 10, 2000) &&
+        data.category.matches('^(furniture|electronics|vehicles|home_appliances|household|gardening|sports_equipment|free_items)$') &&
+        data.isFree is bool &&
+        data.priceInr is number &&
+        data.priceInr >= 0 &&
+        data.priceInr <= 100000000 &&
+        ((data.isFree == true && data.priceInr == 0) || (data.isFree == false && data.priceInr > 0)) &&
+        isValidMediaListMax8(data.media, 'nextdoor/public/marketplace/' + data.sellerId + '/') &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        data.status.matches('^(active|reserved|sold|removed)$') &&
+        isTimestampValue(data.createdAt) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidProofPaths(paths, userId) {
+      let prefix = 'nextdoor/private/verifications/' + userId + '/';
+      return isValidList(paths, 4) &&
+        paths.size() >= 1 &&
+        (paths.size() < 1 || (isValidString(paths[0], 5, 300) && !paths[0].matches('.*\\.\\..*') && paths[0].matches('^' + prefix + '.+'))) &&
+        (paths.size() < 2 || (isValidString(paths[1], 5, 300) && !paths[1].matches('.*\\.\\..*') && paths[1].matches('^' + prefix + '.+'))) &&
+        (paths.size() < 3 || (isValidString(paths[2], 5, 300) && !paths[2].matches('.*\\.\\..*') && paths[2].matches('^' + prefix + '.+'))) &&
+        (paths.size() < 4 || (isValidString(paths[3], 5, 300) && !paths[3].matches('.*\\.\\..*') && paths[3].matches('^' + prefix + '.+')));
+    }
+
+    function isValidVerificationRequest(data, requestId) {
+      return hasExactFields(data, [
+          'id', 'userId', 'type', 'localityId', 'proofStoragePaths',
+          'notes', 'status', 'reviewedBy', 'rejectionReason',
+          'createdAt', 'reviewedAt'
+        ]) &&
+        data.id == requestId &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.type in ['resident', 'publisher', 'business'] &&
+        isValidLocalityId(data.localityId) &&
+        isValidProofPaths(data.proofStoragePaths, data.userId) &&
+        isValidString(data.notes, 0, 500) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (data.reviewedBy == null || isValidId(data.reviewedBy)) &&
+        (data.rejectionReason == null || isValidString(data.rejectionReason, 0, 500)) &&
+        isTimestampValue(data.createdAt) &&
+        (data.reviewedAt == null || isTimestampValue(data.reviewedAt));
+    }
+
+    function isValidContentReport(data, reportId) {
+      return hasExactFields(data, [
+          'id', 'reporterId', 'targetType', 'targetId', 'targetPath',
+          'reason', 'details', 'status', 'reviewedBy', 'resolutionNote',
+          'createdAt', 'resolvedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidId(data.id) &&
+        isValidId(data.reporterId) &&
+        data.targetType in ['post', 'comment', 'news', 'citizenReport', 'group', 'user', 'business'] &&
+        isValidId(data.targetId) &&
+        isValidString(data.targetPath, 3, 300) &&
+        !data.targetPath.matches('.*\\.\\..*') &&
+        data.reason in [
+          'spam', 'harassment', 'misinformation', 'hate_speech',
+          'privacy_violation', 'inappropriate_media', 'scam_or_fraud', 'other'
+        ] &&
+        isValidString(data.details, 0, 1000) &&
+        data.status in ['pending', 'reviewing', 'action_taken', 'dismissed'] &&
+        (data.reviewedBy == null || isValidId(data.reviewedBy)) &&
+        (data.resolutionNote == null || isValidString(data.resolutionNote, 0, 500)) &&
+        isTimestampValue(data.createdAt) &&
+        (data.resolvedAt == null || isTimestampValue(data.resolvedAt));
+    }
+
+    function isValidLocalityAlert(data, alertId) {
+      return hasExactFields(data, [
+          'id', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'title', 'body', 'severity', 'active', 'expiresAt', 'createdBy', 'createdAt'
+        ]) &&
+        data.id == alertId &&
+        isValidId(data.id) &&
+        isValidLocalityContext(data.localityId, data.localityAncestors, data.localitySnapshot) &&
+        isValidString(data.title, 5, 140) &&
+        isValidString(data.body, 10, 1000) &&
+        data.severity in ['advisory', 'warning', 'emergency'] &&
+        data.active is bool &&
+        (data.expiresAt == null || isTimestampValue(data.expiresAt)) &&
+        isValidId(data.createdBy) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidFeatureFlags(flags) {
+      return flags is map &&
+        hasExactFields(flags, ['marketplaceEnabled', 'groupsEnabled', 'eventsEnabled', 'businessesEnabled']) &&
+        flags.marketplaceEnabled is bool &&
+        flags.groupsEnabled is bool &&
+        flags.eventsEnabled is bool &&
+        flags.businessesEnabled is bool;
+    }
+
+    function isValidAppSettings(data, settingId) {
+      return hasExactFields(data, ['id', 'appDisplayName', 'featureFlags', 'updatedAt']) &&
+        data.id == settingId &&
+        isValidId(data.id) &&
+        isValidString(data.appDisplayName, 2, 80) &&
+        isValidFeatureFlags(data.featureFlags) &&
+        isTimestampValue(data.updatedAt);
+    }
+
+    function isValidCitizenReportTransition(fromStatus, toStatus) {
+      return (fromStatus == 'submitted' && toStatus in ['under_review', 'verified', 'rejected']) ||
+        (fromStatus == 'under_review' && toStatus in ['verified', 'forwarded_to_authority', 'rejected']) ||
+        (fromStatus == 'verified' && toStatus in ['forwarded_to_authority', 'action_taken', 'resolved', 'rejected']) ||
+        (fromStatus == 'forwarded_to_authority' && toStatus in ['action_taken', 'resolved', 'rejected']) ||
+        (fromStatus == 'action_taken' && toStatus in ['resolved', 'rejected']) ||
+        (fromStatus == 'rejected' && toStatus == 'under_review');
+    }
+
+    function isValidCitizenReportStatusEvent(data, eventId) {
+      return hasExactFields(data, [
+          'id', 'fromStatus', 'toStatus', 'note', 'actorId', 'actorRole', 'createdAt'
+        ]) &&
+        data.id == eventId &&
+        isValidId(data.id) &&
+        (
+          data.fromStatus == null ||
+          data.fromStatus.matches('^(submitted|under_review|verified|forwarded_to_authority|action_taken|resolved|rejected)$')
+        ) &&
+        data.toStatus.matches('^(submitted|under_review|verified|forwarded_to_authority|action_taken|resolved|rejected)$') &&
+        (
+          (data.fromStatus == null && data.toStatus == 'submitted') ||
+          (data.fromStatus != null && isValidCitizenReportTransition(data.fromStatus, data.toStatus))
+        ) &&
+        isValidString(data.note, 3, 500) &&
+        isValidId(data.actorId) &&
+        data.actorRole in ['moderator', 'admin'] &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isValidModerationLog(data, logId) {
+      return hasExactFields(data, [
+          'id', 'actorId', 'actorRole', 'action', 'targetType', 'targetId', 'note', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isValidId(data.id) &&
+        isValidId(data.actorId) &&
+        data.actorRole in ['moderator', 'admin'] &&
+        isValidString(data.action, 2, 80) &&
+        isValidString(data.targetType, 2, 50) &&
+        data.targetType.matches('^[a-zA-Z0-9._-]+$') &&
+        isValidId(data.targetId) &&
+        isValidString(data.note, 0, 500) &&
+        isTimestampValue(data.createdAt);
+    }
+
+    function isBookmarkAfterForTarget(uid, bookmarkId, targetType, targetId) {
+      let bm = getAfter(/databases/$(database)/documents/nextdoor/data/users/$(uid)/bookmarks/$(bookmarkId));
+      return bm != null && bm.data.targetType == targetType && bm.data.targetId == targetId;
+    }
+
+    function isBookmarkBeforeForTarget(uid, bookmarkId, targetType, targetId) {
+      let bm = get(/databases/$(database)/documents/nextdoor/data/users/$(uid)/bookmarks/$(bookmarkId));
+      return bm.data.targetType == targetType && bm.data.targetId == targetId;
+    }
+
+    function isValidPostEngagementDelta(postId, newEng, oldEng) {
+      let bmId = 'post_' + postId;
+      return (
+        newEng.diff(oldEng).affectedKeys().hasOnly(['likeCount']) &&
+        (
+          (
+            newEng.likeCount == oldEng.likeCount + 1 &&
+            !exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) != null
+          ) ||
+          (
+            newEng.likeCount == oldEng.likeCount - 1 &&
+            exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) == null
+          )
+        )
+      ) || (
+        newEng.diff(oldEng).affectedKeys().hasOnly(['bookmarkCount']) &&
+        (
+          (
+            newEng.bookmarkCount == oldEng.bookmarkCount + 1 &&
+            !exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) &&
+            isBookmarkAfterForTarget(request.auth.uid, bmId, 'post', postId)
+          ) ||
+          (
+            newEng.bookmarkCount == oldEng.bookmarkCount - 1 &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) &&
+            isBookmarkBeforeForTarget(request.auth.uid, bmId, 'post', postId) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) == null
+          )
+        )
+      );
+    }
+
+    function isValidNewsEngagementDelta(newsId, newEng, oldEng) {
+      let bmId = 'news_' + newsId;
+      return (
+        newEng.diff(oldEng).affectedKeys().hasOnly(['likeCount']) &&
+        (
+          (
+            newEng.likeCount == oldEng.likeCount + 1 &&
+            !exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) != null
+          ) ||
+          (
+            newEng.likeCount == oldEng.likeCount - 1 &&
+            exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) == null
+          )
+        )
+      ) || (
+        newEng.diff(oldEng).affectedKeys().hasOnly(['bookmarkCount']) &&
+        (
+          (
+            newEng.bookmarkCount == oldEng.bookmarkCount + 1 &&
+            !exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) &&
+            isBookmarkAfterForTarget(request.auth.uid, bmId, 'news', newsId)
+          ) ||
+          (
+            newEng.bookmarkCount == oldEng.bookmarkCount - 1 &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) &&
+            isBookmarkBeforeForTarget(request.auth.uid, bmId, 'news', newsId) &&
+            getAfter(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$(bmId)) == null
+          )
+        )
+      );
+    }
+
+    // ===============================================================
+    // Cross-Collection Visibility Helpers (Subcollection Inheritance)
+    // ===============================================================
+
+    function postDataReadable(p) {
+      return isStaff() ||
+        (
+          (p.moderationStatus == 'active' || p.authorId == request.auth.uid) &&
+          (
+            p.visibility in ['public', 'locality'] ||
+            p.groupVisibility != 'private' ||
+            (p.groupId != null && isActiveGroupMember(p.groupId))
+          )
+        );
+    }
+
+    function canReadPost(postId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)) &&
+        postDataReadable(get(/databases/$(database)/documents/nextdoor/data/posts/$(postId)).data);
+    }
+
+    function isPostActive(postId) {
+      return exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)) &&
+        get(/databases/$(database)/documents/nextdoor/data/posts/$(postId)).data.moderationStatus == 'active';
+    }
+
+    function newsDataReadable(n) {
+      return n.status in ['published', 'corrected'] || isStaff() || n.authorId == request.auth.uid;
+    }
+
+    function canReadNews(newsId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+        newsDataReadable(get(/databases/$(database)/documents/nextdoor/data/news/$(newsId)).data);
+    }
+
+    function isNewsReadablePublicly(newsId) {
+      return exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+        get(/databases/$(database)/documents/nextdoor/data/news/$(newsId)).data.status in ['published', 'corrected'];
+    }
+
+    // ===============================================================
+    // Namespace: nextdoor/data/<collection>/...
+    // ===============================================================
+    match /nextdoor/data {
+
+    // ===============================================================
+    // Users & Subcollections (Strict PII Separation)
+    // ===============================================================
+
+    match /users/{userId} {
+      // Public profile only — NEVER contains email, phone, street address, or coordinates.
+      allow read: if isAuthenticated();
+
+      allow create: if isOwner(userId) &&
+        isActiveAccount() &&
+        isValidUserPublic(request.resource.data, userId) &&
+        request.resource.data.role == 'user' &&
+        request.resource.data.accountStatus == 'active' &&
+        isZeroedUserBadges(request.resource.data.badges) &&
+        request.resource.data.followerCount == 0 &&
+        request.resource.data.followingCount == 0 &&
+        request.resource.data.postCount == 0 &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isValidUserPublic(request.resource.data, userId) &&
+        (
+          (
+            isOwner(userId) &&
+            isActiveAccount() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'displayName', 'bio', 'avatarUrl', 'homeLocalityId', 'homeLocalitySnapshot', 'updatedAt'
+            ]) &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isAdmin() &&
+            userId != request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'role', 'badges', 'accountStatus', 'updatedAt'
+            ]) &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isActiveAccount() &&
+            userId != request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followerCount']) &&
+            (
+              (
+                request.resource.data.followerCount == resource.data.followerCount + 1 &&
+                !exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                getAfter(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) != null
+              ) ||
+              (
+                request.resource.data.followerCount == resource.data.followerCount - 1 &&
+                exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                getAfter(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) == null
+              )
+            )
+          )
+        );
+
+      // Account deletion is performed by Cloud Function (Admin SDK) to clean up Auth + Storage.
+      allow delete: if false;
+
+      // Private PII profile (email, phone, notificationPrefs, preferredLanguage, verificationStatus)
+      match /private/{docId} {
+        allow read: if isOwner(userId) || isStaff();
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          docId == 'profile' &&
+          isValidUserPrivate(request.resource.data) &&
+          request.resource.data.verificationStatus == 'unverified' &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if docId == 'profile' &&
+          isValidUserPrivate(request.resource.data) &&
+          isRecentTime(request.resource.data.updatedAt) &&
+          (
+            (
+              isOwner(userId) &&
+              isActiveAccount() &&
+              areImmutableFieldsUnchanged(['verificationStatus'])
+            ) ||
+            (
+              isAdmin() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'verificationStatus', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // FCM device tokens (strictly owner only)
+      match /devices/{deviceId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidDevice(request.resource.data) &&
+          (!('createdAt' in request.resource.data) || isRecentTime(request.resource.data.createdAt)) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidDevice(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow delete: if isOwner(userId);
+      }
+
+      // User's followed localities (owner only)
+      match /followedLocalities/{localityId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidFollowedLocality(request.resource.data, localityId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidFollowedLocality(request.resource.data, localityId) &&
+          areImmutableFieldsUnchanged(['localityId', 'localitySnapshot', 'ancestors', 'createdAt']);
+
+        allow delete: if isOwner(userId);
+      }
+
+      // User's saved bookmarks (owner only)
+      match /bookmarks/{bookmarkId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidBookmark(request.resource.data, bookmarkId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isOwner(userId) &&
+          isActiveAccount() &&
+          isValidBookmark(request.resource.data, bookmarkId) &&
+          areImmutableFieldsUnchanged(['id', 'targetType', 'targetId', 'createdAt']);
+
+        allow delete: if isOwner(userId);
+      }
+
+      // Notifications inbox (active user or staff create; owner read, mark readAt, delete)
+      match /notifications/{notifId} {
+        allow read: if isOwner(userId);
+
+        allow create: if exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+          isValidNotification(request.resource.data, notifId) &&
+          request.resource.data.actorId == request.auth.uid &&
+          request.resource.data.readAt == null &&
+          isRecentTime(request.resource.data.createdAt) &&
+          (
+            isStaff() ||
+            (
+              isActiveAccount() &&
+              userId != request.auth.uid &&
+              request.resource.data.type in [
+                'post_like', 'post_comment', 'comment_reply', 'new_follower',
+                'locality_post', 'event_reminder', 'group_activity'
+              ]
+            )
+          );
+
+        allow update: if isOwner(userId) &&
+          isValidNotification(request.resource.data, notifId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
+          request.resource.data.readAt != null &&
+          isRecentTime(request.resource.data.readAt);
+
+        allow delete: if isOwner(userId);
+      }
+
+      // Notification unread summary & throttling metadata (owner read; server-only write)
+      match /notificationMeta/{docId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      // Following graph (owner create/delete; authenticated read)
+      match /following/{targetUid} {
+        allow read: if isAuthenticated();
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          userId != targetUid &&
+          exists(/databases/$(database)/documents/nextdoor/data/users/$(targetUid)) &&
+          isValidFollowEdge(request.resource.data, targetUid) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId);
+      }
+
+      // Followers graph (authenticated read; follower create/delete paired with following via getAfter)
+      match /followers/{followerUid} {
+        allow read: if isAuthenticated();
+
+        allow create: if isOwner(followerUid) &&
+          isActiveAccount() &&
+          userId != followerUid &&
+          exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+          isValidFollowEdge(request.resource.data, followerUid) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          getAfter(/databases/$(database)/documents/nextdoor/data/users/$(followerUid)/following/$(userId)) != null;
+
+        allow update: if false;
+
+        allow delete: if isOwner(followerUid) &&
+          isActiveAccount() &&
+          getAfter(/databases/$(database)/documents/nextdoor/data/users/$(followerUid)/following/$(userId)) == null;
+      }
+    }
+
+    // ===============================================================
+    // Goa Locality Hierarchy
+    // ===============================================================
+
+    match /localities/{localityId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidLocality(request.resource.data, localityId) &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+        isValidLocality(request.resource.data, localityId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Community Social Posts & Subcollections
+    // ===============================================================
+
+    match /posts/{postId} {
+      // List queries must filter appropriately (e.g., moderationStatus == 'active'
+      // combined with groupVisibility == null / 'public' / != 'private' or visibility in ['public', 'locality'],
+      // or authorId == uid with groupVisibility != 'private').
+      allow read: if isAuthenticated() && (
+        isStaff() ||
+        (
+          (resource.data.moderationStatus == 'active' || resource.data.authorId == request.auth.uid) &&
+          (
+            resource.data.visibility in ['public', 'locality'] ||
+            resource.data.groupVisibility == null ||
+            resource.data.groupVisibility == 'public' ||
+            resource.data.groupVisibility != 'private' ||
+            (resource.data.groupId != null && isActiveGroupMember(resource.data.groupId))
+          )
+        )
+      );
+
+      allow create: if isActiveAccount() &&
+        request.resource.data.authorId == request.auth.uid &&
+        authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+        request.resource.data.moderationStatus == 'active' &&
+        isZeroedEngagementCounters(request.resource.data.engagement) &&
+        request.resource.data.isEdited == false &&
+        request.resource.data.editedAt == null &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt) &&
+        isValidPost(request.resource.data, postId) &&
+        (
+          request.resource.data.visibility != 'group' ||
+          (
+            isActiveGroupWithVisibility(request.resource.data.groupId, request.resource.data.groupVisibility) &&
+            isActiveGroupMemberOnly(request.resource.data.groupId)
+          )
+        );
+
+      allow update: if isActiveAccount() &&
+        resource.data.authorId == request.auth.uid &&
+        uidNotModified('authorId') &&
+        resource.data.moderationStatus == 'active' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'body', 'media', 'categoryTag', 'isEdited', 'editedAt', 'updatedAt'
+        ]) &&
+        isValidPostOnUpdate(request.resource.data, resource.data, postId) &&
+        (
+          resource.data.visibility != 'group' ||
+          resource.data.groupVisibility != 'private' ||
+          isActiveGroupMemberOnly(resource.data.groupId)
+        ) &&
+        request.resource.data.isEdited == true &&
+        isRecentTime(request.resource.data.editedAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'moderationStatus', 'updatedAt'
+        ]) &&
+        isValidPostOnUpdate(request.resource.data, resource.data, postId) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isActiveAccount() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['engagement']) &&
+        resource.data.moderationStatus == 'active' &&
+        isValidPostOnUpdate(request.resource.data, resource.data, postId) &&
+        postDataReadable(resource.data) &&
+        isValidPostEngagementDelta(postId, request.resource.data.engagement, resource.data.engagement);
+
+      allow delete: if isStaff() ||
+        (isActiveAccount() && resource.data.authorId == request.auth.uid);
+
+      match /comments/{commentId} {
+        allow read: if canReadPost(postId) && (
+          isStaff() ||
+          resource.data.authorId == request.auth.uid ||
+          resource.data.moderationStatus == 'active'
+        );
+
+        allow create: if isActiveAccount() &&
+          canReadPost(postId) &&
+          isPostActive(postId) &&
+          isValidComment(request.resource.data, commentId) &&
+          request.resource.data.authorId == request.auth.uid &&
+          authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+          request.resource.data.replyCount == 0 &&
+          request.resource.data.moderationStatus == 'active' &&
+          (
+            request.resource.data.parentCommentId == null ||
+            exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/comments/$(request.resource.data.parentCommentId))
+          ) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidComment(request.resource.data, commentId) &&
+          (
+            (
+              isActiveAccount() &&
+              resource.data.authorId == request.auth.uid &&
+              resource.data.moderationStatus == 'active' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            ) ||
+            (
+              isStaff() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['moderationStatus', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            )
+          );
+
+        allow delete: if isStaff() ||
+          (isActiveAccount() && resource.data.authorId == request.auth.uid);
+      }
+
+      match /reactions/{userId} {
+        allow read: if canReadPost(postId);
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          canReadPost(postId) &&
+          isPostActive(postId) &&
+          isValidReaction(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isActiveAccount();
+      }
+    }
+
+    // ===============================================================
+    // Verified Publishers
+    // ===============================================================
+
+    match /publishers/{publisherId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidPublisher(request.resource.data, publisherId) &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isValidPublisher(request.resource.data, publisherId) &&
+        (
+          (
+            isAdmin() &&
+            areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isVerifiedPublisher() &&
+            resource.data.status == 'active' &&
+            resource.data.isVerified == true &&
+            request.auth.uid in resource.data.ownerUserIds &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bio', 'logoUrl', 'updatedAt']) &&
+            isRecentTime(request.resource.data.updatedAt)
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Verified Local News & Subcollections
+    // ===============================================================
+
+    match /news/{newsId} {
+      allow read: if isAuthenticated() && (
+        resource.data.status in ['published', 'corrected'] ||
+        isStaff() ||
+        resource.data.authorId == request.auth.uid
+      );
+
+      allow create: if isValidNews(request.resource.data, newsId) &&
+        request.resource.data.authorId == request.auth.uid &&
+        isZeroedEngagementCounters(request.resource.data.engagement) &&
+        isRecentTime(request.resource.data.ingestedAt) &&
+        isRecentTime(request.resource.data.createdAt) &&
+        (request.resource.data.updatedAt == request.resource.data.createdAt || isRecentTime(request.resource.data.updatedAt)) &&
+        request.resource.data.status in ['pending_review', 'published'] &&
+        (
+          isAdmin() ||
+          (
+            isVerifiedPublisher() &&
+            request.resource.data.publisherId != null &&
+            exists(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.status == 'active' &&
+            get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.isVerified == true &&
+            request.auth.uid in get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.ownerUserIds &&
+            request.resource.data.publisherSnapshot.isVerified == true &&
+            request.resource.data.publisherSnapshot.name == get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.name &&
+            request.resource.data.sourceType in ['publisher', 'journalist', 'official'] &&
+            request.resource.data.label in ['verified_news', 'official_update'] &&
+            (
+              get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.approvedLocalityIds.size() == 0 ||
+              request.resource.data.localityAncestors.hasAny(
+                get(/databases/$(database)/documents/nextdoor/data/publishers/$(request.resource.data.publisherId)).data.approvedLocalityIds
+              )
+            )
+          )
+        );
+
+      allow update: if isValidNews(request.resource.data, newsId) &&
+        (
+          (
+            areImmutableFieldsUnchanged([
+              'id', 'authorId', 'publisherId', 'ingestedAt', 'engagement', 'createdAt'
+            ]) &&
+            isRecentTime(request.resource.data.updatedAt) &&
+            (
+              isAdmin() ||
+              (
+                isVerifiedPublisher() &&
+                resource.data.authorId == request.auth.uid &&
+                resource.data.publisherId != null &&
+                exists(/databases/$(database)/documents/nextdoor/data/publishers/$(resource.data.publisherId)) &&
+                get(/databases/$(database)/documents/nextdoor/data/publishers/$(resource.data.publisherId)).data.status == 'active' &&
+                get(/databases/$(database)/documents/nextdoor/data/publishers/$(resource.data.publisherId)).data.isVerified == true &&
+                request.auth.uid in get(/databases/$(database)/documents/nextdoor/data/publishers/$(resource.data.publisherId)).data.ownerUserIds &&
+                resource.data.status in ['pending_review', 'published', 'corrected'] &&
+                (
+                  request.resource.data.status == resource.data.status ||
+                  request.resource.data.status == 'corrected'
+                ) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'headline', 'excerpt', 'category', 'sourceName', 'sourceUrl',
+                  'thumbnailUrl', 'localityId', 'localityAncestors', 'localitySnapshot',
+                  'sourcePublishedAt', 'status', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            isActiveAccount() &&
+            resource.data.status in ['published', 'corrected'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['engagement']) &&
+            isValidNewsEngagementDelta(newsId, request.resource.data.engagement, resource.data.engagement)
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      match /comments/{commentId} {
+        allow read: if canReadNews(newsId) && (
+          isStaff() ||
+          resource.data.authorId == request.auth.uid ||
+          resource.data.moderationStatus == 'active'
+        );
+
+        allow create: if isActiveAccount() &&
+          canReadNews(newsId) &&
+          isNewsReadablePublicly(newsId) &&
+          isValidComment(request.resource.data, commentId) &&
+          request.resource.data.authorId == request.auth.uid &&
+          authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+          request.resource.data.replyCount == 0 &&
+          request.resource.data.moderationStatus == 'active' &&
+          (
+            request.resource.data.parentCommentId == null ||
+            exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/comments/$(request.resource.data.parentCommentId))
+          ) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidComment(request.resource.data, commentId) &&
+          (
+            (
+              isActiveAccount() &&
+              resource.data.authorId == request.auth.uid &&
+              resource.data.moderationStatus == 'active' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            ) ||
+            (
+              isStaff() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['moderationStatus', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            )
+          );
+
+        allow delete: if isStaff() ||
+          (isActiveAccount() && resource.data.authorId == request.auth.uid);
+      }
+
+      match /reactions/{userId} {
+        allow read: if canReadNews(newsId);
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          canReadNews(newsId) &&
+          isNewsReadablePublicly(newsId) &&
+          isValidReaction(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isActiveAccount();
+      }
+
+      match /corrections/{correctionId} {
+        allow read: if canReadNews(newsId);
+
+        allow create: if isAdmin() &&
+          exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+          isValidNewsCorrection(request.resource.data, correctionId) &&
+          request.resource.data.correctedBy == request.auth.uid &&
+          isRecentTime(request.resource.data.correctedAt);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Citizen Civic Reports & Subcollections
+    // ===============================================================
+
+    match /citizenReports/{reportId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isActiveAccount() &&
+        isValidCitizenReport(request.resource.data, reportId) &&
+        request.resource.data.reporterId == request.auth.uid &&
+        (
+          !request.resource.data.reporterDisplay.isVerifiedResident ||
+          ('verifiedResident' in request.auth.token && request.auth.token.verifiedResident == true)
+        ) &&
+        request.resource.data.status == 'submitted' &&
+        request.resource.data.disclaimerAccepted == true &&
+        request.resource.data.subscriberCount == 0 &&
+        request.resource.data.commentCount == 0 &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      // Reporter can edit content while submitted/under_review; staff can advance valid 7-stage status;
+      // active users can atomically update subscriberCount (±1) paired with subscribers/{uid} via getAfter().
+      allow update: if isValidCitizenReport(request.resource.data, reportId) &&
+        (
+          (
+            isActiveAccount() &&
+            resource.data.reporterId == request.auth.uid &&
+            resource.data.status in ['submitted', 'under_review'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'description', 'media', 'incidentCoords', 'updatedAt'
+            ]) &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isStaff() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            isValidCitizenReportTransition(resource.data.status, request.resource.data.status) &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isActiveAccount() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subscriberCount']) &&
+            (
+              (
+                request.resource.data.subscriberCount == resource.data.subscriberCount + 1 &&
+                !exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) &&
+                getAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) != null
+              ) ||
+              (
+                request.resource.data.subscriberCount == resource.data.subscriberCount - 1 &&
+                exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) &&
+                getAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) == null
+              )
+            )
+          )
+        );
+
+      allow delete: if isStaff() ||
+        (isActiveAccount() && resource.data.reporterId == request.auth.uid && resource.data.status == 'submitted');
+
+      // Audit timeline written by trusted staff/admin (immutable after creation)
+      match /statusHistory/{eventId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId));
+
+        allow create: if isStaff() &&
+          (
+            exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) ||
+            existsAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId))
+          ) &&
+          isValidCitizenReportStatusEvent(request.resource.data, eventId) &&
+          request.resource.data.actorId == request.auth.uid &&
+          request.resource.data.actorRole == request.auth.token.role &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      match /comments/{commentId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+          (
+            isStaff() ||
+            resource.data.authorId == request.auth.uid ||
+            resource.data.moderationStatus == 'active'
+          );
+
+        allow create: if isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+          isValidComment(request.resource.data, commentId) &&
+          request.resource.data.authorId == request.auth.uid &&
+          authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+          request.resource.data.replyCount == 0 &&
+          request.resource.data.moderationStatus == 'active' &&
+          (
+            request.resource.data.parentCommentId == null ||
+            exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/comments/$(request.resource.data.parentCommentId))
+          ) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidComment(request.resource.data, commentId) &&
+          (
+            (
+              isActiveAccount() &&
+              resource.data.authorId == request.auth.uid &&
+              resource.data.moderationStatus == 'active' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            ) ||
+            (
+              isStaff() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['moderationStatus', 'updatedAt']) &&
+              isRecentTime(request.resource.data.updatedAt)
+            )
+          );
+
+        allow delete: if isStaff() ||
+          (isActiveAccount() && resource.data.authorId == request.auth.uid);
+      }
+
+      match /subscribers/{userId} {
+        allow read: if isOwner(userId) || isStaff();
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+          isValidSubscriber(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ===============================================================
+    // Phase-2 Collections: Groups, Events, Businesses, Marketplace
+    // ===============================================================
+
+    match /groups/{groupId} {
+      allow read: if isAuthenticated() && (
+        isStaff() ||
+        resource.data.createdBy == request.auth.uid ||
+        (
+          resource.data.status == 'active' &&
+          (
+            resource.data.visibility == 'public' ||
+            isActiveGroupMember(groupId)
+          )
+        )
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidGroup(request.resource.data, groupId) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.status == 'active' &&
+        request.resource.data.memberCount in [0, 1] &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isValidGroup(request.resource.data, groupId) &&
+        (
+          (
+            isActiveAccount() &&
+            resource.data.status != 'removed' &&
+            (resource.data.createdBy == request.auth.uid || isGroupAdmin(groupId)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'description', 'coverUrl', 'category', 'status', 'updatedAt'
+            ]) &&
+            request.resource.data.status in ['active', 'archived'] &&
+            isRecentTime(request.resource.data.updatedAt)
+          ) ||
+          (
+            isStaff() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            isRecentTime(request.resource.data.updatedAt)
+          )
+        );
+
+      allow delete: if isStaff();
+
+      match /groupMembers/{userId} {
+        allow read: if isOwner(userId) || isStaff() || isActiveGroupMember(groupId);
+
+        allow create: if isActiveAccount() &&
+          isValidGroupMember(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.joinedAt) &&
+          (
+            (isOwner(userId) && isValidSelfGroupJoin(groupId, request.resource.data)) ||
+            (
+              !isOwner(userId) &&
+              isGroupAdmin(groupId) &&
+              groupExists(groupId) &&
+              get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data.status == 'active' &&
+              request.resource.data.role == 'member' &&
+              request.resource.data.status == 'active'
+            )
+          );
+
+        allow update: if isValidGroupMember(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged(['userId', 'joinedAt']) &&
+          (
+            isStaff() ||
+            (
+              isGroupAdmin(groupId) &&
+              groupExists(groupId) &&
+              userId != get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data.createdBy
+            )
+          );
+
+        allow delete: if isOwner(userId) || isGroupAdmin(groupId) || isStaff();
+      }
+    }
+
+    match /events/{eventId} {
+      allow read: if isAuthenticated() && (
+        isStaff() ||
+        resource.data.organizerId == request.auth.uid ||
+        resource.data.groupId == null ||
+        isActiveGroupMember(resource.data.groupId)
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidEvent(request.resource.data, eventId) &&
+        request.resource.data.organizerId == request.auth.uid &&
+        request.resource.data.status == 'upcoming' &&
+        request.resource.data.rsvpCount == 0 &&
+        (
+          request.resource.data.groupId == null ||
+          (
+            groupExists(request.resource.data.groupId) &&
+            get(/databases/$(database)/documents/nextdoor/data/groups/$(request.resource.data.groupId)).data.status == 'active' &&
+            isActiveGroupMember(request.resource.data.groupId)
+          )
+        ) &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isValidEvent(request.resource.data, eventId) &&
+        isRecentTime(request.resource.data.updatedAt) &&
+        (
+          (
+            isActiveAccount() &&
+            resource.data.organizerId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'startAt', 'endAt', 'venue',
+              'localityId', 'localityAncestors', 'localitySnapshot',
+              'coverUrl', 'organizerName', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            isStaff() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isStaff() ||
+        (isActiveAccount() && resource.data.organizerId == request.auth.uid);
+
+      match /rsvps/{userId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/nextdoor/data/events/$(eventId));
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/events/$(eventId)) &&
+          get(/databases/$(database)/documents/nextdoor/data/events/$(eventId)).data.status in ['upcoming', 'ongoing'] &&
+          isValidEventRsvp(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isOwner(userId) &&
+          isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/events/$(eventId)) &&
+          isValidEventRsvp(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged(['userId', 'createdAt']) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /businesses/{businessId} {
+      allow read: if isAuthenticated() && (
+        resource.data.status == 'active' ||
+        resource.data.ownerId == request.auth.uid ||
+        isStaff()
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidBusiness(request.resource.data, businessId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.recommendationCount == 0 &&
+        isRecentTime(request.resource.data.createdAt) &&
+        (request.resource.data.updatedAt == request.resource.data.createdAt || isRecentTime(request.resource.data.updatedAt)) &&
+        (
+          isAdmin() ||
+          (
+            request.resource.data.isVerified == false &&
+            request.resource.data.status == 'pending'
+          )
+        );
+
+      allow update: if isValidBusiness(request.resource.data, businessId) &&
+        isRecentTime(request.resource.data.updatedAt) &&
+        (
+          (
+            isActiveAccount() &&
+            resource.data.ownerId == request.auth.uid &&
+            resource.data.status != 'suspended' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'logoUrl', 'coverUrl', 'description', 'category',
+              'serviceAreaText', 'localityId', 'localityAncestors', 'localitySnapshot',
+              'contactPhone', 'websiteUrl', 'openingHours', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'isVerified', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            isModerator() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      match /recommendations/{userId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId));
+
+        allow create: if isOwner(userId) &&
+          isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+          get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.status == 'active' &&
+          get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.ownerId != request.auth.uid &&
+          isValidBusinessRecommendation(request.resource.data, userId) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) || isStaff();
+      }
+
+      match /enquiries/{enquiryId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+          (
+            resource.data.senderId == request.auth.uid ||
+            get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.ownerId == request.auth.uid ||
+            isStaff()
+          );
+
+        allow create: if isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+          get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.status == 'active' &&
+          get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.ownerId != request.auth.uid &&
+          isValidBusinessEnquiry(request.resource.data, enquiryId) &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.status == 'open' &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isActiveAccount() &&
+          exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+          isValidBusinessEnquiry(request.resource.data, enquiryId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          isRecentTime(request.resource.data.updatedAt) &&
+          (
+            (
+              get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.ownerId == request.auth.uid &&
+              request.resource.data.status in ['open', 'replied', 'closed']
+            ) ||
+            (
+              resource.data.senderId == request.auth.uid &&
+              request.resource.data.status == 'closed'
+            )
+          );
+
+        allow delete: if isStaff();
+      }
+    }
+
+    match /marketplaceListings/{listingId} {
+      allow read: if isAuthenticated() && (
+        resource.data.status in ['active', 'reserved', 'sold'] ||
+        resource.data.sellerId == request.auth.uid ||
+        isStaff()
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidMarketplaceListing(request.resource.data, listingId) &&
+        request.resource.data.sellerId == request.auth.uid &&
+        authorBadgesMatchToken(request.resource.data.sellerSnapshot.badges) &&
+        request.resource.data.status == 'active' &&
+        isRecentTime(request.resource.data.createdAt) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isValidMarketplaceListing(request.resource.data, listingId) &&
+        isRecentTime(request.resource.data.updatedAt) &&
+        (
+          (
+            isActiveAccount() &&
+            resource.data.sellerId == request.auth.uid &&
+            resource.data.status != 'removed' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'priceInr', 'isFree', 'media',
+              'localityId', 'localityAncestors', 'localitySnapshot', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            isStaff() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isStaff() ||
+        (isActiveAccount() && resource.data.sellerId == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Verification Requests, Content Reports, Alerts, Logs & Settings
+    // ===============================================================
+
+    match /verificationRequests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidVerificationRequest(request.resource.data, requestId) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.reviewedBy == null &&
+        request.resource.data.rejectionReason == null &&
+        request.resource.data.reviewedAt == null &&
+        isRecentTime(request.resource.data.createdAt);
+
+      allow update: if isAdmin() &&
+        isValidVerificationRequest(request.resource.data, requestId) &&
+        areImmutableFieldsUnchanged([
+          'id', 'userId', 'type', 'localityId', 'proofStoragePaths', 'notes', 'createdAt'
+        ]) &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status in ['approved', 'rejected'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        isRecentTime(request.resource.data.reviewedAt);
+
+      allow delete: if isAdmin();
+    }
+
+    match /contentReports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isStaff() ||
+        resource.data.reporterId == request.auth.uid
+      );
+
+      allow create: if isActiveAccount() &&
+        isValidContentReport(request.resource.data, reportId) &&
+        request.resource.data.reporterId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.reviewedBy == null &&
+        request.resource.data.resolutionNote == null &&
+        request.resource.data.resolvedAt == null &&
+        isRecentTime(request.resource.data.createdAt);
+
+      allow update: if isStaff() &&
+        isValidContentReport(request.resource.data, reportId) &&
+        areImmutableFieldsUnchanged([
+          'id', 'reporterId', 'targetType', 'targetId',
+          'targetPath', 'reason', 'details', 'createdAt'
+        ]) &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        (
+          (
+            resource.data.status == 'pending' &&
+            request.resource.data.status in ['reviewing', 'action_taken', 'dismissed']
+          ) ||
+          (
+            resource.data.status == 'reviewing' &&
+            request.resource.data.status in ['action_taken', 'dismissed']
+          )
+        ) &&
+        (
+          (request.resource.data.status == 'reviewing' && request.resource.data.resolvedAt == null) ||
+          (request.resource.data.status in ['action_taken', 'dismissed'] && isRecentTime(request.resource.data.resolvedAt))
+        );
+
+      allow delete: if false;
+    }
+
+    match /localityAlerts/{alertId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidLocalityAlert(request.resource.data, alertId) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        isRecentTime(request.resource.data.createdAt);
+
+      allow update: if isAdmin() &&
+        isValidLocalityAlert(request.resource.data, alertId) &&
+        areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    match /moderationLogs/{logId} {
+      allow read: if isStaff();
+
+      allow create: if isStaff() &&
+        isValidModerationLog(request.resource.data, logId) &&
+        request.resource.data.actorId == request.auth.uid &&
+        request.resource.data.actorRole == request.auth.token.role &&
+        isRecentTime(request.resource.data.createdAt);
+
+      allow update, delete: if false;
+    }
+
+    match /analyticsDaily/{dateId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    match /appSettings/{settingId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidAppSettings(request.resource.data, settingId) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+        isValidAppSettings(request.resource.data, settingId) &&
+        areImmutableFieldsUnchanged(['id']) &&
+        isRecentTime(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    } // end match /nextdoor/data
+  }
+}

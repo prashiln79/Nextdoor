@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { REMOTE_CONFIG_DEFAULTS } from '@goa-connect/shared';
+import {
+  darkColors,
+  lightColors,
+  radii,
+  resolveThemeColors,
+  spacing,
+  typography,
+} from '../src/design-system/tokens';
+import en from '../src/i18n/locales/en.json';
+import { APP_LINKING_CONFIG } from '../src/navigation/linking';
+
+console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
+
+// 1. Verify Nextdoor-inspired theme tokens & light/dark resolution
+{
+  assert.equal(lightColors.primary, '#16834A');
+  assert.equal(lightColors.primaryDark, '#0D6538');
+  assert.equal(lightColors.primaryLight, '#E6F4EB');
+  assert.equal(lightColors.background, '#F6F8F6');
+  assert.equal(lightColors.surface, '#FFFFFF');
+  assert.equal(lightColors.textPrimary, '#202720');
+  assert.equal(lightColors.textSecondary, '#68736B');
+  assert.equal(lightColors.border, '#E8ECE8');
+  assert.equal(resolveThemeColors(false), lightColors);
+  assert.equal(resolveThemeColors(true), darkColors);
+  assert.ok(radii.card >= 12 && radii.card <= 16);
+  assert.equal(spacing.lg, 16);
+  assert.equal(typography.body.fontSize, 15);
+  console.log('PASS 1: Design tokens & light/dark resolution valid');
+}
+
+// 2. Verify 5-tab navigation + deep linking configuration
+{
+  const tabs = APP_LINKING_CONFIG.config?.screens?.MainTabs as {
+    screens: Record<string, string>;
+  };
+  assert.deepEqual(Object.keys(tabs.screens), [
+    'HomeTab',
+    'NewsTab',
+    'ExploreTab',
+    'MarketplaceTab',
+    'ProfileTab',
+  ]);
+  assert.equal(APP_LINKING_CONFIG.config?.screens?.PostDetail, 'posts/:postId');
+  assert.equal(APP_LINKING_CONFIG.config?.screens?.NewsDetail, 'news/:newsId');
+  assert.equal(
+    APP_LINKING_CONFIG.config?.screens?.CitizenReportDetail,
+    'reports/:reportId'
+  );
+  console.log('PASS 2: 5-tab navigation & deep-linking routes verified');
+}
+
+// 3. Verify Remote Config Phase 1 Marketplace gate defaults & i18n coverage
+{
+  assert.equal(REMOTE_CONFIG_DEFAULTS.marketplace_enabled, false);
+  assert.equal(REMOTE_CONFIG_DEFAULTS.groups_enabled, false);
+  assert.equal(REMOTE_CONFIG_DEFAULTS.events_enabled, false);
+  assert.equal(REMOTE_CONFIG_DEFAULTS.businesses_enabled, false);
+  assert.equal(en.tabs.marketplace, 'Marketplace');
+  assert.equal(en.marketplace.title, 'Local Marketplace coming soon');
+  assert.ok(en.citizenReports.disclaimer.length > 20);
+  console.log('PASS 3: Phase 1 Remote Config gate & i18n copy verified');
+}

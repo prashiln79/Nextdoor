@@ -1,0 +1,281 @@
+import React from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Bookmark,
+  ExternalLink,
+  Heart,
+  MessageCircle,
+  Share2,
+} from 'lucide-react-native';
+import { formatRelativeTime, type NewsItem, type NewsLabel } from '@goa-connect/shared';
+import { useTheme } from '../ThemeContext';
+import { hitSlop } from '../tokens';
+import { StatusPill, type StatusTone } from './CategoryChip';
+import { UserAvatar } from './UserAvatar';
+import { VerificationBadge } from './VerificationBadge';
+
+const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
+  verified_news: { text: 'Verified News', tone: 'success' },
+  official_update: { text: 'Official Update', tone: 'brand' },
+  citizen_report: { text: 'Citizen Report', tone: 'warning' },
+  under_review: { text: 'Under Review', tone: 'warning' },
+  sponsored: { text: 'Sponsored Content', tone: 'neutral' },
+};
+
+export interface NewsCardProps {
+  article: NewsItem;
+  variant?: 'list' | 'carousel';
+  liked?: boolean;
+  bookmarked?: boolean;
+  onPressCard?: () => void;
+  onPressReadOriginal?: () => void;
+  onPressLike?: () => void;
+  onPressComment?: () => void;
+  onPressShare?: () => void;
+  onPressBookmark?: () => void;
+}
+
+export function NewsCard({
+  article,
+  variant = 'list',
+  liked = false,
+  bookmarked = false,
+  onPressCard,
+  onPressReadOriginal,
+  onPressLike,
+  onPressComment,
+  onPressShare,
+  onPressBookmark,
+}: NewsCardProps): React.JSX.Element {
+  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const labelMeta = LABEL_CONFIG[article.label];
+  const isCarousel = variant === 'carousel';
+
+  return (
+    <Pressable
+      onPress={onPressCard}
+      style={[
+        styles.card,
+        shadows.subtle,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          borderRadius: radii.lg,
+          width: isCarousel ? 304 : '100%',
+        },
+      ]}
+    >
+      {/* Publisher & Timestamp Row */}
+      <View style={{ padding: spacing.md, paddingBottom: spacing.sm }}>
+        <View style={styles.publisherRow}>
+          <UserAvatar
+            name={article.publisherSnapshot.name}
+            uri={article.publisherSnapshot.logoUrl}
+            size="sm"
+          />
+          <View style={{ flex: 1, marginLeft: spacing.sm }}>
+            <View style={styles.nameRow}>
+              <Text
+                style={[typography.label, { color: colors.textPrimary, fontWeight: '600', flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                {article.publisherSnapshot.name}
+              </Text>
+              {article.publisherSnapshot.isVerified ? (
+                <VerificationBadge kind="publisher" compact />
+              ) : null}
+            </View>
+            <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+              {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+            </Text>
+          </View>
+          <StatusPill label={labelMeta.text} tone={labelMeta.tone} />
+        </View>
+
+        <Text
+          style={[
+            typography.h3,
+            { color: colors.textPrimary, marginTop: spacing.sm },
+          ]}
+          numberOfLines={2}
+        >
+          {article.headline}
+        </Text>
+      </View>
+
+      {/* Edge-to-edge Thumbnail */}
+      {article.thumbnailUrl ? (
+        <Image
+          source={{ uri: article.thumbnailUrl }}
+          accessibilityLabel={article.headline}
+          style={[styles.thumbnail, { backgroundColor: colors.surfaceMuted }]}
+          resizeMode="cover"
+        />
+      ) : null}
+
+      {/* Excerpt & Attribution Footer */}
+      <View style={{ padding: spacing.md }}>
+        {!isCarousel ? (
+          <Text
+            style={[typography.bodySmall, { color: colors.textSecondary, marginBottom: spacing.sm }]}
+            numberOfLines={3}
+          >
+            {article.excerpt}
+          </Text>
+        ) : null}
+
+        {onPressReadOriginal ? (
+          <Pressable
+            onPress={onPressReadOriginal}
+            style={[
+              styles.sourceLinkBtn,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                borderRadius: radii.md,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm,
+                marginBottom: spacing.md,
+              },
+            ]}
+          >
+            <Text
+              style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}
+              numberOfLines={1}
+            >
+              Source: {article.sourceName}
+            </Text>
+            <View style={styles.readOriginalRight}>
+              <Text style={[typography.label, { color: colors.primary, marginRight: 4 }]}>
+                Read article
+              </Text>
+              <ExternalLink size={13} color={colors.primary} />
+            </View>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.footer}>
+          <View style={[styles.leftFooter, { gap: spacing.sm }]}>
+            <Pressable
+              onPress={onPressLike}
+              hitSlop={hitSlop}
+              style={[
+                styles.pillAction,
+                {
+                  backgroundColor: liked ? colors.primaryLight : colors.surfaceMuted,
+                  borderRadius: radii.pill,
+                },
+              ]}
+            >
+              <Heart
+                size={15}
+                color={liked ? colors.primary : colors.textPrimary}
+                fill={liked ? colors.primary : 'transparent'}
+              />
+              <Text
+                style={[
+                  typography.label,
+                  { color: liked ? colors.primaryDark : colors.textPrimary, marginLeft: 5 },
+                ]}
+              >
+                {article.engagement.likeCount}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onPressComment}
+              hitSlop={hitSlop}
+              style={[
+                styles.pillAction,
+                { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+              ]}
+            >
+              <MessageCircle size={15} color={colors.textPrimary} />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
+                {article.engagement.commentCount}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.rightFooter, { gap: spacing.xs }]}>
+            <Pressable
+              onPress={onPressBookmark}
+              hitSlop={hitSlop}
+              style={[
+                styles.circleAction,
+                { backgroundColor: bookmarked ? colors.primaryLight : colors.surfaceMuted },
+              ]}
+            >
+              <Bookmark
+                size={15}
+                color={bookmarked ? colors.primary : colors.textPrimary}
+                fill={bookmarked ? colors.primary : 'transparent'}
+              />
+            </Pressable>
+            <Pressable
+              onPress={onPressShare}
+              hitSlop={hitSlop}
+              style={[styles.circleAction, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <Share2 size={15} color={colors.textPrimary} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  publisherRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  thumbnail: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+  },
+  sourceLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  readOriginalRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  leftFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rightFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pillAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  circleAction: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

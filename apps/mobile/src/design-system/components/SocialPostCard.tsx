@@ -1,0 +1,350 @@
+import React, { useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Bookmark,
+  Heart,
+  MessageCircle,
+  MoreHorizontal,
+  Share2,
+} from 'lucide-react-native';
+import { formatRelativeTime, type Post } from '@goa-connect/shared';
+import { useTheme } from '../ThemeContext';
+import { hitSlop } from '../tokens';
+import { StatusPill } from './CategoryChip';
+import { UserAvatar } from './UserAvatar';
+import { VerificationBadge } from './VerificationBadge';
+
+export interface SocialPostCardProps {
+  post: Post;
+  liked?: boolean;
+  bookmarked?: boolean;
+  onPressCard?: () => void;
+  onPressAuthor?: () => void;
+  onPressLike?: () => void;
+  onPressComment?: () => void;
+  onPressShare?: () => void;
+  onPressBookmark?: () => void;
+  onPressMore?: () => void;
+}
+
+export function SocialPostCard({
+  post,
+  liked = false,
+  bookmarked = false,
+  onPressCard,
+  onPressAuthor,
+  onPressLike,
+  onPressComment,
+  onPressShare,
+  onPressBookmark,
+  onPressMore,
+}: SocialPostCardProps): React.JSX.Element {
+  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+
+  const isLongBody = post.body.length > 180;
+  const displayedBody =
+    !expanded && isLongBody ? `${post.body.slice(0, 178).trimEnd()}...` : post.body;
+
+  const isOfficialOrAnnouncement = post.type === 'announcement';
+  const showVerifiedResident = post.authorSnapshot.badges.verifiedResident;
+
+  return (
+    <Pressable
+      onPress={onPressCard}
+      style={[
+        styles.card,
+        shadows.subtle,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          borderRadius: radii.card,
+          padding: spacing.lg,
+        },
+      ]}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <Pressable
+          onPress={onPressAuthor}
+          style={styles.authorArea}
+          accessibilityRole="button"
+          accessibilityLabel={`View profile of ${post.authorSnapshot.displayName}`}
+        >
+          <UserAvatar
+            name={post.authorSnapshot.displayName}
+            uri={post.authorSnapshot.avatarUrl}
+            size="md"
+          />
+          <View style={{ flex: 1, marginLeft: spacing.sm }}>
+            <View style={styles.nameRow}>
+              <Text
+                style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                {post.authorSnapshot.displayName}
+              </Text>
+              {showVerifiedResident ? <VerificationBadge kind="resident" compact /> : null}
+            </View>
+            <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+              {post.localitySnapshot.name} · {formatRelativeTime(post.createdAt)}
+              {post.isEdited ? ' · Edited' : ''}
+            </Text>
+          </View>
+        </Pressable>
+
+        {onPressMore ? (
+          <Pressable
+            onPress={onPressMore}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel="More post actions"
+            style={styles.moreBtn}
+          >
+            <MoreHorizontal size={19} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Optional type / category badge */}
+      {(post.categoryTag || post.type === 'question' || isOfficialOrAnnouncement) ? (
+        <View style={[styles.tagRow, { marginTop: spacing.sm }]}>
+          {post.type === 'question' ? (
+            <StatusPill label="Question" tone="brand" />
+          ) : isOfficialOrAnnouncement ? (
+            <StatusPill label="Announcement" tone="success" />
+          ) : post.type === 'recommendation' ? (
+            <StatusPill label="Recommendation" tone="brand" />
+          ) : null}
+          {post.categoryTag ? (
+            <StatusPill label={post.categoryTag} tone="neutral" />
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Body */}
+      <Text
+        style={[
+          typography.body,
+          { color: colors.textPrimary, marginTop: spacing.sm },
+        ]}
+      >
+        {displayedBody}
+        {!expanded && isLongBody ? (
+          <Text
+            onPress={() => setExpanded(true)}
+            style={{ color: colors.textSecondary, fontWeight: '500' }}
+          >
+            {' '}see more
+          </Text>
+        ) : null}
+      </Text>
+
+      {/* Media Preview */}
+      {post.media.length === 1 && post.media[0] ? (
+        <Image
+          source={{ uri: post.media[0].thumbUrl ?? post.media[0].url }}
+          accessibilityLabel="Post attachment"
+          style={[
+            styles.singleMedia,
+            {
+              marginTop: spacing.md,
+              borderRadius: radii.md,
+              backgroundColor: colors.surfaceMuted,
+            },
+          ]}
+          resizeMode="cover"
+        />
+      ) : post.media.length > 1 ? (
+        <View style={[styles.multiGrid, { marginTop: spacing.md, gap: spacing.xs }]}>
+          {post.media.slice(0, 2).map((item, idx) => (
+            <View key={item.storagePath || idx} style={styles.gridCell}>
+              <Image
+                source={{ uri: item.thumbUrl ?? item.url }}
+                accessibilityLabel={`Post image ${idx + 1}`}
+                style={[
+                  styles.gridImage,
+                  { borderRadius: radii.md, backgroundColor: colors.surfaceMuted },
+                ]}
+                resizeMode="cover"
+              />
+              {idx === 1 && post.media.length > 2 ? (
+                <View style={[styles.morePhotosBadge, { borderRadius: radii.md }]}>
+                  <Text style={[typography.h3, { color: '#FFFFFF' }]}>
+                    +{post.media.length - 2}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {/* Compact Interaction Footer */}
+      <View style={[styles.footer, { marginTop: spacing.md }]}>
+        <View style={[styles.leftFooter, { gap: spacing.sm }]}>
+          <Pressable
+            onPress={onPressLike}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+            style={[
+              styles.pillAction,
+              {
+                backgroundColor: liked ? colors.primaryLight : colors.surfaceMuted,
+                borderRadius: radii.pill,
+              },
+            ]}
+          >
+            <Heart
+              size={16}
+              color={liked ? colors.primary : colors.textPrimary}
+              fill={liked ? colors.primary : 'transparent'}
+              strokeWidth={1.85}
+            />
+            <Text
+              style={[
+                typography.label,
+                {
+                  color: liked ? colors.primaryDark : colors.textPrimary,
+                  marginLeft: 5,
+                },
+              ]}
+            >
+              {post.engagement.likeCount}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={onPressComment}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel="Comments"
+            style={[
+              styles.pillAction,
+              { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+            ]}
+          >
+            <MessageCircle size={16} color={colors.textPrimary} strokeWidth={1.85} />
+            <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
+              {post.engagement.commentCount}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={[styles.rightFooter, { gap: spacing.sm }]}>
+          <Pressable
+            onPress={onPressBookmark}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Bookmark post'}
+            style={[
+              styles.circleAction,
+              { backgroundColor: bookmarked ? colors.primaryLight : colors.surfaceMuted },
+            ]}
+          >
+            <Bookmark
+              size={16}
+              color={bookmarked ? colors.primary : colors.textPrimary}
+              fill={bookmarked ? colors.primary : 'transparent'}
+              strokeWidth={1.85}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={onPressShare}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel="Share post"
+            style={[styles.circleAction, { backgroundColor: colors.surfaceMuted }]}
+          >
+            <Share2 size={16} color={colors.textPrimary} strokeWidth={1.85} />
+          </Pressable>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  authorArea: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  moreBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  singleMedia: {
+    width: '100%',
+    aspectRatio: 16 / 10,
+  },
+  multiGrid: {
+    flexDirection: 'row',
+  },
+  gridCell: {
+    flex: 1,
+    position: 'relative',
+  },
+  gridImage: {
+    width: '100%',
+    aspectRatio: 1,
+  },
+  morePhotosBadge: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  leftFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rightFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pillAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    minHeight: 34,
+  },
+  circleAction: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

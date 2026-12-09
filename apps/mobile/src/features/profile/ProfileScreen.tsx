@@ -1,0 +1,234 @@
+import React, { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Bookmark,
+  ChevronRight,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react-native';
+import {
+  CategoryChip,
+  EmptyState,
+  LoadingSkeleton,
+  ProfileHeader,
+  StatusPill,
+  useTheme,
+} from '../../design-system';
+import { useLocalityStore } from '../../store/localityStore';
+import { useAuth } from '../auth/context/AuthContext';
+import { fetchUserBookmarks } from './services/profileService';
+
+type ProfileTab = 'posts' | 'reports' | 'bookmarks';
+
+export function ProfileScreen(): React.JSX.Element {
+  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const navigation = useNavigation();
+  const { firebaseUser, profile, privateProfile } = useAuth();
+  const followedLocalities = useLocalityStore((s) => s.followedLocalities);
+  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+
+  const bookmarksQuery = useQuery({
+    queryKey: ['bookmarks', firebaseUser?.uid],
+    queryFn: () => fetchUserBookmarks(firebaseUser!.uid),
+    enabled: Boolean(firebaseUser?.uid) && activeTab === 'bookmarks',
+  });
+
+  if (!profile) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
+        <LoadingSkeleton count={2} />
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
+    >
+      <ProfileHeader
+        isSelf
+        user={profile}
+        onPressPrimaryAction={() => navigation.navigate('EditProfile')}
+      />
+
+      <View style={{ padding: spacing.lg, gap: spacing.md }}>
+        {/* Verification & Settings quick cards */}
+        <Pressable
+          onPress={() => navigation.navigate('VerificationRequest')}
+          style={[
+            styles.menuCard,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+            },
+          ]}
+        >
+          <View style={[styles.iconBox, { backgroundColor: colors.primaryLight }]}>
+            <ShieldCheck size={20} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1, marginLeft: spacing.md }}>
+            <View style={styles.rowBetween}>
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>
+                Resident Verification
+              </Text>
+              <StatusPill
+                label={
+                  profile.badges.verifiedResident
+                    ? 'Verified'
+                    : privateProfile?.verificationStatus === 'pending'
+                      ? 'Pending'
+                      : 'Optional'
+                }
+                tone={
+                  profile.badges.verifiedResident
+                    ? 'success'
+                    : privateProfile?.verificationStatus === 'pending'
+                      ? 'warning'
+                      : 'neutral'
+                }
+              />
+            </View>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+              Submit private locality proof for moderator review (address stays hidden)
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.textSecondary} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => navigation.navigate('SettingsAndPrivacy')}
+          style={[
+            styles.menuCard,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+            },
+          ]}
+        >
+          <View style={[styles.iconBox, { backgroundColor: colors.surfaceMuted }]}>
+            <Settings size={20} color={colors.textPrimary} />
+          </View>
+          <View style={{ flex: 1, marginLeft: spacing.md }}>
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>
+              Settings & Privacy
+            </Text>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+              Appearance, language, followed localities ({followedLocalities.length}), account
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.textSecondary} />
+        </Pressable>
+
+        {/* Sub-tabs */}
+        <View style={styles.tabRow}>
+          <CategoryChip
+            label="My Posts"
+            selected={activeTab === 'posts'}
+            onPress={() => setActiveTab('posts')}
+          />
+          <CategoryChip
+            label="My Reports"
+            selected={activeTab === 'reports'}
+            onPress={() => setActiveTab('reports')}
+          />
+          <CategoryChip
+            label="Bookmarks"
+            selected={activeTab === 'bookmarks'}
+            onPress={() => setActiveTab('bookmarks')}
+          />
+        </View>
+
+        {activeTab === 'bookmarks' ? (
+          bookmarksQuery.isLoading ? (
+            <LoadingSkeleton count={2} />
+          ) : (bookmarksQuery.data?.length ?? 0) === 0 ? (
+            <EmptyState
+              title="No saved bookmarks"
+              body="Bookmark helpful posts and local news stories to revisit them here."
+              icon={<Bookmark size={22} color={colors.primary} />}
+            />
+          ) : (
+            <View style={{ gap: spacing.sm }}>
+              {bookmarksQuery.data?.map((bm) => (
+                <Pressable
+                  key={bm.id}
+                  onPress={() =>
+                    bm.targetType === 'news'
+                      ? navigation.navigate('NewsDetail', { newsId: bm.targetId })
+                      : navigation.navigate('PostDetail', { postId: bm.targetId })
+                  }
+                  style={[
+                    styles.bookmarkCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      borderRadius: radii.md,
+                      padding: spacing.md,
+                    },
+                  ]}
+                >
+                  <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={2}>
+                    {bm.titleSnapshot || 'Saved item'}
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]}>
+                    {bm.targetType.toUpperCase()} · {bm.localityName}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )
+        ) : (
+          <EmptyState
+            title={activeTab === 'posts' ? 'No posts published yet' : 'No citizen reports yet'}
+            body={
+              activeTab === 'posts'
+                ? 'Your neighbourhood posts and questions will appear here once Step 5 feed publishing is connected.'
+                : 'Local civic issues you submit will appear here with live status updates.'
+            }
+          />
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  menuCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  iconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  bookmarkCard: {
+    borderWidth: 1,
+  },
+});

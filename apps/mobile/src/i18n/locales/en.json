@@ -1,0 +1,110 @@
+{
+  "app": {
+    "name": "Goa Connect",
+    "tagline": "Everything happening around your neighbourhood, in one trusted place."
+  },
+  "tabs": {
+    "home": "Home",
+    "news": "News",
+    "explore": "Explore",
+    "marketplace": "Marketplace",
+    "profile": "Profile"
+  },
+  "header": {
+    "switchLocality": "Switch locality",
+    "searchLabel": "Search Goa Connect",
+    "notificationsLabel": "Notifications",
+    "profileLabel": "Open profile"
+  },
+  "feed": {
+    "filters": {
+      "for_you": "For You",
+      "nearby": "Nearby",
+      "following": "Following",
+      "latest": "Latest",
+      "my_locality": "My Locality"
+    },
+    "todaysNews": "Today's local news",
+    "seeAll": "See all",
+    "seeMore": "see more",
+    "emptyTitle": "Nothing posted here yet",
+    "emptyBody": "Be the first neighbour in {{locality}} to share a local update, question, or recommendation.",
+    "offlineBanner": "You are offline. Showing saved neighbourhood updates."
+  },
+  "create": {
+    "title": "Share with your neighbourhood",
+    "subtitle": "Posting in {{locality}}",
+    "actions": {
+      "post": {
+        "title": "Create a post",
+        "subtitle": "Share an update or neighbourhood announcement"
+      },
+      "question": {
+        "title": "Ask a question",
+        "subtitle": "Get trusted local answers from neighbours"
+      },
+      "issue": {
+        "title": "Report a local issue",
+        "subtitle": "Flag road, water, electricity, or civic problems"
+      },
+      "photo": {
+        "title": "Share a photo",
+        "subtitle": "Post photos from around your village or ward"
+      },
+      "event": {
+        "title": "Create an event",
+        "subtitle": "Organise a community activity (coming in Phase 2)"
+      }
+    }
+  },
+  "news": {
+    "title": "Local News",
+    "readArticle": "Read article",
+    "labels": {
+      "verified_news": "Verified News",
+      "official_update": "Official Update",
+      "citizen_report": "Citizen Report",
+      "under_review": "Under Review",
+      "sponsored": "Sponsored Content"
+    }
+  },
+  "citizenReports": {
+    "disclaimer": "Community submission only — does not mean a government authority has officially received or accepted this complaint.",
+    "statuses": {
+      "submitted": "Submitted",
+      "under_review": "Under Review",
+      "verified": "Verified",
+      "forwarded_to_authority": "Forwarded",
+      "action_taken": "Action Taken",
+      "resolved": "Resolved",
+      "rejected": "Rejected"
+    }
+  },
+  "marketplace": {
+    "comingSoonBadge": "Phase 2 Launch",
+    "title": "Local Marketplace coming soon",
+    "subtitle": "Buy, sell, and give away household items right inside {{locality}} — safely with verified neighbours.",
+    "notifyTitle": "What to expect",
+    "features": {
+      "zeroCommission": "List furniture, electronics, vehicles, and appliances with zero listing fees",
+      "freeItems": "Give away useful items to neighbours nearby",
+      "localSafety": "Village & locality pickup zones without exposing your home address"
+    },
+    "flagDisabledHint": "Controlled by Remote Config flag (marketplace_enabled). Enabling it in Phase 2 unlocks listings without changing app navigation."
+  },
+  "common": {
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "close": "Close",
+    "free": "Free",
+    "verifiedResident": "Verified Resident",
+    "verifiedPublisher": "Local Publisher",
+    "officialSource": "Official Update",
+    "verifiedBusiness": "Verified Business",
+    "going": "Going?",
+    "goingActive": "Going",
+    "recommend": "Recommend",
+    "recommendationsCount": "{{count}} recommendations"
+  }
+}

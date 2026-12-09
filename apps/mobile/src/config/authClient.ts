@@ -1,0 +1,20 @@
+export {
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getIdTokenResult,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  signInWithCredential,
+  signInWithEmailAndPassword,
+  signInWithPhoneNumber,
+  signOut,
+  updateProfile,
+  type ConfirmationResult,
+  type User as FirebaseAuthUser,
+} from '@react-native-firebase/auth';
+export { GoogleSignin } from '@react-native-google-signin/google-signin';
+export { getApp } from '@react-native-firebase/app';
+export { getCrashlytics, setUserId as setCrashlyticsUserId } from '@react-native-firebase/crashlytics';

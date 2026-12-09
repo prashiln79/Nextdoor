@@ -1,0 +1,157 @@
+import { z } from 'zod';
+import {
+  ALERT_SEVERITIES,
+  CITIZEN_REPORT_CATEGORIES,
+  CITIZEN_REPORT_STATUSES,
+  CONTENT_LIMITS,
+  CONTENT_REPORT_REASONS,
+  CONTENT_REPORT_TARGET_TYPES,
+  LOCALITY_LEVELS,
+  NEWS_CATEGORIES,
+  NEWS_LABELS,
+  NEWS_SOURCE_TYPES,
+  POST_TYPES,
+  POST_VISIBILITIES,
+  SUPPORTED_LANGUAGES,
+  VERIFICATION_TYPES,
+} from '../constants/enums';
+
+const safeHttpUrl = z
+  .string()
+  .trim()
+  .url()
+  .refine((val) => val.startsWith('https://') || val.startsWith('http://'), {
+    message: 'URL must start with https:// or http://',
+  });
+
+export const localitySnapshotSchema = z.object({
+  id: z.string().min(2).max(120),
+  name: z.string().min(1).max(100),
+  level: z.enum(LOCALITY_LEVELS),
+  talukaName: z.string().max(100).optional(),
+  districtName: z.string().max(100).optional(),
+  stateName: z.string().max(100).optional(),
+});
+
+export const mediaAttachmentSchema = z.object({
+  storagePath: z.string().min(3).max(300),
+  url: safeHttpUrl,
+  thumbUrl: safeHttpUrl.optional(),
+  type: z.enum(['image', 'video']),
+  width: z.number().int().positive().max(10000).optional(),
+  height: z.number().int().positive().max(10000).optional(),
+  durationSec: z.number().positive().max(180).optional(),
+});
+
+export const updateUserProfileSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(CONTENT_LIMITS.DISPLAY_NAME_MIN)
+    .max(CONTENT_LIMITS.DISPLAY_NAME_MAX),
+  bio: z.string().trim().max(CONTENT_LIMITS.BIO_MAX),
+  homeLocalityId: z.string().min(2).max(120),
+  preferredLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+});
+
+export const createPostSchema = z
+  .object({
+    type: z.enum(POST_TYPES),
+    body: z.string().trim().min(1).max(CONTENT_LIMITS.POST_BODY_MAX),
+    media: z.array(mediaAttachmentSchema).max(CONTENT_LIMITS.POST_MEDIA_MAX).default([]),
+    localityId: z.string().min(2).max(120),
+    localityAncestors: z.array(z.string().min(2).max(120)).min(1).max(CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX),
+    localitySnapshot: localitySnapshotSchema,
+    visibility: z.enum(POST_VISIBILITIES).default('locality'),
+    groupId: z.string().min(2).max(120).nullable().default(null),
+    categoryTag: z.string().trim().max(40).nullable().default(null),
+  })
+  .refine(
+    (data) => data.visibility !== 'group' || Boolean(data.groupId),
+    { message: 'groupId is required when visibility is group', path: ['groupId'] }
+  );
+
+export const createCommentSchema = z.object({
+  body: z.string().trim().min(1).max(CONTENT_LIMITS.COMMENT_BODY_MAX),
+  parentCommentId: z.string().min(1).max(120).nullable().default(null),
+});
+
+export const createNewsSchema = z.object({
+  headline: z.string().trim().min(5).max(CONTENT_LIMITS.NEWS_HEADLINE_MAX),
+  excerpt: z.string().trim().min(10).max(CONTENT_LIMITS.NEWS_EXCERPT_MAX),
+  category: z.enum(NEWS_CATEGORIES),
+  label: z.enum(NEWS_LABELS),
+  sourceType: z.enum(NEWS_SOURCE_TYPES),
+  publisherId: z.string().min(2).max(120).nullable().default(null),
+  sourceName: z.string().trim().min(2).max(120),
+  sourceUrl: safeHttpUrl,
+  thumbnailUrl: safeHttpUrl.nullable().default(null),
+  localityId: z.string().min(2).max(120),
+  localityAncestors: z.array(z.string().min(2).max(120)).min(1).max(CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX),
+  localitySnapshot: localitySnapshotSchema,
+  sourcePublishedAt: z.number().int().positive(),
+});
+
+export const createCitizenReportSchema = z.object({
+  title: z.string().trim().min(5).max(CONTENT_LIMITS.CITIZEN_REPORT_TITLE_MAX),
+  description: z.string().trim().min(10).max(CONTENT_LIMITS.CITIZEN_REPORT_DESC_MAX),
+  category: z.enum(CITIZEN_REPORT_CATEGORIES),
+  media: z.array(mediaAttachmentSchema).max(CONTENT_LIMITS.CITIZEN_REPORT_MEDIA_MAX).default([]),
+  localityId: z.string().min(2).max(120),
+  localityAncestors: z.array(z.string().min(2).max(120)).min(1).max(CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX),
+  localitySnapshot: localitySnapshotSchema,
+  incidentCoords: z
+    .object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    })
+    .nullable()
+    .default(null),
+  incidentAt: z.number().int().positive(),
+  disclaimerAccepted: z.literal(true, {
+    errorMap: () => ({
+      message: 'You must acknowledge that submission does not imply official government receipt.',
+    }),
+  }),
+});
+
+export const transitionCitizenReportSchema = z.object({
+  reportId: z.string().min(2).max(120),
+  toStatus: z.enum(CITIZEN_REPORT_STATUSES),
+  note: z.string().trim().min(3).max(500),
+});
+
+export const createContentReportSchema = z.object({
+  targetType: z.enum(CONTENT_REPORT_TARGET_TYPES),
+  targetId: z.string().min(2).max(120),
+  targetPath: z.string().min(3).max(300),
+  reason: z.enum(CONTENT_REPORT_REASONS),
+  details: z.string().trim().max(CONTENT_LIMITS.CONTENT_REPORT_DETAILS_MAX).default(''),
+});
+
+export const verificationRequestSchema = z.object({
+  type: z.enum(VERIFICATION_TYPES),
+  localityId: z.string().min(2).max(120),
+  proofStoragePaths: z.array(z.string().min(5).max(300)).min(1).max(4),
+  notes: z.string().trim().max(500).default(''),
+});
+
+export const localityNodeSchema = z.object({
+  id: z.string().regex(/^[a-z0-9_]{3,120}$/, 'Structured locality ID must be lowercase alphanumeric/underscore'),
+  name: z.string().trim().min(2).max(100),
+  slug: z.string().regex(/^[a-z0-9-]{2,100}$/),
+  level: z.enum(LOCALITY_LEVELS),
+  parentId: z.string().min(2).max(120).nullable(),
+  ancestors: z.array(z.string().min(2).max(120)).min(1).max(CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX),
+  isActive: z.boolean().default(true),
+});
+
+export const createLocalityAlertSchema = z.object({
+  localityId: z.string().min(2).max(120),
+  localityAncestors: z.array(z.string().min(2).max(120)).min(1).max(CONTENT_LIMITS.LOCALITY_ANCESTORS_MAX),
+  localitySnapshot: localitySnapshotSchema,
+  title: z.string().trim().min(5).max(140),
+  body: z.string().trim().min(10).max(1000),
+  severity: z.enum(ALERT_SEVERITIES),
+  expiresAt: z.number().int().positive().nullable().default(null),
+});

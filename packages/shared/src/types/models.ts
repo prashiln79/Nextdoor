@@ -1,0 +1,473 @@
+import type {
+  AccountStatus,
+  AlertSeverity,
+  BusinessCategory,
+  CitizenReportCategory,
+  CitizenReportStatus,
+  ContentReportReason,
+  ContentReportStatus,
+  ContentReportTargetType,
+  EventCategory,
+  GroupVisibility,
+  LocalityLevel,
+  MarketplaceCategory,
+  ModerationStatus,
+  NewsCategory,
+  NewsLabel,
+  NewsSourceType,
+  NewsStatus,
+  NotificationType,
+  PostType,
+  PostVisibility,
+  SupportedLanguage,
+  UserRole,
+  VerificationStatus,
+  VerificationType,
+} from '../constants/enums';
+
+export type TimestampMillis = number;
+
+export interface LocalitySnapshot {
+  id: string;
+  name: string;
+  level: LocalityLevel;
+  talukaName?: string;
+  districtName?: string;
+  stateName?: string;
+}
+
+export interface UserBadges {
+  verifiedResident: boolean;
+  verifiedLocalityId: string | null;
+  verifiedPublisher: boolean;
+  verifiedBusiness: boolean;
+}
+
+export interface AuthorSnapshot {
+  displayName: string;
+  avatarUrl: string | null;
+  badges: UserBadges;
+}
+
+/**
+ * Public user document stored at `users/{userId}`.
+ * NEVER stores email, phone, street address, or coordinates.
+ */
+export interface UserPublic {
+  id: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string | null;
+  bio: string;
+  homeLocalityId: string | null;
+  homeLocalitySnapshot: LocalitySnapshot | null;
+  role: UserRole;
+  badges: UserBadges;
+  followerCount: number;
+  followingCount: number;
+  postCount: number;
+  accountStatus: AccountStatus;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface NotificationPreferences {
+  postLikes: boolean;
+  postComments: boolean;
+  commentReplies: boolean;
+  newFollowers: boolean;
+  localityPosts: boolean;
+  localNews: boolean;
+  citizenReportUpdates: boolean;
+  emergencyAlerts: boolean;
+  eventReminders: boolean;
+  groupActivity: boolean;
+  pushEnabled: boolean;
+}
+
+/**
+ * Private user document stored at `users/{userId}/private/profile`.
+ * Readable only by owner or trusted admin/moderator.
+ */
+export interface UserPrivate {
+  email: string | null;
+  phone: string | null;
+  preferredLanguage: SupportedLanguage;
+  verificationStatus: VerificationStatus | 'unverified';
+  notificationPrefs: NotificationPreferences;
+  updatedAt: TimestampMillis;
+}
+
+export interface Locality {
+  id: string;
+  name: string;
+  slug: string;
+  level: LocalityLevel;
+  parentId: string | null;
+  ancestors: string[];
+  localizedNames?: {
+    kok?: string;
+    mr?: string;
+    hi?: string;
+  };
+  isActive: boolean;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface MediaAttachment {
+  storagePath: string;
+  url: string;
+  thumbUrl?: string;
+  type: 'image' | 'video';
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+export interface EngagementCounters {
+  likeCount: number;
+  commentCount: number;
+  shareCount: number;
+  bookmarkCount: number;
+}
+
+export interface Post {
+  id: string;
+  authorId: string;
+  authorSnapshot: AuthorSnapshot;
+  type: PostType;
+  body: string;
+  media: MediaAttachment[];
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  visibility: PostVisibility;
+  groupId: string | null;
+  groupVisibility: GroupVisibility | null;
+  categoryTag: string | null;
+  moderationStatus: ModerationStatus;
+  engagement: EngagementCounters;
+  isEdited: boolean;
+  editedAt: TimestampMillis | null;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface Comment {
+  id: string;
+  authorId: string;
+  authorSnapshot: AuthorSnapshot;
+  parentCommentId: string | null;
+  body: string;
+  replyCount: number;
+  moderationStatus: ModerationStatus;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface Reaction {
+  userId: string;
+  type: 'like';
+  createdAt: TimestampMillis;
+}
+
+export interface Bookmark {
+  id: string;
+  targetType: 'post' | 'news' | 'event';
+  targetId: string;
+  titleSnapshot: string;
+  localityName: string;
+  createdAt: TimestampMillis;
+}
+
+export interface FollowEdge {
+  userId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  createdAt: TimestampMillis;
+}
+
+export interface FollowedLocality {
+  localityId: string;
+  localitySnapshot: LocalitySnapshot;
+  ancestors: string[];
+  notificationsEnabled: boolean;
+  createdAt: TimestampMillis;
+}
+
+export interface Publisher {
+  id: string;
+  name: string;
+  type: 'organization' | 'journalist' | 'official';
+  logoUrl: string | null;
+  bio: string;
+  websiteUrl: string;
+  approvedLocalityIds: string[];
+  ownerUserIds: string[];
+  rssFeedUrl: string | null;
+  rssApproved: boolean;
+  isVerified: boolean;
+  status: 'pending' | 'active' | 'suspended';
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface NewsItem {
+  id: string;
+  headline: string;
+  excerpt: string;
+  category: NewsCategory;
+  label: NewsLabel;
+  sourceType: NewsSourceType;
+  publisherId: string | null;
+  publisherSnapshot: {
+    name: string;
+    logoUrl: string | null;
+    isVerified: boolean;
+  };
+  authorId: string;
+  sourceName: string;
+  sourceUrl: string;
+  thumbnailUrl: string | null;
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  sourcePublishedAt: TimestampMillis;
+  ingestedAt: TimestampMillis;
+  status: NewsStatus;
+  engagement: EngagementCounters;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface NewsCorrection {
+  id: string;
+  summary: string;
+  previousHeadline?: string;
+  correctedBy: string;
+  correctedAt: TimestampMillis;
+}
+
+export interface CitizenReport {
+  id: string;
+  reporterId: string;
+  reporterDisplay: {
+    displayName: string;
+    avatarUrl: string | null;
+    isVerifiedResident: boolean;
+  };
+  title: string;
+  description: string;
+  category: CitizenReportCategory;
+  media: MediaAttachment[];
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  incidentCoords: {
+    lat: number;
+    lng: number;
+  } | null;
+  incidentAt: TimestampMillis;
+  status: CitizenReportStatus;
+  disclaimerAccepted: boolean;
+  subscriberCount: number;
+  commentCount: number;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface CitizenReportStatusEvent {
+  id: string;
+  fromStatus: CitizenReportStatus | null;
+  toStatus: CitizenReportStatus;
+  note: string;
+  actorId: string;
+  actorRole: UserRole;
+  createdAt: TimestampMillis;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl: string | null;
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  visibility: GroupVisibility;
+  category: string;
+  memberCount: number;
+  status: 'active' | 'archived' | 'removed';
+  createdBy: string;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface GroupMember {
+  userId: string;
+  role: 'member' | 'group_admin';
+  status: 'active' | 'pending' | 'banned';
+  joinedAt: TimestampMillis;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  description: string;
+  category: EventCategory;
+  startAt: TimestampMillis;
+  endAt: TimestampMillis | null;
+  venue: string;
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  coverUrl: string | null;
+  organizerId: string;
+  organizerName: string;
+  groupId: string | null;
+  status: 'upcoming' | 'ongoing' | 'cancelled' | 'completed';
+  rsvpCount: number;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface BusinessProfile {
+  id: string;
+  ownerId: string;
+  name: string;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  description: string;
+  category: BusinessCategory;
+  serviceAreaText: string;
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  contactPhone: string | null;
+  websiteUrl: string | null;
+  openingHours: string | null;
+  isVerified: boolean;
+  recommendationCount: number;
+  status: 'pending' | 'active' | 'suspended';
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface MarketplaceListing {
+  id: string;
+  sellerId: string;
+  sellerSnapshot: AuthorSnapshot;
+  title: string;
+  description: string;
+  category: MarketplaceCategory;
+  priceInr: number;
+  isFree: boolean;
+  media: MediaAttachment[];
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  status: 'active' | 'reserved' | 'sold' | 'removed';
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  actorId: string;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  targetType: 'post' | 'news' | 'citizenReport' | 'user' | 'alert' | 'verification';
+  targetId: string;
+  deepLink: string;
+  title: string;
+  body: string;
+  readAt: TimestampMillis | null;
+  createdAt: TimestampMillis;
+}
+
+export interface NotificationSummary {
+  unreadCount: number;
+  lastNotificationAt: TimestampMillis | null;
+  lastPushSentAt: TimestampMillis | null;
+}
+
+export interface ContentReport {
+  id: string;
+  reporterId: string;
+  targetType: ContentReportTargetType;
+  targetId: string;
+  targetPath: string;
+  reason: ContentReportReason;
+  details: string;
+  status: ContentReportStatus;
+  reviewedBy: string | null;
+  resolutionNote: string | null;
+  createdAt: TimestampMillis;
+  resolvedAt: TimestampMillis | null;
+}
+
+export interface VerificationRequest {
+  id: string;
+  userId: string;
+  type: VerificationType;
+  localityId: string;
+  proofStoragePaths: string[];
+  notes: string;
+  status: VerificationStatus;
+  reviewedBy: string | null;
+  rejectionReason: string | null;
+  createdAt: TimestampMillis;
+  reviewedAt: TimestampMillis | null;
+}
+
+export interface ModerationLog {
+  id: string;
+  actorId: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  note: string;
+  createdAt: TimestampMillis;
+}
+
+export interface LocalityAlert {
+  id: string;
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: LocalitySnapshot;
+  title: string;
+  body: string;
+  severity: AlertSeverity;
+  active: boolean;
+  expiresAt: TimestampMillis | null;
+  createdBy: string;
+  createdAt: TimestampMillis;
+}
+
+export interface AnalyticsDaily {
+  dateId: string;
+  totalUsers: number;
+  dau: number;
+  postsCreated: number;
+  newsPublished: number;
+  citizenReportsSubmitted: number;
+  pendingContentReports: number;
+  pendingVerifications: number;
+  topLocalities: Array<{ localityId: string; name: string; activityCount: number }>;
+  updatedAt: TimestampMillis;
+}
+
+export interface AppSettings {
+  id: string;
+  appDisplayName: string;
+  featureFlags: {
+    marketplaceEnabled: boolean;
+    groupsEnabled: boolean;
+    eventsEnabled: boolean;
+    businessesEnabled: boolean;
+  };
+  updatedAt: TimestampMillis;
+}

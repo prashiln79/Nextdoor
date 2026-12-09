@@ -1,0 +1,55 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { Locality, LocalitySnapshot, PostType } from '@goa-connect/shared';
+
+export type AuthStackParamList = {
+  Welcome: undefined;
+  Login: undefined;
+  Register: undefined;
+  ForgotPassword: undefined;
+};
+
+export type OnboardingStackParamList = {
+  NameAndAvatar: undefined;
+  SelectLocalityHierarchy: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+  };
+  LocalityPrivacyAndFollow: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+    homeLocality: Locality;
+    homeLocalitySnapshot: LocalitySnapshot;
+    nearbySuggestions: Locality[];
+  };
+};
+
+export type MainTabParamList = {
+  HomeTab: undefined;
+  NewsTab: undefined;
+  ExploreTab: undefined;
+  MarketplaceTab: undefined;
+  ProfileTab: undefined;
+};
+
+export type RootStackParamList = {
+  MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
+  Search: undefined;
+  Notifications: undefined;
+  CreatePost: { initialType?: PostType; openPicker?: boolean } | undefined;
+  CreateCitizenReport: undefined;
+  PostDetail: { postId: string };
+  NewsDetail: { newsId: string };
+  CitizenReportDetail: { reportId: string };
+  UserProfile: { userId: string };
+  EditProfile: undefined;
+  VerificationRequest: undefined;
+  SettingsAndPrivacy: undefined;
+};
+
+declare global {
+  namespace ReactNavigation {
+    interface RootParamList extends RootStackParamList {}
+  }
+}

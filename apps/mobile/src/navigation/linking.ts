@@ -1,0 +1,27 @@
+import type { LinkingOptions } from '@react-navigation/native';
+import type { RootStackParamList } from './types';
+
+export const APP_LINKING_CONFIG: LinkingOptions<RootStackParamList> = {
+  prefixes: ['goaconnect://', 'https://goaconnect.app'],
+  config: {
+    screens: {
+      MainTabs: {
+        screens: {
+          HomeTab: 'home',
+          NewsTab: 'news',
+          ExploreTab: 'explore',
+          MarketplaceTab: 'marketplace',
+          ProfileTab: 'profile',
+        },
+      },
+      Notifications: 'notifications',
+      Search: 'search',
+      PostDetail: 'posts/:postId',
+      NewsDetail: 'news/:newsId',
+      CitizenReportDetail: 'reports/:reportId',
+      UserProfile: 'users/:userId',
+      CreatePost: 'create/post',
+      CreateCitizenReport: 'create/report',
+    },
+  },
+};
