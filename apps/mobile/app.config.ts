@@ -79,6 +79,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       allowBackup: false,
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
+        monochromeImage: './assets/adaptive-icon.png',
         backgroundColor: '#16834A',
       },
       permissions: [
@@ -96,12 +97,25 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'android.permission.RECORD_AUDIO',
       ],
     },
+    web: {
+      favicon: './assets/favicon.png',
+    },
     plugins: [
       './plugins/withHardwareFeatures.js',
       'expo-localization',
       [
+        'expo-splash-screen',
+        {
+          image: './assets/splash-icon.png',
+          imageWidth: 160,
+          resizeMode: 'contain',
+          backgroundColor: '#16834A',
+        },
+      ],
+      [
         'expo-notifications',
         {
+          icon: './assets/notification-icon.png',
           color: '#16834A',
         },
       ],

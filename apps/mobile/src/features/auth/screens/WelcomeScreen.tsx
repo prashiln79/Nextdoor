@@ -1,8 +1,8 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Home, MapPin, ShieldCheck } from 'lucide-react-native';
+import { MapPin, ShieldCheck } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { APP_DISPLAY_NAME } from '../../../config/env';
 import { AppButton, useTheme } from '../../../design-system';
@@ -16,9 +16,11 @@ export function WelcomeScreen(): React.JSX.Element {
     <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
       <View style={[styles.body, { padding: spacing.xl }]}>
         <View style={styles.brandBlock}>
-          <View style={[styles.logoCircle, { backgroundColor: colors.primary }]}>
-            <Home size={34} color={colors.onPrimary} strokeWidth={2.2} />
-          </View>
+          <Image
+            source={require('../../../../assets/icon.png')}
+            style={styles.logoImage}
+            accessibilityLabel="Goa Connect logo"
+          />
           <Text style={[typography.display, { color: colors.textPrimary, marginTop: spacing.lg }]}>
             {APP_DISPLAY_NAME}
           </Text>
@@ -97,12 +99,10 @@ const styles = StyleSheet.create({
   brandBlock: {
     alignItems: 'center',
   },
-  logoCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  logoImage: {
+    width: 76,
+    height: 76,
+    borderRadius: 18,
   },
   trustCard: {
     borderWidth: 1,

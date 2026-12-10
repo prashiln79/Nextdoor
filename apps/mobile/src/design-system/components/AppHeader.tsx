@@ -1,6 +1,6 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Bell, ChevronDown, Home, Search } from 'lucide-react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Bell, ChevronDown, Search } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
@@ -49,9 +49,11 @@ export function AppHeader({
         accessibilityLabel={`Current locality ${localityName}. Tap to switch locality`}
         style={styles.localityBtn}
       >
-        <View style={[styles.brandMark, { backgroundColor: colors.primaryLight }]}>
-          <Home size={16} color={colors.primary} strokeWidth={2.2} />
-        </View>
+        <Image
+          source={require('../../../assets/icon.png')}
+          style={styles.brandIcon}
+          accessibilityIgnoresInvertColors
+        />
         <Text
           style={[
             typography.h3,
@@ -123,12 +125,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minHeight: 36,
   },
-  brandMark: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
+  brandIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
   },
   rightActions: {
     flexDirection: 'row',
