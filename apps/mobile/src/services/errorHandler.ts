@@ -1,6 +1,9 @@
 import { reportNonFatalError } from '../config/firebase';
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  'auth/api-key-not-valid': 'Firebase API key is missing or invalid. Check apps/mobile/.env and restart Expo.',
+  'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+    'Firebase API key is missing or invalid. Check apps/mobile/.env and restart Expo.',
   'auth/invalid-email': 'Please enter a valid email address.',
   'auth/user-disabled': 'This account has been suspended. Please contact support.',
   'auth/user-not-found': 'No account found with those details.',

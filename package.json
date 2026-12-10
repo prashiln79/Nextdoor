@@ -9,6 +9,10 @@
     "apps/admin"
   ],
   "scripts": {
+    "start": "npm start --workspace=@goa-connect/mobile",
+    "android": "npm run android --workspace=@goa-connect/mobile",
+    "web": "npm run web --workspace=@goa-connect/mobile",
+    "admin:start": "npm start --workspace=@goa-connect/admin",
     "ts:check": "npm run ts:check --workspace=@goa-connect/shared && npm run ts:check --workspace=@goa-connect/functions && npm run ts:check --workspace=@goa-connect/mobile && npm run ts:check --workspace=@goa-connect/admin",
     "test:shared": "npm test --workspace=@goa-connect/shared",
     "test:mobile": "npm test --workspace=@goa-connect/mobile",
@@ -18,7 +22,9 @@
     "seed:localities": "npx tsx functions/src/seeds/seedLocalities.ts",
     "seed:admin-claim": "npx tsx functions/src/seeds/setAdminClaim.ts",
     "admin:build": "npm run build --workspace=@goa-connect/admin",
-    "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin"
+    "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin",
+    "build:apk": "npm run build:apk --workspace=@goa-connect/mobile",
+    "build:aab": "npm run build:aab --workspace=@goa-connect/mobile"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

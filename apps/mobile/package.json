@@ -10,6 +10,8 @@
     "ts:check": "tsc --noEmit",
     "test": "tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts",
     "prebuild:android": "npx expo prebuild --platform android",
+    "build:apk": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile preview --local --output=./build/goa-connect-preview.apk",
+    "build:aab": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile production --local --output=./build/goa-connect-production.aab",
     "build:dev": "eas build -p android --profile development",
     "build:preview": "eas build -p android --profile preview",
     "build:prod": "eas build -p android --profile production"

@@ -23,8 +23,14 @@ function getWebApp(): FirebaseApp {
   if (getApps().length > 0) {
     return getApp();
   }
+  const apiKey = process.env.EXPO_PUBLIC_FIREBASE_API_KEY || 'demo-local-emulator-key';
+  if (!USE_FIREBASE_EMULATORS && apiKey === 'demo-local-emulator-key') {
+    console.warn(
+      '[FirebaseWeb] EXPO_PUBLIC_FIREBASE_API_KEY is missing and EXPO_PUBLIC_USE_EMULATORS is false. Configure apps/mobile/.env and restart Expo.'
+    );
+  }
   return initializeApp({
-    apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || 'demo-local-emulator-key',
+    apiKey,
     authDomain:
       process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'goa-connect-dev.firebaseapp.com',
     projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'goa-connect-dev',

@@ -120,10 +120,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           android: {
             minSdkVersion: 24,
-            compileSdkVersion: 35,
-            targetSdkVersion: 35,
+            compileSdkVersion: 37,
+            targetSdkVersion: 36,
+            kotlinVersion: '2.4.0',
             enableMinifyInReleaseBuilds: true,
             enableShrinkResourcesInReleaseBuilds: true,
+            extraProguardRules:
+              '-keep class com.reactnativegooglesignin.** { *; }\n-dontwarn com.reactnativegooglesignin.**\n-keep class com.google.android.gms.auth.api.signin.** { *; }\n-keep class com.google.android.gms.common.** { *; }\n-dontwarn com.google.android.gms.**',
           },
         },
       ],
@@ -131,6 +134,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       appEnv,
       appDisplayName: baseAppName,
+      eas: {
+        projectId: 'd3a931b7-d29c-4678-bcc6-78ea12320a43',
+      },
     },
   };
 };

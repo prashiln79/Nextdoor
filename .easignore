@@ -1,0 +1,27 @@
+# EAS Build Ignore File
+# Overrides .gitignore during EAS builds so local apps/mobile/.env and
+# google-services*.json are preserved while heavy/private artifacts stay excluded.
+
+node_modules/
+.git/
+.github/
+.expo/
+dist/
+web-build/
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/build/
+apps/mobile/dist/
+apps/admin/.angular/
+apps/admin/dist/
+functions/lib/
+service-account*.json
+firebase-adminsdk*.json
+firebase-service-account*.json
+*.log
+*.apk
+*.aab
+*.tsbuildinfo
+.DS_Store
+.vscode/
+.idea/
