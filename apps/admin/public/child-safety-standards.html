@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Child Safety Standards (CSAE Policy) — Goa Connect</title>
+  <meta name="description" content="Published Child Safety Standards and zero-tolerance policy against Child Sexual Abuse and Exploitation (CSAE) for Goa Connect (com.goaconnect.app)." />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #16834A;
+      --primary-dark: #0D6538;
+      --primary-light: #E6F4EB;
+      --primary-border: #B7E1C7;
+      --danger: #D94343;
+      --danger-light: #FEF2F2;
+      --danger-border: #FECACA;
+      --text-main: #202720;
+      --text-muted: #525E55;
+      --text-subtle: #68736B;
+      --bg-body: #F6F8F6;
+      --bg-card: #FFFFFF;
+      --border-color: #E8ECE8;
+      --shadow-sm: 0 1px 2px 0 rgba(16, 24, 20, 0.05);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--bg-body);
+      color: var(--text-main);
+      line-height: 1.65;
+      padding-bottom: 64px;
+    }
+
+    .navbar {
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(8px);
+    }
+
+    .nav-container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-main);
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 0.95rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.15rem;
+      font-weight: 700;
+    }
+
+    .brand-badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      border: 1px solid var(--primary-border);
+    }
+
+    .hero {
+      background: linear-gradient(180deg, #FFFFFF 0%, #EFF8F2 100%);
+      border-bottom: 1px solid var(--border-color);
+      padding: 42px 20px 44px;
+      text-align: center;
+    }
+
+    .hero-container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background-color: var(--primary-light);
+      color: var(--primary-dark);
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+      border: 1px solid var(--primary-border);
+    }
+
+    .hero-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 2.15rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 12px;
+    }
+
+    .hero-subtitle {
+      font-size: 1.04rem;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+    }
+
+    .hero-meta {
+      font-size: 0.84rem;
+      color: var(--text-subtle);
+    }
+
+    .main-container {
+      max-width: 960px;
+      margin: -22px auto 0;
+      padding: 0 20px;
+    }
+
+    .verification-card {
+      background: #FFFFFF;
+      border: 2px solid var(--primary-border);
+      border-radius: var(--radius-md);
+      padding: 20px 24px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .verification-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+
+    .v-item {
+      background: #F6F8F6;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+    }
+
+    .v-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      font-weight: 700;
+      color: var(--primary-dark);
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+    }
+
+    .v-value {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .content-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 36px 40px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    @media (max-width: 640px) {
+      .content-card { padding: 24px 18px; }
+      .hero-title { font-size: 1.7rem; }
+    }
+
+    h2 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-top: 32px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid #EEF2EE;
+      padding-bottom: 8px;
+    }
+
+    h2:first-of-type { margin-top: 0; }
+
+    p, li {
+      color: var(--text-muted);
+      font-size: 0.97rem;
+      margin-bottom: 12px;
+    }
+
+    ul, ol {
+      padding-left: 22px;
+      margin-bottom: 16px;
+    }
+
+    li strong { color: var(--text-main); }
+
+    .zero-tolerance {
+      background: var(--danger-light);
+      border: 1px solid var(--danger-border);
+      border-left: 4px solid var(--danger);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      margin: 18px 0;
+    }
+
+    .zero-tolerance strong { color: #991B1B; }
+
+    .contact-card {
+      background: var(--primary-light);
+      border: 1px solid var(--primary-border);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin-top: 14px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: #F6F8F6;
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: var(--primary-dark);
+    }
+
+    a { color: var(--primary); }
+
+    footer {
+      margin-top: 40px;
+      text-align: center;
+      color: var(--text-subtle);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="nav-container">
+      <a href="child-safety-standards.html" class="brand">
+        <span class="brand-mark">GC</span>
+        <span class="brand-title">Goa Connect</span>
+      </a>
+      <span class="brand-badge">Child Safety Standards</span>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-container">
+      <div class="hero-tag">Google Play Child Safety Standards Policy</div>
+      <h1 class="hero-title">Child Safety Standards &amp; Anti-CSAE Policy</h1>
+      <p class="hero-subtitle">
+        Goa Connect maintains a strict zero-tolerance policy against Child Sexual Abuse and Exploitation (CSAE) and Child Sexual Abuse Material (CSAM).
+      </p>
+      <div class="hero-meta">
+        <strong>Effective Date:</strong> December 10, 2026 &nbsp;|&nbsp; <strong>Last Updated:</strong> December 10, 2026
+      </div>
+    </div>
+  </section>
+
+  <main class="main-container">
+    <div class="verification-card">
+      <div class="verification-grid">
+        <div class="v-item">
+          <div class="v-label">Application Name</div>
+          <div class="v-value">Goa Connect</div>
+        </div>
+        <div class="v-item">
+          <div class="v-label">Android Package Name</div>
+          <div class="v-value"><code>com.goaconnect.app</code></div>
+        </div>
+        <div class="v-item">
+          <div class="v-label">Child Safety Point of Contact</div>
+          <div class="v-value"><a href="mailto:prashiln79@gmail.com">prashiln79@gmail.com</a></div>
+        </div>
+      </div>
+    </div>
+
+    <article class="content-card">
+      <h2>1. Zero-Tolerance Commitment Against CSAE &amp; CSAM</h2>
+      <div class="zero-tolerance">
+        <strong>Strict Prohibition:</strong> <strong>Goa Connect</strong> explicitly prohibits any Child Sexual Abuse and Exploitation (CSAE), Child Sexual Abuse Material (CSAM), grooming, solicitation of minors, trafficking, or sexualized depictions involving anyone under 18 years of age across all areas of the platform.
+      </div>
+      <p>
+        This prohibition applies uniformly to all user-generated text posts, uploaded images, comments, replies, profile biographies, avatars, citizen reports, community groups, and any verification attachments.
+      </p>
+
+      <h2>2. Prohibited Content &amp; Behaviour</h2>
+      <ul>
+        <li>Uploading, sharing, requesting, or linking to CSAM or any sexualized imagery or video involving minors.</li>
+        <li>Grooming, coercing, exploiting, harassing, or attempting inappropriate contact with minors.</li>
+        <li>Creating fake accounts, impersonation profiles, or groups intended to facilitate exploitation or endanger minors.</li>
+        <li>Sharing minor-identifying private personal details (such as home street addresses, school details, or phone numbers).</li>
+      </ul>
+
+      <h2>3. In-App Reporting &amp; User Safety Feedback</h2>
+      <p>
+        <strong>Goa Connect</strong> provides an accessible in-app reporting mechanism so residents can flag concerning content immediately:
+      </p>
+      <ol>
+        <li>Open any post or comment inside Goa Connect.</li>
+        <li>Tap the <strong>More (&hellip;)</strong> menu on a post or <strong>Report</strong> on a comment, then select <strong>Report inappropriate content</strong>.</li>
+        <li>Choose the appropriate safety reason (e.g., <em>Inappropriate media</em>, <em>Harassment</em>, <em>Privacy violation</em>, or <em>Other</em>) and submit details directly to our moderation queue.</li>
+      </ol>
+      <p>
+        Users can also escalate urgent child safety concerns outside the app at any time by emailing our Child Safety Point of Contact at <a href="mailto:prashiln79@gmail.com?subject=Child%20Safety%20Escalation%20-%20Goa%20Connect">prashiln79@gmail.com</a>.
+      </p>
+
+      <h2>4. Enforcement, Takedown &amp; Legal Compliance</h2>
+      <ul>
+        <li><strong>Prompt Review &amp; Content Removal:</strong> Any report involving suspected CSAE, CSAM, or child endangerment is prioritized for immediate moderation action, hiding and removing offending posts, media, and comments.</li>
+        <li><strong>Permanent Account Suspension:</strong> Accounts involved in CSAE or CSAM are immediately suspended and permanently banned from Goa Connect.</li>
+        <li><strong>Compliance With Child Safety Laws &amp; Authorities:</strong> Goa Connect complies with all applicable child safety legislation—including India&rsquo;s <em>Protection of Children from Sexual Offences (POCSO) Act</em> and the <em>Information Technology Act</em>—and reports verified CSAM or CSAE incidents to appropriate law enforcement agencies and recognized clearinghouses such as the National Center for Missing &amp; Exploited Children (NCMEC) / Cyber Crime portals where required by law.</li>
+      </ul>
+
+      <h2>5. Age Requirements &amp; Minor Protection</h2>
+      <p>
+        Goa Connect is not directed to children under the age of 13. Accounts determined to belong to underage children below minimum consent thresholds or accounts violating child safety policies are removed promptly. Public documents and feeds never display users&rsquo; email addresses, phone numbers, residential street addresses, or verification files.
+      </p>
+
+      <h2>6. Designated Child Safety Point of Contact</h2>
+      <div class="contact-card">
+        <p style="margin-bottom:6px; color:#202720;"><strong>Contact Person:</strong> Prashil Wadkar (Developer &amp; Child Safety Officer)</p>
+        <p style="margin-bottom:6px; color:#202720;"><strong>Direct Email:</strong> <a href="mailto:prashiln79@gmail.com?subject=Child%20Safety%20Escalation%20-%20Goa%20Connect">prashiln79@gmail.com</a></p>
+        <p style="margin-bottom:6px; color:#202720;"><strong>Subject Line for Urgent Reports:</strong> <code>Child Safety Escalation - Goa Connect</code></p>
+        <p style="margin-bottom:0; color:#202720;"><strong>Jurisdiction:</strong> Goa, India</p>
+      </div>
+    </article>
+
+    <footer>
+      <a href="privacy-policy.html">Privacy Policy</a> &bull;
+      <a href="delete-account.html">Account &amp; Data Deletion</a> &bull;
+      <a href="mailto:prashiln79@gmail.com">Child Safety Contact</a>
+      <p style="margin-top:8px;">&copy; 2026 Prashil Wadkar. All rights reserved. Goa Connect.</p>
+    </footer>
+  </main>
+
+</body>
+</html>

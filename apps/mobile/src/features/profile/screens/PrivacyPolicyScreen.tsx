@@ -5,6 +5,8 @@ import { AppButton, useTheme } from '../../../design-system';
 
 const ONLINE_PRIVACY_POLICY_URL =
   'https://prashiln79.github.io/Nextdoor/privacy-policy.html';
+const CHILD_SAFETY_STANDARDS_URL =
+  'https://prashiln79.github.io/Nextdoor/child-safety-standards.html';
 
 const SECTIONS: Array<{ title: string; body: string }> = [
   {
@@ -91,6 +93,12 @@ export function PrivacyPolicyScreen(): React.JSX.Element {
         variant="outline"
         fullWidth
         onPress={() => void Linking.openURL(ONLINE_PRIVACY_POLICY_URL)}
+      />
+      <AppButton
+        title="Child Safety Standards (CSAE)"
+        variant="secondary"
+        fullWidth
+        onPress={() => void Linking.openURL(CHILD_SAFETY_STANDARDS_URL)}
       />
     </ScrollView>
   );
