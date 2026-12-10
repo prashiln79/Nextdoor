@@ -9,23 +9,19 @@ const ENV_META: Record<
   {
     packageSuffix: string;
     nameSuffix: string;
-    googleServicesFile: string;
   }
 > = {
   development: {
     packageSuffix: '.dev',
     nameSuffix: ' (Dev)',
-    googleServicesFile: './google-services.dev.json',
   },
   staging: {
     packageSuffix: '.staging',
     nameSuffix: ' (Staging)',
-    googleServicesFile: './google-services.staging.json',
   },
   production: {
     packageSuffix: '',
     nameSuffix: '',
-    googleServicesFile: './google-services.prod.json',
   },
 };
 
@@ -37,13 +33,9 @@ function resolveEnvironment(): AppEnvironment {
   return 'development';
 }
 
-function resolveGoogleServicesPath(candidatePath: string): string {
-  const absolute = path.resolve(__dirname, candidatePath);
-  if (fs.existsSync(absolute)) {
-    return candidatePath;
-  }
-  const fallback = path.resolve(__dirname, './google-services.json');
-  if (fs.existsSync(fallback)) {
+function resolveGoogleServicesPath(): string {
+  const primary = path.resolve(__dirname, './google-services.json');
+  if (fs.existsSync(primary)) {
     return './google-services.json';
   }
   return './google-services.example.json';
@@ -75,7 +67,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       package: `${basePackage}${meta.packageSuffix}`,
       versionCode,
-      googleServicesFile: resolveGoogleServicesPath(meta.googleServicesFile),
+      googleServicesFile: resolveGoogleServicesPath(),
       allowBackup: false,
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
