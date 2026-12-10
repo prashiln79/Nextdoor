@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Goa Connect</title>
+  <meta name="description" content="Privacy Policy for Goa Connect Android application (com.goaconnect.app), developed by Prashil Wadkar." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #16834A;
+      --primary-dark: #0D6538;
+      --primary-light: #E6F4EB;
+      --primary-border: #B7E1C7;
+      --text-main: #202720;
+      --text-muted: #525E55;
+      --text-subtle: #68736B;
+      --bg-body: #F6F8F6;
+      --bg-card: #FFFFFF;
+      --border-color: #E8ECE8;
+      --shadow-sm: 0 1px 2px 0 rgba(16, 24, 20, 0.05);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--bg-body);
+      color: var(--text-main);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 64px;
+    }
+
+    .navbar {
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(8px);
+    }
+
+    .nav-container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text-main);
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 1rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .brand-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      border: 1px solid var(--primary-border);
+    }
+
+    .hero {
+      background: linear-gradient(180deg, #FFFFFF 0%, #EFF8F2 100%);
+      border-bottom: 1px solid var(--border-color);
+      padding: 44px 20px 44px;
+      text-align: center;
+    }
+
+    .hero-container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background-color: var(--primary-light);
+      color: var(--primary-dark);
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+      border: 1px solid var(--primary-border);
+    }
+
+    .hero-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 2.25rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 12px;
+    }
+
+    .hero-subtitle {
+      font-size: 1.05rem;
+      color: var(--text-muted);
+      line-height: 1.55;
+      margin-bottom: 14px;
+    }
+
+    .hero-meta {
+      font-size: 0.84rem;
+      color: var(--text-subtle);
+    }
+
+    .main-container {
+      max-width: 960px;
+      margin: -22px auto 0;
+      padding: 0 20px;
+    }
+
+    .verification-card {
+      background: #FFFFFF;
+      border: 2px solid var(--primary-border);
+      border-radius: var(--radius-md);
+      padding: 20px 24px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .verification-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+
+    .verification-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .v-item {
+      background: #F6F8F6;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+    }
+
+    .v-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      font-weight: 700;
+      color: var(--primary-dark);
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+    }
+
+    .v-value {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--text-main);
+      word-break: break-word;
+    }
+
+    .v-value code {
+      background: #FFFFFF;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.86rem;
+      color: var(--primary-dark);
+      border: 1px solid var(--primary-border);
+    }
+
+    .content-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 36px 40px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    @media (max-width: 640px) {
+      .content-card {
+        padding: 24px 18px;
+      }
+      .hero-title {
+        font-size: 1.75rem;
+      }
+    }
+
+    h2 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.32rem;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: -0.02em;
+      margin-top: 34px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid #EEF2EE;
+      padding-bottom: 8px;
+    }
+
+    h2:first-of-type {
+      margin-top: 0;
+    }
+
+    p {
+      margin-bottom: 14px;
+      color: var(--text-muted);
+      font-size: 0.97rem;
+    }
+
+    ul, ol {
+      margin-bottom: 16px;
+      padding-left: 22px;
+      color: var(--text-muted);
+    }
+
+    li {
+      margin-bottom: 8px;
+      font-size: 0.97rem;
+    }
+
+    li strong {
+      color: var(--text-main);
+    }
+
+    .callout-box {
+      background-color: #F6F8F6;
+      border-left: 4px solid var(--primary);
+      padding: 14px 18px;
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      margin: 18px 0;
+      font-size: 0.94rem;
+      color: var(--text-muted);
+    }
+
+    .callout-box strong {
+      color: var(--text-main);
+    }
+
+    .security-badge-box {
+      background-color: var(--primary-light);
+      border: 1px solid var(--primary-border);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin: 22px 0;
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    .security-badge-box svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .table-container {
+      overflow-x: auto;
+      margin: 18px 0;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.92rem;
+    }
+
+    th {
+      background-color: #F6F8F6;
+      padding: 12px 16px;
+      font-weight: 600;
+      color: var(--text-main);
+      border-bottom: 1px solid var(--border-color);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    td {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-color);
+      color: var(--text-muted);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.86em;
+      background: #F6F8F6;
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: var(--primary-dark);
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    a:hover {
+      color: var(--primary-dark);
+    }
+
+    footer {
+      margin-top: 40px;
+      text-align: center;
+      color: var(--text-subtle);
+      font-size: 0.85rem;
+    }
+
+    .footer-links {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="nav-container">
+      <a href="privacy-policy.html" class="brand">
+        <span class="brand-mark">GC</span>
+        <span class="brand-title">Goa Connect</span>
+      </a>
+      <span class="brand-badge">Privacy Policy</span>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-container">
+      <div class="hero-tag">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        Google Play User Data Compliant
+      </div>
+      <h1 class="hero-title">Privacy Policy</h1>
+      <p class="hero-subtitle">
+        How Goa Connect collects, uses, isolates, and protects your neighbourhood profile, locality selection, community posts, and civic reports.
+      </p>
+      <div class="hero-meta">
+        <strong>Effective Date:</strong> December 10, 2026 &nbsp;|&nbsp; <strong>Last Updated:</strong> December 10, 2026
+      </div>
+    </div>
+  </section>
+
+  <main class="main-container">
+    <div class="verification-card">
+      <div class="verification-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        Google Play Store Listing Details
+      </div>
+      <div class="verification-grid">
+        <div class="v-item">
+          <div class="v-label">Application Name</div>
+          <div class="v-value">Goa Connect</div>
+        </div>
+        <div class="v-item">
+          <div class="v-label">Android Package Name</div>
+          <div class="v-value"><code>com.goaconnect.app</code></div>
+        </div>
+        <div class="v-item">
+          <div class="v-label">Developer / Publisher</div>
+          <div class="v-value">Prashil Wadkar</div>
+        </div>
+        <div class="v-item">
+          <div class="v-label">Contact Email</div>
+          <div class="v-value"><a href="mailto:prashiln79@gmail.com" style="text-decoration:none;">prashiln79@gmail.com</a></div>
+        </div>
+      </div>
+    </div>
+
+    <article class="content-card">
+
+      <h2>1. Introduction & Overview</h2>
+      <p>
+        Welcome to <strong>Goa Connect</strong> (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;the App&rdquo;), developed and published by <strong>Prashil Wadkar</strong> (&ldquo;Developer&rdquo;). Goa Connect is a hyperlocal community networking, local news, and civic reporting platform starting in Goa, India, enabling residents to follow villages, towns, and wards, read verified local news, discuss community updates, and report local infrastructure issues.
+      </p>
+      <p>
+        We design Goa Connect around privacy-by-default. Your personal contact information, residential street address, and optional verification documents are never exposed in public feeds, public profiles, or neighbourhood posts.
+      </p>
+
+      <h2>2. Information We Collect & How It Is Used</h2>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Data Category</th>
+              <th>What We Collect</th>
+              <th>Visibility & Operational Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Public Profile & Locality</strong></td>
+              <td>Display name, generated handle, optional bio, optional profile photo, selected Goa locality name (district, taluka, village/city, or ward), and User ID</td>
+              <td>Displayed alongside your public posts, comments, and neighbour profile. Only your selected locality level name is shown publicly.</td>
+            </tr>
+            <tr>
+              <td><strong>Private Contact Info</strong></td>
+              <td>Email address (Email/Password or Google Sign-In) or phone number (Phone OTP), preferred language, and notification settings</td>
+              <td>Stored in isolated private profile storage (<code>users/{uid}/private/profile</code>). <strong>Never</strong> displayed publicly or shared with other residents.</td>
+            </tr>
+            <tr>
+              <td><strong>Community Posts & Comments</strong></td>
+              <td>Posts, questions, recommendations, announcements, comments, replies, likes, bookmarks, and content safety reports</td>
+              <td>Delivered to the selected public, locality, or group feed and moderated for community safety.</td>
+            </tr>
+            <tr>
+              <td><strong>Citizen Civic Reports</strong></td>
+              <td>Issue title, description, category, selected locality, optional evidence photos, and optional user-entered incident coordinates</td>
+              <td>Tracks civic issue resolution status across your locality. Submitted reports do not imply official government receipt or acceptance.</td>
+            </tr>
+            <tr>
+              <td><strong>Resident / Publisher Verification (Optional)</strong></td>
+              <td>Optional proof documents voluntarily uploaded if you apply for a Verified Resident, Publisher, or Business badge</td>
+              <td>Stored in private access-restricted Cloud Storage accessible only to you and authorised moderators/admins. Never made public.</td>
+            </tr>
+            <tr>
+              <td><strong>Notifications & Diagnostics</strong></td>
+              <td>Firebase Cloud Messaging (FCM) device token, Firebase Crashlytics crash logs, Firebase Analytics product events, and App Check integrity tokens</td>
+              <td>Delivers opted-in local alerts, prevents abuse, and diagnoses Android stability issues.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout-box">
+        <strong>Home Address & Live Tracking Protection:</strong> Goa Connect uses manual hierarchical locality selection (State &rarr; District &rarr; Taluka &rarr; Village/City &rarr; Ward). We do <strong>not</strong> collect or publish your residential house number, street address, or continuous background GPS location.
+      </div>
+
+      <h2>3. Device Permissions & Android Photo Picker</h2>
+      <ul>
+        <li>
+          <strong>Privacy-Preserving Photo Picker (No Broad Media Permissions):</strong> Goa Connect blocks <code>READ_MEDIA_IMAGES</code>, <code>READ_MEDIA_VIDEO</code>, <code>READ_EXTERNAL_STORAGE</code>, <code>WRITE_EXTERNAL_STORAGE</code>, and <code>RECORD_AUDIO</code>. When you attach a profile picture, post photo, or civic report photo, Android&rsquo;s system Photo Picker shares only the exact images you select.
+        </li>
+        <li>
+          <strong>Approximate Location (<code>ACCESS_COARSE_LOCATION</code>, Optional):</strong> Requested only if you opt into quick nearby locality discovery. You can deny location permission completely and choose any Goa locality manually.
+        </li>
+        <li>
+          <strong>Notifications (<code>POST_NOTIFICATIONS</code>, Optional):</strong> Used on Android 13+ only if you enable push notifications for likes, comments, local news, or emergency alerts. You can customize categories in <em>Settings &amp; Privacy</em>.
+        </li>
+        <li>
+          <strong>Network Access (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>):</strong> Required to sync posts, local news, and authentication with Firebase.
+        </li>
+      </ul>
+
+      <h2>4. Third-Party Services & Cloud Infrastructure</h2>
+      <ul>
+        <li>
+          <strong>Google Firebase &amp; Google Sign-In (Google LLC):</strong> Firebase Authentication, Cloud Firestore, Firebase Storage, Firebase Cloud Messaging, Firebase App Check, Firebase Analytics, Firebase Crashlytics, and Firebase Remote Config power backend data storage, authentication, and diagnostics.
+          <br>
+          <a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">Firebase Privacy &amp; Security Documentation</a> &bull;
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a>
+        </li>
+        <li>
+          <strong>Expo &amp; EAS (650 Industries, Inc.):</strong> Used to build and package the Android application runtime.
+          <br>
+          <a href="https://expo.dev/privacy" target="_blank" rel="noopener">Expo Privacy Policy</a>
+        </li>
+      </ul>
+
+      <div class="security-badge-box">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#16834A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        <div>
+          <strong style="color: #0D6538; font-size: 1rem; display: block; margin-bottom: 4px;">Strict No-Sale &amp; Data Protection Commitment</strong>
+          <span style="color: #1A4D31; font-size: 0.92rem;">
+            Goa Connect does <strong>not</strong> sell, rent, or trade user contact data, private verification files, or residential records to third-party data brokers or advertisers. Any future sponsored community promotions are clearly labelled and separate from personal data.
+          </span>
+        </div>
+      </div>
+
+      <h2>5. Security Measures</h2>
+      <ul>
+        <li><strong>Encryption in Transit:</strong> All traffic between the Android app and Google Cloud / Firebase servers uses HTTPS / TLS encryption.</li>
+        <li><strong>Separation of Public &amp; Private Records:</strong> Email addresses, phone numbers, and verification proofs live in segregated private documents and private storage paths separate from public community feeds.</li>
+        <li><strong>Role-Based Access Control:</strong> Privileged moderation, verified badges, and publisher approvals are restricted to authorised staff accounts and enforced server-side.</li>
+      </ul>
+
+      <h2>6. Account &amp; Data Deletion</h2>
+      <p>You can delete your Goa Connect account and associated personal data at any time:</p>
+      <ol>
+        <li>
+          <strong>Directly in the App:</strong> Open <em>Profile &rarr; Settings &amp; Privacy &rarr; Delete account</em> (with recent re-authentication when required by Firebase Auth).
+        </li>
+        <li>
+          <strong>Online Request (No App Required):</strong> Use our <a href="delete-account.html">Account &amp; Data Deletion page</a> or email <a href="mailto:prashiln79@gmail.com?subject=Data%20Deletion%20Request%20-%20Goa%20Connect">prashiln79@gmail.com</a> from your registered email/contact with subject <em>&ldquo;Data Deletion Request - Goa Connect&rdquo;</em>. Verified requests are processed within 7 business days.
+        </li>
+      </ol>
+
+      <h2>7. Children&rsquo;s Privacy</h2>
+      <p>
+        Goa Connect is intended for general neighbourhood and civic participation and is not directed to children under the age of 13 (or the minimum digital consent age applicable in your jurisdiction). We do not knowingly collect personal information from children under 13. If such data is identified, we will remove the account and associated personal records promptly.
+      </p>
+
+      <h2>8. Changes to This Policy</h2>
+      <p>
+        We may update this Privacy Policy as new community features (such as Groups, Events, Business Directory, or Local Marketplace) roll out. Updates will be published on this page with an updated &ldquo;Last Updated&rdquo; date.
+      </p>
+
+      <h2>9. Developer Contact</h2>
+      <div style="background:#F6F8F6; border:1px solid var(--border-color); border-radius:var(--radius-md); padding:18px 20px; margin-top:10px;">
+        <p style="margin-bottom:6px;"><strong>Application Name:</strong> Goa Connect (<code>com.goaconnect.app</code>)</p>
+        <p style="margin-bottom:6px;"><strong>Developer:</strong> Prashil Wadkar</p>
+        <p style="margin-bottom:6px;"><strong>Email:</strong> <a href="mailto:prashiln79@gmail.com">prashiln79@gmail.com</a></p>
+        <p style="margin-bottom:6px;"><strong>Region:</strong> Goa, India</p>
+        <p style="margin-bottom:0;"><strong>Repository:</strong> <a href="https://github.com/prashiln79/Nextdoor" target="_blank" rel="noopener">https://github.com/prashiln79/Nextdoor</a></p>
+      </div>
+
+    </article>
+
+    <footer>
+      <div class="footer-links">
+        <a href="privacy-policy.html">Privacy Policy</a>
+        &bull;
+        <a href="delete-account.html">Account &amp; Data Deletion</a>
+        &bull;
+        <a href="mailto:prashiln79@gmail.com">Contact Developer</a>
+      </div>
+      <p>&copy; 2026 Prashil Wadkar. All rights reserved. Goa Connect.</p>
+    </footer>
+  </main>
+
+</body>
+</html>

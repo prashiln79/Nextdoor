@@ -27,6 +27,7 @@ import {
 } from '../features/placeholders/DetailRouteShells';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
+import { PrivacyPolicyScreen } from '../features/profile/screens/PrivacyPolicyScreen';
 import { SettingsAndPrivacyScreen } from '../features/profile/screens/SettingsAndPrivacyScreen';
 import { UserProfileScreen } from '../features/profile/screens/UserProfileScreen';
 import { VerificationRequestScreen } from '../features/profile/screens/VerificationRequestScreen';
@@ -207,6 +208,11 @@ export function RootNavigator(): React.JSX.Element {
             name="SettingsAndPrivacy"
             component={SettingsAndPrivacyScreen}
             options={{ title: 'Settings & Privacy' }}
+          />
+          <RootStack.Screen
+            name="PrivacyPolicy"
+            component={PrivacyPolicyScreen}
+            options={{ title: 'Privacy Policy' }}
           />
         </RootStack.Navigator>
       )}

@@ -22,6 +22,7 @@ export const APP_LINKING_CONFIG: LinkingOptions<RootStackParamList> = {
       UserProfile: 'users/:userId',
       CreatePost: 'create/post',
       CreateCitizenReport: 'create/report',
+      PrivacyPolicy: 'privacy-policy',
     },
   },
 };

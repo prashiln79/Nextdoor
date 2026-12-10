@@ -46,6 +46,7 @@ export type RootStackParamList = {
   EditProfile: undefined;
   VerificationRequest: undefined;
   SettingsAndPrivacy: undefined;
+  PrivacyPolicy: undefined;
 };
 
 declare global {

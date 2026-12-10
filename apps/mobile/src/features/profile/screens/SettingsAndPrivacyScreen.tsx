@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@goa-connect/shared';
 import {
   AppButton,
@@ -23,6 +24,7 @@ const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
 
 export function SettingsAndPrivacyScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const navigation = useNavigation();
   const { firebaseUser, privateProfile, logout, refreshProfile } = useAuth();
   const themePreference = useUiPrefsStore((s) => s.themePreference);
   const setThemePreference = useUiPrefsStore((s) => s.setThemePreference);
@@ -155,6 +157,12 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
           <Text style={[typography.bodySmall, { color: colors.error }]}>{errorMsg}</Text>
         ) : null}
 
+        <AppButton
+          title="View Privacy Policy"
+          variant="secondary"
+          fullWidth
+          onPress={() => navigation.navigate('PrivacyPolicy')}
+        />
         <AppButton title="Sign out" variant="outline" fullWidth onPress={logout} />
         <AppButton
           title="Delete account"
