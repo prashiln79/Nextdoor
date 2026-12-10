@@ -70,6 +70,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     platforms: ['android', 'web'],
     version,
     orientation: 'portrait',
+    icon: './assets/icon.png',
     userInterfaceStyle: 'automatic',
     android: {
       package: `${basePackage}${meta.packageSuffix}`,
@@ -77,6 +78,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       googleServicesFile: resolveGoogleServicesPath(meta.googleServicesFile),
       allowBackup: false,
       adaptiveIcon: {
+        foregroundImage: './assets/adaptive-icon.png',
         backgroundColor: '#16834A',
       },
       permissions: [
