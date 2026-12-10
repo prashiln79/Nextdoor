@@ -6,7 +6,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
-    "build:gh-pages": "ng build --configuration production && cp dist/admin/browser/index.html dist/admin/browser/404.html",
+    "build:gh-pages": "ng build --configuration production --base-href ${GH_PAGES_BASE_HREF:-/} && cp dist/admin/browser/index.html dist/admin/browser/404.html",
     "ts:check": "tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {

@@ -35,7 +35,7 @@ jobs:
       - name: Build Angular Admin for GitHub Pages
         env:
           GH_PAGES_BASE_HREF: /${{ github.event.repository.name }}/
-        run: npm run build:gh-pages --workspace=@goa-connect/admin -- --base-href "${GH_PAGES_BASE_HREF}"
+        run: npm run build:gh-pages --workspace=@goa-connect/admin
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
