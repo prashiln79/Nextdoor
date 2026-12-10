@@ -23,6 +23,7 @@
     "seed:admin-claim": "npx tsx functions/src/seeds/setAdminClaim.ts",
     "admin:build": "npm run build --workspace=@goa-connect/admin",
     "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin",
+    "version:bump": "npm run version:bump --workspace=@goa-connect/mobile",
     "build:apk": "npm run build:apk --workspace=@goa-connect/mobile",
     "build:aab": "npm run build:aab --workspace=@goa-connect/mobile"
   },
