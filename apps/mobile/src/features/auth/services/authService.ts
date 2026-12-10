@@ -5,12 +5,15 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   getIdTokenResult,
+  isCancelledResponse,
+  isSuccessResponse,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signOut,
+  statusCodes,
   updateProfile,
   type ConfirmationResult,
   type FirebaseAuthUser,
@@ -209,10 +212,33 @@ export async function signInWithGoogleNative() {
   }
   configureGoogleIfNeeded();
   await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-  const response = await GoogleSignin.signIn();
-  const idToken = response.data?.idToken;
+  await GoogleSignin.signOut().catch(() => undefined);
+
+  let idToken: string | null | undefined = null;
+  try {
+    const response = await GoogleSignin.signIn();
+    if (isCancelledResponse(response) || !isSuccessResponse(response)) {
+      return null;
+    }
+    idToken = response.data?.idToken;
+    if (!idToken) {
+      try {
+        const tokens = await GoogleSignin.getTokens();
+        idToken = tokens.idToken;
+      } catch {
+        // Handled by missing idToken guard below
+      }
+    }
+  } catch (err) {
+    const code = (err as { code?: string | number })?.code;
+    if (String(code) === statusCodes.SIGN_IN_CANCELLED || String(code) === '12501') {
+      return null;
+    }
+    throw err;
+  }
+
   if (!idToken) {
-    throw new Error('Google Sign-In cancelled or missing ID token.');
+    throw new Error('Google Sign-In succeeded, but no ID token was returned.');
   }
 
   const auth = getFirebaseAuth();

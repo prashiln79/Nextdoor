@@ -15,6 +15,11 @@ export {
   type ConfirmationResult,
   type User as FirebaseAuthUser,
 } from '@react-native-firebase/auth';
-export { GoogleSignin } from '@react-native-google-signin/google-signin';
+export {
+  GoogleSignin,
+  isCancelledResponse,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
 export { getApp } from '@react-native-firebase/app';
 export { getCrashlytics, setUserId as setCrashlyticsUserId } from '@react-native-firebase/crashlytics';

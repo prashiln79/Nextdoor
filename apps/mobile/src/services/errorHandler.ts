@@ -27,10 +27,24 @@ const FIRESTORE_ERROR_MESSAGES: Record<string, string> = {
   'firestore/not-found': 'The requested record could not be found.',
 };
 
+const GOOGLE_SIGN_IN_ERROR_MESSAGES: Record<string, string> = {
+  '10': 'Google Sign-In configuration mismatch (DEVELOPER_ERROR). Ensure this build’s SHA-1 certificate (including Google Play App Signing SHA-1 for Play Store builds) is registered in Firebase.',
+  DEVELOPER_ERROR:
+    'Google Sign-In configuration mismatch (DEVELOPER_ERROR). Ensure this build’s SHA-1 certificate (including Google Play App Signing SHA-1 for Play Store builds) is registered in Firebase.',
+  PLAY_SERVICES_NOT_AVAILABLE: 'Google Play Services is unavailable or needs updating on this device.',
+  ASYNC_OP_IN_PROGRESS: 'A Google Sign-In request is already in progress.',
+};
+
 export function getFriendlyErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
   if (!error) return fallback;
-  const errObj = error as { code?: string; message?: string };
-  const code = typeof errObj.code === 'string' ? errObj.code : '';
+  const errObj = error as { code?: string | number; message?: string };
+  const code =
+    typeof errObj.code === 'string'
+      ? errObj.code
+      : typeof errObj.code === 'number'
+        ? String(errObj.code)
+        : '';
+  const trimmedMessage = typeof errObj.message === 'string' ? errObj.message.trim() : '';
 
   if (code && AUTH_ERROR_MESSAGES[code]) {
     return AUTH_ERROR_MESSAGES[code];
@@ -38,12 +52,20 @@ export function getFriendlyErrorMessage(error: unknown, fallback = 'Something we
   if (code && FIRESTORE_ERROR_MESSAGES[code]) {
     return FIRESTORE_ERROR_MESSAGES[code];
   }
+  if (code && GOOGLE_SIGN_IN_ERROR_MESSAGES[code]) {
+    reportNonFatalError(error, 'getFriendlyErrorMessage');
+    return GOOGLE_SIGN_IN_ERROR_MESSAGES[code];
+  }
+  if (trimmedMessage && GOOGLE_SIGN_IN_ERROR_MESSAGES[trimmedMessage]) {
+    reportNonFatalError(error, 'getFriendlyErrorMessage');
+    return GOOGLE_SIGN_IN_ERROR_MESSAGES[trimmedMessage];
+  }
 
   reportNonFatalError(error, 'getFriendlyErrorMessage');
 
-  if (typeof errObj.message === 'string' && errObj.message.trim().length > 0) {
+  if (trimmedMessage.length > 0) {
     // Strip verbose Firebase prefix brackets for clean UI display
-    return errObj.message.replace(/^\[[^\]]+\]\s*/, '').trim() || fallback;
+    return trimmedMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || fallback;
   }
   return fallback;
 }
