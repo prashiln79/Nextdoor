@@ -996,8 +996,11 @@ export async function fetchLocalNewsCarousel(
     limit(maxItems)
   );
   const localSnap = await getDocs(localQ);
-  if (!localSnap.empty) {
-    return localSnap.docs.map((d) => d.data() as NewsItem);
+  const activeLocal = localSnap.docs
+    .map((d) => d.data() as NewsItem)
+    .filter((item) => !item.isWithdrawn && (item.status === 'published' || item.status === 'corrected'));
+  if (activeLocal.length > 0) {
+    return activeLocal;
   }
 
   // Fallback to Goa state-level news when the selected ward/village has no local stories yet
@@ -1010,7 +1013,9 @@ export async function fetchLocalNewsCarousel(
       limit(maxItems)
     );
     const goaSnap = await getDocs(goaQ);
-    return goaSnap.docs.map((d) => d.data() as NewsItem);
+    return goaSnap.docs
+      .map((d) => d.data() as NewsItem)
+      .filter((item) => !item.isWithdrawn && (item.status === 'published' || item.status === 'corrected'));
   }
 
   return [];

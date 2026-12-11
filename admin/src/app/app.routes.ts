@@ -31,6 +31,53 @@ export const appRoutes: Routes = [
       },
       {
         path: 'news',
+        redirectTo: 'news/publishers',
+        pathMatch: 'full',
+      },
+      {
+        path: 'news/publishers',
+        loadComponent: () =>
+          import('./features/news/news-publishers-page.component').then(
+            (m) => m.NewsPublishersPageComponent
+          ),
+      },
+      {
+        path: 'news/sources',
+        loadComponent: () =>
+          import('./features/news/news-sources-page.component').then(
+            (m) => m.NewsSourcesPageComponent
+          ),
+      },
+      {
+        path: 'news/queue',
+        loadComponent: () =>
+          import('./features/news/news-import-queue-page.component').then(
+            (m) => m.NewsImportQueuePageComponent
+          ),
+      },
+      {
+        path: 'news/published',
+        loadComponent: () =>
+          import('./features/news/published-news-page.component').then(
+            (m) => m.PublishedNewsPageComponent
+          ),
+      },
+      {
+        path: 'news/settings',
+        loadComponent: () =>
+          import('./features/news/news-settings-page.component').then(
+            (m) => m.NewsSettingsPageComponent
+          ),
+      },
+      {
+        path: 'news/logs',
+        loadComponent: () =>
+          import('./features/news/news-logs-page.component').then(
+            (m) => m.NewsLogsPageComponent
+          ),
+      },
+      {
+        path: 'news/legacy',
         loadComponent: () =>
           import('./features/news/news-publishers.component').then(
             (m) => m.NewsPublishersComponent

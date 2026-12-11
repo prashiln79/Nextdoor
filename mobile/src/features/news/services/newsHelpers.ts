@@ -64,8 +64,10 @@ export const NEWS_SOURCE_TYPE_LABELS: Record<NewsSourceType, string> = {
   citizen: 'Citizen Submission',
 };
 
-export function shouldShowNewsInPublicFeed(article: Pick<NewsItem, 'status'>): boolean {
-  return article.status === 'published' || article.status === 'corrected';
+export function shouldShowNewsInPublicFeed(
+  article: Pick<NewsItem, 'status' | 'isWithdrawn'>
+): boolean {
+  return !article.isWithdrawn && (article.status === 'published' || article.status === 'corrected');
 }
 
 export function sortNewsArticles(items: readonly NewsItem[]): NewsItem[] {

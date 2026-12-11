@@ -18,8 +18,15 @@ import {
   validateAndPlanUpload,
   type PresignUploadRequest,
 } from './lib/mediaPolicy';
+import { handleNewsAdminRoutes } from './lib/newsRoutes';
+import { runScheduledNewsSyncCycle } from './lib/newsEngine';
 import { createR2PresignedUrl } from './lib/r2SigV4';
-import type { R2BucketBinding, WorkerEnv } from './types/env';
+import type {
+  R2BucketBinding,
+  WorkerEnv,
+  WorkerExecutionContext,
+  WorkerScheduledController,
+} from './types/env';
 
 function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, string> {
   const origin = request.headers.get('Origin');
@@ -35,7 +42,7 @@ function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, st
 
   return {
     'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
@@ -453,7 +460,12 @@ export async function handleWorkerRequest(
     );
   }
 
-  if (request.method !== 'POST') {
+  const supportedMethod =
+    request.method === 'POST' ||
+    ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
+      url.pathname.startsWith('/v1/admin/news/'));
+
+  if (!supportedMethod) {
     return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
   }
 
@@ -461,6 +473,18 @@ export async function handleWorkerRequest(
     const user = authResolver
       ? await authResolver(request, env)
       : await verifyFirebaseIdToken(extractBearerToken(request), env.FIREBASE_PROJECT_ID);
+
+    if (url.pathname.startsWith('/v1/admin/news/')) {
+      const handled = await handleNewsAdminRoutes({
+        request,
+        env,
+        user,
+        pathname: url.pathname,
+        respond: (status, body, extraHeaders) =>
+          jsonResponse(status, body, corsHeaders, extraHeaders),
+      });
+      if (handled) return handled;
+    }
 
     if (url.pathname === '/v1/media/presign-upload') {
       return await handlePresignUpload(request, env, user, corsHeaders);
@@ -490,4 +514,46 @@ export async function handleWorkerRequest(
 
 export default {
   fetch: (request: Request, env: WorkerEnv) => handleWorkerRequest(request, env),
+  async scheduled(
+    controller: WorkerScheduledController,
+    env: WorkerEnv,
+    ctx: WorkerExecutionContext
+  ): Promise<void> {
+    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      console.log(
+        JSON.stringify({
+          event: 'news_cron_skipped',
+          cron: controller.cron,
+          reason: 'FIREBASE_SERVICE_ACCOUNT_JSON not configured',
+        })
+      );
+      return;
+    }
+    const work = runScheduledNewsSyncCycle({
+      saJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
+      triggeredBy: `cron:${controller.cron}`,
+      triggerType: 'cron',
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    })
+      .then((res) => {
+        console.log(
+          JSON.stringify({
+            event: 'news_cron_completed',
+            cron: controller.cron,
+            scheduledTime: controller.scheduledTime,
+            ...res,
+          })
+        );
+      })
+      .catch((err) => {
+        console.error(
+          JSON.stringify({
+            event: 'news_cron_failed',
+            cron: controller.cron,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      });
+    ctx.waitUntil(work);
+  },
 };

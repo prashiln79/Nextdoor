@@ -45,9 +45,32 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>verified_user</mat-icon>
             <span matListItemTitle>Users & Verifications</span>
           </a>
-          <a mat-list-item routerLink="news" routerLinkActive="active-link">
+          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
+            News Management
+          </div>
+          <a mat-list-item routerLink="news/publishers" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>verified</mat-icon>
+            <span matListItemTitle>Publishers</span>
+          </a>
+          <a mat-list-item routerLink="news/sources" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>rss_feed</mat-icon>
+            <span matListItemTitle>News Sources</span>
+          </a>
+          <a mat-list-item routerLink="news/queue" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>fact_check</mat-icon>
+            <span matListItemTitle>Import Queue</span>
+          </a>
+          <a mat-list-item routerLink="news/published" routerLinkActive="active-link">
             <mat-icon matListItemIcon>newspaper</mat-icon>
-            <span matListItemTitle>News & Publishers</span>
+            <span matListItemTitle>Published News</span>
+          </a>
+          <a mat-list-item routerLink="news/settings" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>tune</mat-icon>
+            <span matListItemTitle>Publishing Settings</span>
+          </a>
+          <a mat-list-item routerLink="news/logs" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>history</mat-icon>
+            <span matListItemTitle>Import Logs</span>
           </a>
           <a mat-list-item routerLink="reports" routerLinkActive="active-link">
             <mat-icon matListItemIcon>report_problem</mat-icon>

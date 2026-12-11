@@ -68,25 +68,29 @@ export class FirebaseService {
     return (await this.getCurrentStaffRole(false)) ?? 'user';
   }
 
-  async callWorker<T>(path: string, body: unknown): Promise<T> {
+  async callWorker<T>(
+    path: string,
+    body?: unknown,
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'POST'
+  ): Promise<T> {
     const baseUrl = environment.r2WorkerUrl.replace(/\/+$/, '');
     if (!baseUrl) {
       throw new Error('Cloudflare Worker URL is not configured in Admin environment.');
     }
-    const user = this.auth.currentUser;
+    const user = this.auth.currentUser ?? (await this.waitForAuthState());
     if (!user) {
       throw new Error('Authentication required.');
     }
     const idToken = await user.getIdToken();
     const res = await fetch(`${baseUrl}${path}`, {
-      method: 'POST',
+      method,
       headers: {
         Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
+        ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
       },
-      body: JSON.stringify(body),
+      ...(method !== 'GET' && body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-    const json = (await res.json()) as { error?: string } & T;
+    const json = (await res.json().catch(() => ({}))) as { error?: string } & T;
     if (!res.ok) {
       throw new Error(json.error || `Worker request failed (${res.status}).`);
     }

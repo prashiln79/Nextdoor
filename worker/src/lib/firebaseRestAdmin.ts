@@ -238,3 +238,218 @@ export async function setFirebaseCustomClaimsViaRest(
     throw new Error(`Identity Toolkit setCustomClaims failed (${res.status}): ${errText}`);
   }
 }
+
+export type FirestoreRestValue =
+  | { stringValue: string }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { booleanValue: boolean }
+  | { nullValue: null }
+  | { arrayValue: { values?: FirestoreRestValue[] } }
+  | { mapValue: { fields?: Record<string, FirestoreRestValue> } };
+
+export function toFirestoreValue(value: unknown): FirestoreRestValue {
+  if (value === null || value === undefined) {
+    return { nullValue: null };
+  }
+  if (typeof value === 'string') {
+    return { stringValue: value };
+  }
+  if (typeof value === 'boolean') {
+    return { booleanValue: value };
+  }
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) {
+      return { integerValue: String(value) };
+    }
+    return { doubleValue: Number.isFinite(value) ? value : 0 };
+  }
+  if (Array.isArray(value)) {
+    return {
+      arrayValue: {
+        values: value.map((item) => toFirestoreValue(item)),
+      },
+    };
+  }
+  if (typeof value === 'object') {
+    const fields: Record<string, FirestoreRestValue> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(value) };
+}
+
+export function fromFirestoreValue(val: FirestoreRestValue | undefined): unknown {
+  if (!val) return null;
+  if ('nullValue' in val) return null;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return val.doubleValue;
+  if ('arrayValue' in val) {
+    return (val.arrayValue.values ?? []).map((item) => fromFirestoreValue(item));
+  }
+  if ('mapValue' in val) {
+    return fromFirestoreFields(val.mapValue.fields);
+  }
+  return null;
+}
+
+export function fromFirestoreFields<T = Record<string, unknown>>(
+  fields: Record<string, FirestoreRestValue> | undefined
+): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields ?? {})) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out as T;
+}
+
+function encodeFieldsObject(data: Record<string, unknown>): Record<string, FirestoreRestValue> {
+  const fields: Record<string, FirestoreRestValue> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreValue(v);
+    }
+  }
+  return fields;
+}
+
+export async function firestoreGetDoc<T>(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docId: string
+): Promise<T | null> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore GET ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
+  }
+  const doc = (await res.json()) as { fields?: Record<string, FirestoreRestValue> };
+  return fromFirestoreFields<T>(doc.fields);
+}
+
+export async function firestoreSetDoc(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docId: string,
+  data: object
+): Promise<void> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fields: encodeFieldsObject(data as Record<string, unknown>),
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore SET ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
+  }
+}
+
+export async function firestorePatchDoc(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docId: string,
+  partial: Record<string, unknown>
+): Promise<void> {
+  const cleanKeys = Object.keys(partial).filter((k) => partial[k] !== undefined);
+  if (cleanKeys.length === 0) return;
+
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const maskParams = cleanKeys
+    .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+    .join('&');
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}?${maskParams}`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fields: encodeFieldsObject(partial),
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore PATCH ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
+  }
+}
+
+export async function firestoreListCollection<T>(
+  serviceAccountJson: string,
+  collectionPath: string,
+  limitCount = 150
+): Promise<T[]> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?pageSize=${Math.min(Math.max(1, limitCount), 300)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    if (res.status === 404) return [];
+    const errText = await res.text();
+    throw new Error(`Firestore LIST ${collectionPath} failed (${res.status}): ${errText}`);
+  }
+  const json = (await res.json()) as {
+    documents?: Array<{ fields?: Record<string, FirestoreRestValue> }>;
+  };
+  return (json.documents ?? []).map((d) => fromFirestoreFields<T>(d.fields));
+}
+
+export async function firestoreQueryByField<T>(
+  serviceAccountJson: string,
+  collectionId: string,
+  fieldPath: string,
+  value: unknown,
+  limitCount = 100
+): Promise<T[]> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op: 'EQUAL',
+            value: toFirestoreValue(value),
+          },
+        },
+        limit: limitCount,
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore QUERY ${collectionId} failed (${res.status}): ${errText}`);
+  }
+  const rows = (await res.json()) as Array<{
+    document?: { fields?: Record<string, FirestoreRestValue> };
+  }>;
+  return rows
+    .filter((r) => Boolean(r.document?.fields))
+    .map((r) => fromFirestoreFields<T>(r.document!.fields));
+}

@@ -21,12 +21,24 @@ export interface KVNamespaceBinding {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+export interface WorkerScheduledController {
+  cron: string;
+  scheduledTime: number;
+  noRetry: () => void;
+}
+
+export interface WorkerExecutionContext {
+  waitUntil: (promise: Promise<unknown>) => void;
+  passThroughOnException: () => void;
+}
+
 export interface WorkerEnv {
   FIREBASE_PROJECT_ID: string;
   R2_PUBLIC_BUCKET_NAME: string;
   R2_PRIVATE_BUCKET_NAME: string;
   R2_PUBLIC_BASE_URL: string;
   ALLOWED_ORIGINS?: string;
+  NEWS_BOT_USER_AGENT?: string;
 
   // R2 S3 API credentials stored exclusively in Cloudflare Worker Secrets
   R2_ACCOUNT_ID: string;

@@ -1,6 +1,6 @@
 name = "goa-connect-media-worker"
 main = "src/index.ts"
-compatibility_date = "2025-05-01"
+compatibility_date = "2026-05-01"
 
 [vars]
 FIREBASE_PROJECT_ID = "money-manager-b394e"
@@ -9,6 +9,19 @@ R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
 # Production custom CDN domain recommended once DNS is bound (e.g. https://media.goaconnect.app)
 R2_PUBLIC_BASE_URL = "https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev"
 ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
+NEWS_BOT_USER_AGENT = "GoaConnectNewsBot/1.0 (+https://prashiln79.github.io/Nextdoor/)"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[observability.logs]
+invocation_logs = true
 
 [[r2_buckets]]
 binding = "R2_PUBLIC"

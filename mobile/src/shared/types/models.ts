@@ -1,6 +1,8 @@
 import type {
   AccountStatus,
   AlertSeverity,
+  ArticlePublishingStatus,
+  ArticleValidationStatus,
   BusinessCategory,
   CitizenReportCategory,
   CitizenReportStatus,
@@ -9,6 +11,8 @@ import type {
   ContentReportTargetType,
   EventCategory,
   GroupVisibility,
+  ImageRightsStatus,
+  ImportExecutionStatus,
   LocalityLevel,
   MarketplaceCategory,
   ModerationStatus,
@@ -19,6 +23,14 @@ import type {
   NotificationType,
   PostType,
   PostVisibility,
+  PublisherAlertType,
+  PublisherSourceType,
+  PublisherTrustLevel,
+  PublisherType,
+  PublisherVerificationStatus,
+  PublishingMode,
+  SourceContentClassification,
+  SourceDiscoveryStatus,
   SupportedLanguage,
   UserRole,
   VerificationStatus,
@@ -219,21 +231,228 @@ export interface FollowedLocality {
   createdAt: TimestampMillis;
 }
 
+export interface PublisherQualityMetrics {
+  feedAvailabilityPct: number;
+  invalidArticlePct: number;
+  duplicateArticlePct: number;
+  brokenUrlPct: number;
+  malformedArticlePct: number;
+  correctionWithdrawalCount: number;
+  moderationIncidentsCount: number;
+}
+
 export interface Publisher {
   id: string;
   name: string;
-  type: 'organization' | 'journalist' | 'official';
+  type: PublisherType;
   logoUrl: string | null;
   bio: string;
+  description?: string;
   websiteUrl: string;
+  country?: string;
+  stateId?: string;
+  districtIds?: string[];
+  contactEmail?: string | null;
+  contactPhone?: string | null;
   approvedLocalityIds: string[];
   ownerUserIds: string[];
   rssFeedUrl: string | null;
   rssApproved: boolean;
   isVerified: boolean;
   status: 'pending' | 'active' | 'suspended';
+  verificationStatus?: PublisherVerificationStatus;
+  trustLevel?: PublisherTrustLevel;
+  trustScore?: number;
+  publishingMode?: PublishingMode;
+  autoPublishEnabled?: boolean;
+  maxArticlesPerSync?: number;
+  allowedCategories?: string[];
+  allowedLocalities?: string[];
+  connectedSourcesCount?: number;
+  importedArticleCount?: number;
+  publishedArticleCount?: number;
+  lastSuccessfulSyncAt?: TimestampMillis | null;
+  lastAttemptedSyncAt?: TimestampMillis | null;
+  qualityMetrics?: PublisherQualityMetrics;
+  approvedBy?: string | null;
+  approvedAt?: TimestampMillis | null;
+  lastReviewedAt?: TimestampMillis | null;
+  isActive?: boolean;
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
+}
+
+export interface PublisherSourceAdapterConfig {
+  kind: 'rss_atom' | 'sitemap' | 'json_api' | 'manual_url';
+  itemsPath?: string;
+  titleField?: string;
+  urlField?: string;
+  summaryField?: string;
+  publishedAtField?: string;
+  thumbnailField?: string;
+  authorField?: string;
+  categoryField?: string;
+  customHeaders?: Record<string, string>;
+}
+
+export interface PublisherSource {
+  id: string;
+  publisherId: string;
+  publisherName?: string;
+  sourceUrl: string;
+  feedUrl: string;
+  sourceType: PublisherSourceType;
+  contentClassification: SourceContentClassification;
+  title: string;
+  description: string;
+  discoveryStatus: SourceDiscoveryStatus;
+  isActive: boolean;
+  autoSyncEnabled: boolean;
+  syncFrequencyMinutes: number;
+  robotsAllowed: boolean;
+  adapterConfig?: PublisherSourceAdapterConfig;
+  lastTestedAt: TimestampMillis | null;
+  lastAttemptedSyncAt: TimestampMillis | null;
+  lastSuccessfulSyncAt: TimestampMillis | null;
+  nextSyncAt: TimestampMillis | null;
+  consecutiveFailures: number;
+  backoffUntil: TimestampMillis | null;
+  lastError: string | null;
+  articleSampleCount: number;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface NewsArticle {
+  id: string;
+  publisherId: string;
+  publisherName: string;
+  publisherLogoUrl: string | null;
+  publisherVerified: boolean;
+  sourceId: string | null;
+  sourceType: PublisherSourceType | 'manual';
+  externalArticleId: string;
+  canonicalUrl: string;
+  canonicalUrlHash: string;
+  originalUrl: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string | null;
+  imageRightsStatus: ImageRightsStatus;
+  author: string | null;
+  categoryId: NewsCategory;
+  categoryLabel: string;
+  localityIds: string[];
+  localitySnapshots?: LocalitySnapshot[];
+  originalPublishedAt: TimestampMillis;
+  importedAt: TimestampMillis;
+  publishedAt: TimestampMillis | null;
+  updatedAt: TimestampMillis;
+  contentFingerprint: string;
+  validationStatus: ArticleValidationStatus;
+  validationErrors: string[];
+  publishingStatus: ArticlePublishingStatus;
+  reviewRequired: boolean;
+  rejectionReason: string | null;
+  isWithdrawn: boolean;
+  duplicateOfArticleId?: string | null;
+  revisionCount?: number;
+}
+
+export interface NewsImportJob {
+  id: string;
+  publisherId: string;
+  sourceId: string | null;
+  triggerType: 'cron' | 'manual_source' | 'manual_url' | 'bulk_sync';
+  triggeredBy: string;
+  status: ImportExecutionStatus;
+  startedAt: TimestampMillis;
+  completedAt: TimestampMillis | null;
+  articlesDiscovered: number;
+  articlesImported: number;
+  articlesPublished: number;
+  articlesQueuedForReview: number;
+  duplicatesSkipped: number;
+  errorCount: number;
+}
+
+export interface NewsImportLog {
+  id: string;
+  jobId: string;
+  executionId: string;
+  publisherId: string;
+  publisherName?: string;
+  sourceId: string | null;
+  sourceUrl?: string;
+  startedAt: TimestampMillis;
+  completedAt: TimestampMillis | null;
+  articlesDiscovered: number;
+  articlesImported: number;
+  articlesPublished: number;
+  articlesQueuedForReview: number;
+  duplicatesSkipped: number;
+  errors: string[];
+  executionStatus: ImportExecutionStatus;
+}
+
+export interface NewsCategoryConfig {
+  id: string;
+  slug: string;
+  label: string;
+  mappedFeedCategory: NewsCategory;
+  isDefault: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  updatedAt: TimestampMillis;
+}
+
+export interface TrustThresholdConfig {
+  minTrustScoreForAutoPublish: number;
+  maxInvalidArticlePct: number;
+  maxDuplicateArticlePct: number;
+  maxBrokenUrlPct: number;
+  maxMalformedArticlePct: number;
+  maxConsecutiveFailures: number;
+}
+
+export interface NewsPublishingSettings {
+  id: string;
+  pauseAllAutoPublishing: boolean;
+  scheduledSyncEnabled: boolean;
+  defaultSyncFrequencyMinutes: number;
+  defaultMaxArticlesPerSync: number;
+  respectRobotsTxt: boolean;
+  trustThresholds: TrustThresholdConfig;
+  pausedBy?: string | null;
+  pausedAt?: TimestampMillis | null;
+  pauseReason?: string | null;
+  updatedBy?: string | null;
+  updatedAt: TimestampMillis;
+}
+
+export interface PublisherAuditLog {
+  id: string;
+  actorId: string;
+  actorRole: UserRole | 'system_cron';
+  action: string;
+  targetType: 'publisher' | 'source' | 'article' | 'settings' | 'category';
+  targetId: string;
+  publisherId: string | null;
+  details: string;
+  createdAt: TimestampMillis;
+}
+
+export interface PublisherAdminNotification {
+  id: string;
+  type: PublisherAlertType;
+  severity: 'info' | 'warning' | 'critical';
+  publisherId: string | null;
+  publisherName?: string | null;
+  sourceId: string | null;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: TimestampMillis;
 }
 
 export interface NewsItem {
@@ -241,6 +460,7 @@ export interface NewsItem {
   headline: string;
   excerpt: string;
   category: NewsCategory;
+  categoryLabel?: string;
   label: NewsLabel;
   sourceType: NewsSourceType;
   publisherId: string | null;
@@ -252,13 +472,16 @@ export interface NewsItem {
   authorId: string;
   sourceName: string;
   sourceUrl: string;
+  canonicalUrl?: string;
   thumbnailUrl: string | null;
+  imageRightsStatus?: ImageRightsStatus;
   localityId: string;
   localityAncestors: string[];
   localitySnapshot: LocalitySnapshot;
   sourcePublishedAt: TimestampMillis;
   ingestedAt: TimestampMillis;
   status: NewsStatus;
+  isWithdrawn?: boolean;
   engagement: EngagementCounters;
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;

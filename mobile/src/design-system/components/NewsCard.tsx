@@ -87,7 +87,7 @@ export function NewsCard({
               ) : null}
             </View>
             <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-              {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+              {article.categoryLabel || article.category.replace(/_/g, ' ')} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
             </Text>
           </View>
           <StatusPill label={labelMeta.text} tone={labelMeta.tone} />

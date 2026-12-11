@@ -74,6 +74,113 @@ export const NEWS_SOURCE_TYPES = [
 ] as const;
 export type NewsSourceType = (typeof NEWS_SOURCE_TYPES)[number];
 
+export const PUBLISHER_TYPES = [
+  'organization',
+  'journalist',
+  'official',
+  'news_agency',
+  'community_media',
+] as const;
+export type PublisherType = (typeof PUBLISHER_TYPES)[number];
+
+export const PUBLISHER_VERIFICATION_STATUSES = [
+  'unverified',
+  'pending',
+  'verified',
+  'rejected',
+] as const;
+export type PublisherVerificationStatus = (typeof PUBLISHER_VERIFICATION_STATUSES)[number];
+
+export const PUBLISHER_TRUST_LEVELS = [
+  'UNVERIFIED',
+  'VERIFIED',
+  'TRUSTED',
+  'SUSPENDED',
+] as const;
+export type PublisherTrustLevel = (typeof PUBLISHER_TRUST_LEVELS)[number];
+
+export const PUBLISHING_MODES = [
+  'AUTO_PUBLISH',
+  'REVIEW_REQUIRED',
+  'IMPORT_ONLY',
+] as const;
+export type PublishingMode = (typeof PUBLISHING_MODES)[number];
+
+export const PUBLISHER_SOURCE_TYPES = [
+  'rss',
+  'atom',
+  'api',
+  'sitemap',
+  'manual_url',
+  'podcast_rss',
+] as const;
+export type PublisherSourceType = (typeof PUBLISHER_SOURCE_TYPES)[number];
+
+export const SOURCE_CONTENT_CLASSIFICATIONS = [
+  'news_article',
+  'podcast_audio',
+  'video',
+  'unknown',
+] as const;
+export type SourceContentClassification = (typeof SOURCE_CONTENT_CLASSIFICATIONS)[number];
+
+export const SOURCE_DISCOVERY_STATUSES = [
+  'detected',
+  'tested',
+  'confirmed',
+  'error',
+] as const;
+export type SourceDiscoveryStatus = (typeof SOURCE_DISCOVERY_STATUSES)[number];
+
+export const ARTICLE_VALIDATION_STATUSES = [
+  'valid',
+  'warning',
+  'failed',
+  'duplicate',
+] as const;
+export type ArticleValidationStatus = (typeof ARTICLE_VALIDATION_STATUSES)[number];
+
+export const ARTICLE_PUBLISHING_STATUSES = [
+  'queued',
+  'imported_draft',
+  'published',
+  'unpublished',
+  'archived',
+  'rejected',
+  'withdrawn',
+  'duplicate',
+] as const;
+export type ArticlePublishingStatus = (typeof ARTICLE_PUBLISHING_STATUSES)[number];
+
+export const IMAGE_RIGHTS_STATUSES = [
+  'source_link_only',
+  'publisher_permitted',
+  'rehost_authorized',
+  'restricted',
+] as const;
+export type ImageRightsStatus = (typeof IMAGE_RIGHTS_STATUSES)[number];
+
+export const IMPORT_EXECUTION_STATUSES = [
+  'running',
+  'success',
+  'partial',
+  'failed',
+  'paused',
+] as const;
+export type ImportExecutionStatus = (typeof IMPORT_EXECUTION_STATUSES)[number];
+
+export const PUBLISHER_ALERT_TYPES = [
+  'connection_failure',
+  'rss_parse_failure',
+  'repeated_failures',
+  'duplicate_spike',
+  'invalid_articles',
+  'trust_deterioration',
+  'auto_publish_paused',
+  'review_needed',
+] as const;
+export type PublisherAlertType = (typeof PUBLISHER_ALERT_TYPES)[number];
+
 export const NEWS_STATUSES = [
   'pending_review',
   'published',

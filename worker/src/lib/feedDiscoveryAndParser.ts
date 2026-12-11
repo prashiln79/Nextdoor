@@ -1,0 +1,1027 @@
+import { PolicyError } from './mediaPolicy';
+import {
+  assertSafeExternalUrl,
+  canonicalizeArticleUrl,
+  checkRobotsTxtForUrl,
+  fetchBoundedExternalText,
+} from './urlSecurity';
+
+export type WorkerSourceType =
+  | 'rss'
+  | 'atom'
+  | 'api'
+  | 'sitemap'
+  | 'manual_url'
+  | 'podcast_rss';
+
+export type WorkerContentClassification =
+  | 'news_article'
+  | 'podcast_audio'
+  | 'video'
+  | 'unknown';
+
+export interface SourceAdapterConfigInput {
+  kind: 'rss_atom' | 'sitemap' | 'json_api' | 'manual_url';
+  itemsPath?: string;
+  titleField?: string;
+  urlField?: string;
+  summaryField?: string;
+  publishedAtField?: string;
+  thumbnailField?: string;
+  authorField?: string;
+  categoryField?: string;
+  customHeaders?: Record<string, string>;
+}
+
+export interface DiscoveredSourceCandidate {
+  sourceUrl: string;
+  feedUrl: string;
+  sourceType: WorkerSourceType;
+  contentClassification: WorkerContentClassification;
+  title: string;
+  description: string;
+  discoveryStatus: 'detected' | 'tested' | 'error';
+  lastTestedAt: number | null;
+  robotsAllowed: boolean;
+  warnings: string[];
+  sampleCount: number;
+}
+
+export interface ParsedFeedArticleSample {
+  externalArticleId: string;
+  originalUrl: string;
+  canonicalUrl: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string | null;
+  publishedAt: number | null;
+  author: string | null;
+  categoryRaw: string | null;
+  articleSource: string;
+  isAudioEnclosure: boolean;
+  parseWarnings: string[];
+}
+
+export interface FeedTestResult {
+  sourceUrl: string;
+  feedUrl: string;
+  sourceType: WorkerSourceType;
+  contentClassification: WorkerContentClassification;
+  feedTitle: string;
+  feedDescription: string;
+  robotsAllowed: boolean;
+  validStructure: boolean;
+  errors: string[];
+  warnings: string[];
+  samples: ParsedFeedArticleSample[];
+}
+
+const MAX_EXCERPT_CHARS = 450;
+const MAX_ITEMS_PER_PARSE = 50;
+
+export function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    });
+}
+
+export function stripHtmlToExcerpt(raw: string, maxLen = MAX_EXCERPT_CHARS): string {
+  const withoutTags = decodeHtmlEntities(raw)
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (withoutTags.length <= maxLen) return withoutTags;
+  return `${withoutTags.slice(0, maxLen - 3).trimEnd()}...`;
+}
+
+function extractAttributes(attrString: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRegex = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrRegex.exec(attrString)) !== null) {
+    const key = match[1]!.toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs[key] = decodeHtmlEntities(val.trim());
+  }
+  return attrs;
+}
+
+function readFirstTagText(block: string, tagNames: readonly string[]): string {
+  for (const tag of tagNames) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i');
+    const match = re.exec(block);
+    if (match?.[1]) {
+      const cleaned = decodeHtmlEntities(match[1]).trim();
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+function extractAllBlocks(xml: string, tagName: string): string[] {
+  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`<${escaped}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${escaped}>`, 'gi');
+  const out: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(xml)) !== null && out.length < MAX_ITEMS_PER_PARSE) {
+    out.push(match[0]);
+  }
+  return out;
+}
+
+function parseTimestamp(rawDate: string): number | null {
+  const trimmed = rawDate.trim();
+  if (!trimmed) return null;
+  if (/^\d{10,13}$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return trimmed.length === 10 ? num * 1000 : num;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function isAudioMimeOrUrl(typeOrUrl: string): boolean {
+  const lower = typeOrUrl.toLowerCase();
+  return (
+    lower.startsWith('audio/') ||
+    /\.(mp3|m4a|aac|ogg|wav|opus)(\?|$)/i.test(lower)
+  );
+}
+
+function isImageMimeOrUrl(type: string, url: string): boolean {
+  const t = type.toLowerCase();
+  const u = url.toLowerCase();
+  if (t.startsWith('image/')) return true;
+  if (/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(u)) return true;
+  return false;
+}
+
+function resolveOptionalThumbnail(rawUrl: string | null, baseUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const resolved = new URL(rawUrl, baseUrl).toString();
+    assertSafeExternalUrl(resolved);
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
+export function classifyFeedSource(params: {
+  feedUrl: string;
+  title: string;
+  description: string;
+  rawXml?: string;
+  detectedType?: WorkerSourceType;
+  samples?: readonly ParsedFeedArticleSample[];
+}): { sourceType: WorkerSourceType; contentClassification: WorkerContentClassification; warnings: string[] } {
+  const warnings: string[] = [];
+  const raw = params.rawXml ?? '';
+  const urlLower = params.feedUrl.toLowerCase();
+  const titleDescLower = `${params.title} ${params.description}`.toLowerCase();
+
+  const hasItunesTags = /xmlns:itunes|<itunes:(author|summary|image|type|category|duration|explicit)|<podcast:/i.test(raw);
+  const samples = params.samples ?? [];
+  const audioCount = samples.filter((s) => s.isAudioEnclosure).length;
+  const audioRatio = samples.length > 0 ? audioCount / samples.length : 0;
+  const hasPodcastKeywords =
+    urlLower.includes('podcast') ||
+    urlLower.includes('anchor.fm') ||
+    urlLower.includes('spreaker') ||
+    urlLower.includes('podbean') ||
+    titleDescLower.includes('podcast');
+
+  if (audioRatio >= 0.4 || hasItunesTags || (hasPodcastKeywords && audioCount > 0)) {
+    warnings.push(
+      'Classified as a Podcast RSS feed (audio/iTunes metadata detected). Keep separate from regular news feeds.'
+    );
+    return {
+      sourceType: 'podcast_rss',
+      contentClassification: 'podcast_audio',
+      warnings,
+    };
+  }
+
+  if (hasPodcastKeywords && params.detectedType !== 'sitemap' && params.detectedType !== 'api') {
+    warnings.push(
+      'URL/title suggests podcast content. Confirm manually before treating as written news articles.'
+    );
+    return {
+      sourceType: 'podcast_rss',
+      contentClassification: 'podcast_audio',
+      warnings,
+    };
+  }
+
+  if (params.detectedType === 'sitemap') {
+    return { sourceType: 'sitemap', contentClassification: 'news_article', warnings };
+  }
+  if (params.detectedType === 'api') {
+    return { sourceType: 'api', contentClassification: 'news_article', warnings };
+  }
+  if (params.detectedType === 'manual_url') {
+    return { sourceType: 'manual_url', contentClassification: 'news_article', warnings };
+  }
+  if (params.detectedType === 'atom') {
+    return { sourceType: 'atom', contentClassification: 'news_article', warnings };
+  }
+
+  return {
+    sourceType: params.detectedType ?? 'rss',
+    contentClassification: 'news_article',
+    warnings,
+  };
+}
+
+export function parseRssOrAtomFeed(params: {
+  xml: string;
+  feedUrl: string;
+  publisherHost?: string;
+}): {
+  detectedType: 'rss' | 'atom';
+  feedTitle: string;
+  feedDescription: string;
+  errors: string[];
+  samples: ParsedFeedArticleSample[];
+} {
+  const xml = params.xml.trim();
+  const isAtom = /<feed[\s>]/i.test(xml) && /<entry[\s>]/i.test(xml);
+  const detectedType: 'rss' | 'atom' = isAtom ? 'atom' : 'rss';
+
+  if (
+    !isAtom &&
+    !/<rss[\s>]/i.test(xml) &&
+    !/<rdf:RDF[\s>]/i.test(xml) &&
+    !/<channel[\s>]/i.test(xml)
+  ) {
+    return {
+      detectedType: 'rss',
+      feedTitle: '',
+      feedDescription: '',
+      errors: ['Document does not appear to be a valid RSS 2.0 or Atom 1.0 feed.'],
+      samples: [],
+    };
+  }
+
+  const headerScope = isAtom
+    ? xml.split(/<entry[\s>]/i)[0] ?? xml
+    : xml.split(/<item[\s>]/i)[0] ?? xml;
+
+  const feedTitle = stripHtmlToExcerpt(readFirstTagText(headerScope, ['title']), 160);
+  const feedDescription = stripHtmlToExcerpt(
+    readFirstTagText(headerScope, ['description', 'subtitle', 'tagline']),
+    300
+  );
+
+  const blocks = extractAllBlocks(xml, isAtom ? 'entry' : 'item');
+  const samples: ParsedFeedArticleSample[] = [];
+  const articleSource = params.publisherHost || new URL(params.feedUrl).hostname;
+
+  for (const block of blocks) {
+    const parseWarnings: string[] = [];
+    const title = stripHtmlToExcerpt(readFirstTagText(block, ['title']), 180);
+
+    let rawLink = '';
+    if (isAtom) {
+      const linkMatches = block.match(/<link\b[^>]*>/gi) ?? [];
+      for (const tag of linkMatches) {
+        const attrs = extractAttributes(tag);
+        if (!attrs.rel || attrs.rel === 'alternate') {
+          rawLink = attrs.href ?? '';
+          if (rawLink) break;
+        }
+      }
+    }
+    if (!rawLink) {
+      rawLink = readFirstTagText(block, ['link', 'guid', 'id']);
+    }
+
+    let originalUrl = '';
+    let canonicalUrl = '';
+    if (rawLink) {
+      try {
+        originalUrl = new URL(rawLink, params.feedUrl).toString();
+        canonicalUrl = canonicalizeArticleUrl(originalUrl);
+      } catch {
+        parseWarnings.push('Invalid or unsafe article URL');
+      }
+    } else {
+      parseWarnings.push('Missing article link');
+    }
+
+    const rawGuid = readFirstTagText(block, ['guid', 'id']) || canonicalUrl || title;
+    const rawDesc = readFirstTagText(block, [
+      'description',
+      'summary',
+      'content:encoded',
+      'content',
+      'itunes:summary',
+    ]);
+    const description = stripHtmlToExcerpt(rawDesc, MAX_EXCERPT_CHARS);
+
+    const rawDate = readFirstTagText(block, [
+      'pubDate',
+      'published',
+      'updated',
+      'dc:date',
+    ]);
+    const publishedAt = parseTimestamp(rawDate);
+    if (!publishedAt) {
+      parseWarnings.push('Missing or unparseable publication timestamp');
+    }
+
+    const author =
+      stripHtmlToExcerpt(
+        readFirstTagText(block, ['dc:creator', 'author', 'itunes:author']),
+        100
+      ) || null;
+    const categoryRaw =
+      stripHtmlToExcerpt(readFirstTagText(block, ['category']), 60) || null;
+
+    let isAudioEnclosure = /<itunes:duration|<enclosure[^>]+audio\//i.test(block);
+    let rawThumb: string | null = null;
+
+    const enclosureTags = block.match(/<(?:enclosure|media:content|media:thumbnail)\b[^>]*>/gi) ?? [];
+    for (const tag of enclosureTags) {
+      const attrs = extractAttributes(tag);
+      const url = attrs.url ?? '';
+      const type = attrs.type ?? '';
+      const medium = (attrs.medium ?? '').toLowerCase();
+
+      if (isAudioMimeOrUrl(type) || isAudioMimeOrUrl(url) || medium === 'audio') {
+        isAudioEnclosure = true;
+      }
+      if (!rawThumb && url && (tag.toLowerCase().includes('media:thumbnail') || medium === 'image' || isImageMimeOrUrl(type, url))) {
+        rawThumb = url;
+      }
+    }
+
+    if (!rawThumb && rawDesc) {
+      const imgMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(decodeHtmlEntities(rawDesc));
+      if (imgMatch?.[1]) rawThumb = imgMatch[1];
+    }
+
+    const thumbnailUrl = resolveOptionalThumbnail(rawThumb, params.feedUrl);
+    if (!title) {
+      parseWarnings.push('Missing article title');
+    }
+
+    samples.push({
+      externalArticleId: rawGuid.slice(0, 240),
+      originalUrl,
+      canonicalUrl,
+      title,
+      description,
+      thumbnailUrl,
+      publishedAt,
+      author,
+      categoryRaw,
+      articleSource,
+      isAudioEnclosure,
+      parseWarnings,
+    });
+  }
+
+  return {
+    detectedType,
+    feedTitle: feedTitle || articleSource,
+    feedDescription,
+    errors: samples.length === 0 ? ['Feed parsed with 0 items.'] : [],
+    samples,
+  };
+}
+
+export function parseSitemapXml(params: {
+  xml: string;
+  sitemapUrl: string;
+}): {
+  isIndex: boolean;
+  childSitemaps: string[];
+  samples: ParsedFeedArticleSample[];
+  errors: string[];
+} {
+  const xml = params.xml.trim();
+  if (!/<urlset[\s>]/i.test(xml) && !/<sitemapindex[\s>]/i.test(xml)) {
+    return {
+      isIndex: false,
+      childSitemaps: [],
+      samples: [],
+      errors: ['XML is not a valid sitemap <urlset> or <sitemapindex>.'],
+    };
+  }
+
+  const host = new URL(params.sitemapUrl).hostname;
+  if (/<sitemapindex[\s>]/i.test(xml)) {
+    const childBlocks = extractAllBlocks(xml, 'sitemap');
+    const childSitemaps: string[] = [];
+    for (const block of childBlocks) {
+      const loc = readFirstTagText(block, ['loc']);
+      try {
+        if (loc) childSitemaps.push(assertSafeExternalUrl(loc).toString());
+      } catch {
+        // Ignore unsafe child sitemap
+      }
+    }
+    return {
+      isIndex: true,
+      childSitemaps,
+      samples: [],
+      errors: [],
+    };
+  }
+
+  const urlBlocks = extractAllBlocks(xml, 'url');
+  const samples: ParsedFeedArticleSample[] = [];
+  for (const block of urlBlocks) {
+    const loc = readFirstTagText(block, ['loc']);
+    if (!loc) continue;
+    let canonicalUrl = '';
+    try {
+      canonicalUrl = canonicalizeArticleUrl(loc);
+    } catch {
+      continue;
+    }
+
+    const newsTitle = readFirstTagText(block, ['news:title', 'title']);
+    const fallbackSlugTitle = decodeURIComponent(
+      new URL(canonicalUrl).pathname.split('/').filter(Boolean).pop() ?? ''
+    )
+      .replace(/[-_]+/g, ' ')
+      .replace(/\.(html?|php|aspx)$/i, '')
+      .trim();
+
+    const title = stripHtmlToExcerpt(newsTitle || fallbackSlugTitle, 180);
+    const pubRaw = readFirstTagText(block, ['news:publication_date', 'lastmod']);
+    const publishedAt = parseTimestamp(pubRaw);
+    const thumbRaw = readFirstTagText(block, ['image:loc']);
+    const thumbnailUrl = resolveOptionalThumbnail(thumbRaw || null, params.sitemapUrl);
+
+    samples.push({
+      externalArticleId: canonicalUrl.slice(0, 240),
+      originalUrl: loc,
+      canonicalUrl,
+      title,
+      description: '',
+      thumbnailUrl,
+      publishedAt,
+      author: null,
+      categoryRaw: readFirstTagText(block, ['news:keywords']) || null,
+      articleSource: host,
+      isAudioEnclosure: false,
+      parseWarnings: newsTitle ? [] : ['Sitemap entry lacks <news:title>; review metadata before publishing.'],
+    });
+  }
+
+  return {
+    isIndex: false,
+    childSitemaps: [],
+    samples,
+    errors: samples.length === 0 ? ['Sitemap contained 0 valid URLs.'] : [],
+  };
+}
+
+function readNestedValue(obj: unknown, pathExpr?: string): unknown {
+  if (!obj || typeof obj !== 'object') return undefined;
+  if (!pathExpr) return obj;
+  const parts = pathExpr.split('.').filter(Boolean);
+  let cursor: unknown = obj;
+  for (const part of parts) {
+    if (!cursor || typeof cursor !== 'object') return undefined;
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return cursor;
+}
+
+export function parseJsonApiFeed(params: {
+  jsonText: string;
+  apiUrl: string;
+  adapter?: SourceAdapterConfigInput;
+}): {
+  samples: ParsedFeedArticleSample[];
+  errors: string[];
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(params.jsonText);
+  } catch {
+    return { samples: [], errors: ['API response is not valid JSON.'] };
+  }
+
+  const candidateList = params.adapter?.itemsPath
+    ? readNestedValue(parsed, params.adapter.itemsPath)
+    : Array.isArray(parsed)
+      ? parsed
+      : (parsed as Record<string, unknown>)?.items ??
+        (parsed as Record<string, unknown>)?.articles ??
+        (parsed as Record<string, unknown>)?.data ??
+        (parsed as Record<string, unknown>)?.results;
+
+  if (!Array.isArray(candidateList)) {
+    return {
+      samples: [],
+      errors: ['Could not locate article array in JSON response. Configure "itemsPath" in API adapter.'],
+    };
+  }
+
+  const cfg = params.adapter;
+  const host = new URL(params.apiUrl).hostname;
+  const samples: ParsedFeedArticleSample[] = [];
+
+  for (const row of candidateList.slice(0, MAX_ITEMS_PER_PARSE)) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as Record<string, unknown>;
+    const rawUrl = String(
+      readNestedValue(rec, cfg?.urlField) ?? rec.url ?? rec.link ?? rec.canonicalUrl ?? ''
+    ).trim();
+    const title = stripHtmlToExcerpt(
+      String(readNestedValue(rec, cfg?.titleField) ?? rec.title ?? rec.headline ?? ''),
+      180
+    );
+    const description = stripHtmlToExcerpt(
+      String(
+        readNestedValue(rec, cfg?.summaryField) ??
+          rec.description ??
+          rec.summary ??
+          rec.excerpt ??
+          ''
+      ),
+      MAX_EXCERPT_CHARS
+    );
+    const pubRaw = String(
+      readNestedValue(rec, cfg?.publishedAtField) ??
+        rec.publishedAt ??
+        rec.pubDate ??
+        rec.date ??
+        ''
+    );
+    const thumbRaw = readNestedValue(rec, cfg?.thumbnailField) ?? rec.thumbnailUrl ?? rec.image ?? rec.urlToImage;
+    const authorRaw = readNestedValue(rec, cfg?.authorField) ?? rec.author;
+    const categoryRaw = readNestedValue(rec, cfg?.categoryField) ?? rec.category;
+
+    let canonicalUrl = '';
+    const parseWarnings: string[] = [];
+    if (rawUrl) {
+      try {
+        canonicalUrl = canonicalizeArticleUrl(new URL(rawUrl, params.apiUrl).toString());
+      } catch {
+        parseWarnings.push('Invalid article URL');
+      }
+    } else {
+      parseWarnings.push('Missing article URL');
+    }
+    const publishedAt = parseTimestamp(pubRaw);
+    if (!publishedAt) parseWarnings.push('Invalid or missing publication timestamp');
+    if (!title) parseWarnings.push('Missing title');
+
+    samples.push({
+      externalArticleId: String(rec.id ?? (canonicalUrl || title)).slice(0, 240),
+      originalUrl: rawUrl,
+      canonicalUrl,
+      title,
+      description,
+      thumbnailUrl: resolveOptionalThumbnail(typeof thumbRaw === 'string' ? thumbRaw : null, params.apiUrl),
+      publishedAt,
+      author: typeof authorRaw === 'string' ? stripHtmlToExcerpt(authorRaw, 100) || null : null,
+      categoryRaw: typeof categoryRaw === 'string' ? stripHtmlToExcerpt(categoryRaw, 60) || null : null,
+      articleSource: host,
+      isAudioEnclosure: false,
+      parseWarnings,
+    });
+  }
+
+  return {
+    samples,
+    errors: samples.length === 0 ? ['JSON API returned 0 extractable articles.'] : [],
+  };
+}
+
+export function extractHtmlAlternateFeeds(
+  html: string,
+  baseUrl: string
+): Array<{ url: string; sourceType: 'rss' | 'atom'; title: string }> {
+  const results: Array<{ url: string; sourceType: 'rss' | 'atom'; title: string }> = [];
+  const seen = new Set<string>();
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+
+  for (const tag of linkTags) {
+    const attrs = extractAttributes(tag);
+    const rel = (attrs.rel ?? '').toLowerCase();
+    const type = (attrs.type ?? '').toLowerCase();
+    const href = attrs.href ?? '';
+    if (!href || !rel.includes('alternate')) continue;
+    if (!type.includes('rss') && !type.includes('atom') && !type.includes('xml')) continue;
+    try {
+      const resolved = assertSafeExternalUrl(new URL(href, baseUrl).toString()).toString();
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      results.push({
+        url: resolved,
+        sourceType: type.includes('atom') ? 'atom' : 'rss',
+        title: attrs.title || '',
+      });
+    } catch {
+      // Skip unsafe link targets
+    }
+  }
+  return results;
+}
+
+export function extractHtmlArticleMetadata(
+  html: string,
+  pageUrl: string
+): ParsedFeedArticleSample {
+  const metas = html.match(/<meta\b[^>]*>/gi) ?? [];
+  const metaMap = new Map<string, string>();
+  for (const tag of metas) {
+    const attrs = extractAttributes(tag);
+    const key = (attrs.property || attrs.name || '').toLowerCase();
+    const val = attrs.content || '';
+    if (key && val && !metaMap.has(key)) {
+      metaMap.set(key, val);
+    }
+  }
+
+  let canonicalRaw = pageUrl;
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  for (const tag of linkTags) {
+    const attrs = extractAttributes(tag);
+    if ((attrs.rel ?? '').toLowerCase() === 'canonical' && attrs.href) {
+      canonicalRaw = attrs.href;
+      break;
+    }
+  }
+
+  const host = new URL(pageUrl).hostname;
+  const rawTitle =
+    metaMap.get('og:title') ||
+    metaMap.get('twitter:title') ||
+    readFirstTagText(html, ['title']);
+  const rawDesc =
+    metaMap.get('og:description') ||
+    metaMap.get('description') ||
+    metaMap.get('twitter:description') ||
+    '';
+  const rawPub =
+    metaMap.get('article:published_time') ||
+    metaMap.get('og:published_time') ||
+    metaMap.get('pubdate') ||
+    metaMap.get('date') ||
+    '';
+  const rawImage = metaMap.get('og:image') || metaMap.get('twitter:image') || null;
+  const author = metaMap.get('author') || metaMap.get('article:author') || null;
+  const categoryRaw = metaMap.get('article:section') || null;
+
+  let canonicalUrl = '';
+  const parseWarnings: string[] = [];
+  try {
+    const resolved = new URL(canonicalRaw, pageUrl).toString();
+    canonicalUrl = canonicalizeArticleUrl(resolved);
+  } catch {
+    canonicalUrl = canonicalizeArticleUrl(pageUrl);
+    parseWarnings.push('Canonical URL invalid; defaulted to submitted URL');
+  }
+
+  const publishedAt = parseTimestamp(rawPub);
+  if (!publishedAt) {
+    parseWarnings.push('No publication timestamp metadata found; admin verification recommended.');
+  }
+
+  return {
+    externalArticleId: canonicalUrl.slice(0, 240),
+    originalUrl: pageUrl,
+    canonicalUrl,
+    title: stripHtmlToExcerpt(rawTitle, 180),
+    description: stripHtmlToExcerpt(rawDesc, MAX_EXCERPT_CHARS),
+    thumbnailUrl: resolveOptionalThumbnail(rawImage, pageUrl),
+    publishedAt,
+    author: author ? stripHtmlToExcerpt(author, 100) : null,
+    categoryRaw: categoryRaw ? stripHtmlToExcerpt(categoryRaw, 60) : null,
+    articleSource: host,
+    isAudioEnclosure: false,
+    parseWarnings,
+  };
+}
+
+/**
+ * Fetches and tests any candidate news source (RSS, Atom, Sitemap, JSON API, or manual URL),
+ * classifying podcast audio feeds separately from written news sources.
+ */
+export async function testExternalNewsSource(params: {
+  feedUrl: string;
+  sourceType?: WorkerSourceType;
+  adapter?: SourceAdapterConfigInput;
+  respectRobotsTxt?: boolean;
+  userAgent?: string;
+  fetcher?: typeof fetch;
+}): Promise<FeedTestResult> {
+  const safeUrl = assertSafeExternalUrl(params.feedUrl).toString();
+  const robots = params.respectRobotsTxt === false
+    ? { allowed: true, sitemaps: [] }
+    : await checkRobotsTxtForUrl({
+        targetUrl: safeUrl,
+        fetcher: params.fetcher,
+        userAgent: params.userAgent,
+      });
+
+  if (!robots.allowed) {
+    return {
+      sourceUrl: safeUrl,
+      feedUrl: safeUrl,
+      sourceType: params.sourceType ?? 'rss',
+      contentClassification: 'unknown',
+      feedTitle: '',
+      feedDescription: '',
+      robotsAllowed: false,
+      validStructure: false,
+      errors: ['Access disallowed by publisher robots.txt policy.'],
+      warnings: [],
+      samples: [],
+    };
+  }
+
+  const res = await fetchBoundedExternalText({
+    url: safeUrl,
+    fetcher: params.fetcher,
+    userAgent: params.userAgent,
+    customHeaders: params.adapter?.customHeaders,
+  });
+
+  if (res.status < 200 || res.status >= 300) {
+    return {
+      sourceUrl: safeUrl,
+      feedUrl: res.finalUrl,
+      sourceType: params.sourceType ?? 'rss',
+      contentClassification: 'unknown',
+      feedTitle: '',
+      feedDescription: '',
+      robotsAllowed: true,
+      validStructure: false,
+      errors: [`Source returned HTTP ${res.status}.`],
+      warnings: [],
+      samples: [],
+    };
+  }
+
+  if (params.sourceType === 'manual_url') {
+    const sample = extractHtmlArticleMetadata(res.text, res.finalUrl);
+    const validStructure = Boolean(sample.title && sample.canonicalUrl);
+    return {
+      sourceUrl: safeUrl,
+      feedUrl: res.finalUrl,
+      sourceType: 'manual_url',
+      contentClassification: 'news_article',
+      feedTitle: sample.title || new URL(res.finalUrl).hostname,
+      feedDescription: sample.description,
+      robotsAllowed: true,
+      validStructure,
+      errors: validStructure ? [] : ['Could not extract article headline from target page.'],
+      warnings: sample.parseWarnings,
+      samples: validStructure ? [sample] : [],
+    };
+  }
+
+  if (params.sourceType === 'api' || res.contentType.toLowerCase().includes('json')) {
+    const parsedApi = parseJsonApiFeed({
+      jsonText: res.text,
+      apiUrl: res.finalUrl,
+      adapter: params.adapter,
+    });
+    const host = new URL(res.finalUrl).hostname;
+    return {
+      sourceUrl: safeUrl,
+      feedUrl: res.finalUrl,
+      sourceType: 'api',
+      contentClassification: 'news_article',
+      feedTitle: `${host} API`,
+      feedDescription: 'JSON API News Adapter',
+      robotsAllowed: true,
+      validStructure: parsedApi.errors.length === 0 && parsedApi.samples.length > 0,
+      errors: parsedApi.errors,
+      warnings: [],
+      samples: parsedApi.samples,
+    };
+  }
+
+  const trimmed = res.text.trim();
+  if (
+    params.sourceType === 'sitemap' ||
+    /<(urlset|sitemapindex)[\s>]/i.test(trimmed)
+  ) {
+    const parsedSitemap = parseSitemapXml({ xml: trimmed, sitemapUrl: res.finalUrl });
+    let samples = parsedSitemap.samples;
+    const warnings: string[] = [];
+
+    if (parsedSitemap.isIndex && parsedSitemap.childSitemaps.length > 0) {
+      const prioritized = [
+        ...parsedSitemap.childSitemaps.filter((u) => /news|post|article/i.test(u)),
+        ...parsedSitemap.childSitemaps.filter((u) => !/news|post|article/i.test(u)),
+      ].slice(0, 2);
+
+      for (const childUrl of prioritized) {
+        try {
+          const childRes = await fetchBoundedExternalText({
+            url: childUrl,
+            fetcher: params.fetcher,
+            userAgent: params.userAgent,
+          });
+          if (childRes.status >= 200 && childRes.status < 300) {
+            const childParsed = parseSitemapXml({ xml: childRes.text, sitemapUrl: childRes.finalUrl });
+            samples = [...samples, ...childParsed.samples].slice(0, MAX_ITEMS_PER_PARSE);
+          }
+        } catch {
+          warnings.push(`Failed reading child sitemap: ${childUrl}`);
+        }
+      }
+    }
+
+    return {
+      sourceUrl: safeUrl,
+      feedUrl: res.finalUrl,
+      sourceType: 'sitemap',
+      contentClassification: 'news_article',
+      feedTitle: `${new URL(res.finalUrl).hostname} Sitemap`,
+      feedDescription: 'XML Sitemap article discovery',
+      robotsAllowed: true,
+      validStructure: parsedSitemap.errors.length === 0 && samples.length > 0,
+      errors: parsedSitemap.errors,
+      warnings,
+      samples,
+    };
+  }
+
+  // RSS / Atom feed parse + podcast distinction
+  const parsedFeed = parseRssOrAtomFeed({
+    xml: trimmed,
+    feedUrl: res.finalUrl,
+    publisherHost: new URL(res.finalUrl).hostname,
+  });
+
+  const classified = classifyFeedSource({
+    feedUrl: res.finalUrl,
+    title: parsedFeed.feedTitle,
+    description: parsedFeed.feedDescription,
+    rawXml: trimmed,
+    detectedType: parsedFeed.detectedType,
+    samples: parsedFeed.samples,
+  });
+
+  return {
+    sourceUrl: safeUrl,
+    feedUrl: res.finalUrl,
+    sourceType: classified.sourceType,
+    contentClassification: classified.contentClassification,
+    feedTitle: parsedFeed.feedTitle,
+    feedDescription: parsedFeed.feedDescription,
+    robotsAllowed: true,
+    validStructure: parsedFeed.errors.length === 0 && parsedFeed.samples.length > 0,
+    errors: parsedFeed.errors,
+    warnings: classified.warnings,
+    samples: parsedFeed.samples,
+  };
+}
+
+/**
+ * Discovers candidate RSS, Atom, and Sitemap sources starting from a publisher's website URL.
+ * Reachable sources are returned with discoveryStatus = 'detected' or 'tested' (never auto-verified).
+ */
+export async function discoverPublisherSources(params: {
+  websiteUrl: string;
+  respectRobotsTxt?: boolean;
+  userAgent?: string;
+  fetcher?: typeof fetch;
+}): Promise<{
+  websiteUrl: string;
+  robotsAllowed: boolean;
+  sources: DiscoveredSourceCandidate[];
+}> {
+  const parsedHome = assertSafeExternalUrl(params.websiteUrl);
+  const homeUrl = parsedHome.toString();
+  const origin = `${parsedHome.protocol}//${parsedHome.host}`;
+  const fetcher = params.fetcher ?? fetch;
+  const robotsCache = new Map<string, string>();
+
+  const robots = params.respectRobotsTxt === false
+    ? { allowed: true, sitemaps: [] }
+    : await checkRobotsTxtForUrl({
+        targetUrl: homeUrl,
+        fetcher,
+        userAgent: params.userAgent,
+        cache: robotsCache,
+      });
+
+  if (!robots.allowed) {
+    throw new PolicyError(403, 'Publisher website disallows crawling in robots.txt.');
+  }
+
+  const candidateMap = new Map<string, { type?: WorkerSourceType; title?: string }>();
+  for (const sm of robots.sitemaps.slice(0, 4)) {
+    candidateMap.set(sm, { type: 'sitemap', title: 'Declared in robots.txt' });
+  }
+
+  try {
+    const homeRes = await fetchBoundedExternalText({
+      url: homeUrl,
+      fetcher,
+      maxBytes: 1024 * 1024,
+      timeoutMs: 8_000,
+      userAgent: params.userAgent,
+    });
+    if (homeRes.status >= 200 && homeRes.status < 300) {
+      const altFeeds = extractHtmlAlternateFeeds(homeRes.text, homeRes.finalUrl);
+      for (const feed of altFeeds) {
+        candidateMap.set(feed.url, { type: feed.sourceType, title: feed.title });
+      }
+    }
+  } catch {
+    // Homepage optional if common endpoints exist
+  }
+
+  const commonPaths: Array<{ path: string; type: WorkerSourceType }> = [
+    { path: '/feed', type: 'rss' },
+    { path: '/rss', type: 'rss' },
+    { path: '/rss.xml', type: 'rss' },
+    { path: '/atom.xml', type: 'atom' },
+    { path: '/news-sitemap.xml', type: 'sitemap' },
+    { path: '/sitemap.xml', type: 'sitemap' },
+  ];
+
+  for (const probe of commonPaths) {
+    const candidateUrl = `${origin}${probe.path}`;
+    if (!candidateMap.has(candidateUrl) && candidateMap.size < 10) {
+      candidateMap.set(candidateUrl, { type: probe.type });
+    }
+  }
+
+  const testedSources: DiscoveredSourceCandidate[] = [];
+  const entries = Array.from(candidateMap.entries()).slice(0, 8);
+  const results = await Promise.allSettled(
+    entries.map(([candidateUrl, meta]) =>
+      testExternalNewsSource({
+        feedUrl: candidateUrl,
+        sourceType: meta.type,
+        respectRobotsTxt: params.respectRobotsTxt,
+        userAgent: params.userAgent,
+        fetcher,
+      })
+    )
+  );
+
+  const now = Date.now();
+  results.forEach((result, idx) => {
+    const [candidateUrl, meta] = entries[idx]!;
+    if (result.status !== 'fulfilled') return;
+    const tested = result.value;
+    if (!tested.validStructure && tested.errors.length > 0 && tested.samples.length === 0) {
+      return;
+    }
+
+    testedSources.push({
+      sourceUrl: homeUrl,
+      feedUrl: tested.feedUrl || candidateUrl,
+      sourceType: tested.sourceType,
+      contentClassification: tested.contentClassification,
+      title: tested.feedTitle || meta.title || candidateUrl,
+      description: tested.feedDescription,
+      discoveryStatus: tested.validStructure ? 'detected' : 'error',
+      lastTestedAt: now,
+      robotsAllowed: tested.robotsAllowed,
+      warnings: tested.warnings,
+      sampleCount: tested.samples.length,
+    });
+  });
+
+  // Deduplicate by resolved final feedUrl
+  const uniqueByFeedUrl = new Map<string, DiscoveredSourceCandidate>();
+  for (const s of testedSources) {
+    if (!uniqueByFeedUrl.has(s.feedUrl)) {
+      uniqueByFeedUrl.set(s.feedUrl, s);
+    }
+  }
+
+  return {
+    websiteUrl: homeUrl,
+    robotsAllowed: true,
+    sources: Array.from(uniqueByFeedUrl.values()),
+  };
+}

@@ -1,0 +1,1194 @@
+import {
+  firestoreGetDoc,
+  firestoreListCollection,
+  firestorePatchDoc,
+  firestoreQueryByField,
+  firestoreSetDoc,
+} from './firebaseRestAdmin';
+import type { VerifiedFirebaseUser } from './firebaseAuth';
+import {
+  discoverPublisherSources,
+  testExternalNewsSource,
+  type SourceAdapterConfigInput,
+  type WorkerSourceType,
+} from './feedDiscoveryAndParser';
+import { PolicyError } from './mediaPolicy';
+import {
+  buildPublicNewsItemFromArticle,
+  computeArticleContentFingerprint,
+  createPublisherAdminAlert,
+  DEFAULT_PUBLISHING_SETTINGS,
+  detectDuplicateArticle,
+  evaluateArticleValidationAndDecision,
+  getPublishingSettings,
+  mapRawCategoryToFeedCategory,
+  matchConservativeGoaLocality,
+  recordPublisherAuditLog,
+  runScheduledNewsSyncCycle,
+  syncPublisherSource,
+  type NewsArticleRecord,
+  type NewsFeedCategory,
+  type PublisherRecord,
+  type PublisherSourceRecord,
+  type PublisherTrustLevel,
+  type PublisherVerificationStatus,
+  type PublishingMode,
+  type PublishingSettingsRecord,
+} from './newsEngine';
+import { assertSafeExternalUrl, canonicalizeArticleUrl, sha256Hex } from './urlSecurity';
+import type { WorkerEnv } from '../types/env';
+
+type JsonResponder = (
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>
+) => Response;
+
+function requireStaff(user: VerifiedFirebaseUser): void {
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'deleted') {
+    throw new PolicyError(403, 'Staff account is suspended.');
+  }
+  if (user.role !== 'admin' && user.role !== 'moderator') {
+    throw new PolicyError(403, 'Admin or moderator authorization required.');
+  }
+}
+
+function requireAdmin(user: VerifiedFirebaseUser): void {
+  requireStaff(user);
+  if (user.role !== 'admin') {
+    throw new PolicyError(403, 'Administrator role required for publisher governance.');
+  }
+}
+
+function requireServiceAccount(env: WorkerEnv): string {
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    throw new PolicyError(
+      501,
+      'FIREBASE_SERVICE_ACCOUNT_JSON secret is required on the Worker to manage news persistence.'
+    );
+  }
+  return env.FIREBASE_SERVICE_ACCOUNT_JSON;
+}
+
+async function parseJson<T>(request: Request): Promise<T> {
+  try {
+    return (await request.json()) as T;
+  } catch {
+    throw new PolicyError(400, 'Invalid JSON body.');
+  }
+}
+
+async function applySingleArticleDecision(params: {
+  saJson: string;
+  user: VerifiedFirebaseUser;
+  articleId: string;
+  action:
+    | 'approve_publish'
+    | 'reject'
+    | 'ignore'
+    | 'mark_duplicate'
+    | 'unpublish'
+    | 'archive'
+    | 'withdraw'
+    | 'correct'
+    | 'edit_metadata'
+    | 'flag_source';
+  title?: string;
+  description?: string;
+  categoryId?: NewsFeedCategory;
+  categoryLabel?: string;
+  localityIds?: string[];
+  note?: string;
+  duplicateOfArticleId?: string;
+}): Promise<NewsArticleRecord> {
+  const existing = await firestoreGetDoc<NewsArticleRecord>(
+    params.saJson,
+    'newsArticles',
+    params.articleId
+  );
+  if (!existing || !existing.id) {
+    throw new PolicyError(404, `Article "${params.articleId}" not found.`);
+  }
+
+  const now = Date.now();
+  const nextTitle = params.title?.trim() ? params.title.trim().slice(0, 180) : existing.title;
+  const nextDesc =
+    typeof params.description === 'string'
+      ? params.description.trim().slice(0, 500)
+      : existing.description;
+  const nextCategoryId = params.categoryId ?? existing.categoryId;
+  const nextCategoryLabel = params.categoryLabel?.trim() || existing.categoryLabel;
+  const nextLocalityIds =
+    Array.isArray(params.localityIds) && params.localityIds.length > 0
+      ? params.localityIds
+      : existing.localityIds;
+
+  let publishingStatus = existing.publishingStatus;
+  let reviewRequired = existing.reviewRequired;
+  let isWithdrawn = existing.isWithdrawn;
+  let publishedAt = existing.publishedAt;
+  let rejectionReason = existing.rejectionReason;
+  let duplicateOf = existing.duplicateOfArticleId ?? null;
+  let validationStatus = existing.validationStatus;
+
+  if (params.action === 'approve_publish') {
+    publishingStatus = 'published';
+    reviewRequired = false;
+    isWithdrawn = false;
+    publishedAt = publishedAt ?? now;
+    rejectionReason = null;
+    validationStatus = 'valid';
+  } else if (params.action === 'reject') {
+    publishingStatus = 'rejected';
+    reviewRequired = false;
+    rejectionReason = params.note?.trim() || 'Rejected by moderator';
+  } else if (params.action === 'ignore') {
+    publishingStatus = 'archived';
+    reviewRequired = false;
+  } else if (params.action === 'mark_duplicate') {
+    publishingStatus = 'duplicate';
+    validationStatus = 'duplicate';
+    reviewRequired = false;
+    duplicateOf = params.duplicateOfArticleId ?? null;
+  } else if (params.action === 'unpublish') {
+    publishingStatus = 'unpublished';
+  } else if (params.action === 'archive') {
+    publishingStatus = 'archived';
+  } else if (params.action === 'withdraw') {
+    publishingStatus = 'withdrawn';
+    isWithdrawn = true;
+  }
+
+  const updated: NewsArticleRecord = {
+    ...existing,
+    title: nextTitle,
+    description: nextDesc,
+    categoryId: nextCategoryId,
+    categoryLabel: nextCategoryLabel,
+    localityIds: nextLocalityIds,
+    publishingStatus,
+    reviewRequired,
+    isWithdrawn,
+    publishedAt,
+    rejectionReason,
+    duplicateOfArticleId: duplicateOf,
+    validationStatus,
+    updatedAt: now,
+  };
+
+  await firestoreSetDoc(params.saJson, 'newsArticles', updated.id, updated);
+
+  if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
+    const publicNews = buildPublicNewsItemFromArticle(updated);
+    if (params.action === 'correct') {
+      publicNews.status = 'corrected';
+      const corrId = `corr_${now}`;
+      await firestoreSetDoc(params.saJson, `news/${updated.id}/corrections`, corrId, {
+        id: corrId,
+        summary: params.note?.trim() || 'Editorial metadata correction',
+        ...(updated.title !== existing.title ? { previousHeadline: existing.title } : {}),
+        correctedBy: params.user.uid,
+        correctedAt: now,
+      });
+    }
+    await firestoreSetDoc(params.saJson, 'news', updated.id, publicNews);
+  } else if (
+    params.action === 'unpublish' ||
+    params.action === 'archive' ||
+    params.action === 'withdraw' ||
+    params.action === 'reject' ||
+    params.action === 'mark_duplicate'
+  ) {
+    await firestorePatchDoc(params.saJson, 'news', updated.id, {
+      status: 'removed',
+      isWithdrawn: updated.isWithdrawn,
+      updatedAt: now,
+    }).catch(() => undefined);
+  }
+
+  if (params.action === 'withdraw' || params.action === 'flag_source') {
+    const pub = await firestoreGetDoc<PublisherRecord>(
+      params.saJson,
+      'publishers',
+      existing.publisherId
+    );
+    if (pub) {
+      const prevMetrics = pub.qualityMetrics ?? {
+        feedAvailabilityPct: 100,
+        invalidArticlePct: 0,
+        duplicateArticlePct: 0,
+        brokenUrlPct: 0,
+        malformedArticlePct: 0,
+        correctionWithdrawalCount: 0,
+        moderationIncidentsCount: 0,
+      };
+      await firestorePatchDoc(params.saJson, 'publishers', pub.id, {
+        qualityMetrics: {
+          ...prevMetrics,
+          correctionWithdrawalCount:
+            params.action === 'withdraw'
+              ? prevMetrics.correctionWithdrawalCount + 1
+              : prevMetrics.correctionWithdrawalCount,
+          moderationIncidentsCount:
+            params.action === 'flag_source'
+              ? prevMetrics.moderationIncidentsCount + 1
+              : prevMetrics.moderationIncidentsCount,
+        },
+        updatedAt: now,
+      });
+    }
+  }
+
+  await recordPublisherAuditLog(params.saJson, {
+    actorId: params.user.uid,
+    actorRole: params.user.role === 'admin' ? 'admin' : 'moderator',
+    action: `article_${params.action}`,
+    targetType: 'article',
+    targetId: updated.id,
+    publisherId: updated.publisherId,
+    details: params.note?.trim() || `${params.action}: ${updated.title}`,
+  });
+
+  return updated;
+}
+
+export async function handleNewsAdminRoutes(params: {
+  request: Request;
+  env: WorkerEnv;
+  user: VerifiedFirebaseUser;
+  pathname: string;
+  respond: JsonResponder;
+}): Promise<Response | null> {
+  const { request, env, user, pathname, respond } = params;
+  if (!pathname.startsWith('/v1/admin/news/')) {
+    return null;
+  }
+
+  // ── Source Discovery & Test (No Service Account required purely to probe URLs) ─
+  if (request.method === 'POST' && pathname === '/v1/admin/news/sources/discover') {
+    requireStaff(user);
+    const body = await parseJson<{ websiteUrl?: string; respectRobotsTxt?: boolean }>(request);
+    if (!body.websiteUrl) {
+      throw new PolicyError(400, 'websiteUrl is required.');
+    }
+    const discovered = await discoverPublisherSources({
+      websiteUrl: body.websiteUrl,
+      respectRobotsTxt: body.respectRobotsTxt ?? true,
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    });
+    return respond(200, discovered);
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/sources/test') {
+    requireStaff(user);
+    const body = await parseJson<{
+      feedUrl?: string;
+      sourceType?: WorkerSourceType;
+      adapterConfig?: SourceAdapterConfigInput;
+      respectRobotsTxt?: boolean;
+    }>(request);
+    if (!body.feedUrl) {
+      throw new PolicyError(400, 'feedUrl is required.');
+    }
+    const result = await testExternalNewsSource({
+      feedUrl: body.feedUrl,
+      sourceType: body.sourceType,
+      adapter: body.adapterConfig,
+      respectRobotsTxt: body.respectRobotsTxt ?? true,
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    });
+    return respond(200, result);
+  }
+
+  // All remaining routes read/write Firestore via Service Account
+  const saJson = requireServiceAccount(env);
+
+  // ── Publishers Collection ─────────────────────────────────────────────────
+  if (request.method === 'GET' && pathname === '/v1/admin/news/publishers') {
+    requireStaff(user);
+    const publishers = await firestoreListCollection<PublisherRecord>(saJson, 'publishers', 200);
+    publishers.sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    return respond(200, { publishers });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/publishers') {
+    requireAdmin(user);
+    const body = await parseJson<{
+      name?: string;
+      websiteUrl?: string;
+      logoUrl?: string | null;
+      description?: string;
+      country?: string;
+      stateId?: string;
+      districtIds?: string[];
+      contactEmail?: string | null;
+      contactPhone?: string | null;
+      type?: PublisherRecord['type'];
+      allowedCategories?: string[];
+      allowedLocalities?: string[];
+    }>(request);
+
+    const name = body.name?.trim() ?? '';
+    if (name.length < 2) {
+      throw new PolicyError(400, 'Publisher name must be at least 2 characters.');
+    }
+    const websiteUrl = assertSafeExternalUrl(body.websiteUrl ?? '').toString();
+    const logoUrl = body.logoUrl?.trim() ? assertSafeExternalUrl(body.logoUrl).toString() : null;
+    const now = Date.now();
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
+    const id = `pub_${slug || 'news'}_${now}`;
+
+    // Always default new publishers to unverified + REVIEW_REQUIRED + autoPublishEnabled=false
+    const created: PublisherRecord = {
+      id,
+      name,
+      type: body.type ?? 'news_agency',
+      logoUrl,
+      bio: (body.description ?? '').trim().slice(0, 500),
+      description: (body.description ?? '').trim().slice(0, 1000),
+      websiteUrl,
+      country: body.country?.trim() || 'India',
+      stateId: body.stateId?.trim() || 'loc_in_ga',
+      districtIds: Array.isArray(body.districtIds) ? body.districtIds : [],
+      contactEmail: body.contactEmail?.trim() || null,
+      contactPhone: body.contactPhone?.trim() || null,
+      approvedLocalityIds:
+        Array.isArray(body.allowedLocalities) && body.allowedLocalities.length > 0
+          ? body.allowedLocalities
+          : ['loc_in_ga'],
+      ownerUserIds: [],
+      rssFeedUrl: null,
+      rssApproved: false,
+      isVerified: false,
+      status: 'pending',
+      verificationStatus: 'unverified',
+      trustLevel: 'UNVERIFIED',
+      trustScore: 0,
+      publishingMode: 'REVIEW_REQUIRED',
+      autoPublishEnabled: false,
+      maxArticlesPerSync: 20,
+      allowedCategories:
+        Array.isArray(body.allowedCategories) && body.allowedCategories.length > 0
+          ? body.allowedCategories
+          : ['goa_news', 'local_news'],
+      allowedLocalities:
+        Array.isArray(body.allowedLocalities) && body.allowedLocalities.length > 0
+          ? body.allowedLocalities
+          : ['loc_in_ga'],
+      connectedSourcesCount: 0,
+      importedArticleCount: 0,
+      publishedArticleCount: 0,
+      lastSuccessfulSyncAt: null,
+      lastAttemptedSyncAt: null,
+      qualityMetrics: {
+        feedAvailabilityPct: 100,
+        invalidArticlePct: 0,
+        duplicateArticlePct: 0,
+        brokenUrlPct: 0,
+        malformedArticlePct: 0,
+        correctionWithdrawalCount: 0,
+        moderationIncidentsCount: 0,
+      },
+      approvedBy: null,
+      approvedAt: null,
+      lastReviewedAt: now,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await firestoreSetDoc(saJson, 'publishers', id, created);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_created',
+      targetType: 'publisher',
+      targetId: id,
+      publisherId: id,
+      details: `Created publisher "${created.name}" (${created.websiteUrl}) with REVIEW_REQUIRED default`,
+    });
+    return respond(201, { publisher: created });
+  }
+
+  const pubVerifyMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/verify$/.exec(pathname);
+  if (request.method === 'POST' && pubVerifyMatch) {
+    requireAdmin(user);
+    const pubId = decodeURIComponent(pubVerifyMatch[1]!);
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const body = await parseJson<{
+      verificationStatus?: PublisherVerificationStatus;
+      trustLevel?: PublisherTrustLevel;
+      reason?: string;
+    }>(request);
+
+    const verificationStatus: PublisherVerificationStatus =
+      body.verificationStatus ?? pub.verificationStatus ?? 'unverified';
+    const trustLevel: PublisherTrustLevel =
+      body.trustLevel ?? pub.trustLevel ?? 'UNVERIFIED';
+    const now = Date.now();
+    const isVerified = verificationStatus === 'verified';
+    const isSuspended = trustLevel === 'SUSPENDED' || verificationStatus === 'rejected';
+
+    const patch: Record<string, unknown> = {
+      verificationStatus,
+      trustLevel,
+      isVerified,
+      status: isSuspended ? 'suspended' : isVerified ? 'active' : pub.status,
+      approvedBy: isVerified ? user.uid : pub.approvedBy ?? null,
+      approvedAt: isVerified ? now : pub.approvedAt ?? null,
+      lastReviewedAt: now,
+      updatedAt: now,
+    };
+
+    // Downgrading / suspending immediately revokes auto-publish privilege
+    if (isSuspended || !isVerified) {
+      patch.autoPublishEnabled = false;
+      if (pub.publishingMode === 'AUTO_PUBLISH') {
+        patch.publishingMode = 'REVIEW_REQUIRED';
+      }
+    }
+
+    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_verification_updated',
+      targetType: 'publisher',
+      targetId: pubId,
+      publisherId: pubId,
+      details: `verification=${verificationStatus}, trust=${trustLevel}. ${body.reason ?? ''}`.trim(),
+    });
+    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    return respond(200, { publisher: updated });
+  }
+
+  const pubConfigMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/publishing-config$/.exec(pathname);
+  if (request.method === 'POST' && pubConfigMatch) {
+    requireAdmin(user);
+    const pubId = decodeURIComponent(pubConfigMatch[1]!);
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const body = await parseJson<{
+      publishingMode?: PublishingMode;
+      autoPublishEnabled?: boolean;
+      maxArticlesPerSync?: number;
+      allowedCategories?: string[];
+      allowedLocalities?: string[];
+      isActive?: boolean;
+      note?: string;
+    }>(request);
+
+    const nextMode: PublishingMode = body.publishingMode ?? pub.publishingMode ?? 'REVIEW_REQUIRED';
+    const wantsAuto =
+      nextMode === 'AUTO_PUBLISH' && body.autoPublishEnabled !== false;
+
+    const currentVerStatus =
+      pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified');
+    const currentTrust = pub.trustLevel ?? 'UNVERIFIED';
+
+    if (wantsAuto) {
+      if (currentTrust === 'SUSPENDED' || pub.status === 'suspended') {
+        throw new PolicyError(400, 'Cannot enable AUTO_PUBLISH while publisher is SUSPENDED.');
+      }
+      if (currentVerStatus !== 'verified' || (currentTrust !== 'VERIFIED' && currentTrust !== 'TRUSTED')) {
+        throw new PolicyError(
+          400,
+          'Publisher must be explicitly VERIFIED (VERIFIED or TRUSTED level) before AUTO_PUBLISH can be enabled.'
+        );
+      }
+    }
+
+    const now = Date.now();
+    const maxArticlesPerSync = Math.min(
+      100,
+      Math.max(1, Number(body.maxArticlesPerSync ?? pub.maxArticlesPerSync ?? 20))
+    );
+    const patch: Record<string, unknown> = {
+      publishingMode: nextMode,
+      autoPublishEnabled: wantsAuto,
+      rssApproved: wantsAuto || pub.rssApproved,
+      maxArticlesPerSync,
+      allowedCategories: body.allowedCategories ?? pub.allowedCategories ?? ['goa_news'],
+      allowedLocalities: body.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga'],
+      approvedLocalityIds: body.allowedLocalities ?? pub.approvedLocalityIds ?? ['loc_in_ga'],
+      ...(typeof body.isActive === 'boolean'
+        ? {
+            isActive: body.isActive,
+            status: body.isActive ? 'active' : 'suspended',
+          }
+        : {}),
+      lastReviewedAt: now,
+      updatedAt: now,
+    };
+
+    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_publishing_config_updated',
+      targetType: 'publisher',
+      targetId: pubId,
+      publisherId: pubId,
+      details: `mode=${nextMode}, autoPublish=${wantsAuto}, maxPerSync=${maxArticlesPerSync}. ${body.note ?? ''}`.trim(),
+    });
+    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    return respond(200, { publisher: updated });
+  }
+
+  const pubIdMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)$/.exec(pathname);
+  if (pubIdMatch && request.method === 'PATCH') {
+    requireAdmin(user);
+    const pubId = decodeURIComponent(pubIdMatch[1]!);
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const body = await parseJson<{
+      name?: string;
+      websiteUrl?: string;
+      logoUrl?: string | null;
+      description?: string;
+      type?: PublisherRecord['type'];
+      country?: string;
+      stateId?: string;
+      districtIds?: string[];
+      contactEmail?: string | null;
+      contactPhone?: string | null;
+      isActive?: boolean;
+      allowedCategories?: string[];
+      allowedLocalities?: string[];
+    }>(request);
+
+    const now = Date.now();
+    const patch: Record<string, unknown> = {
+      updatedAt: now,
+      ...(body.name ? { name: body.name.trim().slice(0, 120) } : {}),
+      ...(body.websiteUrl ? { websiteUrl: assertSafeExternalUrl(body.websiteUrl).toString() } : {}),
+      ...(body.logoUrl !== undefined
+        ? { logoUrl: body.logoUrl ? assertSafeExternalUrl(body.logoUrl).toString() : null }
+        : {}),
+      ...(typeof body.description === 'string'
+        ? { description: body.description.trim().slice(0, 1000), bio: body.description.trim().slice(0, 500) }
+        : {}),
+      ...(body.type ? { type: body.type } : {}),
+      ...(body.country ? { country: body.country.trim() } : {}),
+      ...(body.stateId ? { stateId: body.stateId.trim() } : {}),
+      ...(Array.isArray(body.districtIds) ? { districtIds: body.districtIds } : {}),
+      ...(body.contactEmail !== undefined ? { contactEmail: body.contactEmail } : {}),
+      ...(body.contactPhone !== undefined ? { contactPhone: body.contactPhone } : {}),
+      ...(Array.isArray(body.allowedCategories) ? { allowedCategories: body.allowedCategories } : {}),
+      ...(Array.isArray(body.allowedLocalities)
+        ? { allowedLocalities: body.allowedLocalities, approvedLocalityIds: body.allowedLocalities }
+        : {}),
+      ...(typeof body.isActive === 'boolean'
+        ? {
+            isActive: body.isActive,
+            ...(body.isActive ? {} : { autoPublishEnabled: false, status: 'suspended' }),
+          }
+        : {}),
+    };
+
+    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_edited',
+      targetType: 'publisher',
+      targetId: pubId,
+      publisherId: pubId,
+      details: `Updated metadata/scope for publisher "${pub.name}"`,
+    });
+    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    return respond(200, { publisher: updated });
+  }
+
+  if (pubIdMatch && request.method === 'DELETE') {
+    requireAdmin(user);
+    const pubId = decodeURIComponent(pubIdMatch[1]!);
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const now = Date.now();
+    await firestorePatchDoc(saJson, 'publishers', pubId, {
+      isActive: false,
+      status: 'suspended',
+      autoPublishEnabled: false,
+      publishingMode: 'IMPORT_ONLY',
+      updatedAt: now,
+    });
+
+    const sources = await firestoreQueryByField<PublisherSourceRecord>(
+      saJson,
+      'publisherSources',
+      'publisherId',
+      pubId,
+      50
+    );
+    await Promise.all(
+      sources.map((s) =>
+        firestorePatchDoc(saJson, 'publisherSources', s.id, {
+          isActive: false,
+          autoSyncEnabled: false,
+          updatedAt: now,
+        })
+      )
+    );
+
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_disconnected',
+      targetType: 'publisher',
+      targetId: pubId,
+      publisherId: pubId,
+      details: `Disconnected publisher "${pub.name}" and disabled ${sources.length} connected source(s); imported history preserved.`,
+    });
+    return respond(200, { ok: true, publisherId: pubId });
+  }
+
+  // ── Publisher Sources Endpoints ───────────────────────────────────────────
+  if (request.method === 'GET' && pathname === '/v1/admin/news/sources') {
+    requireStaff(user);
+    const sources = await firestoreListCollection<PublisherSourceRecord>(
+      saJson,
+      'publisherSources',
+      250
+    );
+    sources.sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    return respond(200, { sources });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/sources') {
+    requireAdmin(user);
+    const body = await parseJson<{
+      publisherId?: string;
+      sourceUrl?: string;
+      feedUrl?: string;
+      sourceType?: WorkerSourceType;
+      contentClassification?: PublisherSourceRecord['contentClassification'];
+      title?: string;
+      description?: string;
+      syncFrequencyMinutes?: number;
+      autoSyncEnabled?: boolean;
+      isActive?: boolean;
+      discoveryStatus?: PublisherSourceRecord['discoveryStatus'];
+      adapterConfig?: SourceAdapterConfigInput;
+    }>(request);
+
+    const publisherId = body.publisherId?.trim() ?? '';
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Target publisher does not exist.');
+
+    const feedUrl = assertSafeExternalUrl(body.feedUrl ?? '').toString();
+    const sourceUrl = body.sourceUrl ? assertSafeExternalUrl(body.sourceUrl).toString() : feedUrl;
+    const isPodcast =
+      body.sourceType === 'podcast_rss' || body.contentClassification === 'podcast_audio';
+
+    const now = Date.now();
+    const hash = await sha256Hex(`${publisherId}::${feedUrl}`);
+    const id = `src_${hash.slice(0, 18)}`;
+
+    const doc: PublisherSourceRecord = {
+      id,
+      publisherId,
+      publisherName: pub.name,
+      sourceUrl,
+      feedUrl,
+      sourceType: body.sourceType ?? 'rss',
+      contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
+      title: (body.title ?? feedUrl).trim().slice(0, 160),
+      description: (body.description ?? '').trim().slice(0, 500),
+      discoveryStatus: body.discoveryStatus ?? 'confirmed',
+      isActive: isPodcast ? false : Boolean(body.isActive ?? true),
+      autoSyncEnabled: isPodcast ? false : Boolean(body.autoSyncEnabled ?? true),
+      syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(body.syncFrequencyMinutes ?? 30))),
+      robotsAllowed: true,
+      ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
+      lastTestedAt: now,
+      lastAttemptedSyncAt: null,
+      lastSuccessfulSyncAt: null,
+      nextSyncAt: now,
+      consecutiveFailures: 0,
+      backoffUntil: null,
+      lastError: null,
+      articleSampleCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await firestoreSetDoc(saJson, 'publisherSources', id, doc);
+
+    const pubSources = await firestoreQueryByField<PublisherSourceRecord>(
+      saJson,
+      'publisherSources',
+      'publisherId',
+      publisherId,
+      100
+    );
+    await firestorePatchDoc(saJson, 'publishers', publisherId, {
+      connectedSourcesCount: pubSources.length,
+      rssFeedUrl: doc.isActive ? doc.feedUrl : pub.rssFeedUrl,
+      updatedAt: now,
+    });
+
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'source_connected',
+      targetType: 'source',
+      targetId: id,
+      publisherId,
+      details: `Connected ${doc.sourceType} (${doc.contentClassification}): ${doc.feedUrl}`,
+    });
+
+    return respond(201, { source: doc });
+  }
+
+  const sourceSyncMatch = /^\/v1\/admin\/news\/sources\/([^/]+)\/sync$/.exec(pathname);
+  if (request.method === 'POST' && sourceSyncMatch) {
+    requireAdmin(user);
+    const sourceId = decodeURIComponent(sourceSyncMatch[1]!);
+    const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
+    if (!source || !source.id) throw new PolicyError(404, 'Publisher source not found.');
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Parent publisher not found.');
+
+    const settings = await getPublishingSettings(saJson);
+    const summary = await syncPublisherSource({
+      saJson,
+      publisher: pub,
+      source,
+      settings,
+      triggerType: 'manual_source',
+      triggeredBy: user.uid,
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    });
+    return respond(200, summary);
+  }
+
+  const sourceIdMatch = /^\/v1\/admin\/news\/sources\/([^/]+)$/.exec(pathname);
+  if (sourceIdMatch && request.method === 'PATCH') {
+    requireAdmin(user);
+    const sourceId = decodeURIComponent(sourceIdMatch[1]!);
+    const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
+    if (!source || !source.id) throw new PolicyError(404, 'Source not found.');
+
+    const body = await parseJson<{
+      isActive?: boolean;
+      autoSyncEnabled?: boolean;
+      syncFrequencyMinutes?: number;
+      title?: string;
+      adapterConfig?: SourceAdapterConfigInput;
+    }>(request);
+
+    if (source.contentClassification === 'podcast_audio' && body.autoSyncEnabled === true) {
+      throw new PolicyError(
+        400,
+        'Podcast RSS audio feeds are isolated from automated written news publishing.'
+      );
+    }
+
+    const patch: Record<string, unknown> = {
+      updatedAt: Date.now(),
+      ...(typeof body.isActive === 'boolean' ? { isActive: body.isActive } : {}),
+      ...(typeof body.autoSyncEnabled === 'boolean' ? { autoSyncEnabled: body.autoSyncEnabled } : {}),
+      ...(typeof body.syncFrequencyMinutes === 'number'
+        ? { syncFrequencyMinutes: Math.min(1440, Math.max(5, body.syncFrequencyMinutes)) }
+        : {}),
+      ...(body.title ? { title: body.title.trim().slice(0, 160) } : {}),
+      ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
+    };
+
+    await firestorePatchDoc(saJson, 'publisherSources', sourceId, patch);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'source_updated',
+      targetType: 'source',
+      targetId: sourceId,
+      publisherId: source.publisherId,
+      details: `Updated source configuration (${source.feedUrl})`,
+    });
+    const updated = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
+    return respond(200, { source: updated });
+  }
+
+  // ── Manual URL Article Submission, Queue & Published News ─────────────────
+  if (request.method === 'POST' && pathname === '/v1/admin/news/articles/manual-url') {
+    requireStaff(user);
+    const body = await parseJson<{
+      publisherId?: string;
+      articleUrl?: string;
+      categoryOverride?: NewsFeedCategory;
+      localityIds?: string[];
+    }>(request);
+
+    const publisherId = body.publisherId?.trim() ?? '';
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
+    if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const settings = await getPublishingSettings(saJson);
+    const tested = await testExternalNewsSource({
+      feedUrl: body.articleUrl ?? '',
+      sourceType: 'manual_url',
+      respectRobotsTxt: settings.respectRobotsTxt,
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    });
+    if (!tested.validStructure || tested.samples.length === 0) {
+      throw new PolicyError(400, tested.errors[0] || 'Could not extract article metadata from URL.');
+    }
+
+    const sample = tested.samples[0]!;
+    const canonicalUrl = canonicalizeArticleUrl(sample.canonicalUrl || sample.originalUrl);
+    const canonicalUrlHash = await sha256Hex(canonicalUrl);
+    const fingerprint = await computeArticleContentFingerprint({
+      publisherId: pub.id,
+      title: sample.title,
+    });
+
+    const existingArticles = await firestoreQueryByField<NewsArticleRecord>(
+      saJson,
+      'newsArticles',
+      'publisherId',
+      pub.id,
+      150
+    );
+    const dup = detectDuplicateArticle({
+      canonicalUrlHash,
+      canonicalUrl,
+      publisherId: pub.id,
+      externalArticleId: sample.externalArticleId,
+      contentFingerprint: fingerprint,
+      existingArticles,
+    });
+    if (dup) {
+      throw new PolicyError(409, `Duplicate article already exists ("${dup.title}").`);
+    }
+
+    const mappedCat = body.categoryOverride
+      ? { categoryId: body.categoryOverride, categoryLabel: body.categoryOverride }
+      : mapRawCategoryToFeedCategory(sample.categoryRaw);
+
+    const decision = evaluateArticleValidationAndDecision({
+      sample: { ...sample, canonicalUrl },
+      publisher: pub,
+      source: { isActive: true, contentClassification: 'news_article', sourceType: 'manual_url' },
+      categoryId: mappedCat.categoryId,
+      categoryLabel: mappedCat.categoryLabel,
+      settings,
+    });
+
+    const matchedLoc = matchConservativeGoaLocality({
+      title: sample.title,
+      description: sample.description,
+      allowedLocalities: body.localityIds ?? pub.allowedLocalities,
+    });
+
+    const now = Date.now();
+    const articleId = `art_${canonicalUrlHash.slice(0, 20)}`;
+    const articleDoc: NewsArticleRecord = {
+      id: articleId,
+      publisherId: pub.id,
+      publisherName: pub.name,
+      publisherLogoUrl: pub.logoUrl ?? null,
+      publisherVerified:
+        (pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) === 'verified',
+      sourceId: null,
+      sourceType: 'manual_url',
+      externalArticleId: sample.externalArticleId || articleId,
+      canonicalUrl,
+      canonicalUrlHash,
+      originalUrl: sample.originalUrl,
+      title: sample.title.slice(0, 180),
+      description: sample.description.slice(0, 500),
+      thumbnailUrl: sample.thumbnailUrl,
+      imageRightsStatus: 'source_link_only',
+      author: sample.author,
+      categoryId: mappedCat.categoryId,
+      categoryLabel: mappedCat.categoryLabel,
+      localityIds:
+        Array.isArray(body.localityIds) && body.localityIds.length > 0
+          ? body.localityIds
+          : [matchedLoc.id],
+      originalPublishedAt: sample.publishedAt ?? now,
+      importedAt: now,
+      publishedAt: decision.publishingStatus === 'published' ? now : null,
+      updatedAt: now,
+      contentFingerprint: fingerprint,
+      validationStatus: decision.validationStatus,
+      validationErrors: decision.validationErrors,
+      publishingStatus: decision.publishingStatus,
+      reviewRequired: decision.reviewRequired,
+      rejectionReason: decision.rejectionReason,
+      isWithdrawn: false,
+      revisionCount: 0,
+    };
+
+    await firestoreSetDoc(saJson, 'newsArticles', articleId, articleDoc);
+    if (articleDoc.publishingStatus === 'published') {
+      await firestoreSetDoc(
+        saJson,
+        'news',
+        articleId,
+        buildPublicNewsItemFromArticle(articleDoc)
+      );
+    }
+
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: user.role === 'admin' ? 'admin' : 'moderator',
+      action: 'manual_article_submitted',
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: pub.id,
+      details: `Submitted manual URL -> ${articleDoc.publishingStatus}: ${articleDoc.title}`,
+    });
+
+    return respond(201, { article: articleDoc });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/articles') {
+    requireStaff(user);
+    const articles = await firestoreListCollection<NewsArticleRecord>(saJson, 'newsArticles', 250);
+    articles.sort((a, b) => (b.importedAt || b.updatedAt) - (a.importedAt || a.updatedAt));
+    return respond(200, { articles });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/articles/bulk-decision') {
+    requireStaff(user);
+    const body = await parseJson<{
+      articleIds?: string[];
+      action?: 'approve_publish' | 'reject';
+      note?: string;
+    }>(request);
+
+    const ids = Array.isArray(body.articleIds) ? body.articleIds.slice(0, 50) : [];
+    const action = body.action;
+    if (ids.length === 0 || (action !== 'approve_publish' && action !== 'reject')) {
+      throw new PolicyError(400, 'articleIds[] and action (approve_publish | reject) are required.');
+    }
+
+    const updated: NewsArticleRecord[] = [];
+    for (const articleId of ids) {
+      const res = await applySingleArticleDecision({
+        saJson,
+        user,
+        articleId,
+        action,
+        note: body.note,
+      });
+      updated.push(res);
+    }
+    return respond(200, { count: updated.length, articles: updated });
+  }
+
+  const artDecisionMatch = /^\/v1\/admin\/news\/articles\/([^/]+)\/decision$/.exec(pathname);
+  if (request.method === 'POST' && artDecisionMatch) {
+    requireStaff(user);
+    const articleId = decodeURIComponent(artDecisionMatch[1]!);
+    const body = await parseJson<{
+      action?: Parameters<typeof applySingleArticleDecision>[0]['action'];
+      title?: string;
+      description?: string;
+      categoryId?: NewsFeedCategory;
+      categoryLabel?: string;
+      localityIds?: string[];
+      note?: string;
+      duplicateOfArticleId?: string;
+    }>(request);
+
+    if (!body.action) {
+      throw new PolicyError(400, 'action is required.');
+    }
+
+    const updated = await applySingleArticleDecision({
+      saJson,
+      user,
+      articleId,
+      action: body.action,
+      title: body.title,
+      description: body.description,
+      categoryId: body.categoryId,
+      categoryLabel: body.categoryLabel,
+      localityIds: body.localityIds,
+      note: body.note,
+      duplicateOfArticleId: body.duplicateOfArticleId,
+    });
+    return respond(200, { article: updated });
+  }
+
+  // ── Global Publishing Settings & Categories ───────────────────────────────
+  if (request.method === 'GET' && pathname === '/v1/admin/news/settings') {
+    requireStaff(user);
+    const settings = await getPublishingSettings(saJson);
+    return respond(200, { settings });
+  }
+
+  if (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') {
+    requireAdmin(user);
+    const current = await getPublishingSettings(saJson);
+    const body = await parseJson<Partial<PublishingSettingsRecord> & { pauseReason?: string }>(request);
+    const now = Date.now();
+    const nextPaused =
+      typeof body.pauseAllAutoPublishing === 'boolean'
+        ? body.pauseAllAutoPublishing
+        : current.pauseAllAutoPublishing;
+
+    const updated: PublishingSettingsRecord = {
+      ...DEFAULT_PUBLISHING_SETTINGS,
+      ...current,
+      ...(typeof body.pauseAllAutoPublishing === 'boolean'
+        ? { pauseAllAutoPublishing: body.pauseAllAutoPublishing }
+        : {}),
+      ...(typeof body.scheduledSyncEnabled === 'boolean'
+        ? { scheduledSyncEnabled: body.scheduledSyncEnabled }
+        : {}),
+      ...(typeof body.defaultSyncFrequencyMinutes === 'number'
+        ? { defaultSyncFrequencyMinutes: Math.min(1440, Math.max(5, body.defaultSyncFrequencyMinutes)) }
+        : {}),
+      ...(typeof body.defaultMaxArticlesPerSync === 'number'
+        ? { defaultMaxArticlesPerSync: Math.min(100, Math.max(1, body.defaultMaxArticlesPerSync)) }
+        : {}),
+      ...(typeof body.respectRobotsTxt === 'boolean'
+        ? { respectRobotsTxt: body.respectRobotsTxt }
+        : {}),
+      trustThresholds: {
+        ...DEFAULT_PUBLISHING_SETTINGS.trustThresholds,
+        ...current.trustThresholds,
+        ...(body.trustThresholds ?? {}),
+      },
+      ...(nextPaused && !current.pauseAllAutoPublishing
+        ? {
+            pausedBy: user.uid,
+            pausedAt: now,
+            pauseReason: body.pauseReason?.trim() || 'Paused globally by administrator',
+          }
+        : !nextPaused
+          ? { pausedBy: null, pausedAt: null, pauseReason: null }
+          : {}),
+      updatedBy: user.uid,
+      updatedAt: now,
+    };
+
+    await firestoreSetDoc(saJson, 'newsPublishingSettings', 'global', updated);
+    if (nextPaused !== current.pauseAllAutoPublishing) {
+      await createPublisherAdminAlert(saJson, {
+        type: 'auto_publish_paused',
+        severity: nextPaused ? 'critical' : 'info',
+        publisherId: null,
+        sourceId: null,
+        title: nextPaused
+          ? 'PAUSE_ALL_AUTO_PUBLISHING enabled'
+          : 'Global auto-publishing resumed',
+        message: nextPaused
+          ? 'All newly imported articles are held in Import Queue until resumed.'
+          : 'Trusted, authorized publishers may now resume auto-publishing.',
+      });
+    }
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'news_publishing_settings_updated',
+      targetType: 'settings',
+      targetId: 'global',
+      publisherId: null,
+      details: `pauseAllAutoPublishing=${updated.pauseAllAutoPublishing}, scheduledSync=${updated.scheduledSyncEnabled}`,
+    });
+
+    return respond(200, { settings: updated });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/categories') {
+    requireStaff(user);
+    const categories = await firestoreListCollection<Record<string, unknown>>(
+      saJson,
+      'newsCategories',
+      100
+    );
+    return respond(200, { categories });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/categories') {
+    requireAdmin(user);
+    const body = await parseJson<{
+      id?: string;
+      slug?: string;
+      label?: string;
+      mappedFeedCategory?: NewsFeedCategory;
+      isActive?: boolean;
+      sortOrder?: number;
+    }>(request);
+
+    const label = body.label?.trim() ?? '';
+    if (label.length < 2) throw new PolicyError(400, 'Category label is required.');
+    const slug = (body.slug || label)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const id = body.id || `cat_${slug}`;
+    const catDoc = {
+      id,
+      slug,
+      label,
+      mappedFeedCategory: body.mappedFeedCategory ?? 'local_news',
+      isDefault: false,
+      isActive: body.isActive ?? true,
+      sortOrder: body.sortOrder ?? 100,
+      updatedAt: Date.now(),
+    };
+    await firestoreSetDoc(saJson, 'newsCategories', id, catDoc);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'news_category_upserted',
+      targetType: 'category',
+      targetId: id,
+      publisherId: null,
+      details: `${catDoc.label} -> ${catDoc.mappedFeedCategory} (active=${catDoc.isActive})`,
+    });
+    return respond(200, { category: catDoc });
+  }
+
+  // ── Logs, Admin Notifications & Bulk Cron Trigger ─────────────────────────
+  if (request.method === 'GET' && pathname === '/v1/admin/news/logs') {
+    requireStaff(user);
+    const [logs, jobs, auditLogs, notifications] = await Promise.all([
+      firestoreListCollection<Record<string, unknown>>(saJson, 'newsImportLogs', 120),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'newsImportJobs', 80),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publisherAuditLogs', 120),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publisherNotifications', 80),
+    ]);
+    const sortByTsDesc = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      Number(b.createdAt ?? b.startedAt ?? 0) - Number(a.createdAt ?? a.startedAt ?? 0);
+    logs.sort(sortByTsDesc);
+    jobs.sort(sortByTsDesc);
+    auditLogs.sort(sortByTsDesc);
+    notifications.sort(sortByTsDesc);
+    return respond(200, { logs, jobs, auditLogs, notifications });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/notifications/read') {
+    requireStaff(user);
+    const body = await parseJson<{ notificationId?: string }>(request);
+    if (!body.notificationId) throw new PolicyError(400, 'notificationId is required.');
+    await firestorePatchDoc(saJson, 'publisherNotifications', body.notificationId, {
+      isRead: true,
+    });
+    return respond(200, { ok: true });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') {
+    requireAdmin(user);
+    const result = await runScheduledNewsSyncCycle({
+      saJson,
+      triggeredBy: user.uid,
+      triggerType: 'bulk_sync',
+      userAgent: env.NEWS_BOT_USER_AGENT,
+    });
+    return respond(200, result);
+  }
+
+  return null;
+}

@@ -12,6 +12,11 @@ import {
   NEWS_SOURCE_TYPES,
   POST_TYPES,
   POST_VISIBILITIES,
+  PUBLISHER_SOURCE_TYPES,
+  PUBLISHER_TRUST_LEVELS,
+  PUBLISHER_TYPES,
+  PUBLISHER_VERIFICATION_STATUSES,
+  PUBLISHING_MODES,
   SUPPORTED_LANGUAGES,
   VERIFICATION_TYPES,
 } from '../constants/enums';
@@ -176,4 +181,41 @@ export const createLocalityAlertSchema = z.object({
   body: z.string().trim().min(10).max(1000),
   severity: z.enum(ALERT_SEVERITIES),
   expiresAt: z.number().int().positive().nullable().default(null),
+});
+
+export const createPublisherSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  websiteUrl: safeHttpUrl,
+  logoUrl: safeHttpUrl.nullable().default(null),
+  description: z.string().trim().max(1000).default(''),
+  country: z.string().trim().min(2).max(80).default('India'),
+  stateId: z.string().min(2).max(120).default('loc_in_ga'),
+  districtIds: z.array(z.string().min(2).max(120)).max(20).default([]),
+  contactEmail: z.string().trim().email().nullable().default(null),
+  contactPhone: z.string().trim().max(30).nullable().default(null),
+  type: z.enum(PUBLISHER_TYPES).default('news_agency'),
+  allowedCategories: z.array(z.string().min(1).max(60)).max(30).default(['goa_news', 'local_news']),
+  allowedLocalities: z.array(z.string().min(2).max(120)).max(50).default(['loc_in_ga']),
+});
+
+export const publisherPublishingConfigSchema = z.object({
+  publishingMode: z.enum(PUBLISHING_MODES),
+  autoPublishEnabled: z.boolean(),
+  verificationStatus: z.enum(PUBLISHER_VERIFICATION_STATUSES).optional(),
+  trustLevel: z.enum(PUBLISHER_TRUST_LEVELS).optional(),
+  maxArticlesPerSync: z.number().int().min(1).max(100).default(20),
+  allowedCategories: z.array(z.string().min(1).max(60)).min(1).max(30),
+  allowedLocalities: z.array(z.string().min(2).max(120)).min(1).max(50),
+});
+
+export const registerPublisherSourceSchema = z.object({
+  publisherId: z.string().min(3).max(120),
+  sourceUrl: safeHttpUrl,
+  feedUrl: safeHttpUrl,
+  sourceType: z.enum(PUBLISHER_SOURCE_TYPES),
+  title: z.string().trim().min(1).max(160).default('Primary News Feed'),
+  description: z.string().trim().max(500).default(''),
+  syncFrequencyMinutes: z.number().int().min(5).max(1440).default(30),
+  autoSyncEnabled: z.boolean().default(true),
+  isActive: z.boolean().default(false),
 });
