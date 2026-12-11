@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Linking,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,10 +13,26 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, Newspaper } from 'lucide-react-native';
 import type { MediaAttachment, NewsItem, Post } from "../../shared";
+import {
+  filterVisibleCachedPosts,
+  invalidateOnFollowChanged,
+  removePostAcrossAllFeedCaches,
+} from '../../cache/cacheInvalidation';
+import {
+  discardOutboxItem,
+  flushUserOutbox,
+  useOutboxStore,
+} from '../../cache/offlineOutbox';
+import { performanceTracker } from '../../cache/performanceMetrics';
+import {
+  addPostComment,
+  createPost,
+  togglePostLike,
+} from './services/postService';
 import {
   ConfirmDialog,
   EmptyState,
@@ -60,6 +77,9 @@ const FILTER_SUBTITLES = {
   my_locality: 'Posts strictly inside your selected locality',
 } as const;
 
+// Preserves FlatList vertical scroll offsets per feed tab & locality across navigation
+const feedScrollOffsets = new Map<string, number>();
+
 export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const { t } = useTranslation();
@@ -79,6 +99,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   const { toggleLike, toggleBookmark, deletePost, sharePost } =
     usePostEngagementActions();
 
+  const outboxItems = useOutboxStore((s) => s.items);
+  const outboxFlushing = useOutboxStore((s) => s.flushing);
+  const flatListRef = useRef<FlatList<Post>>(null);
+  const scrollKey = `${activeFeedFilter}:${activeLocality.id}`;
+  const cacheHitRecordedRef = useRef<string>('');
+
   const [actionPost, setActionPost] = useState<Post | null>(null);
   const [followingActionAuthor, setFollowingActionAuthor] = useState(false);
   const [confirmDeletePost, setConfirmDeletePost] = useState<Post | null>(null);
@@ -89,19 +115,51 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     index: number;
   }>({ visible: false, media: [], index: 0 });
 
-  const posts = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Post[] = [];
-    for (const page of feedQuery.data?.pages ?? []) {
-      for (const item of page.items) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          list.push(item);
-        }
+  const outboxPostStateById = useMemo(() => {
+    const map = new Map<string, { id: string; status: 'pending' | 'failed'; lastError: string | null }>();
+    for (const item of outboxItems) {
+      if (item.type === 'create_post') {
+        map.set(item.payload.clientPostId, {
+          id: item.id,
+          status: item.status === 'failed' ? 'failed' : 'pending',
+          lastError: item.lastError,
+        });
       }
     }
-    return list;
-  }, [feedQuery.data?.pages]);
+    return map;
+  }, [outboxItems]);
+
+  const posts = useMemo(() => {
+    const raw: Post[] = [];
+    for (const page of feedQuery.data?.pages ?? []) {
+      raw.push(...page.items);
+    }
+    const pendingSet = new Set(outboxPostStateById.keys());
+    return filterVisibleCachedPosts(raw, pendingSet);
+  }, [feedQuery.data?.pages, outboxPostStateById]);
+
+  useEffect(() => {
+    if (posts.length > 0) {
+      performanceTracker.markFirstVisiblePost();
+      if (!feedQuery.isFetching && cacheHitRecordedRef.current !== scrollKey) {
+        performanceTracker.recordFeedCacheHit();
+        cacheHitRecordedRef.current = scrollKey;
+      }
+    }
+  }, [feedQuery.isFetching, posts.length, scrollKey]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const savedOffset = feedScrollOffsets.get(scrollKey) ?? 0;
+      if (savedOffset > 0 && posts.length > 0) {
+        const timer = setTimeout(() => {
+          flatListRef.current?.scrollToOffset({ offset: savedOffset, animated: false });
+        }, 40);
+        return () => clearTimeout(timer);
+      }
+      return undefined;
+    }, [posts.length, scrollKey])
+  );
 
   const likedMap = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -144,8 +202,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
           currentlyFollowing: followingActionAuthor,
         });
         setFollowingActionAuthor(nowFollowing);
-        void queryClient.invalidateQueries({ queryKey: ['isFollowing', profile.id, post.authorId] });
-        void queryClient.invalidateQueries({ queryKey: ['homeFeed', 'following'] });
+        invalidateOnFollowChanged(queryClient, profile.id, post.authorId);
       } catch (err) {
         Alert.alert('Could not update follow', getFriendlyErrorMessage(err));
       }
@@ -448,39 +505,114 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     typography.caption,
   ]);
 
+  const triggerManualOutboxRetry = useCallback(() => {
+    if (!myUid) return;
+    void flushUserOutbox({
+      uid: myUid,
+      queryClient,
+      includeFailed: true,
+      handlers: {
+        createPost: async (p) => {
+          await createPost(p);
+        },
+        addComment: async (p) => {
+          await addPostComment(p);
+        },
+        toggleLike: async (p) => {
+          await togglePostLike(p);
+        },
+        toggleFollow: async (p) => {
+          await toggleFollowUser({
+            me: p.me,
+            target: p.target,
+            desiredFollowing: p.desiredFollowing,
+          });
+        },
+      },
+    });
+  }, [myUid, queryClient]);
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {isOffline ? <OfflineBanner message={t('feed.offlineBanner')} /> : null}
 
+      {outboxItems.length > 0 ? (
+        <View
+          style={[
+            styles.outboxBar,
+            {
+              backgroundColor: colors.primaryLight,
+              borderBottomColor: colors.border,
+              paddingHorizontal: spacing.lg,
+              paddingVertical: spacing.xs,
+            },
+          ]}
+        >
+          <Text style={[typography.caption, { color: colors.primaryDark, flex: 1 }]}>
+            {outboxFlushing
+              ? `Syncing ${outboxItems.length} offline action${outboxItems.length > 1 ? 's' : ''}...`
+              : `${outboxItems.length} action${outboxItems.length > 1 ? 's' : ''} queued for sync`}
+          </Text>
+          {!isOffline && !outboxFlushing ? (
+            <Pressable onPress={triggerManualOutboxRetry}>
+              <Text style={[typography.label, { color: colors.primary }]}>Sync now</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       <FeedFilter selected={activeFeedFilter} onSelect={setActiveFeedFilter} />
 
       <FlatList
+        ref={flatListRef}
         data={posts}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <SocialPostCard
-            post={item}
-            liked={Boolean(likedMap[item.id])}
-            bookmarked={bookmarkedPostIds.has(item.id)}
-            onPressCard={() => navigation.navigate('PostDetail', { postId: item.id })}
-            onPressAuthor={() => handleOpenAuthor(item.authorId)}
-            onPressMedia={(index) =>
-              setGalleryState({ visible: true, media: item.media, index })
-            }
-            onPressLike={() =>
-              toggleLike({ post: item, currentlyLiked: Boolean(likedMap[item.id]) })
-            }
-            onPressComment={() => navigation.navigate('PostDetail', { postId: item.id })}
-            onPressBookmark={() =>
-              toggleBookmark({
-                post: item,
-                currentlyBookmarked: bookmarkedPostIds.has(item.id),
-              })
-            }
-            onPressShare={() => void sharePost(item)}
-            onPressMore={() => void handleOpenPostActions(item)}
-          />
-        )}
+        initialNumToRender={6}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        scrollEventThrottle={32}
+        onScroll={(evt) => {
+          feedScrollOffsets.set(scrollKey, evt.nativeEvent.contentOffset.y);
+        }}
+        renderItem={({ item }) => {
+          const outboxMeta = outboxPostStateById.get(item.id);
+          return (
+            <SocialPostCard
+              post={item}
+              liked={Boolean(likedMap[item.id])}
+              bookmarked={bookmarkedPostIds.has(item.id)}
+              syncState={outboxMeta?.status}
+              syncError={outboxMeta?.lastError}
+              onPressRetrySync={triggerManualOutboxRetry}
+              onPressDiscardSync={
+                outboxMeta
+                  ? () => {
+                      void discardOutboxItem(myUid, outboxMeta.id);
+                      removePostAcrossAllFeedCaches(queryClient, item.id);
+                    }
+                  : undefined
+              }
+              onPressCard={() => navigation.navigate('PostDetail', { postId: item.id })}
+              onPressAuthor={() => handleOpenAuthor(item.authorId)}
+              onPressMedia={(index) =>
+                setGalleryState({ visible: true, media: item.media, index })
+              }
+              onPressLike={() =>
+                toggleLike({ post: item, currentlyLiked: Boolean(likedMap[item.id]) })
+              }
+              onPressComment={() => navigation.navigate('PostDetail', { postId: item.id })}
+              onPressBookmark={() =>
+                toggleBookmark({
+                  post: item,
+                  currentlyBookmarked: bookmarkedPostIds.has(item.id),
+                })
+              }
+              onPressShare={() => void sharePost(item)}
+              onPressMore={() => void handleOpenPostActions(item)}
+            />
+          );
+        }}
         ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
         ListHeaderComponent={renderListHeader}
         ListEmptyComponent={renderEmpty}
@@ -610,5 +742,10 @@ const styles = StyleSheet.create({
   feedMetaRow: {
     marginTop: 4,
     gap: 2,
+  },
+  outboxBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
   },
 });

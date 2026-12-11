@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -32,6 +31,7 @@ import {
 } from '../../../shared';
 import {
   AppInput,
+  CachedImage,
   EmptyState,
   ErrorState,
   LoadingSkeleton,
@@ -40,6 +40,7 @@ import {
   VerificationBadge,
   useTheme,
 } from '../../../design-system';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -77,16 +78,21 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
 
   const { data: report, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['citizenReportDetail', reportId],
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
+    gcTime: CACHE_POLICIES.postDetail.gcTime,
     queryFn: () => fetchCitizenReportById(reportId),
   });
 
   const { data: timeline = [] } = useQuery({
     queryKey: ['citizenReportTimeline', reportId],
+    staleTime: CACHE_POLICIES.comments.staleTime,
     queryFn: () => fetchReportStatusTimeline(reportId),
   });
 
   const { data: comments = [] } = useQuery({
     queryKey: ['citizenReportComments', reportId],
+    staleTime: CACHE_POLICIES.comments.staleTime,
+    gcTime: CACHE_POLICIES.comments.gcTime,
     queryFn: () => fetchReportComments(reportId),
   });
 
@@ -267,10 +273,10 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
                     setGalleryOpen(true);
                   }}
                 >
-                  <Image
-                    source={{ uri: m.thumbUrl || m.url }}
+                  <CachedImage
+                    uri={m.thumbUrl || m.url}
+                    recyclingKey={m.mediaId}
                     style={[styles.mediaThumb, { borderRadius: radii.md, backgroundColor: colors.surfaceMuted }]}
-                    resizeMode="cover"
                   />
                 </Pressable>
               ))}

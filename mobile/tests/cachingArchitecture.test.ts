@@ -1,0 +1,351 @@
+import assert from 'node:assert/strict';
+import { QueryClient } from '@tanstack/react-query';
+import {
+  appendOptimisticComment,
+  filterVisibleCachedPosts,
+  invalidateOnCommentChanged,
+  invalidateOnFollowChanged,
+  invalidateOnLocalityChanged,
+  invalidateOnPostDeletedOrModerated,
+  invalidateOnPostEdited,
+  patchLikedInFeedCaches,
+  patchPostAcrossAllFeedCaches,
+  prependOptimisticPostToFeedCaches,
+} from '../src/cache/cacheInvalidation';
+import {
+  CACHE_POLICIES,
+  getUserCacheStorageKey,
+  getUserOutboxStorageKey,
+  shouldDehydrateCacheQuery,
+} from '../src/cache/cachePolicies';
+import {
+  enqueueOutboxItem,
+  processOutboxQueue,
+  type OutboxHandlers,
+  type OutboxItem,
+} from '../src/cache/outboxCore';
+import { performanceTracker } from '../src/cache/performanceMetrics';
+import { queryKeys } from '../src/cache/queryKeys';
+import type { Comment, LocalitySnapshot, Post, UserPublic } from '../src/shared';
+
+console.log('--- RUNNING PRODUCTION CACHING ARCHITECTURE TESTS ---');
+
+const panaji: LocalitySnapshot = {
+  id: 'loc_in_ga_ng_tiswadi_panaji',
+  name: 'Panaji',
+  level: 'city_village',
+  talukaName: 'Tiswadi',
+  districtName: 'North Goa',
+  stateName: 'Goa',
+};
+
+const sampleUser: UserPublic = {
+  id: 'usr_panaji_1',
+  displayName: 'Asha Naik',
+  handle: 'asha_panaji',
+  avatarUrl: null,
+  bio: '',
+  homeLocalityId: panaji.id,
+  homeLocalitySnapshot: panaji,
+  role: 'user',
+  badges: {
+    verifiedResident: true,
+    verifiedLocalityId: panaji.id,
+    verifiedPublisher: false,
+    verifiedBusiness: false,
+  },
+  followerCount: 12,
+  followingCount: 8,
+  postCount: 3,
+  accountStatus: 'active',
+  createdAt: 1000,
+  updatedAt: 1000,
+};
+
+function makePost(id: string, overrides: Partial<Post> = {}): Post {
+  return {
+    id,
+    authorId: sampleUser.id,
+    authorSnapshot: {
+      displayName: sampleUser.displayName,
+      avatarUrl: null,
+      badges: sampleUser.badges,
+    },
+    type: 'text',
+    body: `Post ${id} in Panaji`,
+    media: [],
+    localityId: panaji.id,
+    localityAncestors: ['loc_in', 'loc_in_ga', panaji.id],
+    localitySnapshot: panaji,
+    visibility: 'locality',
+    groupId: null,
+    groupVisibility: null,
+    categoryTag: null,
+    moderationStatus: 'active',
+    engagement: { likeCount: 2, commentCount: 1, shareCount: 0, bookmarkCount: 0 },
+    isEdited: false,
+    editedAt: null,
+    createdAt: 5000,
+    updatedAt: 5000,
+    ...overrides,
+  };
+}
+
+// 1. Freshness policies, security dehydration filter & user-scoped storage keys
+assert.equal(CACHE_POLICIES.feed.pageSize, 20);
+assert.equal(CACHE_POLICIES.postDetail.staleTime, 5 * 60_000);
+assert.equal(CACHE_POLICIES.comments.staleTime, 2 * 60_000);
+assert.equal(CACHE_POLICIES.profile.staleTime, 15 * 60_000);
+assert.equal(CACHE_POLICIES.locality.staleTime, 24 * 60 * 60_000);
+assert.equal(CACHE_POLICIES.media.publicCachePolicy, 'memory-disk');
+assert.equal(CACHE_POLICIES.media.privateCachePolicy, 'none');
+assert.equal(CACHE_POLICIES.media.immutableCacheControl, 'public, max-age=31536000, immutable');
+
+assert.equal(shouldDehydrateCacheQuery(['feed', 'for_you', 'u1'], 'success'), true);
+assert.equal(shouldDehydrateCacheQuery(['postDetail', 'p1'], 'success'), true);
+assert.equal(shouldDehydrateCacheQuery(['postDetail', 'p1'], 'pending'), false);
+assert.equal(shouldDehydrateCacheQuery(['auth', 'session'], 'success'), false);
+assert.equal(shouldDehydrateCacheQuery(['privateProfile', 'u1'], 'success'), false);
+assert.equal(shouldDehydrateCacheQuery(['signedMediaUrl', 'k1'], 'success'), false);
+assert.equal(shouldDehydrateCacheQuery(['myVerificationRequests', 'u1'], 'success'), false);
+assert.notEqual(getUserCacheStorageKey('u1'), getUserCacheStorageKey('u2'));
+assert.notEqual(getUserOutboxStorageKey('u1'), getUserOutboxStorageKey('u2'));
+console.log('PASS 1: Freshness policies, PII persistence guard & account isolation verified');
+
+// 2. Distinct query keys across all 7 feed & profile scopes
+const feedKeys = [
+  JSON.stringify(queryKeys.feeds.forYou('u1', panaji.id, 'f1')),
+  JSON.stringify(queryKeys.feeds.nearby('u1', panaji.id)),
+  JSON.stringify(queryKeys.feeds.following('u1')),
+  JSON.stringify(queryKeys.feeds.latest('u1', panaji.id)),
+  JSON.stringify(queryKeys.feeds.locality('u1', panaji.id)),
+  JSON.stringify(queryKeys.feeds.userFeed('u1', 'bookmarks')),
+  JSON.stringify(queryKeys.feeds.userProfilePosts('u1', 'author_2')),
+];
+assert.equal(new Set(feedKeys).size, 7);
+assert.notEqual(
+  JSON.stringify(queryKeys.feeds.forYou('u1', panaji.id, '')),
+  JSON.stringify(queryKeys.feeds.forYou('u2', panaji.id, ''))
+);
+console.log('PASS 2: Canonical query keys cleanly separate all feed/profile scopes and accounts');
+
+// 3. Deduplication, moderated/deleted filtering, optimistic updates & surgical invalidation
+const p1 = makePost('p1', { createdAt: 100 });
+const p2 = makePost('p2', { createdAt: 200 });
+const pModerated = makePost('p3', { moderationStatus: 'hidden', createdAt: 300 });
+const pPendingLocal = makePost('p_pending', { moderationStatus: 'under_review', createdAt: 400 });
+
+const visible = filterVisibleCachedPosts(
+  [p1, p2, p1, pModerated, pPendingLocal],
+  new Set(['p_pending'])
+);
+assert.deepEqual(
+  visible.map((p) => p.id),
+  ['p1', 'p2', 'p_pending']
+);
+
+const qc = new QueryClient();
+const feedKey = queryKeys.feeds.forYou(sampleUser.id, panaji.id, '');
+const unrelatedKey = queryKeys.profiles.publicProfile('unrelated_user');
+
+qc.setQueryData(feedKey, {
+  pageParams: [null],
+  pages: [
+    {
+      items: [p1, p2],
+      likedByPostId: { p1: false, p2: false },
+      nextCursor: {
+        lastCreatedAtByKey: { [`for_you_${panaji.id}`]: 100 },
+        lastPostIdByKey: { [`for_you_${panaji.id}`]: 'p1' },
+        exhaustedKeys: [],
+      },
+    },
+  ],
+});
+qc.setQueryData(queryKeys.posts.detail('p1'), p1);
+qc.setQueryData(unrelatedKey, { id: 'unrelated_user', displayName: 'Keep Cached' });
+
+patchLikedInFeedCaches(qc, sampleUser.id, 'p1', true);
+patchPostAcrossAllFeedCaches(qc, 'p1', (prev) => ({
+  ...prev,
+  engagement: { ...prev.engagement, likeCount: prev.engagement.likeCount + 1 },
+}));
+assert.equal(qc.getQueryData<boolean>(queryKeys.posts.likeState(sampleUser.id, 'p1')), true);
+assert.equal(qc.getQueryData<Post>(queryKeys.posts.detail('p1'))?.engagement.likeCount, 3);
+
+const optimisticPost = makePost('p_new', { body: 'Offline update', createdAt: 999 });
+prependOptimisticPostToFeedCaches(qc, optimisticPost);
+assert.equal(qc.getQueryData<Post>(queryKeys.posts.detail('p_new'))?.body, 'Offline update');
+
+const cmt: Comment = {
+  id: 'cmt_local_1',
+  authorId: sampleUser.id,
+  authorSnapshot: {
+    displayName: sampleUser.displayName,
+    avatarUrl: null,
+    badges: sampleUser.badges,
+  },
+  parentCommentId: null,
+  body: 'Good work',
+  replyCount: 0,
+  moderationStatus: 'active',
+  createdAt: 600,
+  updatedAt: 600,
+};
+appendOptimisticComment(qc, 'p1', cmt);
+assert.equal(qc.getQueryData<Comment[]>(queryKeys.posts.comments('p1'))?.length, 1);
+
+const editedP1 = makePost('p1', { body: 'Edited body', isEdited: true, editedAt: 700 });
+invalidateOnPostEdited(qc, editedP1);
+assert.equal(qc.getQueryData<Post>(queryKeys.posts.detail('p1'))?.body, 'Edited body');
+
+invalidateOnPostDeletedOrModerated(qc, 'p2');
+assert.equal(qc.getQueryData(queryKeys.posts.detail('p2')), null);
+assert.equal(qc.getQueryState(unrelatedKey)?.isInvalidated, false);
+
+invalidateOnCommentChanged(qc, 'p1', -1);
+assert.equal(qc.getQueryState(queryKeys.posts.comments('p1'))?.isInvalidated, true);
+assert.equal(qc.getQueryState(unrelatedKey)?.isInvalidated, false);
+
+invalidateOnFollowChanged(qc, sampleUser.id, 'target_user');
+invalidateOnLocalityChanged(qc, panaji.id);
+assert.equal(qc.getQueryState(unrelatedKey)?.isInvalidated, false);
+
+// Logout clears in-memory query cache cleanly
+qc.clear();
+assert.equal(qc.getQueryData(feedKey), undefined);
+console.log('PASS 3: Optimistic patches, surgical invalidation, and logout cleanup verified');
+
+// 4. Durable offline outbox: FIFO order, repeated-like coalescing, retry retention & deduplication
+async function runOutboxTests(): Promise<void> {
+  let queue: OutboxItem[] = [];
+
+  const postItem: OutboxItem = {
+    id: 'post:p_offline_1',
+    userId: sampleUser.id,
+    type: 'create_post',
+    payload: {
+      clientPostId: 'p_offline_1',
+      author: sampleUser,
+      type: 'text',
+      body: 'Offline neighborhood update',
+      locality: panaji,
+      visibility: 'locality',
+      categoryTag: null,
+      localImages: [],
+    },
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
+  // Duplicate post ID must not create duplicate queued entry
+  queue = enqueueOutboxItem(queue, postItem);
+  queue = enqueueOutboxItem(queue, postItem);
+  assert.equal(queue.length, 1);
+
+  // Rapid repeated likes while offline must coalesce to ONE operation with final desired state
+  for (const desiredLiked of [true, false, true]) {
+    queue = enqueueOutboxItem(queue, {
+      id: `like:${sampleUser.id}:p1`,
+      userId: sampleUser.id,
+      type: 'toggle_like',
+      payload: {
+        postId: 'p1',
+        userId: sampleUser.id,
+        postAuthorId: 'other',
+        actorName: sampleUser.displayName,
+        actorAvatarUrl: null,
+        desiredLiked,
+      },
+      status: 'pending',
+      retryCount: 0,
+      lastError: null,
+      createdAt: 200,
+      updatedAt: 200,
+    });
+  }
+  assert.equal(queue.length, 2);
+  assert.equal(
+    queue[1]!.type === 'toggle_like' ? queue[1]!.payload.desiredLiked : null,
+    true
+  );
+
+  // First flush hits network outage -> items remain 'pending' and preserve user draft text
+  const outageHandlers: OutboxHandlers = {
+    createPost: async () => {
+      throw new Error('Network error: offline');
+    },
+    addComment: async () => undefined,
+    toggleLike: async () => undefined,
+    toggleFollow: async () => undefined,
+  };
+  const firstRun = await processOutboxQueue({ queue, handlers: outageHandlers });
+  assert.equal(firstRun.remaining.length, 1);
+  assert.equal(firstRun.remaining[0]!.status, 'pending');
+  assert.equal(firstRun.remaining[0]!.retryCount, 1);
+  assert.equal(
+    firstRun.remaining[0]!.type === 'create_post'
+      ? firstRun.remaining[0]!.payload.body
+      : '',
+    'Offline neighborhood update'
+  );
+  assert.equal(firstRun.syncedItems.length, 1); // Like succeeded cleanly
+
+  // Permanent validation error marks 'failed' without dropping user draft
+  const permFailHandlers: OutboxHandlers = {
+    ...outageHandlers,
+    createPost: async () => {
+      throw Object.assign(new Error('Permission denied'), { code: 'permission-denied' });
+    },
+  };
+  const failedRun = await processOutboxQueue({
+    queue: firstRun.remaining,
+    handlers: permFailHandlers,
+  });
+  assert.equal(failedRun.failedItems.length, 1);
+  assert.equal(failedRun.remaining[0]!.status, 'failed');
+
+  // Reconnect retry with includeFailed succeeds cleanly
+  let createdPostId = '';
+  const successHandlers: OutboxHandlers = {
+    ...outageHandlers,
+    createPost: async (p) => {
+      createdPostId = p.clientPostId;
+    },
+  };
+  const recovered = await processOutboxQueue({
+    queue: failedRun.remaining,
+    handlers: successHandlers,
+    includeFailed: true,
+  });
+  assert.equal(createdPostId, 'p_offline_1');
+  assert.equal(recovered.remaining.length, 0);
+  assert.equal(recovered.syncedItems.length, 1);
+
+  console.log('PASS 4: Offline outbox coalescing, retry preservation & recovery verified');
+
+  // 5. Performance metrics tracking verification
+  performanceTracker.resetForTests(1000);
+  performanceTracker.markFirstVisiblePost(1180);
+  performanceTracker.recordFeedCacheHit();
+  performanceTracker.recordFeedCacheHit();
+  performanceTracker.recordFeedNetworkFetch(20);
+  performanceTracker.recordDuplicatesRemoved(2);
+  performanceTracker.recordImageLoad(45);
+  performanceTracker.recordImageLoad(75);
+  const snap = performanceTracker.getSnapshot();
+  assert.equal(snap.firstVisiblePostMs, 180);
+  assert.equal(snap.feedCacheHits, 2);
+  assert.equal(snap.feedNetworkFetches, 1);
+  assert.equal(snap.cacheHitRate, 0.667);
+  assert.equal(snap.firestoreReadsCount, 20);
+  assert.equal(snap.duplicatesRemovedCount, 2);
+  assert.equal(snap.imageLoadAvgMs, 60);
+  assert.equal(snap.imageLoadMaxMs, 75);
+  console.log('PASS 5: Cache telemetry & performance metrics verified');
+}
+
+void runOutboxTests();

@@ -17,3 +17,4 @@ export * from './components/AlertCard';
 export * from './components/MarketplaceItemCard';
 export * from './components/BusinessAndEventCards';
 export * from './components/ProfileHeader';
+export * from './components/CachedImage';

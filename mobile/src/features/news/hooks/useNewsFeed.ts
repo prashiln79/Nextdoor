@@ -9,6 +9,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import type { NewsCategory, NewsItem } from '../../../shared';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -76,6 +77,7 @@ export function useFollowedPublishersQuery() {
   const { firebaseUser } = useAuth();
   return useQuery({
     queryKey: ['followedPublishers', firebaseUser?.uid],
+    staleTime: CACHE_POLICIES.profile.staleTime,
     enabled: Boolean(firebaseUser?.uid),
     queryFn: () => fetchFollowedPublisherIds(firebaseUser?.uid),
   });
@@ -105,6 +107,9 @@ export function useNewsFeedQuery(params: {
       followedPublisherIds.join(','),
       firebaseUser?.uid ?? 'anon',
     ],
+    staleTime: CACHE_POLICIES.news.staleTime,
+    gcTime: CACHE_POLICIES.news.gcTime,
+    refetchOnWindowFocus: true,
     initialPageParam: null,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.lastDoc : undefined),
     queryFn: ({ pageParam }) =>

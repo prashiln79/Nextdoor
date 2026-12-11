@@ -1,7 +1,8 @@
 import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatINR, formatRelativeTime, type MarketplaceListing } from "../../shared";
 import { useTheme } from '../ThemeContext';
+import { CachedImage } from './CachedImage';
 import { StatusPill } from './CategoryChip';
 
 export interface MarketplaceItemCardProps {
@@ -36,7 +37,7 @@ export function MarketplaceItemCard({
     >
       <View style={[styles.imageWrap, { backgroundColor: colors.surfaceMuted }]}>
         {coverUrl ? (
-          <Image source={{ uri: coverUrl }} style={styles.image} resizeMode="cover" />
+          <CachedImage uri={coverUrl} recyclingKey={item.id} style={styles.image} />
         ) : null}
         {item.isFree ? (
           <View style={styles.freeBadge}>

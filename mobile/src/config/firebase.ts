@@ -13,6 +13,7 @@ import {
 import {
   connectFirestoreEmulator,
   getFirestore,
+  initializeFirestore,
 } from '@react-native-firebase/firestore';
 import { getMessaging } from '@react-native-firebase/messaging';
 import { getRemoteConfig } from '@react-native-firebase/remote-config';
@@ -29,7 +30,10 @@ export function initFirebaseServices(): void {
 
   const app = getApp();
   const auth = getAuth(app);
-  const firestore = getFirestore(app);
+  const firestore = initializeFirestore(app, {
+    persistence: true,
+    cacheSizeBytes: 50 * 1024 * 1024,
+  });
   const crashlytics = getCrashlytics(app);
 
   if (USE_FIREBASE_EMULATORS) {

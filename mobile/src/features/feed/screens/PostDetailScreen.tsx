@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -34,17 +33,38 @@ import {
 } from "../../../shared";
 import {
   AppButton,
+  CachedImage,
+  CachedVideoPoster,
   ConfirmDialog,
   ErrorState,
   LoadingSkeleton,
   StatusPill,
   UserAvatar,
   VerificationBadge,
+  computeClampedAspectRatio,
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import {
+  appendOptimisticComment,
+  invalidateOnCommentChanged,
+  invalidateOnFollowChanged,
+} from '../../../cache/cacheInvalidation';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import {
+  enqueueOfflineComment,
+  enqueueOfflineFollow,
+  useOutboxStore,
+} from '../../../cache/offlineOutbox';
+import {
+  isLikelyNetworkOutageError,
+  type OutboxItem,
+} from '../../../cache/outboxCore';
+import { queryKeys } from '../../../cache/queryKeys';
+import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
+import { resolveTokenSafeBadges } from '../services/feedHelpers';
 import { ContentReportModal } from '../../moderation/ContentReportModal';
 import {
   fetchUserPublicProfile,
@@ -54,6 +74,8 @@ import {
 import { MediaGalleryViewer } from '../components/MediaGalleryViewer';
 import { PostActionsSheet } from '../components/PostActionsSheet';
 import {
+  usePostCommentsQuery,
+  usePostDetailQuery,
   usePostEngagementActions,
   useUserBookmarksSet,
 } from '../hooks/usePostFeed';
@@ -63,8 +85,6 @@ import {
   deletePostComment,
   editPostComment,
   fetchLikedPostIds,
-  fetchPostById,
-  fetchPostComments,
 } from '../services/postService';
 
 export function PostDetailScreen(): React.JSX.Element {
@@ -94,15 +114,26 @@ export function PostDetailScreen(): React.JSX.Element {
   } | null>(null);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
 
-  const postQuery = useQuery({
-    queryKey: ['postDetail', postId],
-    queryFn: () => fetchPostById(postId),
-  });
+  const outboxItems = useOutboxStore((s) => s.items);
+  const pendingCommentIds = useMemo(
+    () =>
+      new Set(
+        outboxItems
+          .filter(
+            (i): i is Extract<OutboxItem, { type: 'add_comment' }> =>
+              i.type === 'add_comment' && i.payload.postId === postId
+          )
+          .map((i) => i.payload.clientCommentId)
+      ),
+    [outboxItems, postId]
+  );
 
+  const postQuery = usePostDetailQuery(postId);
   const post = postQuery.data ?? null;
 
   const likedQuery = useQuery({
-    queryKey: ['postLiked', postId],
+    queryKey: queryKeys.posts.likeState(myUid, postId),
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
     queryFn: async () => {
       const map = await fetchLikedPostIds(myUid, [postId]);
       return Boolean(map[postId]);
@@ -110,14 +141,11 @@ export function PostDetailScreen(): React.JSX.Element {
     enabled: Boolean(myUid),
   });
 
-  const commentsQuery = useQuery({
-    queryKey: ['postComments', postId],
-    queryFn: () => fetchPostComments(postId),
-    enabled: Boolean(post),
-  });
+  const commentsQuery = usePostCommentsQuery(postId, Boolean(post));
 
   const followingAuthorQuery = useQuery({
-    queryKey: ['isFollowing', myUid, post?.authorId],
+    queryKey: queryKeys.profiles.followingState(myUid, post?.authorId ?? ''),
+    staleTime: CACHE_POLICIES.profile.staleTime,
     queryFn: () => isFollowingUser(myUid!, post!.authorId),
     enabled: Boolean(myUid && post && post.authorId !== myUid),
   });
@@ -125,18 +153,44 @@ export function PostDetailScreen(): React.JSX.Element {
   const followMutation = useMutation({
     mutationFn: async () => {
       if (!profile || !post || post.authorId === profile.id) return false;
+      const desiredFollowing = !followingAuthorQuery.data;
       const target = await fetchUserPublicProfile(post.authorId);
       if (!target) throw new Error('Neighbour profile unavailable.');
-      return toggleFollowUser({
-        me: profile,
-        target,
-        currentlyFollowing: Boolean(followingAuthorQuery.data),
-      });
+
+      if (useUiPrefsStore.getState().isOffline) {
+        await enqueueOfflineFollow(profile.id, {
+          me: profile,
+          target,
+          desiredFollowing,
+        });
+        return desiredFollowing;
+      }
+
+      try {
+        return await toggleFollowUser({
+          me: profile,
+          target,
+          desiredFollowing,
+        });
+      } catch (err) {
+        if (isLikelyNetworkOutageError(err)) {
+          await enqueueOfflineFollow(profile.id, {
+            me: profile,
+            target,
+            desiredFollowing,
+          });
+          return desiredFollowing;
+        }
+        throw err;
+      }
     },
     onSuccess: (nextFollowing) => {
       if (!post || !myUid) return;
-      queryClient.setQueryData(['isFollowing', myUid, post.authorId], nextFollowing);
-      void queryClient.invalidateQueries({ queryKey: ['homeFeed', 'following'] });
+      queryClient.setQueryData(
+        queryKeys.profiles.followingState(myUid, post.authorId),
+        nextFollowing
+      );
+      invalidateOnFollowChanged(queryClient, myUid, post.authorId);
     },
     onError: (err) => {
       Alert.alert('Follow failed', getFriendlyErrorMessage(err));
@@ -160,21 +214,71 @@ export function PostDetailScreen(): React.JSX.Element {
         return;
       }
 
-      await addPostComment({
-        postId: post.id,
-        postAuthorId: post.authorId,
-        author: profile,
-        tokenBadges: claims?.badges,
-        body: trimmed,
-        parentCommentId: replyTarget?.id ?? null,
-        parentCommentAuthorId: replyTarget?.authorId ?? null,
-      });
+      const clientCommentId = `cmt_${profile.id.slice(0, 8)}_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
+
+      const queueOffline = async () => {
+        const now = Date.now();
+        await enqueueOfflineComment(profile.id, {
+          clientCommentId,
+          postId: post.id,
+          postAuthorId: post.authorId,
+          author: profile,
+          tokenBadges: claims?.badges,
+          body: trimmed,
+          parentCommentId: replyTarget?.id ?? null,
+          parentCommentAuthorId: replyTarget?.authorId ?? null,
+        });
+        appendOptimisticComment(queryClient, post.id, {
+          id: clientCommentId,
+          authorId: profile.id,
+          authorSnapshot: {
+            displayName: profile.displayName.slice(0, 50),
+            avatarUrl: profile.avatarUrl ?? null,
+            badges: resolveTokenSafeBadges(claims?.badges, profile.badges),
+          },
+          parentCommentId: replyTarget?.id ?? null,
+          body: trimmed,
+          replyCount: 0,
+          moderationStatus: 'active',
+          createdAt: now,
+          updatedAt: now,
+        });
+      };
+
+      if (useUiPrefsStore.getState().isOffline) {
+        await queueOffline();
+        return;
+      }
+
+      try {
+        const created = await addPostComment({
+          clientCommentId,
+          postId: post.id,
+          postAuthorId: post.authorId,
+          author: profile,
+          tokenBadges: claims?.badges,
+          body: trimmed,
+          parentCommentId: replyTarget?.id ?? null,
+          parentCommentAuthorId: replyTarget?.authorId ?? null,
+        });
+        appendOptimisticComment(queryClient, post.id, created);
+      } catch (err) {
+        if (isLikelyNetworkOutageError(err)) {
+          await queueOffline();
+          return;
+        }
+        throw err;
+      }
     },
     onSuccess: () => {
       setCommentText('');
       setReplyTarget(null);
       setEditingComment(null);
-      void queryClient.invalidateQueries({ queryKey: ['postComments', postId] });
+      if (!useUiPrefsStore.getState().isOffline) {
+        invalidateOnCommentChanged(queryClient, postId);
+      }
     },
     onError: (err) => {
       Alert.alert('Could not save comment', getFriendlyErrorMessage(err));
@@ -184,7 +288,7 @@ export function PostDetailScreen(): React.JSX.Element {
   const deleteCommentMutation = useMutation({
     mutationFn: (comment: Comment) => deletePostComment(postId, comment.id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['postComments', postId] });
+      invalidateOnCommentChanged(queryClient, postId, -1);
     },
     onError: (err) => {
       Alert.alert('Delete failed', getFriendlyErrorMessage(err));
@@ -270,8 +374,13 @@ export function PostDetailScreen(): React.JSX.Element {
                 ) : null}
               </View>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                {formatRelativeTime(comment.createdAt)}
-                {comment.updatedAt > comment.createdAt + 1000 ? ' · Edited' : ''}
+                {pendingCommentIds.has(comment.id)
+                  ? 'Pending sync'
+                  : formatRelativeTime(comment.createdAt)}
+                {!pendingCommentIds.has(comment.id) &&
+                comment.updatedAt > comment.createdAt + 1000
+                  ? ' · Edited'
+                  : ''}
               </Text>
             </View>
           </Pressable>
@@ -428,22 +537,33 @@ export function PostDetailScreen(): React.JSX.Element {
 
           {post.media.length > 0 ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
-              {post.media.map((item, idx) => (
-                <Pressable key={item.mediaId || item.objectKey || idx} onPress={() => setGalleryIndex(idx)}>
-                  <Image
-                    source={{ uri: item.url, cache: 'force-cache' }}
-                    progressiveRenderingEnabled
-                    style={[
-                      styles.fullMedia,
-                      {
-                        borderRadius: radii.md,
-                        backgroundColor: colors.surfaceMuted,
-                      },
-                    ]}
-                    resizeMode="cover"
+              {post.media.map((item, idx) =>
+                item.type === 'video' ? (
+                  <CachedVideoPoster
+                    key={item.mediaId || item.objectKey || idx}
+                    thumbnailUri={item.thumbUrl ?? item.url}
+                    durationSec={item.durationSec}
+                    aspectRatio={computeClampedAspectRatio(item.width, item.height, 16 / 9)}
+                    onPressPlay={() => setGalleryIndex(idx)}
                   />
-                </Pressable>
-              ))}
+                ) : (
+                  <Pressable key={item.mediaId || item.objectKey || idx} onPress={() => setGalleryIndex(idx)}>
+                    <CachedImage
+                      uri={item.url}
+                      thumbnailUri={item.thumbUrl}
+                      recyclingKey={item.mediaId || item.objectKey}
+                      aspectRatio={computeClampedAspectRatio(item.width, item.height, 16 / 10)}
+                      style={[
+                        styles.fullMedia,
+                        {
+                          borderRadius: radii.md,
+                          backgroundColor: colors.surfaceMuted,
+                        },
+                      ]}
+                    />
+                  </Pressable>
+                )
+              )}
             </View>
           ) : null}
 

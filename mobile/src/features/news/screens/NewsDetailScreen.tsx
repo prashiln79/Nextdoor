@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
-  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -32,6 +31,7 @@ import {
 import {
   AppButton,
   AppInput,
+  CachedImage,
   EmptyState,
   ErrorState,
   LoadingSkeleton,
@@ -40,6 +40,7 @@ import {
   VerificationBadge,
   useTheme,
 } from '../../../design-system';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -77,11 +78,14 @@ export function NewsDetailScreen(): React.JSX.Element {
 
   const { data: article, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['newsDetail', newsId],
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
+    gcTime: CACHE_POLICIES.postDetail.gcTime,
     queryFn: () => fetchNewsById(newsId),
   });
 
   const { data: liked = false } = useQuery({
     queryKey: ['newsLiked', newsId],
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
     enabled: Boolean(firebaseUser?.uid),
     queryFn: async () => {
       const res = await fetchLikedNewsIds(firebaseUser?.uid, [newsId]);
@@ -91,11 +95,14 @@ export function NewsDetailScreen(): React.JSX.Element {
 
   const { data: corrections = [] } = useQuery({
     queryKey: ['newsCorrections', newsId],
+    staleTime: CACHE_POLICIES.news.staleTime,
     queryFn: () => fetchNewsCorrections(newsId),
   });
 
   const { data: comments = [] } = useQuery({
     queryKey: ['newsComments', newsId],
+    staleTime: CACHE_POLICIES.comments.staleTime,
+    gcTime: CACHE_POLICIES.comments.gcTime,
     queryFn: () => fetchNewsComments(newsId),
   });
 
@@ -251,10 +258,10 @@ export function NewsDetailScreen(): React.JSX.Element {
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
 
           {article.thumbnailUrl ? (
-            <Image
-              source={{ uri: article.thumbnailUrl }}
+            <CachedImage
+              uri={article.thumbnailUrl}
+              recyclingKey={article.id}
               style={[styles.heroImage, { borderRadius: radii.md, backgroundColor: colors.surfaceMuted }]}
-              resizeMode="cover"
             />
           ) : null}
 

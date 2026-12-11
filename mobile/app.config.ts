@@ -95,6 +95,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins: [
       './plugins/withHardwareFeatures.js',
       'expo-localization',
+      'expo-image',
       [
         'expo-splash-screen',
         {

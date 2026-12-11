@@ -1,10 +1,10 @@
 import {
   getDoc,
   getDocs,
-  increment,
   limit,
   orderBy,
   query,
+  runTransaction,
   where,
   writeBatch,
   type DocumentData,
@@ -279,12 +279,16 @@ export async function addCitizenReportComment(params: {
     updatedAt: now,
   };
 
-  const batch = writeBatch(db);
-  batch.set(appDoc(db, 'citizenReports', params.reportId, 'comments', commentId), comment);
-  batch.update(reportRef, { commentCount: increment(1), updatedAt: now });
-  await batch.commit();
-
-  return comment;
+  return runTransaction(db, async (tx) => {
+    const freshSnap = await tx.get(reportRef);
+    if (!freshSnap.exists()) {
+      throw new Error('This citizen report is no longer available.');
+    }
+    const prevComments = Math.max(0, (freshSnap.data() as CitizenReport).commentCount ?? 0);
+    tx.set(appDoc(db, 'citizenReports', params.reportId, 'comments', commentId), comment);
+    tx.update(reportRef, { commentCount: prevComments + 1, updatedAt: now });
+    return comment;
+  });
 }
 
 export async function isSubscribedToReport(
@@ -300,34 +304,33 @@ export async function isSubscribedToReport(
 export async function toggleSubscribeReport(params: {
   reportId: string;
   userId: string;
-  currentlySubscribed: boolean;
+  currentlySubscribed?: boolean;
 }): Promise<boolean> {
   const db = getFirebaseDb();
   const reportRef = appDoc(db, 'citizenReports', params.reportId);
   const subRef = appDoc(db, 'citizenReports', params.reportId, 'subscribers', params.userId);
-  const reportSnap = await getDoc(reportRef);
-  if (!reportSnap.exists()) {
-    throw new Error('This report is no longer available.');
-  }
-  const fresh = reportSnap.data() as CitizenReport;
-  const batch = writeBatch(db);
 
-  if (params.currentlySubscribed) {
-    batch.delete(subRef);
-    if (fresh.subscriberCount > 0) {
-      batch.update(reportRef, { subscriberCount: increment(-1) });
+  return runTransaction(db, async (tx) => {
+    const [subSnap, reportSnap] = await Promise.all([tx.get(subRef), tx.get(reportRef)]);
+    if (!reportSnap.exists()) {
+      throw new Error('This report is no longer available.');
     }
-    await batch.commit();
-    return false;
-  }
+    const fresh = reportSnap.data() as CitizenReport;
+    const prevCount = Math.max(0, fresh.subscriberCount ?? 0);
 
-  batch.set(subRef, {
-    userId: params.userId,
-    createdAt: Date.now(),
+    if (subSnap.exists()) {
+      tx.delete(subRef);
+      tx.update(reportRef, { subscriberCount: Math.max(0, prevCount - 1) });
+      return false;
+    }
+
+    tx.set(subRef, {
+      userId: params.userId,
+      createdAt: Date.now(),
+    });
+    tx.update(reportRef, { subscriberCount: prevCount + 1 });
+    return true;
   });
-  batch.update(reportRef, { subscriberCount: increment(1) });
-  await batch.commit();
-  return true;
 }
 
 export async function fetchActiveLocalityAlerts(

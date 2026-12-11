@@ -47,8 +47,10 @@ const AuthContext = createContext<AuthContextValue>({
 
 export function AuthProvider({
   children,
+  onBeforeLogout,
 }: {
   children: React.ReactNode;
+  onBeforeLogout?: (uid: string | null) => Promise<void>;
 }): React.JSX.Element {
   const [status, setStatus] = useState<AuthSessionStatus>('initializing');
   const [firebaseUser, setFirebaseUser] = useState<FirebaseAuthUser | null>(null);
@@ -142,8 +144,13 @@ export function AuthProvider({
   }, [firebaseUser, loadSession]);
 
   const logout = useCallback(async () => {
-    await signOutAll();
-  }, []);
+    const prevUid = firebaseUser?.uid ?? null;
+    try {
+      await onBeforeLogout?.(prevUid);
+    } finally {
+      await signOutAll();
+    }
+  }, [firebaseUser?.uid, onBeforeLogout]);
 
   return (
     <AuthContext.Provider

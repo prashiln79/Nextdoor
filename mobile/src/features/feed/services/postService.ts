@@ -23,20 +23,20 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
-  increment,
   limit,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   startAfter,
   updateDoc,
   where,
-  writeBatch,
   type DocumentData,
   type Query,
   type QueryDocumentSnapshot,
 } from '../../../config/firestoreClient';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
+import { performanceTracker } from '../../../cache/performanceMetrics';
 import {
   cleanupEntityMediaViaWorker,
   deleteMediaObjectViaWorker,
@@ -55,8 +55,14 @@ import {
   ZERO_ENGAGEMENT_COUNTERS,
 } from './feedHelpers';
 
+/**
+ * Fully JSON-serializable cursor state so paginated infinite feeds persist
+ * cleanly in AsyncStorage across app restarts, backed by an in-memory live
+ * QueryDocumentSnapshot map during active sessions.
+ */
 export interface FeedCursorState {
-  cursorsByKey: Record<string, QueryDocumentSnapshot<DocumentData> | null>;
+  lastCreatedAtByKey: Record<string, number>;
+  lastPostIdByKey: Record<string, string>;
   exhaustedKeys: string[];
   followingChunks?: string[][];
 }
@@ -66,6 +72,13 @@ export interface FeedPageResult {
   likedByPostId: Record<string, boolean>;
   nextCursor: FeedCursorState | null;
   emptyReason?: 'not_following_anyone' | 'no_posts';
+  fetchedAtMs?: number;
+}
+
+const streamSnapshotCache = new Map<string, QueryDocumentSnapshot<DocumentData>>();
+
+function snapshotCacheKey(streamKey: string, postId: string): string {
+  return `${streamKey}:${postId}`;
 }
 
 function generateId(prefix: string, uid: string): string {
@@ -164,6 +177,7 @@ async function uploadPostImages(
 }
 
 export async function createPost(params: {
+  clientPostId?: string;
   author: UserPublic;
   tokenBadges?: UserBadges | null;
   type: PostType;
@@ -175,7 +189,15 @@ export async function createPost(params: {
   onUploadProgress?: (fraction: number) => void;
 }): Promise<Post> {
   const db = getFirebaseDb();
-  const postId = generateId('post', params.author.id);
+  const postId = params.clientPostId || generateId('post', params.author.id);
+  const postRef = appDoc(db, 'posts', postId);
+
+  // Idempotent guard if this post was already created on a retried offline outbox flush
+  const existingSnap = await getDoc(postRef);
+  if (existingSnap.exists()) {
+    return existingSnap.data() as Post;
+  }
+
   const localImages = (params.localImages ?? []).slice(0, CONTENT_LIMITS.POST_MEDIA_MAX);
 
   const [media, localityAncestors] = await Promise.all([
@@ -228,8 +250,14 @@ export async function createPost(params: {
     updatedAt: now,
   };
 
-  await setDoc(appDoc(db, 'posts', postId), postDoc);
-  return postDoc;
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(postRef);
+    if (snap.exists()) {
+      return snap.data() as Post;
+    }
+    tx.set(postRef, postDoc);
+    return postDoc;
+  });
 }
 
 export async function updateOwnPost(params: {
@@ -337,56 +365,65 @@ export async function togglePostLike(params: {
   postAuthorId: string;
   actorName: string;
   actorAvatarUrl: string | null;
+  desiredLiked?: boolean;
 }): Promise<boolean> {
   const db = getFirebaseDb();
   const postRef = appDoc(db, 'posts', params.postId);
   const reactionRef = appDoc(db, 'posts', params.postId, 'reactions', params.userId);
 
-  const [reactionSnap, postSnap] = await Promise.all([
-    getDoc(reactionRef),
-    getDoc(postRef),
-  ]);
-  if (!postSnap.exists()) {
-    throw new Error('This post is no longer available.');
-  }
-  const freshPost = postSnap.data() as Post;
-  const batch = writeBatch(db);
-  const currentlyLiked = reactionSnap.exists();
+  const result = await runTransaction(db, async (tx) => {
+    const [reactionSnap, postSnap] = await Promise.all([
+      tx.get(reactionRef),
+      tx.get(postRef),
+    ]);
+    if (!postSnap.exists()) {
+      throw new Error('This post is no longer available.');
+    }
 
-  if (currentlyLiked) {
-    batch.delete(reactionRef);
-    if (freshPost.engagement.likeCount > 0) {
-      batch.update(postRef, {
-        'engagement.likeCount': increment(-1),
+    const freshPost = postSnap.data() as Post;
+    const currentlyLiked = reactionSnap.exists();
+    const targetLiked = params.desiredLiked ?? !currentlyLiked;
+    const currentLikeCount = Math.max(0, freshPost.engagement?.likeCount ?? 0);
+
+    // Idempotent no-op if already in desired state (prevents duplicate increments/decrements)
+    if (currentlyLiked === targetLiked) {
+      return { nextLiked: targetLiked, changed: false, previewBody: freshPost.body };
+    }
+
+    if (targetLiked) {
+      tx.set(reactionRef, {
+        userId: params.userId,
+        type: 'like',
+        createdAt: Date.now(),
+      });
+      tx.update(postRef, {
+        'engagement.likeCount': currentLikeCount + 1,
+      });
+    } else {
+      tx.delete(reactionRef);
+      tx.update(postRef, {
+        'engagement.likeCount': Math.max(0, currentLikeCount - 1),
       });
     }
-    await batch.commit();
-    return false;
+
+    return { nextLiked: targetLiked, changed: true, previewBody: freshPost.body };
+  });
+
+  if (result.changed && result.nextLiked) {
+    void sendBestEffortPostNotification({
+      recipientId: params.postAuthorId,
+      actorId: params.userId,
+      actorName: params.actorName,
+      actorAvatarUrl: params.actorAvatarUrl,
+      type: 'post_like',
+      postId: params.postId,
+      dedupeKey: `${params.postId}_${params.userId}`,
+      title: `${params.actorName} liked your post`,
+      body: result.previewBody.slice(0, 140),
+    });
   }
 
-  batch.set(reactionRef, {
-    userId: params.userId,
-    type: 'like',
-    createdAt: Date.now(),
-  });
-  batch.update(postRef, {
-    'engagement.likeCount': increment(1),
-  });
-  await batch.commit();
-
-  void sendBestEffortPostNotification({
-    recipientId: params.postAuthorId,
-    actorId: params.userId,
-    actorName: params.actorName,
-    actorAvatarUrl: params.actorAvatarUrl,
-    type: 'post_like',
-    postId: params.postId,
-    dedupeKey: `${params.postId}_${params.userId}`,
-    title: `${params.actorName} liked your post`,
-    body: freshPost.body.slice(0, 140),
-  });
-
-  return true;
+  return result.nextLiked;
 }
 
 export async function togglePostBookmark(params: {
@@ -398,62 +435,81 @@ export async function togglePostBookmark(params: {
   const postRef = appDoc(db, 'posts', params.post.id);
   const bmRef = appDoc(db, 'users', params.userId, 'bookmarks', bookmarkId);
 
-  const [bmSnap, postSnap] = await Promise.all([getDoc(bmRef), getDoc(postRef)]);
-  if (!postSnap.exists()) {
-    throw new Error('This post is no longer available.');
-  }
-  const freshPost = postSnap.data() as Post;
-  const batch = writeBatch(db);
-  const currentlyBookmarked = bmSnap.exists();
-
-  if (currentlyBookmarked) {
-    batch.delete(bmRef);
-    if (freshPost.engagement.bookmarkCount > 0) {
-      batch.update(postRef, {
-        'engagement.bookmarkCount': increment(-1),
-      });
+  return runTransaction(db, async (tx) => {
+    const [bmSnap, postSnap] = await Promise.all([tx.get(bmRef), tx.get(postRef)]);
+    if (!postSnap.exists()) {
+      throw new Error('This post is no longer available.');
     }
-    await batch.commit();
-    return false;
-  }
+    const freshPost = postSnap.data() as Post;
+    const currentCount = Math.max(0, freshPost.engagement?.bookmarkCount ?? 0);
 
-  batch.set(bmRef, {
-    id: bookmarkId,
-    targetType: 'post',
-    targetId: params.post.id,
-    titleSnapshot: params.post.body.trim().slice(0, 160),
-    localityName: (params.post.localitySnapshot.name || 'Goa').slice(0, 100),
-    createdAt: Date.now(),
+    if (bmSnap.exists()) {
+      tx.delete(bmRef);
+      tx.update(postRef, {
+        'engagement.bookmarkCount': Math.max(0, currentCount - 1),
+      });
+      return false;
+    }
+
+    tx.set(bmRef, {
+      id: bookmarkId,
+      targetType: 'post',
+      targetId: params.post.id,
+      titleSnapshot: params.post.body.trim().slice(0, 160),
+      localityName: (params.post.localitySnapshot.name || 'Goa').slice(0, 100),
+      createdAt: Date.now(),
+    });
+    tx.update(postRef, {
+      'engagement.bookmarkCount': currentCount + 1,
+    });
+    return true;
   });
-  batch.update(postRef, {
-    'engagement.bookmarkCount': increment(1),
-  });
-  await batch.commit();
-  return true;
 }
 
 async function runSingleStreamQuery(params: {
   streamKey: string;
   baseQuery: Query<DocumentData>;
   pageSize: number;
-  prevCursor?: QueryDocumentSnapshot<DocumentData> | null;
+  prevCreatedAt?: number;
+  prevPostId?: string;
 }): Promise<{
   streamKey: string;
   posts: Post[];
-  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  lastCreatedAt: number | null;
+  lastPostId: string | null;
+  rawDocsCount: number;
   exhausted: boolean;
 }> {
-  const q = params.prevCursor
-    ? query(params.baseQuery, startAfter(params.prevCursor), limit(params.pageSize))
-    : query(params.baseQuery, limit(params.pageSize));
+  const cachedSnap =
+    params.prevPostId
+      ? streamSnapshotCache.get(snapshotCacheKey(params.streamKey, params.prevPostId))
+      : undefined;
+
+  const q = cachedSnap
+    ? query(params.baseQuery, startAfter(cachedSnap), limit(params.pageSize))
+    : typeof params.prevCreatedAt === 'number'
+      ? query(params.baseQuery, startAfter(params.prevCreatedAt), limit(params.pageSize))
+      : query(params.baseQuery, limit(params.pageSize));
+
   const snap = await getDocs(q);
-  const posts = snap.docs.map((d) => d.data() as Post);
-  const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1]! : null;
+  const rawDocsCount = snap.docs.length;
+  const posts = snap.docs
+    .map((d) => d.data() as Post)
+    .filter((p) => p && p.moderationStatus === 'active');
+
+  const lastDoc = rawDocsCount > 0 ? snap.docs[rawDocsCount - 1]! : null;
+  const lastPost = lastDoc ? (lastDoc.data() as Post) : null;
+  if (lastDoc && lastPost) {
+    streamSnapshotCache.set(snapshotCacheKey(params.streamKey, lastPost.id), lastDoc);
+  }
+
   return {
     streamKey: params.streamKey,
     posts,
-    lastDoc,
-    exhausted: snap.docs.length < params.pageSize,
+    lastCreatedAt: lastPost?.createdAt ?? null,
+    lastPostId: lastPost?.id ?? null,
+    rawDocsCount,
+    exhausted: rawDocsCount < params.pageSize,
   };
 }
 
@@ -594,26 +650,39 @@ export async function fetchFeedPage(params: {
         streamKey: spec.key,
         baseQuery: spec.baseQuery,
         pageSize: spec.limitPerStream,
-        prevCursor: params.cursor?.cursorsByKey[spec.key] ?? null,
+        prevCreatedAt: params.cursor?.lastCreatedAtByKey[spec.key],
+        prevPostId: params.cursor?.lastPostIdByKey[spec.key],
       })
     )
   );
 
-  const cursorsByKey: Record<string, QueryDocumentSnapshot<DocumentData> | null> = {
-    ...(params.cursor?.cursorsByKey ?? {}),
+  const lastCreatedAtByKey: Record<string, number> = {
+    ...(params.cursor?.lastCreatedAtByKey ?? {}),
+  };
+  const lastPostIdByKey: Record<string, string> = {
+    ...(params.cursor?.lastPostIdByKey ?? {}),
   };
   const nextExhausted = new Set(prevExhausted);
 
   const collectedPosts: Post[] = [];
+  let totalRawDocs = 0;
   for (const res of results) {
     collectedPosts.push(...res.posts);
-    cursorsByKey[res.streamKey] = res.lastDoc;
+    totalRawDocs += res.rawDocsCount;
+    if (res.lastCreatedAt !== null && res.lastPostId !== null) {
+      lastCreatedAtByKey[res.streamKey] = res.lastCreatedAt;
+      lastPostIdByKey[res.streamKey] = res.lastPostId;
+    }
     if (res.exhausted) {
       nextExhausted.add(res.streamKey);
     }
   }
 
   const merged = mergeAndSortFeedPosts(collectedPosts);
+  const duplicatesRemoved = Math.max(0, collectedPosts.length - merged.length);
+  performanceTracker.recordFeedNetworkFetch(totalRawDocs);
+  performanceTracker.recordDuplicatesRemoved(duplicatesRemoved);
+
   const allExhausted = streamSpecs.every((spec) => nextExhausted.has(spec.key));
   const likedByPostId = await fetchLikedPostIds(
     params.currentUserId,
@@ -626,11 +695,13 @@ export async function fetchFeedPage(params: {
     nextCursor: allExhausted
       ? null
       : {
-          cursorsByKey,
+          lastCreatedAtByKey,
+          lastPostIdByKey,
           exhaustedKeys: Array.from(nextExhausted),
           ...(followingChunks ? { followingChunks } : {}),
         },
     emptyReason: merged.length === 0 ? 'no_posts' : undefined,
+    fetchedAtMs: Date.now(),
   };
 }
 
@@ -723,6 +794,7 @@ export async function fetchPostComments(postId: string): Promise<Comment[]> {
 }
 
 export async function addPostComment(params: {
+  clientCommentId?: string;
   postId: string;
   postAuthorId: string;
   author: UserPublic;
@@ -737,7 +809,9 @@ export async function addPostComment(params: {
   });
 
   const db = getFirebaseDb();
-  const commentId = generateId('cmt', params.author.id);
+  const commentId = params.clientCommentId || generateId('cmt', params.author.id);
+  const postRef = appDoc(db, 'posts', params.postId);
+  const commentRef = appDoc(db, 'posts', params.postId, 'comments', commentId);
   const now = Date.now();
   const commentDoc: Comment = {
     id: commentId,
@@ -755,7 +829,25 @@ export async function addPostComment(params: {
     updatedAt: now,
   };
 
-  await setDoc(appDoc(db, 'posts', params.postId, 'comments', commentId), commentDoc);
+  const created = await runTransaction(db, async (tx) => {
+    const [existingComment, postSnap] = await Promise.all([
+      tx.get(commentRef),
+      tx.get(postRef),
+    ]);
+    if (existingComment.exists()) {
+      return existingComment.data() as Comment;
+    }
+    if (!postSnap.exists()) {
+      throw new Error('This post is no longer available.');
+    }
+    const postData = postSnap.data() as Post;
+    const prevComments = Math.max(0, postData.engagement?.commentCount ?? 0);
+    tx.set(commentRef, commentDoc);
+    tx.update(postRef, {
+      'engagement.commentCount': prevComments + 1,
+    });
+    return commentDoc;
+  });
 
   if (parsed.parentCommentId && params.parentCommentAuthorId) {
     void sendBestEffortPostNotification({
@@ -783,7 +875,7 @@ export async function addPostComment(params: {
     });
   }
 
-  return commentDoc;
+  return created;
 }
 
 export async function editPostComment(params: {
@@ -804,7 +896,22 @@ export async function editPostComment(params: {
 
 export async function deletePostComment(postId: string, commentId: string): Promise<void> {
   const db = getFirebaseDb();
-  await deleteDoc(appDoc(db, 'posts', postId, 'comments', commentId));
+  const postRef = appDoc(db, 'posts', postId);
+  const commentRef = appDoc(db, 'posts', postId, 'comments', commentId);
+  await runTransaction(db, async (tx) => {
+    const [commentSnap, postSnap] = await Promise.all([
+      tx.get(commentRef),
+      tx.get(postRef),
+    ]);
+    if (!commentSnap.exists()) return;
+    tx.delete(commentRef);
+    if (postSnap.exists()) {
+      const prevCount = Math.max(0, (postSnap.data() as Post).engagement?.commentCount ?? 0);
+      tx.update(postRef, {
+        'engagement.commentCount': Math.max(0, prevCount - 1),
+      });
+    }
+  });
 }
 
 export async function submitContentReport(params: {

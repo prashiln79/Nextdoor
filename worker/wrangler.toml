@@ -6,6 +6,7 @@ compatibility_date = "2025-05-01"
 FIREBASE_PROJECT_ID = "money-manager-b394e"
 R2_PUBLIC_BUCKET_NAME = "goa-connect-media-public"
 R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
+# Production custom CDN domain recommended once DNS is bound (e.g. https://media.goaconnect.app)
 R2_PUBLIC_BASE_URL = "https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev"
 ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
 

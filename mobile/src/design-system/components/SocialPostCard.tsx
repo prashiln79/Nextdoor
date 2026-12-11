@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Bookmark,
   Heart,
@@ -10,6 +10,11 @@ import {
 import { formatRelativeTime, type Post } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
+import {
+  CachedImage,
+  CachedVideoPoster,
+  computeClampedAspectRatio,
+} from './CachedImage';
 import { StatusPill } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -18,6 +23,10 @@ export interface SocialPostCardProps {
   post: Post;
   liked?: boolean;
   bookmarked?: boolean;
+  syncState?: 'pending' | 'failed';
+  syncError?: string | null;
+  onPressRetrySync?: () => void;
+  onPressDiscardSync?: () => void;
   onPressCard?: () => void;
   onPressAuthor?: () => void;
   onPressMedia?: (index: number) => void;
@@ -32,6 +41,10 @@ export function SocialPostCard({
   post,
   liked = false,
   bookmarked = false,
+  syncState,
+  syncError,
+  onPressRetrySync,
+  onPressDiscardSync,
   onPressCard,
   onPressAuthor,
   onPressMedia,
@@ -108,9 +121,14 @@ export function SocialPostCard({
         ) : null}
       </View>
 
-      {/* Optional type / category badge */}
-      {(post.categoryTag || post.type === 'question' || isOfficialOrAnnouncement) ? (
+      {/* Optional sync/type/category badges */}
+      {(syncState || post.categoryTag || post.type === 'question' || isOfficialOrAnnouncement) ? (
         <View style={[styles.tagRow, { marginTop: spacing.sm }]}>
+          {syncState === 'pending' ? (
+            <StatusPill label="Pending sync (offline)" tone="warning" />
+          ) : syncState === 'failed' ? (
+            <StatusPill label="Sync failed" tone="error" />
+          ) : null}
           {post.type === 'question' ? (
             <StatusPill label="Question" tone="brand" />
           ) : isOfficialOrAnnouncement ? (
@@ -120,6 +138,35 @@ export function SocialPostCard({
           ) : null}
           {post.categoryTag ? (
             <StatusPill label={post.categoryTag} tone="neutral" />
+          ) : null}
+        </View>
+      ) : null}
+
+      {syncState === 'failed' ? (
+        <View
+          style={[
+            styles.syncErrorBar,
+            {
+              backgroundColor: colors.surfaceMuted,
+              borderColor: colors.error,
+              borderRadius: radii.sm,
+              padding: spacing.sm,
+              marginTop: spacing.sm,
+            },
+          ]}
+        >
+          <Text style={[typography.caption, { color: colors.error, flex: 1 }]}>
+            {syncError || 'Could not publish while offline/reconnecting.'}
+          </Text>
+          {onPressRetrySync ? (
+            <Pressable onPress={onPressRetrySync} style={{ marginLeft: spacing.sm }}>
+              <Text style={[typography.label, { color: colors.primary }]}>Retry</Text>
+            </Pressable>
+          ) : null}
+          {onPressDiscardSync ? (
+            <Pressable onPress={onPressDiscardSync} style={{ marginLeft: spacing.sm }}>
+              <Text style={[typography.label, { color: colors.error }]}>Discard</Text>
+            </Pressable>
           ) : null}
         </View>
       ) : null}
@@ -142,29 +189,48 @@ export function SocialPostCard({
         ) : null}
       </Text>
 
-      {/* Media Preview */}
+      {/* Media Preview (thumbnail-first via expo-image; video loads poster only in feed) */}
       {post.media.length === 1 && post.media[0] ? (
-        <Pressable
-          onPress={() => (onPressMedia ? onPressMedia(0) : onPressCard?.())}
-          accessibilityRole="button"
-          accessibilityLabel="View attached photo"
-        >
-          <Image
-            source={{ uri: post.media[0].thumbUrl ?? post.media[0].url, cache: 'force-cache' }}
-            accessibilityLabel="Post attachment"
-            progressiveRenderingEnabled
-            fadeDuration={150}
-            style={[
-              styles.singleMedia,
-              {
-                marginTop: spacing.md,
-                borderRadius: radii.md,
-                backgroundColor: colors.surfaceMuted,
-              },
-            ]}
-            resizeMode="cover"
-          />
-        </Pressable>
+        post.media[0].type === 'video' ? (
+          <View style={{ marginTop: spacing.md }}>
+            <CachedVideoPoster
+              thumbnailUri={post.media[0].thumbUrl ?? post.media[0].url}
+              durationSec={post.media[0].durationSec}
+              aspectRatio={computeClampedAspectRatio(
+                post.media[0].width,
+                post.media[0].height,
+                16 / 9
+              )}
+              recyclingKey={post.media[0].mediaId || post.id}
+              onPressPlay={() => (onPressMedia ? onPressMedia(0) : onPressCard?.())}
+            />
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => (onPressMedia ? onPressMedia(0) : onPressCard?.())}
+            accessibilityRole="button"
+            accessibilityLabel="View attached photo"
+          >
+            <CachedImage
+              uri={post.media[0].thumbUrl ?? post.media[0].url}
+              accessibilityLabel="Post attachment"
+              recyclingKey={post.media[0].mediaId || post.id}
+              aspectRatio={computeClampedAspectRatio(
+                post.media[0].width,
+                post.media[0].height,
+                16 / 10
+              )}
+              style={[
+                styles.singleMedia,
+                {
+                  marginTop: spacing.md,
+                  borderRadius: radii.md,
+                  backgroundColor: colors.surfaceMuted,
+                },
+              ]}
+            />
+          </Pressable>
+        )
       ) : post.media.length > 1 ? (
         <View style={[styles.multiGrid, { marginTop: spacing.md, gap: spacing.xs }]}>
           {post.media.slice(0, 2).map((item, idx) => (
@@ -175,16 +241,14 @@ export function SocialPostCard({
               accessibilityRole="button"
               accessibilityLabel={`View photo ${idx + 1} of ${post.media.length}`}
             >
-              <Image
-                source={{ uri: item.thumbUrl ?? item.url, cache: 'force-cache' }}
+              <CachedImage
+                uri={item.thumbUrl ?? item.url}
                 accessibilityLabel={`Post image ${idx + 1}`}
-                progressiveRenderingEnabled
-                fadeDuration={150}
+                recyclingKey={item.mediaId || item.objectKey || `${post.id}_${idx}`}
                 style={[
                   styles.gridImage,
                   { borderRadius: radii.md, backgroundColor: colors.surfaceMuted },
                 ]}
-                resizeMode="cover"
               />
               {idx === 1 && post.media.length > 2 ? (
                 <View style={[styles.morePhotosBadge, { borderRadius: radii.md }]}>
@@ -312,6 +376,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
+  },
+  syncErrorBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
   },
   singleMedia: {
     width: '100%',

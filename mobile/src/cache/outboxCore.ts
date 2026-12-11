@@ -1,0 +1,206 @@
+import type {
+  LocalitySnapshot,
+  PostType,
+  PostVisibility,
+  UserBadges,
+  UserPublic,
+} from '../shared';
+import type { PickedImageAsset } from '../services/mediaPickerHelpers';
+
+export type OutboxItemStatus = 'pending' | 'syncing' | 'failed';
+
+export interface OutboxCreatePostPayload {
+  clientPostId: string;
+  author: UserPublic;
+  tokenBadges?: UserBadges | null;
+  type: PostType;
+  body: string;
+  locality: LocalitySnapshot;
+  visibility: Extract<PostVisibility, 'public' | 'locality'>;
+  categoryTag: string | null;
+  localImages: PickedImageAsset[];
+}
+
+export interface OutboxAddCommentPayload {
+  clientCommentId: string;
+  postId: string;
+  postAuthorId: string;
+  author: UserPublic;
+  tokenBadges?: UserBadges | null;
+  body: string;
+  parentCommentId: string | null;
+  parentCommentAuthorId: string | null;
+}
+
+export interface OutboxToggleLikePayload {
+  postId: string;
+  userId: string;
+  postAuthorId: string;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  desiredLiked: boolean;
+}
+
+export interface OutboxToggleFollowPayload {
+  me: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl'>;
+  target: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl' | 'followerCount'>;
+  desiredFollowing: boolean;
+}
+
+export type OutboxItem =
+  | {
+      id: string;
+      userId: string;
+      type: 'create_post';
+      payload: OutboxCreatePostPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
+      type: 'add_comment';
+      payload: OutboxAddCommentPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
+      type: 'toggle_like';
+      payload: OutboxToggleLikePayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
+      type: 'toggle_follow';
+      payload: OutboxToggleFollowPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    };
+
+export interface OutboxHandlers {
+  createPost: (payload: OutboxCreatePostPayload) => Promise<void>;
+  addComment: (payload: OutboxAddCommentPayload) => Promise<void>;
+  toggleLike: (payload: OutboxToggleLikePayload) => Promise<void>;
+  toggleFollow: (payload: OutboxToggleFollowPayload) => Promise<void>;
+}
+
+export function isLikelyNetworkOutageError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code).toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code.includes('unavailable') ||
+    code.includes('network') ||
+    msg.includes('network error') ||
+    msg.includes('offline') ||
+    msg.includes('timed out') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('client is offline')
+  );
+}
+
+/**
+ * Adds a mutation to the FIFO outbox or coalesces idempotent toggle actions
+ * (e.g. multiple offline like/unlike taps become one final desired state).
+ */
+export function enqueueOutboxItem(
+  queue: readonly OutboxItem[],
+  nextItem: OutboxItem
+): OutboxItem[] {
+  if (nextItem.type === 'toggle_like' || nextItem.type === 'toggle_follow') {
+    const filtered = queue.filter((existing) => existing.id !== nextItem.id);
+    return [...filtered, nextItem];
+  }
+
+  if (queue.some((existing) => existing.id === nextItem.id)) {
+    return [...queue];
+  }
+  return [...queue, nextItem];
+}
+
+export function removeOutboxItemById(
+  queue: readonly OutboxItem[],
+  itemId: string
+): OutboxItem[] {
+  return queue.filter((item) => item.id !== itemId);
+}
+
+export async function processOutboxQueue(params: {
+  queue: readonly OutboxItem[];
+  handlers: OutboxHandlers;
+  includeFailed?: boolean;
+  maxAutoRetries?: number;
+  nowMs?: () => number;
+}): Promise<{
+  remaining: OutboxItem[];
+  syncedItems: OutboxItem[];
+  failedItems: OutboxItem[];
+}> {
+  const nowFn = params.nowMs ?? (() => Date.now());
+  const maxRetries = params.maxAutoRetries ?? 3;
+  const remaining: OutboxItem[] = [];
+  const syncedItems: OutboxItem[] = [];
+  const failedItems: OutboxItem[] = [];
+
+  for (const item of params.queue) {
+    if (item.status === 'failed' && !params.includeFailed) {
+      remaining.push(item);
+      continue;
+    }
+
+    try {
+      switch (item.type) {
+        case 'create_post':
+          await params.handlers.createPost(item.payload);
+          break;
+        case 'add_comment':
+          await params.handlers.addComment(item.payload);
+          break;
+        case 'toggle_like':
+          await params.handlers.toggleLike(item.payload);
+          break;
+        case 'toggle_follow':
+          await params.handlers.toggleFollow(item.payload);
+          break;
+      }
+      syncedItems.push(item);
+    } catch (err) {
+      const transient = isLikelyNetworkOutageError(err);
+      const nextRetryCount = item.retryCount + 1;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const keepPending = transient && nextRetryCount < maxRetries;
+      const updated: OutboxItem = {
+        ...item,
+        status: keepPending ? 'pending' : 'failed',
+        retryCount: nextRetryCount,
+        lastError: errMsg,
+        updatedAt: nowFn(),
+      };
+      remaining.push(updated);
+      if (!keepPending) {
+        failedItems.push(updated);
+      }
+    }
+  }
+
+  return { remaining, syncedItems, failedItems };
+}

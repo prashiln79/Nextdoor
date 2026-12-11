@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { Alert, Share } from 'react-native';
 import {
   useInfiniteQuery,
@@ -8,16 +8,32 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import type { Bookmark, Post } from "../../../shared";
+import {
+  invalidateOnPostDeletedOrModerated,
+  patchLikedInFeedCaches,
+  patchPostAcrossAllFeedCaches,
+  removePostAcrossAllFeedCaches,
+} from '../../../cache/cacheInvalidation';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import {
+  enqueueOfflineLike,
+  useOutboxStore,
+} from '../../../cache/offlineOutbox';
+import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
+import { queryKeys } from '../../../cache/queryKeys';
+import type { Bookmark, Post } from '../../../shared';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
+import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
-import { fetchUserBookmarks } from '../../profile/services/profileService';
+import { fetchUserBookmarks, fetchUserPublicProfile } from '../../profile/services/profileService';
 import { formatPostShareText } from '../services/feedHelpers';
 import {
   deleteOwnPost,
   fetchFeedPage,
   fetchLocalNewsCarousel,
+  fetchPostById,
+  fetchPostComments,
   togglePostBookmark,
   togglePostLike,
   type FeedCursorState,
@@ -26,79 +42,8 @@ import {
 
 type HomeFeedInfinite = InfiniteData<FeedPageResult, FeedCursorState | null>;
 
-export function patchPostAcrossCaches(
-  queryClient: QueryClient,
-  postId: string,
-  updater: (post: Post) => Post
-): void {
-  queryClient.setQueriesData<HomeFeedInfinite>({ queryKey: ['homeFeed'] }, (old) => {
-    if (!old) return old;
-    return {
-      ...old,
-      pages: old.pages.map((page) => ({
-        ...page,
-        items: page.items.map((item) => (item.id === postId ? updater(item) : item)),
-      })),
-    };
-  });
-
-  queryClient.setQueryData<Post | null>(['postDetail', postId], (old) =>
-    old ? updater(old) : old
-  );
-
-  queryClient.setQueriesData<Post[]>({ queryKey: ['userPosts'] }, (old) =>
-    old ? old.map((item) => (item.id === postId ? updater(item) : item)) : old
-  );
-
-  queryClient.setQueriesData<Post[]>({ queryKey: ['searchPosts'] }, (old) =>
-    old ? old.map((item) => (item.id === postId ? updater(item) : item)) : old
-  );
-}
-
-export function patchLikedInFeedCaches(
-  queryClient: QueryClient,
-  postId: string,
-  liked: boolean
-): void {
-  queryClient.setQueriesData<HomeFeedInfinite>({ queryKey: ['homeFeed'] }, (old) => {
-    if (!old) return old;
-    return {
-      ...old,
-      pages: old.pages.map((page) => ({
-        ...page,
-        likedByPostId: {
-          ...page.likedByPostId,
-          [postId]: liked,
-        },
-      })),
-    };
-  });
-  queryClient.setQueryData<boolean>(['postLiked', postId], liked);
-}
-
-export function removePostFromAllCaches(
-  queryClient: QueryClient,
-  postId: string
-): void {
-  queryClient.setQueriesData<HomeFeedInfinite>({ queryKey: ['homeFeed'] }, (old) => {
-    if (!old) return old;
-    return {
-      ...old,
-      pages: old.pages.map((page) => ({
-        ...page,
-        items: page.items.filter((item) => item.id !== postId),
-      })),
-    };
-  });
-
-  queryClient.setQueryData<Post | null>(['postDetail', postId], null);
-  queryClient.setQueriesData<Post[]>({ queryKey: ['userPosts'] }, (old) =>
-    old ? old.filter((item) => item.id !== postId) : old
-  );
-  queryClient.setQueriesData<Post[]>({ queryKey: ['searchPosts'] }, (old) =>
-    old ? old.filter((item) => item.id !== postId) : old
-  );
-}
+export const patchPostAcrossCaches = patchPostAcrossAllFeedCaches;
+export const removePostFromAllCaches = removePostAcrossAllFeedCaches;
 
 export function useHomeFeedQuery() {
   const { firebaseUser } = useAuth();
@@ -111,6 +56,17 @@ export function useHomeFeedQuery() {
     [followedLocalities]
   );
 
+  const feedKey = useMemo(
+    () =>
+      queryKeys.feeds.byFilter({
+        filter: activeFeedFilter,
+        uid: firebaseUser?.uid ?? null,
+        localityId: activeLocality.id,
+        followedIdsKey,
+      }),
+    [activeFeedFilter, activeLocality.id, firebaseUser?.uid, followedIdsKey]
+  );
+
   return useInfiniteQuery<
     FeedPageResult,
     Error,
@@ -118,14 +74,13 @@ export function useHomeFeedQuery() {
     readonly unknown[],
     FeedCursorState | null
   >({
-    queryKey: [
-      'homeFeed',
-      activeFeedFilter,
-      activeLocality.id,
-      followedIdsKey,
-      firebaseUser?.uid ?? null,
-    ],
+    queryKey: feedKey,
     initialPageParam: null,
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    gcTime: CACHE_POLICIES.feed.gcTime,
+    refetchOnMount: CACHE_POLICIES.feed.refetchOnMount,
+    refetchOnWindowFocus: CACHE_POLICIES.feed.refetchOnWindowFocus,
+    refetchOnReconnect: CACHE_POLICIES.feed.refetchOnReconnect,
     queryFn: ({ pageParam }) =>
       fetchFeedPage({
         filter: activeFeedFilter,
@@ -133,26 +88,80 @@ export function useHomeFeedQuery() {
         followedLocalities,
         currentUserId: firebaseUser?.uid ?? null,
         cursor: pageParam,
+        pageSize: CACHE_POLICIES.feed.pageSize,
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+  });
+}
+
+export function usePostDetailQuery(postId: string) {
+  const queryClient = useQueryClient();
+  const pendingOutboxIds = useOutboxStore((s) => s.items);
+
+  return useQuery({
+    queryKey: queryKeys.posts.detail(postId),
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
+    gcTime: CACHE_POLICIES.postDetail.gcTime,
+    queryFn: async () => {
+      const pendingLocal = pendingOutboxIds.find(
+        (item) => item.type === 'create_post' && item.payload.clientPostId === postId
+      );
+      const post = await fetchPostById(postId);
+      if (!post) {
+        if (pendingLocal && pendingLocal.type === 'create_post') {
+          const cached = queryClient.getQueryData<Post | null>(queryKeys.posts.detail(postId));
+          if (cached) return cached;
+        }
+        invalidateOnPostDeletedOrModerated(queryClient, postId);
+        return null;
+      }
+      if (post.moderationStatus !== 'active') {
+        invalidateOnPostDeletedOrModerated(queryClient, postId);
+        return null;
+      }
+      return post;
+    },
+  });
+}
+
+export function usePostCommentsQuery(postId: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.posts.comments(postId),
+    staleTime: CACHE_POLICIES.comments.staleTime,
+    gcTime: CACHE_POLICIES.comments.gcTime,
+    enabled,
+    queryFn: () => fetchPostComments(postId),
+  });
+}
+
+export function useUserPublicProfileQuery(userId: string) {
+  return useQuery({
+    queryKey: queryKeys.profiles.publicProfile(userId),
+    staleTime: CACHE_POLICIES.profile.staleTime,
+    gcTime: CACHE_POLICIES.profile.gcTime,
+    enabled: Boolean(userId),
+    queryFn: () => fetchUserPublicProfile(userId),
   });
 }
 
 export function useLocalNewsCarouselQuery() {
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   return useQuery({
-    queryKey: ['homeNewsCarousel', activeLocality.id],
+    queryKey: queryKeys.news.carousel(activeLocality.id),
     queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 6),
-    staleTime: 120_000,
+    staleTime: CACHE_POLICIES.news.staleTime,
+    gcTime: CACHE_POLICIES.news.gcTime,
   });
 }
 
 export function useUserBookmarksSet() {
   const { firebaseUser } = useAuth();
   const query = useQuery({
-    queryKey: ['bookmarks', firebaseUser?.uid],
+    queryKey: queryKeys.profiles.bookmarks(firebaseUser?.uid),
     queryFn: () => fetchUserBookmarks(firebaseUser!.uid),
     enabled: Boolean(firebaseUser?.uid),
+    staleTime: CACHE_POLICIES.bookmarks.staleTime,
+    gcTime: CACHE_POLICIES.bookmarks.gcTime,
   });
 
   const bookmarkedPostIds = useMemo(() => {
@@ -172,27 +181,55 @@ export function usePostEngagementActions() {
   const queryClient = useQueryClient();
   const { profile, firebaseUser } = useAuth();
   const uid = firebaseUser?.uid ?? profile?.id ?? null;
+  const inFlightLikesRef = useRef<Set<string>>(new Set());
 
   const toggleLikeMutation = useMutation({
     mutationFn: async ({ post, currentlyLiked }: { post: Post; currentlyLiked: boolean }) => {
       if (!uid || !profile) {
         throw new Error('Please sign in to like posts.');
       }
-      return {
-        currentlyLiked,
-        nextLiked: await togglePostLike({
+      const desiredLiked = !currentlyLiked;
+      if (useUiPrefsStore.getState().isOffline) {
+        await enqueueOfflineLike(uid, {
           postId: post.id,
           userId: uid,
           postAuthorId: post.authorId,
           actorName: profile.displayName,
           actorAvatarUrl: profile.avatarUrl,
-        }),
-      };
+          desiredLiked,
+        });
+        return { currentlyLiked, nextLiked: desiredLiked, queuedOffline: true };
+      }
+
+      try {
+        const nextLiked = await togglePostLike({
+          postId: post.id,
+          userId: uid,
+          postAuthorId: post.authorId,
+          actorName: profile.displayName,
+          actorAvatarUrl: profile.avatarUrl,
+          desiredLiked,
+        });
+        return { currentlyLiked, nextLiked, queuedOffline: false };
+      } catch (err) {
+        if (isLikelyNetworkOutageError(err)) {
+          await enqueueOfflineLike(uid, {
+            postId: post.id,
+            userId: uid,
+            postAuthorId: post.authorId,
+            actorName: profile.displayName,
+            actorAvatarUrl: profile.avatarUrl,
+            desiredLiked,
+          });
+          return { currentlyLiked, nextLiked: desiredLiked, queuedOffline: true };
+        }
+        throw err;
+      }
     },
     onMutate: async ({ post, currentlyLiked }) => {
       const nextLiked = !currentlyLiked;
-      patchLikedInFeedCaches(queryClient, post.id, nextLiked);
-      patchPostAcrossCaches(queryClient, post.id, (p) => ({
+      patchLikedInFeedCaches(queryClient, uid, post.id, nextLiked);
+      patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
         ...p,
         engagement: {
           ...p.engagement,
@@ -201,10 +238,13 @@ export function usePostEngagementActions() {
       }));
       return { postId: post.id, prevLiked: currentlyLiked };
     },
+    onSettled: (_data, _err, { post }) => {
+      inFlightLikesRef.current.delete(post.id);
+    },
     onError: (err, { post }, context) => {
       if (context) {
-        patchLikedInFeedCaches(queryClient, context.postId, context.prevLiked);
-        patchPostAcrossCaches(queryClient, context.postId, (p) => ({
+        patchLikedInFeedCaches(queryClient, uid, context.postId, context.prevLiked);
+        patchPostAcrossAllFeedCaches(queryClient, context.postId, (p) => ({
           ...p,
           engagement: {
             ...p.engagement,
@@ -216,9 +256,20 @@ export function usePostEngagementActions() {
         }));
       }
       Alert.alert('Could not update like', getFriendlyErrorMessage(err));
-      void queryClient.invalidateQueries({ queryKey: ['postDetail', post.id] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.posts.detail(post.id) });
     },
   });
+
+  const safeToggleLike = useCallback(
+    (vars: { post: Post; currentlyLiked: boolean }) => {
+      if (inFlightLikesRef.current.has(vars.post.id)) {
+        return;
+      }
+      inFlightLikesRef.current.add(vars.post.id);
+      toggleLikeMutation.mutate(vars);
+    },
+    [toggleLikeMutation]
+  );
 
   const toggleBookmarkMutation = useMutation({
     mutationFn: async ({
@@ -241,7 +292,7 @@ export function usePostEngagementActions() {
       const nextBookmarked = !currentlyBookmarked;
       const bmId = `post_${post.id}`;
 
-      queryClient.setQueryData<Bookmark[]>(['bookmarks', uid], (old = []) => {
+      queryClient.setQueryData<Bookmark[]>(queryKeys.profiles.bookmarks(uid), (old = []) => {
         if (!nextBookmarked) {
           return old.filter((b) => b.id !== bmId);
         }
@@ -257,7 +308,7 @@ export function usePostEngagementActions() {
         return [synthetic, ...old];
       });
 
-      patchPostAcrossCaches(queryClient, post.id, (p) => ({
+      patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
         ...p,
         engagement: {
           ...p.engagement,
@@ -272,8 +323,8 @@ export function usePostEngagementActions() {
     },
     onError: (err, { post }, context) => {
       if (uid && context) {
-        void queryClient.invalidateQueries({ queryKey: ['bookmarks', uid] });
-        patchPostAcrossCaches(queryClient, post.id, (p) => ({
+        void queryClient.invalidateQueries({ queryKey: queryKeys.profiles.bookmarks(uid) });
+        patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
           ...p,
           engagement: {
             ...p.engagement,
@@ -291,7 +342,7 @@ export function usePostEngagementActions() {
   const deletePostMutation = useMutation({
     mutationFn: (postId: string) => deleteOwnPost(postId),
     onSuccess: (_res, postId) => {
-      removePostFromAllCaches(queryClient, postId);
+      invalidateOnPostDeletedOrModerated(queryClient, postId);
     },
     onError: (err) => {
       Alert.alert('Could not delete post', getFriendlyErrorMessage(err));
@@ -309,7 +360,7 @@ export function usePostEngagementActions() {
   }, []);
 
   return {
-    toggleLike: toggleLikeMutation.mutate,
+    toggleLike: safeToggleLike,
     toggleBookmark: toggleBookmarkMutation.mutate,
     deletePost: deletePostMutation.mutateAsync,
     deletingPostId: deletePostMutation.isPending ? deletePostMutation.variables : null,

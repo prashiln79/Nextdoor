@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { invalidateOnLocalityChanged } from '../cache/cacheInvalidation';
 import {
   getCachedFeatureFlags,
   refreshRemoteConfigFlags,
@@ -30,6 +32,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 export function MainTabNavigator(): React.JSX.Element {
   const { t } = useTranslation();
   const navigation = useNavigation();
+  const queryClient = useQueryClient();
   const { profile } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
@@ -145,8 +148,14 @@ export function MainTabNavigator(): React.JSX.Element {
         activeLocality={activeLocality}
         homeLocality={homeLocality}
         followedLocalities={followedLocalities}
-        onSelectLocality={setActiveLocality}
-        onToggleFollowLocality={toggleFollowLocality}
+        onSelectLocality={(loc) => {
+          setActiveLocality(loc);
+          invalidateOnLocalityChanged(queryClient, loc.id);
+        }}
+        onToggleFollowLocality={(loc) => {
+          toggleFollowLocality(loc);
+          invalidateOnLocalityChanged(queryClient, loc.id);
+        }}
       />
 
       <CreateActionSheet

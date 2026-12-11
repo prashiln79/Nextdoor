@@ -61,5 +61,6 @@
 ## Step 8: End-to-End QA & Hardening
 - [x] TypeScript verification (`npm run ts:check` across `mobile`, `admin`, `worker`) & Metro Android bundle export
 - [x] Worker & mobile unit test regression run (`npm test`: `test:mobile` + `test:worker`)
+- [x] Offline-first caching architecture (`@tanstack/react-query-persist-client`, `expo-image`, transaction-safe likes/follows, offline outbox, session cleanup, `cachingArchitecture.test.ts`)
 - [ ] Live device E2E QA (Firestore composite indexes in Console, R2 upload + signed private read + post/account cleanup, `FIREBASE_SERVICE_ACCOUNT_JSON` Worker secret & GitHub Pages Auth domain)
 - [ ] Android EAS production `.aab` / preview `.apk` build (`npm run build:prod` in EAS cloud or local Gradle after freeing macOS disk space)

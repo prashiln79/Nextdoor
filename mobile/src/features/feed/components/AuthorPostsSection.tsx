@@ -11,6 +11,8 @@ import {
   SocialPostCard,
   useTheme,
 } from '../../../design-system';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { queryKeys } from '../../../cache/queryKeys';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
 import { ContentReportModal } from '../../moderation/ContentReportModal';
@@ -46,14 +48,17 @@ export function AuthorPostsSection({
   const [reportTargetPost, setReportTargetPost] = useState<Post | null>(null);
 
   const postsQuery = useQuery({
-    queryKey: ['userPosts', userId],
-    queryFn: () => fetchPostsByAuthor(userId, 25),
+    queryKey: queryKeys.feeds.userProfilePosts(myUid, userId),
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    gcTime: CACHE_POLICIES.feed.gcTime,
+    queryFn: () => fetchPostsByAuthor(userId, CACHE_POLICIES.feed.pageSize),
     enabled: Boolean(userId),
   });
 
   const postIdsKey = (postsQuery.data ?? []).map((p) => p.id).join(',');
   const likedQuery = useQuery({
-    queryKey: ['userPostsLikes', myUid, postIdsKey],
+    queryKey: queryKeys.posts.userPostsLikes(myUid, postIdsKey),
+    staleTime: CACHE_POLICIES.postDetail.staleTime,
     queryFn: () =>
       fetchLikedPostIds(
         myUid,

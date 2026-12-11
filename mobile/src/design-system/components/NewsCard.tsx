@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Bookmark,
   ExternalLink,
@@ -10,6 +10,7 @@ import {
 import { formatRelativeTime, type NewsItem, type NewsLabel } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
+import { CachedImage } from './CachedImage';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -105,11 +106,11 @@ export function NewsCard({
 
       {/* Edge-to-edge Thumbnail */}
       {article.thumbnailUrl ? (
-        <Image
-          source={{ uri: article.thumbnailUrl }}
+        <CachedImage
+          uri={article.thumbnailUrl}
           accessibilityLabel={article.headline}
+          recyclingKey={article.id}
           style={[styles.thumbnail, { backgroundColor: colors.surfaceMuted }]}
-          resizeMode="cover"
         />
       ) : null}
 

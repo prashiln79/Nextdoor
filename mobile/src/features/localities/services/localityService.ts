@@ -16,7 +16,11 @@ import {
   type LocalityLevel,
   type LocalitySnapshot,
 } from "../../../shared";
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { getFirebaseDb } from '../../../config/firebase';
+
+const childLocalityCache = new Map<string, { items: Locality[]; fetchedAt: number }>();
+const ancestorCache = new Map<string, { ancestors: string[]; fetchedAt: number }>();
 
 const seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 
@@ -48,12 +52,21 @@ export async function resolveLocalityAncestors(localityId: string): Promise<stri
     return [...seeded.ancestors];
   }
 
+  const cached = ancestorCache.get(localityId);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_POLICIES.locality.staleTime) {
+    return [...cached.ancestors];
+  }
+
   try {
     const db = getFirebaseDb();
     const snap = await getDoc(appDoc(db, 'localities', localityId));
     if (snap.exists()) {
       const data = snap.data() as Locality;
       if (Array.isArray(data.ancestors) && data.ancestors.length > 0) {
+        ancestorCache.set(localityId, {
+          ancestors: [...data.ancestors],
+          fetchedAt: Date.now(),
+        });
         return data.ancestors;
       }
     }
@@ -153,6 +166,12 @@ export async function fetchChildLocalities(
   parentId: string | null,
   level: LocalityLevel
 ): Promise<Locality[]> {
+  const cacheKey = `${parentId ?? 'root'}:${level}`;
+  const cached = childLocalityCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_POLICIES.locality.staleTime) {
+    return cached.items;
+  }
+
   const seeded = getSeedLocalitiesByLevelAndParent(level, parentId);
   const merged = new Map<string, Locality>(seeded.map((item) => [item.id, item]));
 
@@ -171,6 +190,9 @@ export async function fetchChildLocalities(
         merged.set(data.id, data);
       }
     }
+    const result = sortLocalitiesByName(Array.from(merged.values()));
+    childLocalityCache.set(cacheKey, { items: result, fetchedAt: Date.now() });
+    return result;
   } catch {
     // Offline or unseeded Firestore cleanly uses bundled official Goa list
   }

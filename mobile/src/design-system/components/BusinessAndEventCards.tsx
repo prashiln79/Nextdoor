@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Award, Calendar, MapPin, ThumbsUp } from 'lucide-react-native';
 import {
   formatIndianDateTime,
@@ -8,6 +8,7 @@ import {
 } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { AppButton } from './AppButton';
+import { CachedImage } from './CachedImage';
 import { CategoryChip } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -129,10 +130,10 @@ export function EventCard({
       ]}
     >
       {event.coverUrl ? (
-        <Image
-          source={{ uri: event.coverUrl }}
+        <CachedImage
+          uri={event.coverUrl}
+          recyclingKey={event.id}
           style={[styles.eventCover, { backgroundColor: colors.surfaceMuted }]}
-          resizeMode="cover"
         />
       ) : null}
 

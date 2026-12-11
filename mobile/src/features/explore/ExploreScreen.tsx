@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react-native';
 import { CITIZEN_REPORT_CATEGORIES, type CitizenReportCategory } from '../../shared';
+import { CACHE_POLICIES } from '../../cache/cachePolicies';
 import { getCachedFeatureFlags, refreshRemoteConfigFlags } from '../../config/remoteConfig';
 import {
   AlertCard,
@@ -87,11 +88,13 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
 
   const alertsQuery = useQuery({
     queryKey: ['localityAlerts', activeLocality.id],
+    staleTime: CACHE_POLICIES.feed.staleTime,
     queryFn: () => fetchActiveLocalityAlerts(ancestors),
   });
 
   const reportsQuery = useQuery({
     queryKey: ['citizenReports', activeLocality.id, selectedCategory],
+    staleTime: CACHE_POLICIES.feed.staleTime,
     queryFn: () =>
       fetchCitizenReports({
         localityId: activeLocality.id,
@@ -102,6 +105,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
 
   const neighboursQuery = useQuery({
     queryKey: ['localNeighbours', activeLocality.id, firebaseUser?.uid],
+    staleTime: CACHE_POLICIES.profile.staleTime,
     queryFn: () => fetchNeighboursInLocality(activeLocality.id, firebaseUser?.uid),
   });
 

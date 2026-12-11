@@ -37,8 +37,16 @@ import {
   type PickedImageAsset,
 } from '../../../services/mediaService';
 import { useLocalityStore } from '../../../store/localityStore';
+import { useUiPrefsStore } from '../../../store/uiPrefsStore';
+import {
+  invalidateOnPostCreated,
+  invalidateOnPostEdited,
+  prependOptimisticPostToFeedCaches,
+} from '../../../cache/cacheInvalidation';
+import { enqueueOfflinePost } from '../../../cache/offlineOutbox';
+import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
 import { useAuth } from '../../auth/context/AuthContext';
-import { patchPostAcrossCaches } from '../hooks/usePostFeed';
+import { resolvePostTypeForMedia, resolveTokenSafeBadges, ZERO_ENGAGEMENT_COUNTERS } from '../services/feedHelpers';
 import {
   createPost,
   fetchPostById,
@@ -74,6 +82,7 @@ export function CreatePostScreen(): React.JSX.Element {
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const toggleFollowLocality = useLocalityStore((s) => s.toggleFollowLocality);
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
 
   const editPostId = route.params?.editPostId;
   const isEditing = Boolean(editPostId);
@@ -182,6 +191,62 @@ export function CreatePostScreen(): React.JSX.Element {
     setPublishError(null);
     setSubmitting(true);
     setUploadPercent(localImages.length > 0 ? 0 : null);
+
+    const queuePostOffline = async (clientPostId: string) => {
+      const now = Date.now();
+      await enqueueOfflinePost(profile.id, {
+        clientPostId,
+        author: profile,
+        tokenBadges: claims?.badges,
+        type: postType,
+        body: trimmed,
+        locality: selectedLocality,
+        visibility,
+        categoryTag: categoryTag ?? null,
+        localImages,
+      });
+
+      const syntheticPost: Post = {
+        id: clientPostId,
+        authorId: profile.id,
+        authorSnapshot: {
+          displayName: profile.displayName.slice(0, 50),
+          avatarUrl: profile.avatarUrl ?? null,
+          badges: resolveTokenSafeBadges(claims?.badges, profile.badges),
+        },
+        type: resolvePostTypeForMedia(postType, localImages.length),
+        body: trimmed,
+        media: localImages.map((img, idx) => ({
+          mediaId: `local_${clientPostId}_${idx}`,
+          objectKey: `local/${clientPostId}/${idx}`,
+          url: img.uri,
+          thumbUrl: img.uri,
+          width: img.width,
+          height: img.height,
+          type: 'image' as const,
+        })),
+        localityId: selectedLocality.id,
+        localityAncestors: ['loc_in', 'loc_in_ga', selectedLocality.id],
+        localitySnapshot: selectedLocality,
+        visibility,
+        groupId: null,
+        groupVisibility: null,
+        categoryTag: categoryTag ?? null,
+        moderationStatus: 'active',
+        engagement: { ...ZERO_ENGAGEMENT_COUNTERS },
+        isEdited: false,
+        editedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      prependOptimisticPostToFeedCaches(queryClient, syntheticPost);
+      Alert.alert(
+        'Saved offline',
+        'Your post has been queued and will publish automatically when your connection returns.'
+      );
+      navigation.goBack();
+    };
+
     try {
       if (isEditing && editingPost) {
         const keptKeys = new Set(keptMedia.map((m) => m.mediaId || m.objectKey));
@@ -198,28 +263,45 @@ export function CreatePostScreen(): React.JSX.Element {
           newImages: localImages,
           onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
         });
-        patchPostAcrossCaches(queryClient, updated.id, () => updated);
-        void queryClient.invalidateQueries({ queryKey: ['homeFeed'] });
+        invalidateOnPostEdited(queryClient, updated);
         void queryClient.invalidateQueries({ queryKey: ['userPosts', profile.id] });
         navigation.goBack();
         return;
       }
 
-      await createPost({
-        author: profile,
-        tokenBadges: claims?.badges,
-        type: postType,
-        body: trimmed,
-        locality: selectedLocality,
-        visibility,
-        categoryTag,
-        localImages,
-        onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
-      });
+      const clientPostId = `post_${profile.id.slice(0, 8)}_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
 
-      void queryClient.invalidateQueries({ queryKey: ['homeFeed'] });
-      void queryClient.invalidateQueries({ queryKey: ['userPosts', profile.id] });
-      navigation.goBack();
+      if (isOffline) {
+        await queuePostOffline(clientPostId);
+        return;
+      }
+
+      try {
+        const created = await createPost({
+          clientPostId,
+          author: profile,
+          tokenBadges: claims?.badges,
+          type: postType,
+          body: trimmed,
+          locality: selectedLocality,
+          visibility,
+          categoryTag,
+          localImages,
+          onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
+        });
+
+        prependOptimisticPostToFeedCaches(queryClient, created);
+        invalidateOnPostCreated(queryClient, profile.id);
+        navigation.goBack();
+      } catch (innerErr) {
+        if (isLikelyNetworkOutageError(innerErr)) {
+          await queuePostOffline(clientPostId);
+          return;
+        }
+        throw innerErr;
+      }
     } catch (err) {
       const friendly = getFriendlyErrorMessage(err);
       setPublishError(friendly);

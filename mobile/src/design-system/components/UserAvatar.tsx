@@ -1,6 +1,7 @@
 import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../ThemeContext';
+import { CachedImage } from './CachedImage';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -37,9 +38,10 @@ export function UserAvatar({
 
   if (uri) {
     return (
-      <Image
-        source={{ uri }}
+      <CachedImage
+        uri={uri}
         accessibilityLabel={`${name} avatar`}
+        recyclingKey={uri}
         style={[
           styles.avatar,
           {

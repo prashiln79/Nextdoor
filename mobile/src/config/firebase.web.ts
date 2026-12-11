@@ -3,11 +3,15 @@ import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import { USE_FIREBASE_EMULATORS } from './env';
 
 let initialized = false;
+let webDbInstance: Firestore | null = null;
 
 function getWebApp(): FirebaseApp {
   if (getApps().length > 0) {
@@ -35,7 +39,18 @@ export function initFirebaseServices(): void {
   if (initialized) return;
   const app = getWebApp();
   const auth = getAuth(app);
-  const db = getFirestore(app);
+
+  let db: Firestore;
+  try {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    db = getFirestore(app);
+  }
+  webDbInstance = db;
 
   if (USE_FIREBASE_EMULATORS) {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
@@ -51,23 +66,22 @@ export function getFirebaseAuth(): Auth {
 
 export function getFirebaseDb(): Firestore {
   initFirebaseServices();
-  return getFirestore(getWebApp());
+  return webDbInstance ?? getFirestore(getWebApp());
 }
 
 export function getFirebaseMessaging() {
   return null;
 }
 
-export function getFirebaseRemoteConfig() {
-  return null;
-}
-
-export async function logAnalyticsScreenOrEvent(): Promise<void> {
-  return undefined;
+export async function logAnalyticsScreenOrEvent(
+  _eventName: string,
+  _params?: Record<string, string | number | boolean>
+): Promise<void> {
+  // Web preview telemetry no-op
 }
 
 export function reportNonFatalError(error: unknown, context?: string): void {
   if (__DEV__) {
-    console.warn(`[WebError:${context ?? 'app'}]`, error);
+    console.warn('[GoaConnectWebError]', context ?? '', error);
   }
 }

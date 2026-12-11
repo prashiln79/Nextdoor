@@ -3,10 +3,10 @@ import {
   getDocs,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
-  writeBatch,
 } from '../../../config/firestoreClient';
 import {
   type Bookmark,
@@ -80,50 +80,70 @@ export async function isFollowingUser(myUid: string, targetUid: string): Promise
 }
 
 /**
- * Spark-plan atomic Follow/Unfollow batch enforced by Firestore `getAfter()` rules.
+ * Spark-plan atomic Follow/Unfollow transaction ensuring idempotent follower counters.
  */
 export async function toggleFollowUser(params: {
   me: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl'>;
   target: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl' | 'followerCount'>;
-  currentlyFollowing: boolean;
+  currentlyFollowing?: boolean;
+  desiredFollowing?: boolean;
 }): Promise<boolean> {
-  const { me, target, currentlyFollowing } = params;
+  const { me, target, currentlyFollowing, desiredFollowing } = params;
   if (me.id === target.id) return false;
 
   const db = getFirebaseDb();
-  const batch = writeBatch(db);
   const myFollowingRef = appDoc(db, 'users', me.id, 'following', target.id);
   const targetFollowerRef = appDoc(db, 'users', target.id, 'followers', me.id);
   const targetUserRef = appDoc(db, 'users', target.id);
   const now = Date.now();
 
-  if (currentlyFollowing) {
-    batch.delete(myFollowingRef);
-    batch.delete(targetFollowerRef);
-    batch.update(targetUserRef, {
-      followerCount: Math.max(0, target.followerCount - 1),
-    });
-    await batch.commit();
-    return false;
-  }
+  return runTransaction(db, async (tx) => {
+    const [followingSnap, targetUserSnap] = await Promise.all([
+      tx.get(myFollowingRef),
+      tx.get(targetUserRef),
+    ]);
+    const isFollowingNow = followingSnap.exists();
+    const nextFollowing =
+      typeof desiredFollowing === 'boolean'
+        ? desiredFollowing
+        : typeof currentlyFollowing === 'boolean'
+          ? !currentlyFollowing
+          : !isFollowingNow;
 
-  batch.set(myFollowingRef, {
-    userId: target.id,
-    displayName: target.displayName,
-    avatarUrl: target.avatarUrl,
-    createdAt: now,
+    if (isFollowingNow === nextFollowing) {
+      return nextFollowing;
+    }
+
+    const currentFollowerCount = targetUserSnap.exists()
+      ? Math.max(0, (targetUserSnap.data() as UserPublic).followerCount ?? 0)
+      : Math.max(0, target.followerCount ?? 0);
+
+    if (!nextFollowing) {
+      tx.delete(myFollowingRef);
+      tx.delete(targetFollowerRef);
+      tx.update(targetUserRef, {
+        followerCount: Math.max(0, currentFollowerCount - 1),
+      });
+      return false;
+    }
+
+    tx.set(myFollowingRef, {
+      userId: target.id,
+      displayName: target.displayName,
+      avatarUrl: target.avatarUrl,
+      createdAt: now,
+    });
+    tx.set(targetFollowerRef, {
+      userId: me.id,
+      displayName: me.displayName,
+      avatarUrl: me.avatarUrl,
+      createdAt: now,
+    });
+    tx.update(targetUserRef, {
+      followerCount: currentFollowerCount + 1,
+    });
+    return true;
   });
-  batch.set(targetFollowerRef, {
-    userId: me.id,
-    displayName: me.displayName,
-    avatarUrl: me.avatarUrl,
-    createdAt: now,
-  });
-  batch.update(targetUserRef, {
-    followerCount: target.followerCount + 1,
-  });
-  await batch.commit();
-  return true;
 }
 
 export async function fetchUserBookmarks(userId: string): Promise<Bookmark[]> {

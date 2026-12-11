@@ -9,11 +9,14 @@ import {
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
+import { invalidateOnFollowChanged } from '../../../cache/cacheInvalidation';
+import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { queryKeys } from '../../../cache/queryKeys';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
 import { AuthorPostsSection } from '../../feed/components/AuthorPostsSection';
+import { useUserPublicProfileQuery } from '../../feed/hooks/usePostFeed';
 import {
-  fetchUserPublicProfile,
   isFollowingUser,
   toggleFollowUser,
 } from '../services/profileService';
@@ -25,13 +28,11 @@ export function UserProfileScreen(): React.JSX.Element {
   const { profile: myProfile } = useAuth();
   const { userId } = route.params;
 
-  const userQuery = useQuery({
-    queryKey: ['userPublic', userId],
-    queryFn: () => fetchUserPublicProfile(userId),
-  });
+  const userQuery = useUserPublicProfileQuery(userId);
 
   const followingQuery = useQuery({
-    queryKey: ['isFollowing', myProfile?.id, userId],
+    queryKey: queryKeys.profiles.followingState(myProfile?.id, userId),
+    staleTime: CACHE_POLICIES.profile.staleTime,
     queryFn: () => isFollowingUser(myProfile!.id, userId),
     enabled: Boolean(myProfile?.id) && myProfile?.id !== userId,
   });
@@ -46,10 +47,9 @@ export function UserProfileScreen(): React.JSX.Element {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['userPublic', userId] });
-      queryClient.invalidateQueries({
-        queryKey: ['isFollowing', myProfile?.id, userId],
-      });
+      if (myProfile) {
+        invalidateOnFollowChanged(queryClient, myProfile.id, userId);
+      }
     },
   });
 

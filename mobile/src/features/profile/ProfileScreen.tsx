@@ -16,6 +16,8 @@ import {
   StatusPill,
   useTheme,
 } from '../../design-system';
+import { CACHE_POLICIES } from '../../cache/cachePolicies';
+import { queryKeys } from '../../cache/queryKeys';
 import { useLocalityStore } from '../../store/localityStore';
 import { useAuth } from '../auth/context/AuthContext';
 import { AuthorPostsSection } from '../feed/components/AuthorPostsSection';
@@ -31,7 +33,9 @@ export function ProfileScreen(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
 
   const bookmarksQuery = useQuery({
-    queryKey: ['bookmarks', firebaseUser?.uid],
+    queryKey: queryKeys.profiles.bookmarks(firebaseUser?.uid),
+    staleTime: CACHE_POLICIES.bookmarks.staleTime,
+    gcTime: CACHE_POLICIES.bookmarks.gcTime,
     queryFn: () => fetchUserBookmarks(firebaseUser!.uid),
     enabled: Boolean(firebaseUser?.uid) && activeTab === 'bookmarks',
   });

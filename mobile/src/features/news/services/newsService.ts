@@ -2,14 +2,13 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
-  increment,
   limit,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   startAfter,
   where,
-  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
 } from '../../../config/firestoreClient';
@@ -214,14 +213,19 @@ export async function addNewsComment(params: {
     updatedAt: now,
   };
 
-  const batch = writeBatch(db);
-  batch.set(commentRef, newComment);
-  batch.update(newsRef, {
-    'engagement.commentCount': increment(1),
+  return runTransaction(db, async (tx) => {
+    const freshNewsSnap = await tx.get(newsRef);
+    if (!freshNewsSnap.exists()) {
+      throw new Error('This news story is no longer available.');
+    }
+    const freshNews = freshNewsSnap.data() as NewsItem;
+    const prevCount = Math.max(0, freshNews.engagement?.commentCount ?? 0);
+    tx.set(commentRef, newComment);
+    tx.update(newsRef, {
+      'engagement.commentCount': prevCount + 1,
+    });
+    return newComment;
   });
-  await batch.commit();
-
-  return newComment;
 }
 
 export async function toggleNewsLike(params: {
@@ -232,30 +236,31 @@ export async function toggleNewsLike(params: {
   const newsRef = appDoc(db, 'news', params.newsId);
   const reactionRef = appDoc(db, 'news', params.newsId, 'reactions', params.userId);
 
-  const [reactionSnap, newsSnap] = await Promise.all([getDoc(reactionRef), getDoc(newsRef)]);
-  if (!newsSnap.exists()) {
-    throw new Error('This news article is no longer available.');
-  }
-  const fresh = newsSnap.data() as NewsItem;
-  const batch = writeBatch(db);
-
-  if (reactionSnap.exists()) {
-    batch.delete(reactionRef);
-    if (fresh.engagement.likeCount > 0) {
-      batch.update(newsRef, { 'engagement.likeCount': increment(-1) });
+  return runTransaction(db, async (tx) => {
+    const [reactionSnap, newsSnap] = await Promise.all([
+      tx.get(reactionRef),
+      tx.get(newsRef),
+    ]);
+    if (!newsSnap.exists()) {
+      throw new Error('This news article is no longer available.');
     }
-    await batch.commit();
-    return false;
-  }
+    const fresh = newsSnap.data() as NewsItem;
+    const prevCount = Math.max(0, fresh.engagement?.likeCount ?? 0);
 
-  batch.set(reactionRef, {
-    userId: params.userId,
-    type: 'like',
-    createdAt: Date.now(),
+    if (reactionSnap.exists()) {
+      tx.delete(reactionRef);
+      tx.update(newsRef, { 'engagement.likeCount': Math.max(0, prevCount - 1) });
+      return false;
+    }
+
+    tx.set(reactionRef, {
+      userId: params.userId,
+      type: 'like',
+      createdAt: Date.now(),
+    });
+    tx.update(newsRef, { 'engagement.likeCount': prevCount + 1 });
+    return true;
   });
-  batch.update(newsRef, { 'engagement.likeCount': increment(1) });
-  await batch.commit();
-  return true;
 }
 
 export async function toggleNewsBookmark(params: {
@@ -267,34 +272,32 @@ export async function toggleNewsBookmark(params: {
   const newsRef = appDoc(db, 'news', params.article.id);
   const bmRef = appDoc(db, 'users', params.userId, 'bookmarks', bookmarkId);
 
-  const [bmSnap, newsSnap] = await Promise.all([getDoc(bmRef), getDoc(newsRef)]);
-  if (!newsSnap.exists()) {
-    throw new Error('This news article is no longer available.');
-  }
-  const fresh = newsSnap.data() as NewsItem;
-  const batch = writeBatch(db);
-
-  if (bmSnap.exists()) {
-    batch.delete(bmRef);
-    if (fresh.engagement.bookmarkCount > 0) {
-      batch.update(newsRef, { 'engagement.bookmarkCount': increment(-1) });
+  return runTransaction(db, async (tx) => {
+    const [bmSnap, newsSnap] = await Promise.all([tx.get(bmRef), tx.get(newsRef)]);
+    if (!newsSnap.exists()) {
+      throw new Error('This news article is no longer available.');
     }
-    await batch.commit();
-    return false;
-  }
+    const fresh = newsSnap.data() as NewsItem;
+    const prevCount = Math.max(0, fresh.engagement?.bookmarkCount ?? 0);
 
-  const bookmark: Bookmark = {
-    id: bookmarkId,
-    targetType: 'news',
-    targetId: params.article.id,
-    titleSnapshot: params.article.headline.slice(0, 140),
-    localityName: params.article.localitySnapshot.name,
-    createdAt: Date.now(),
-  };
-  batch.set(bmRef, bookmark);
-  batch.update(newsRef, { 'engagement.bookmarkCount': increment(1) });
-  await batch.commit();
-  return true;
+    if (bmSnap.exists()) {
+      tx.delete(bmRef);
+      tx.update(newsRef, { 'engagement.bookmarkCount': Math.max(0, prevCount - 1) });
+      return false;
+    }
+
+    const bookmark: Bookmark = {
+      id: bookmarkId,
+      targetType: 'news',
+      targetId: params.article.id,
+      titleSnapshot: params.article.headline.slice(0, 140),
+      localityName: params.article.localitySnapshot.name,
+      createdAt: Date.now(),
+    };
+    tx.set(bmRef, bookmark);
+    tx.update(newsRef, { 'engagement.bookmarkCount': prevCount + 1 });
+    return true;
+  });
 }
 
 export async function fetchFollowedPublisherIds(userId: string | undefined): Promise<string[]> {

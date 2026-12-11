@@ -1,0 +1,248 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useRef } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
+import { create } from 'zustand';
+import { getUserOutboxStorageKey } from './cachePolicies';
+import {
+  invalidateOnCommentChanged,
+  invalidateOnFollowChanged,
+  invalidateOnPostCreated,
+} from './cacheInvalidation';
+import {
+  enqueueOutboxItem,
+  processOutboxQueue,
+  removeOutboxItemById,
+  type OutboxAddCommentPayload,
+  type OutboxCreatePostPayload,
+  type OutboxHandlers,
+  type OutboxItem,
+  type OutboxToggleFollowPayload,
+  type OutboxToggleLikePayload,
+} from './outboxCore';
+import { useUiPrefsStore } from '../store/uiPrefsStore';
+
+interface OutboxStoreState {
+  activeUid: string | null;
+  items: OutboxItem[];
+  flushing: boolean;
+  setActiveUserQueue: (uid: string | null, items: OutboxItem[]) => void;
+  setItems: (items: OutboxItem[]) => void;
+  setFlushing: (flushing: boolean) => void;
+  resetInMemory: () => void;
+}
+
+export const useOutboxStore = create<OutboxStoreState>((set) => ({
+  activeUid: null,
+  items: [],
+  flushing: false,
+  setActiveUserQueue: (activeUid, items) => set({ activeUid, items }),
+  setItems: (items) => set({ items }),
+  setFlushing: (flushing) => set({ flushing }),
+  resetInMemory: () => set({ activeUid: null, items: [], flushing: false }),
+}));
+
+async function persistQueue(uid: string | null, items: readonly OutboxItem[]): Promise<void> {
+  if (!uid) return;
+  const key = getUserOutboxStorageKey(uid);
+  if (items.length === 0) {
+    await AsyncStorage.removeItem(key).catch(() => undefined);
+    return;
+  }
+  await AsyncStorage.setItem(key, JSON.stringify(items)).catch(() => undefined);
+}
+
+export async function hydrateOutboxForUser(uid: string | null): Promise<void> {
+  if (!uid) {
+    useOutboxStore.getState().resetInMemory();
+    return;
+  }
+  try {
+    const raw = await AsyncStorage.getItem(getUserOutboxStorageKey(uid));
+    const parsed = raw ? (JSON.parse(raw) as OutboxItem[]) : [];
+    const safeItems = Array.isArray(parsed)
+      ? parsed.filter((item) => item && item.userId === uid)
+      : [];
+    useOutboxStore.getState().setActiveUserQueue(uid, safeItems);
+  } catch {
+    useOutboxStore.getState().setActiveUserQueue(uid, []);
+  }
+}
+
+export async function clearOutboxForUser(uid: string | null): Promise<void> {
+  useOutboxStore.getState().resetInMemory();
+  if (uid) {
+    await AsyncStorage.removeItem(getUserOutboxStorageKey(uid)).catch(() => undefined);
+  }
+}
+
+export async function enqueueOfflinePost(
+  uid: string,
+  payload: OutboxCreatePostPayload
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `post:${payload.clientPostId}`,
+    userId: uid,
+    type: 'create_post',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function enqueueOfflineComment(
+  uid: string,
+  payload: OutboxAddCommentPayload
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `cmt:${payload.clientCommentId}`,
+    userId: uid,
+    type: 'add_comment',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function enqueueOfflineLike(
+  uid: string,
+  payload: OutboxToggleLikePayload
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `like:${payload.userId}:${payload.postId}`,
+    userId: uid,
+    type: 'toggle_like',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function enqueueOfflineFollow(
+  uid: string,
+  payload: OutboxToggleFollowPayload
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `follow:${payload.me.id}:${payload.target.id}`,
+    userId: uid,
+    type: 'toggle_follow',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function discardOutboxItem(uid: string | null, itemId: string): Promise<void> {
+  const next = removeOutboxItemById(useOutboxStore.getState().items, itemId);
+  useOutboxStore.getState().setItems(next);
+  await persistQueue(uid, next);
+}
+
+export async function flushUserOutbox(params: {
+  uid: string;
+  queryClient: QueryClient;
+  handlers: OutboxHandlers;
+  includeFailed?: boolean;
+}): Promise<void> {
+  const store = useOutboxStore.getState();
+  if (store.flushing || store.activeUid !== params.uid || store.items.length === 0) {
+    return;
+  }
+
+  store.setFlushing(true);
+  try {
+    const { remaining, syncedItems } = await processOutboxQueue({
+      queue: store.items,
+      handlers: params.handlers,
+      includeFailed: params.includeFailed,
+    });
+
+    // Only overwrite items if user didn't log out mid-flight
+    if (useOutboxStore.getState().activeUid === params.uid) {
+      useOutboxStore.getState().setItems(remaining);
+      await persistQueue(params.uid, remaining);
+    }
+
+    for (const item of syncedItems) {
+      if (item.type === 'create_post') {
+        invalidateOnPostCreated(params.queryClient, item.payload.author.id);
+      } else if (item.type === 'add_comment') {
+        invalidateOnCommentChanged(params.queryClient, item.payload.postId);
+      } else if (item.type === 'toggle_like') {
+        void params.queryClient.invalidateQueries({
+          queryKey: ['postDetail', item.payload.postId],
+        });
+      } else if (item.type === 'toggle_follow') {
+        invalidateOnFollowChanged(
+          params.queryClient,
+          item.payload.me.id,
+          item.payload.target.id
+        );
+      }
+    }
+  } finally {
+    useOutboxStore.getState().setFlushing(false);
+  }
+}
+
+/**
+ * Automatically flushes queued offline actions whenever connectivity returns
+ * and the authenticated user has pending items in the outbox.
+ */
+export function useOutboxAutoSync(params: {
+  uid: string | null;
+  queryClient: QueryClient;
+  handlers: OutboxHandlers;
+}): void {
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
+  const items = useOutboxStore((s) => s.items);
+  const handlersRef = useRef(params.handlers);
+  handlersRef.current = params.handlers;
+
+  useEffect(() => {
+    void hydrateOutboxForUser(params.uid);
+  }, [params.uid]);
+
+  useEffect(() => {
+    if (!params.uid || isOffline) return;
+    const hasPending = items.some((i) => i.status === 'pending');
+    if (!hasPending) return;
+
+    void flushUserOutbox({
+      uid: params.uid,
+      queryClient: params.queryClient,
+      handlers: handlersRef.current,
+    });
+  }, [isOffline, items, params.queryClient, params.uid]);
+}

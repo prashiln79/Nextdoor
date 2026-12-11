@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Dimensions,
-  Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -9,9 +10,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { X } from 'lucide-react-native';
-import type { MediaAttachment } from "../../../shared";
-import { useTheme } from '../../../design-system';
+import { Play, X } from 'lucide-react-native';
+import type { MediaAttachment } from '../../../shared';
+import { performanceTracker } from '../../../cache/performanceMetrics';
+import { AppButton, CachedImage, useTheme } from '../../../design-system';
 
 export interface MediaGalleryViewerProps {
   visible: boolean;
@@ -26,7 +28,7 @@ export function MediaGalleryViewer({
   initialIndex = 0,
   onClose,
 }: MediaGalleryViewerProps): React.JSX.Element {
-  const { typography } = useTheme();
+  const { colors, typography } = useTheme();
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const windowWidth = Dimensions.get('window').width;
 
@@ -39,6 +41,14 @@ export function MediaGalleryViewer({
   if (!visible || media.length === 0) {
     return <View />;
   }
+
+  const handleOpenVideoStream = async (url: string) => {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Unable to play video', 'Could not open the video stream.');
+    }
+  };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -67,12 +77,37 @@ export function MediaGalleryViewer({
           }}
         >
           {media.map((item, idx) => (
-            <View key={item.mediaId || item.objectKey || idx} style={[styles.slide, { width: windowWidth }]}>
-              <Image
-                source={{ uri: item.url, cache: 'force-cache' }}
-                style={styles.fullImage}
-                resizeMode="contain"
-              />
+            <View
+              key={item.mediaId || item.objectKey || idx}
+              style={[styles.slide, { width: windowWidth }]}
+            >
+              {item.type === 'video' ? (
+                <View style={styles.videoCard}>
+                  <CachedImage
+                    uri={item.thumbUrl ?? item.url}
+                    contentFit="contain"
+                    style={styles.videoPoster}
+                    onLoadDurationMs={(ms) => performanceTracker.recordImageLoad(ms)}
+                  />
+                  <View style={{ marginTop: 16 }}>
+                    <AppButton
+                      title="Stream Video"
+                      variant="primary"
+                      leftIcon={<Play size={16} color={colors.onPrimary} />}
+                      onPress={() => void handleOpenVideoStream(item.url)}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <CachedImage
+                  uri={item.url}
+                  thumbnailUri={item.thumbUrl}
+                  contentFit="contain"
+                  recyclingKey={item.mediaId || item.objectKey}
+                  style={styles.fullImage}
+                  onLoadDurationMs={(ms) => performanceTracker.recordImageLoad(ms)}
+                />
+              )}
             </View>
           ))}
         </ScrollView>
@@ -111,5 +146,14 @@ const styles = StyleSheet.create({
   fullImage: {
     width: '100%',
     height: '82%',
+  },
+  videoCard: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoPoster: {
+    width: '100%',
+    height: 320,
   },
 });
