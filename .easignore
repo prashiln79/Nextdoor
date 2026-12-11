@@ -14,7 +14,6 @@ apps/mobile/build/
 apps/mobile/dist/
 apps/admin/.angular/
 apps/admin/dist/
-functions/lib/
 service-account*.json
 firebase-adminsdk*.json
 firebase-service-account*.json

@@ -30,14 +30,31 @@ console.log('--- RUNNING STEP 4 AUTH, LOCALITY & PROFILE TESTS ---');
   const bardezTowns = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'city_village' && n.parentId === 'loc_in_ga_ng_bardez'
   );
+  assert.ok(bardezTowns.length >= 30, `Expected full Bardez roster, got ${bardezTowns.length}`);
   assert.ok(bardezTowns.some((t) => t.name === 'Mapusa'));
   assert.ok(bardezTowns.some((t) => t.name === 'Calangute'));
+  assert.ok(bardezTowns.some((t) => t.name === 'Candolim'));
+  assert.ok(bardezTowns.some((t) => t.name === 'Saligao'));
+
+  for (const taluka of [...northTalukas, ...southTalukas]) {
+    const places = GOA_LOCALITIES_SEED.filter(
+      (n) => n.level === 'city_village' && n.parentId === taluka.id
+    );
+    assert.ok(
+      places.length >= 10,
+      `Expected complete village list for ${taluka.name}, got ${places.length}`
+    );
+  }
 
   const panajiWards = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'ward' && n.parentId === 'loc_in_ga_ng_tiswadi_panaji'
   );
   assert.ok(panajiWards.some((w) => w.name === 'Altinho'));
-  console.log('PASS 1: Goa cascading locality tree verified (2 districts, 12 talukas, towns, wards)');
+  const margaoWards = GOA_LOCALITIES_SEED.filter(
+    (n) => n.level === 'ward' && n.parentId === 'loc_in_ga_sg_salcete_margao'
+  );
+  assert.ok(margaoWards.length >= 4);
+  console.log('PASS 1: Goa cascading locality tree verified (2 districts, 12 talukas, full villages, wards)');
 }
 
 // 2. Verify locality snapshot never exposes coordinates or street addresses

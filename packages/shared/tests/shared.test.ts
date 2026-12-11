@@ -142,3 +142,52 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
   );
   console.log('PASS 5: nextdoor/ Firestore & Storage namespace helpers verified');
 }
+
+// 6. Verify complete Goa Census / Panchayat locality seed coverage
+{
+  assert.ok(
+    GOA_LOCALITIES_SEED.length >= 380,
+    `Expected comprehensive Goa locality seed (>=380 nodes), got ${GOA_LOCALITIES_SEED.length}`
+  );
+
+  const talukas = GOA_LOCALITIES_SEED.filter((n) => n.level === 'taluka');
+  assert.equal(talukas.length, 12, 'Goa must include all 12 official talukas');
+
+  for (const taluka of talukas) {
+    const villages = GOA_LOCALITIES_SEED.filter(
+      (n) => n.level === 'city_village' && n.parentId === taluka.id
+    );
+    assert.ok(
+      villages.length >= 10,
+      `Taluka ${taluka.name} has too few settlements (${villages.length})`
+    );
+  }
+
+  const siblingKeys = new Set<string>();
+  for (const node of GOA_LOCALITIES_SEED) {
+    const key = `${node.parentId ?? 'ROOT'}::${node.name.toLowerCase()}`;
+    assert.ok(!siblingKeys.has(key), `Duplicate locality name under same parent: ${key}`);
+    siblingKeys.add(key);
+  }
+
+  const requiredPlaces = [
+    'Calapor (St. Cruz)',
+    'Saligao',
+    'Candolim',
+    'Morjim',
+    'Maem (Mayem)',
+    'Pissurlem',
+    'Siroda (Shiroda)',
+    'Curtorim',
+    'Cansaulim',
+    'Xeldem',
+    'Rivona',
+    'Agonda',
+    'Colem (Collem)',
+  ];
+  const allNames = new Set(GOA_LOCALITIES_SEED.map((n) => n.name));
+  for (const place of requiredPlaces) {
+    assert.ok(allNames.has(place), `Missing required Goa place: ${place}`);
+  }
+  console.log('PASS 6: Comprehensive Goa 12-taluka locality coverage verified');
+}

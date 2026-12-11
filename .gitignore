@@ -13,8 +13,6 @@ node_modules/
 service-account*.json
 firebase-adminsdk*.json
 firebase-service-account*.json
-.firebaserc
-!.firebaserc.example
 
 # Firebase Mobile Google Services Config (keep *.example.json tracked)
 google-services*.json
@@ -34,12 +32,7 @@ expo-env.d.ts
 apps/admin/.angular/
 apps/admin/dist/
 
-# Functions build & logs
-functions/lib/
-firebase-debug.log*
-firestore-debug.log*
-ui-debug.log*
-pubsub-debug.log*
+# Build & tool caches
 
 # OS & IDE
 .DS_Store

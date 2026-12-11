@@ -29,6 +29,10 @@ function mapSeedToLocality(node: (typeof GOA_LOCALITIES_SEED)[number]): Locality
   };
 }
 
+function sortLocalitiesByName(items: Locality[]): Locality[] {
+  return [...items].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function getSeedLocalityById(localityId: string): Locality | null {
   const node = seedById.get(localityId);
   return node ? mapSeedToLocality(node) : null;
@@ -60,36 +64,98 @@ export async function resolveLocalityAncestors(localityId: string): Promise<stri
   return ['loc_in', 'loc_in_ga', localityId];
 }
 
-export function searchSeedLocalities(queryText: string, limitCount = 12): Locality[] {
+function scoreSearchMatch(node: (typeof GOA_LOCALITIES_SEED)[number], normalized: string): number {
+  const nameLower = node.name.toLowerCase();
+  const slugLower = node.slug.toLowerCase();
+  if (nameLower.startsWith(normalized) || slugLower.startsWith(normalized)) {
+    return node.level === 'city_village' ? 0 : node.level === 'ward' ? 1 : 2;
+  }
+  if (
+    nameLower.includes(`(${normalized}`) ||
+    nameLower.includes(` ${normalized}`) ||
+    slugLower.includes(`-${normalized}`)
+  ) {
+    return node.level === 'city_village' ? 3 : 4;
+  }
+  if (nameLower.includes(normalized) || slugLower.includes(normalized)) {
+    return node.level === 'city_village' ? 5 : 6;
+  }
+  return -1;
+}
+
+export function searchSeedLocalities(queryText: string, limitCount = 20): Locality[] {
   const normalized = queryText.trim().toLowerCase();
-  const matches = GOA_LOCALITIES_SEED.filter((loc) => {
-    if (!loc.isActive || loc.level === 'country') return false;
-    if (!normalized) return loc.level === 'city_village' || loc.level === 'taluka';
-    return (
-      loc.name.toLowerCase().includes(normalized) ||
-      loc.slug.toLowerCase().includes(normalized)
-    );
-  });
-  return matches.slice(0, limitCount).map(mapSeedToLocality);
+  if (!normalized) {
+    return GOA_LOCALITIES_SEED.filter(
+      (loc) => loc.isActive && (loc.level === 'city_village' || loc.level === 'taluka')
+    )
+      .slice(0, limitCount)
+      .map(mapSeedToLocality);
+  }
+
+  const scored: { node: (typeof GOA_LOCALITIES_SEED)[number]; score: number }[] = [];
+  for (const loc of GOA_LOCALITIES_SEED) {
+    if (!loc.isActive || loc.level === 'country' || loc.level === 'state') continue;
+    const score = scoreSearchMatch(loc, normalized);
+    if (score >= 0) {
+      scored.push({ node: loc, score });
+    }
+  }
+
+  scored.sort((a, b) => a.score - b.score || a.node.name.localeCompare(b.node.name));
+  return scored.slice(0, limitCount).map((entry) => mapSeedToLocality(entry.node));
 }
 
 export function getSeedLocalitiesByLevelAndParent(
   level: LocalityLevel,
   parentId: string | null
 ): Locality[] {
-  return GOA_LOCALITIES_SEED.filter(
+  const matches = GOA_LOCALITIES_SEED.filter(
     (loc) => loc.isActive && loc.level === level && loc.parentId === parentId
   ).map(mapSeedToLocality);
+  return sortLocalitiesByName(matches);
 }
 
 /**
- * Fetches child localities from Firestore, falling back cleanly to the bundled Goa seed
- * if offline or before an environment has been seeded.
+ * Resolves the state, district, taluka, village, and ward chain for a locality.
+ */
+export function resolveLocalityHierarchySelection(locality: Locality): {
+  state: Locality | null;
+  district: Locality | null;
+  taluka: Locality | null;
+  village: Locality | null;
+  ward: Locality | null;
+} {
+  let state: Locality | null = null;
+  let district: Locality | null = null;
+  let taluka: Locality | null = null;
+  let village: Locality | null = null;
+  let ward: Locality | null = null;
+
+  for (const id of locality.ancestors) {
+    const resolved = id === locality.id ? locality : getSeedLocalityById(id);
+    if (!resolved) continue;
+    if (resolved.level === 'state') state = resolved;
+    else if (resolved.level === 'district') district = resolved;
+    else if (resolved.level === 'taluka') taluka = resolved;
+    else if (resolved.level === 'city_village') village = resolved;
+    else if (resolved.level === 'ward') ward = resolved;
+  }
+
+  return { state, district, taluka, village, ward };
+}
+
+/**
+ * Returns the complete bundled Goa seed merged with any additional active Firestore localities
+ * under `(parentId, level)` so partial DB seeds never hide newly bundled official Goa villages.
  */
 export async function fetchChildLocalities(
   parentId: string | null,
   level: LocalityLevel
 ): Promise<Locality[]> {
+  const seeded = getSeedLocalitiesByLevelAndParent(level, parentId);
+  const merged = new Map<string, Locality>(seeded.map((item) => [item.id, item]));
+
   try {
     const db = getFirebaseDb();
     const q = query(
@@ -99,13 +165,17 @@ export async function fetchChildLocalities(
       orderBy('name', 'asc')
     );
     const snap = await getDocs(q);
-    if (!snap.empty) {
-      return snap.docs.map((d) => d.data() as Locality).filter((l) => l.level === level);
+    for (const d of snap.docs) {
+      const data = d.data() as Locality;
+      if (data.level === level) {
+        merged.set(data.id, data);
+      }
     }
   } catch {
-    // Fall back to deterministic seed list when offline or unseeded
+    // Offline or unseeded Firestore cleanly uses bundled official Goa list
   }
-  return getSeedLocalitiesByLevelAndParent(level, parentId);
+
+  return sortLocalitiesByName(Array.from(merged.values()));
 }
 
 export function buildSnapshotFromHierarchy(

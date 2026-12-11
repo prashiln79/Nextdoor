@@ -12,6 +12,7 @@ import {
 import type { OnboardingStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
+import { ensureUserDocuments } from '../../auth/services/authService';
 import {
   buildSnapshotFromHierarchy,
   followLocalityForUser,
@@ -48,6 +49,8 @@ export function LocalityPrivacyAndFollowScreen(): React.JSX.Element {
     setErrorMsg(null);
     setSaving(true);
     try {
+      // Ensure base user documents exist even if initial auth session bootstrap ran while offline/restricted.
+      await ensureUserDocuments(firebaseUser);
       await updateOwnPublicProfile(firebaseUser.uid, {
         displayName,
         bio,

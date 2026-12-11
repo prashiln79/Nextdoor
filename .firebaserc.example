@@ -1,8 +1,0 @@
-{
-  "projects": {
-    "default": "goa-connect-dev",
-    "dev": "goa-connect-dev",
-    "staging": "goa-connect-staging",
-    "prod": "goa-connect-prod"
-  }
-}

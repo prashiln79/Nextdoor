@@ -8,9 +8,8 @@
 | **Mobile Firebase SDK** | `@react-native-firebase/*` (`app`, `auth`, `firestore`, `storage`, `functions`, `messaging`, `app-check`, `analytics`, `crashlytics`, `remote-config`) | Enables Play Integrity App Check, Crashlytics, native Analytics, Remote Config feature flags, and native Android FCM push messaging. |
 | **Mobile State & Navigation** | TanStack React Query + Zustand + React Navigation v7 + React Hook Form + Zod | Cursor-based Firestore pagination/caching via React Query; lightweight active locality/theme UI state in Zustand; strict form validation via shared Zod schemas. |
 | **Admin Dashboard (`apps/admin`)** | Angular + TypeScript + Angular Material + Firebase JS SDK / AngularFire | Standalone components, Angular Router (hash/SPA GitHub Pages compatible), light theme, deployed to **GitHub Pages** via GitHub Actions. Protected by Firebase Auth Custom Claims (`admin`, `moderator`). |
-| **Backend (`functions/` & Spark Plan Mode)** | Spark Plan (Direct Client + Admin SDK CLI bootstrap + Strict Firestore Rules) → Blaze Upgrade (`functions/` Cloud Functions v2) | During active development on the Firebase **Spark (Basic) plan**, Cloud Functions are kept deferred/in-memory (not deployed). Atomic `getAfter()` Firestore transactions + Custom Claims + strict rules power counters, civic report transitions, verification, and in-app notifications without Blaze billing; `functions/` stays structured for seamless Blaze deployment later (FCM fan-out, thumbnails, RSS, scheduled KPIs). |
+| **Backend (Firebase Spark Plan Mode)** | Direct Client + Firebase Console Security Rules | Uses the Firebase Spark (Basic) plan without deployed Cloud Functions. Firestore and Storage rules are managed directly in Firebase Console (`money-manager-b394e` shared project under the `nextdoor/` namespace). |
 | **Shared Core (`packages/shared`)** | TypeScript + Zod | Single source of truth for Firestore document models, validation schemas, role/status state machines, Goa locality seed hierarchy, and `en-IN` formatters. |
-| **Firebase Config (`firebase/`)** | `firestore.rules`, `firestore.indexes.json`, `storage.rules` | Default-deny security rules, composite query indexes, path-scoped media rules, and automated `@firebase/rules-unit-testing` suite run against the Firebase Emulator Suite. |
 
 ## 2. Monorepo Structure
 
@@ -19,17 +18,9 @@ Nextdoor/
 ├── apps/
 │   ├── mobile/          # React Native + Expo Dev Build (Android-only)
 │   └── admin/           # Angular + TypeScript + Angular Material (GitHub Pages)
-├── functions/           # Firebase Cloud Functions v2 (TypeScript)
 ├── packages/
 │   └── shared/          # Shared TypeScript types, Zod schemas, Goa seed & formatters
-├── firebase/
-│   ├── firestore.rules
-│   ├── firestore.indexes.json
-│   ├── storage.rules
-│   └── tests/           # Automated Firestore & Storage rules unit tests
-├── docs/                # Architecture, Design System, and Checklist
-├── firebase.json        # Root Firebase & Emulator Suite config
-└── .firebaserc.example  # Dev / Staging / Prod environment aliases
+└── docs/                # Architecture, Design System, and Checklist
 ```
 
 ## 3. Environment & Security Model

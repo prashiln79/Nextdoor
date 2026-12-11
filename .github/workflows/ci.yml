@@ -32,6 +32,3 @@ jobs:
 
       - name: Build Angular Admin (production check)
         run: npm run admin:build
-
-      - name: Run Firebase Emulator Security Rules Tests
-        run: npx -y firebase-tools@latest emulators:exec --project goa-connect-rules-test --only firestore,storage,auth "npm run test:rules:run"

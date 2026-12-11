@@ -4,7 +4,6 @@
   "private": true,
   "workspaces": [
     "packages/shared",
-    "functions",
     "apps/mobile",
     "apps/admin"
   ],
@@ -13,14 +12,9 @@
     "android": "npm run android --workspace=@goa-connect/mobile",
     "web": "npm run web --workspace=@goa-connect/mobile",
     "admin:start": "npm start --workspace=@goa-connect/admin",
-    "ts:check": "npm run ts:check --workspace=@goa-connect/shared && npm run ts:check --workspace=@goa-connect/functions && npm run ts:check --workspace=@goa-connect/mobile && npm run ts:check --workspace=@goa-connect/admin",
+    "ts:check": "npm run ts:check --workspace=@goa-connect/shared && npm run ts:check --workspace=@goa-connect/mobile && npm run ts:check --workspace=@goa-connect/admin",
     "test:shared": "npm test --workspace=@goa-connect/shared",
     "test:mobile": "npm test --workspace=@goa-connect/mobile",
-    "test:rules": "firebase emulators:exec --project goa-connect-rules-test --only firestore,storage,auth \"npm run test:rules:run\"",
-    "test:rules:run": "npx tsx firebase/tests/rules.test.ts",
-    "emulators:start": "firebase emulators:start --only auth,firestore,functions,storage",
-    "seed:localities": "npx tsx functions/src/seeds/seedLocalities.ts",
-    "seed:admin-claim": "npx tsx functions/src/seeds/setAdminClaim.ts",
     "admin:build": "npm run build --workspace=@goa-connect/admin",
     "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin",
     "version:bump": "npm run version:bump --workspace=@goa-connect/mobile",
@@ -28,8 +22,6 @@
     "build:aab": "npm run build:aab --workspace=@goa-connect/mobile"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^6.0.0",
-    "firebase": "^13.4.0",
     "tsx": "^4.19.3",
     "typescript": "~5.9.2"
   }
