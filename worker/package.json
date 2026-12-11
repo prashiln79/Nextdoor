@@ -6,7 +6,7 @@
   "description": "Cloudflare Worker for Goa Connect R2 upload authorization, SigV4 presigning, media cleanup, and Spark-safe privileged ops",
   "scripts": {
     "ts:check": "tsc --noEmit",
-    "test": "tsx tests/worker.test.ts",
+    "test": "tsx tests/worker.test.ts && tsx tests/newsPublisher.test.ts",
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy"
   }

@@ -42,6 +42,8 @@ assert.equal(NEWS_LABEL_META.under_review.requiresEditorialDisclaimer, true);
 assert.equal(NEWS_LABEL_META.verified_news.requiresEditorialDisclaimer, false);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'published' }), true);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'corrected' }), true);
+assert.equal(shouldShowNewsInPublicFeed({ status: 'published', isWithdrawn: true }), false);
+assert.equal(shouldShowNewsInPublicFeed({ status: 'corrected', isWithdrawn: true }), false);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'pending_review' }), false);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'removed' }), false);
 

@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Newspaper } from 'lucide-react-native';
 import {
   NEWS_CATEGORIES,
@@ -73,6 +73,15 @@ export function NewsScreen(): React.JSX.Element {
     followedOnly,
     ancestors,
   });
+
+  const refetchNews = newsQuery.refetch;
+  useFocusEffect(
+    useCallback(() => {
+      if (!isOffline) {
+        void refetchNews();
+      }
+    }, [isOffline, refetchNews])
+  );
 
   const articles = useMemo(
     () => newsQuery.data?.pages.flatMap((p) => p.items) ?? [],

@@ -141,7 +141,9 @@ export async function fetchNewsFeedPage(params: {
 export async function fetchNewsById(newsId: string): Promise<NewsItem | null> {
   const db = getFirebaseDb();
   const snap = await getDoc(appDoc(db, 'news', newsId));
-  return snap.exists() ? (snap.data() as NewsItem) : null;
+  if (!snap.exists()) return null;
+  const item = snap.data() as NewsItem;
+  return shouldShowNewsInPublicFeed(item) ? item : null;
 }
 
 export async function fetchPublisherById(publisherId: string): Promise<Publisher | null> {

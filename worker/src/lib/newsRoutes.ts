@@ -264,9 +264,11 @@ export async function handleNewsAdminRoutes(params: {
     return null;
   }
 
+  // Enforce staff authorization before touching service configuration or URLs
+  requireStaff(user);
+
   // ── Source Discovery & Test (No Service Account required purely to probe URLs) ─
   if (request.method === 'POST' && pathname === '/v1/admin/news/sources/discover') {
-    requireStaff(user);
     const body = await parseJson<{ websiteUrl?: string; respectRobotsTxt?: boolean }>(request);
     if (!body.websiteUrl) {
       throw new PolicyError(400, 'websiteUrl is required.');
@@ -280,7 +282,6 @@ export async function handleNewsAdminRoutes(params: {
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/sources/test') {
-    requireStaff(user);
     const body = await parseJson<{
       feedUrl?: string;
       sourceType?: WorkerSourceType;
@@ -298,6 +299,19 @@ export async function handleNewsAdminRoutes(params: {
       userAgent: env.NEWS_BOT_USER_AGENT,
     });
     return respond(200, result);
+  }
+
+  // Enforce Admin-only routes before inspecting Service Account secret
+  const isAdminOnlyRoute =
+    (request.method === 'POST' && pathname === '/v1/admin/news/publishers') ||
+    (request.method === 'POST' && pathname === '/v1/admin/news/sources') ||
+    (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') ||
+    (request.method === 'POST' && pathname === '/v1/admin/news/categories') ||
+    (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') ||
+    /^\/v1\/admin\/news\/publishers\/[^/]+(\/(verify|publishing-config))?$/.test(pathname) ||
+    /^\/v1\/admin\/news\/sources\/[^/]+(\/sync)?$/.test(pathname);
+  if (isAdminOnlyRoute && request.method !== 'GET') {
+    requireAdmin(user);
   }
 
   // All remaining routes read/write Firestore via Service Account

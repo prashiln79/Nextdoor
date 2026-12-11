@@ -7,6 +7,9 @@ import {
   createCitizenReportSchema,
   createNewsSchema,
   createPostSchema,
+  createPublisherSchema,
+  publisherPublishingConfigSchema,
+  registerPublisherSourceSchema,
   firestoreCollectionSegments,
   firestoreDocPath,
   formatINR,
@@ -91,7 +94,36 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
     categoryTag: null,
   });
   assert.equal(groupPostWithoutId.success, false, 'Group post must require groupId');
-  console.log('PASS 2: Post & News Zod validators enforced');
+
+  const validPub = createPublisherSchema.safeParse({
+    name: 'Konkan Local Press',
+    websiteUrl: 'https://news.example.com',
+  });
+  assert.equal(validPub.success, true);
+
+  const badPubUrl = createPublisherSchema.safeParse({
+    name: 'Invalid Publisher',
+    websiteUrl: 'ftp://news.example.com',
+  });
+  assert.equal(badPubUrl.success, false);
+
+  const validPubConfig = publisherPublishingConfigSchema.safeParse({
+    publishingMode: 'REVIEW_REQUIRED',
+    autoPublishEnabled: false,
+    maxArticlesPerSync: 25,
+    allowedCategories: ['goa_news'],
+    allowedLocalities: ['loc_in_ga'],
+  });
+  assert.equal(validPubConfig.success, true);
+
+  const validSrc = registerPublisherSourceSchema.safeParse({
+    publisherId: 'pub_1',
+    sourceUrl: 'https://news.example.com',
+    feedUrl: 'https://news.example.com/rss.xml',
+    sourceType: 'rss',
+  });
+  assert.equal(validSrc.success, true);
+  console.log('PASS 2: Post, News & Publisher Zod validators enforced');
 }
 
 // 3. Verify Citizen Report disclaimer & state transitions

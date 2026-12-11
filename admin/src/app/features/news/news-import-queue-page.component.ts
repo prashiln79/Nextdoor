@@ -68,10 +68,10 @@ import {
           <mat-label>Queue Status</mat-label>
           <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
             <mat-option value="queued">Awaiting Review (queued)</mat-option>
-            <mat-option value="draft">Import Only (draft)</mat-option>
+            <mat-option value="imported_draft">Import Only (imported_draft)</mat-option>
             <mat-option value="rejected">Rejected / Failed Validation</mat-option>
             <mat-option value="duplicate">Duplicates</mat-option>
-            <mat-option value="ignored">Ignored</mat-option>
+            <mat-option value="archived">Archived / Ignored</mat-option>
             <mat-option value="all_reviewable">All Non-Published</mat-option>
           </mat-select>
         </mat-form-field>
@@ -504,7 +504,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   applyFilter(): void {
     const q = this.searchText.trim().toLowerCase();
     this.filtered = this.articles.filter((a) => {
-      const isPublishedSide = a.publishingStatus === 'published' || a.publishingStatus === 'corrected';
+      const isPublishedSide = a.publishingStatus === 'published';
       if (this.statusFilter === 'all_reviewable') {
         if (isPublishedSide) return false;
       } else if (a.publishingStatus !== this.statusFilter) {

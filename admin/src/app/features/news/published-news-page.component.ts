@@ -88,10 +88,10 @@ import {
           <mat-form-field appearance="outline">
             <mat-label>Source Type</mat-label>
             <mat-select [(ngModel)]="manualForm.sourceType">
-              <mat-option value="official_government">Official Government</mat-option>
-              <mat-option value="admin_announcement">Admin Announcement</mat-option>
-              <mat-option value="approved_publisher">Approved Publisher</mat-option>
-              <mat-option value="approved_journalist">Approved Journalist</mat-option>
+              <mat-option value="official">Official Government</mat-option>
+              <mat-option value="admin">Admin Announcement</mat-option>
+              <mat-option value="publisher">Approved Publisher</mat-option>
+              <mat-option value="journalist">Approved Journalist</mat-option>
             </mat-select>
           </mat-form-field>
 
@@ -138,9 +138,8 @@ import {
         <mat-form-field appearance="outline">
           <mat-label>Status</mat-label>
           <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ACTIVE">Published & Corrected</mat-option>
+            <mat-option value="ACTIVE">Published (incl. Corrected)</mat-option>
             <mat-option value="published">Published Only</mat-option>
-            <mat-option value="corrected">Corrected</mat-option>
             <mat-option value="unpublished">Unpublished</mat-option>
             <mat-option value="archived">Archived</mat-option>
             <mat-option value="withdrawn">Withdrawn</mat-option>
@@ -280,7 +279,7 @@ import {
             }
 
             <div class="card-actions">
-              @if (art.publishingStatus === 'published' || art.publishingStatus === 'corrected') {
+              @if (art.publishingStatus === 'published') {
                 <button mat-button type="button" [disabled]="busy" (click)="applyAction(art, 'unpublish', false)">
                   Unpublish
                 </button>
@@ -434,7 +433,7 @@ export class PublishedNewsPageComponent implements OnInit {
     headline: '',
     excerpt: '',
     category: 'goa_news' as NewsCategory,
-    sourceType: 'official_government' as NewsSourceType,
+    sourceType: 'official' as NewsSourceType,
     localityId: 'loc_in_ga',
     sourceName: 'Goa Connect Official Desk',
     sourceUrl: 'https://goa.gov.in',
@@ -471,7 +470,7 @@ export class PublishedNewsPageComponent implements OnInit {
     const q = this.searchText.trim().toLowerCase();
     this.filteredArticles = this.articles.filter((a) => {
       if (this.statusFilter === 'ACTIVE') {
-        if (a.publishingStatus !== 'published' && a.publishingStatus !== 'corrected') return false;
+        if (a.publishingStatus !== 'published') return false;
       } else if (a.publishingStatus !== this.statusFilter) {
         return false;
       }
@@ -547,16 +546,20 @@ export class PublishedNewsPageComponent implements OnInit {
     this.busy = true;
     this.cdr.detectChanges();
     try {
-      const loc = this.goaLocalities.find((l) => l.id === this.manualForm.localityId);
       await this.adminData.publishNewsItem({
         headline: this.manualForm.headline.trim(),
         excerpt: this.manualForm.excerpt.trim(),
         category: this.manualForm.category,
+        label:
+          this.manualForm.sourceType === 'official' || this.manualForm.sourceType === 'admin'
+            ? 'official_update'
+            : 'verified_news',
         sourceType: this.manualForm.sourceType,
+        publisherId: null,
         localityId: this.manualForm.localityId,
-        localityName: loc?.name ?? 'Goa',
         sourceName: this.manualForm.sourceName.trim(),
         sourceUrl: this.manualForm.sourceUrl.trim(),
+        thumbnailUrl: null,
       });
       this.manualForm.headline = '';
       this.manualForm.excerpt = '';
