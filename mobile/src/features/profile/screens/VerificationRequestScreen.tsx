@@ -97,8 +97,8 @@ export function VerificationRequestScreen(): React.JSX.Element {
           </Text>
         </View>
         <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
-          Proof files are uploaded to private encrypted storage accessible only to platform
-          reviewers. Your residential address is never made public.
+          Proof files are stored in a private object bucket with short-lived signed access
+          only for authorised reviewers. Your residential address is never made public.
         </Text>
 
         <View style={styles.chipRow}>

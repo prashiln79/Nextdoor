@@ -1,0 +1,13 @@
+{
+  "name": "@goa-connect/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker for Goa Connect R2 upload authorization, SigV4 presigning, media cleanup, and Spark-safe privileged ops",
+  "scripts": {
+    "ts:check": "tsc --noEmit",
+    "test": "tsx tests/worker.test.ts",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  }
+}

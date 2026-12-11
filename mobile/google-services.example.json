@@ -1,8 +1,7 @@
 {
   "project_info": {
     "project_number": "000000000000",
-    "project_id": "goa-connect-dev",
-    "storage_bucket": "goa-connect-dev.firebasestorage.app"
+    "project_id": "goa-connect-dev"
   },
   "client": [
     {

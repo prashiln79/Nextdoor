@@ -14,23 +14,15 @@ import {
   connectFirestoreEmulator,
   getFirestore,
 } from '@react-native-firebase/firestore';
-import {
-  connectFunctionsEmulator,
-  getFunctions,
-} from '@react-native-firebase/functions';
 import { getMessaging } from '@react-native-firebase/messaging';
 import { getRemoteConfig } from '@react-native-firebase/remote-config';
-import {
-  connectStorageEmulator,
-  getStorage,
-} from '@react-native-firebase/storage';
 import { EMULATOR_HOST, USE_FIREBASE_EMULATORS } from './env';
 
 let initialized = false;
 
 /**
  * Initializes native Android React Native Firebase services once at app boot.
- * Connects to the local Firebase Emulator Suite when EXPO_PUBLIC_USE_EMULATORS=true in __DEV__.
+ * Media uploads bypass Firebase Storage and use Cloudflare R2 via the Cloudflare Worker.
  */
 export function initFirebaseServices(): void {
   if (initialized) return;
@@ -38,15 +30,11 @@ export function initFirebaseServices(): void {
   const app = getApp();
   const auth = getAuth(app);
   const firestore = getFirestore(app);
-  const storage = getStorage(app);
-  const functions = getFunctions(app, 'asia-south1');
   const crashlytics = getCrashlytics(app);
 
   if (USE_FIREBASE_EMULATORS) {
     connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`);
     connectFirestoreEmulator(firestore, EMULATOR_HOST, 8080);
-    connectStorageEmulator(storage, EMULATOR_HOST, 9199);
-    connectFunctionsEmulator(functions, EMULATOR_HOST, 5001);
   }
 
   // App Check: Play Integrity in release, Debug provider in __DEV__
@@ -77,16 +65,6 @@ export function getFirebaseAuth() {
 export function getFirebaseDb() {
   initFirebaseServices();
   return getFirestore(getApp());
-}
-
-export function getFirebaseStorage() {
-  initFirebaseServices();
-  return getStorage(getApp());
-}
-
-export function getFirebaseFunctions() {
-  initFirebaseServices();
-  return getFunctions(getApp(), 'asia-south1');
 }
 
 export function getFirebaseMessaging() {

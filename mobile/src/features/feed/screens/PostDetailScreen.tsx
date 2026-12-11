@@ -429,9 +429,10 @@ export function PostDetailScreen(): React.JSX.Element {
           {post.media.length > 0 ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
               {post.media.map((item, idx) => (
-                <Pressable key={item.storagePath || idx} onPress={() => setGalleryIndex(idx)}>
+                <Pressable key={item.mediaId || item.objectKey || idx} onPress={() => setGalleryIndex(idx)}>
                   <Image
-                    source={{ uri: item.url }}
+                    source={{ uri: item.url, cache: 'force-cache' }}
+                    progressiveRenderingEnabled
                     style={[
                       styles.fullMedia,
                       {

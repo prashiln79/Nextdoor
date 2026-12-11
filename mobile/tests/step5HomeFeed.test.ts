@@ -193,9 +193,14 @@ const altinhoSnap = buildLocalitySnapshot(altinho, byId);
     body: 'Clean organic market opens Saturdays near Campal.',
     media: [
       {
-        storagePath: 'nextdoor/public/posts/u1/p1/img_0.jpg',
-        url: 'https://example.com/img_0.jpg',
+        mediaId: 'med_img_0',
+        objectKey: 'posts/p1/images/img_0.jpg',
+        url: 'https://media.goaconnect.app/posts/p1/images/img_0.jpg',
+        thumbUrl: 'https://media.goaconnect.app/posts/p1/images/thumb_img_0.jpg',
+        thumbnailObjectKey: 'posts/p1/images/thumb_img_0.jpg',
         type: 'image',
+        mimeType: 'image/jpeg',
+        fileSize: 185000,
         width: 1200,
         height: 800,
       },

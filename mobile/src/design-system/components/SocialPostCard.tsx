@@ -150,8 +150,10 @@ export function SocialPostCard({
           accessibilityLabel="View attached photo"
         >
           <Image
-            source={{ uri: post.media[0].thumbUrl ?? post.media[0].url }}
+            source={{ uri: post.media[0].thumbUrl ?? post.media[0].url, cache: 'force-cache' }}
             accessibilityLabel="Post attachment"
+            progressiveRenderingEnabled
+            fadeDuration={150}
             style={[
               styles.singleMedia,
               {
@@ -167,15 +169,17 @@ export function SocialPostCard({
         <View style={[styles.multiGrid, { marginTop: spacing.md, gap: spacing.xs }]}>
           {post.media.slice(0, 2).map((item, idx) => (
             <Pressable
-              key={item.storagePath || idx}
+              key={item.mediaId || item.objectKey || idx}
               style={styles.gridCell}
               onPress={() => (onPressMedia ? onPressMedia(idx) : onPressCard?.())}
               accessibilityRole="button"
               accessibilityLabel={`View photo ${idx + 1} of ${post.media.length}`}
             >
               <Image
-                source={{ uri: item.thumbUrl ?? item.url }}
+                source={{ uri: item.thumbUrl ?? item.url, cache: 'force-cache' }}
                 accessibilityLabel={`Post image ${idx + 1}`}
+                progressiveRenderingEnabled
+                fadeDuration={150}
                 style={[
                   styles.gridImage,
                   { borderRadius: radii.md, backgroundColor: colors.surfaceMuted },

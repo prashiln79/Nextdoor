@@ -4,11 +4,11 @@ export const environment: FirebaseWebEnvironment = {
   production: false,
   useEmulators: true,
   appName: 'Goa Connect Admin (Dev)',
+  r2WorkerUrl: 'http://127.0.0.1:8787',
   firebase: {
     apiKey: 'demo-local-emulator-key',
     authDomain: 'goa-connect-dev.firebaseapp.com',
     projectId: 'goa-connect-dev',
-    storageBucket: 'goa-connect-dev.firebasestorage.app',
     messagingSenderId: '000000000000',
     appId: '1:000000000000:web:0000000000000000',
   },

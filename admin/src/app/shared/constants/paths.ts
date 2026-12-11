@@ -1,20 +1,23 @@
 /**
- * Shared Firebase namespace constants so Goa Connect coexists cleanly inside an
- * existing Firebase project without colliding with other app roots.
+ * Shared namespace constants and Cloudflare R2 object key builders.
  *
  * Firestore structure: `nextdoor/data/<collection>/...`
- * Storage structure:   `nextdoor/<public|private>/...`
+ * Cloudflare R2 keys:
+ *   Public bucket:  `users/{userId}/avatar/{fileId}`, `posts/{postId}/images/{fileId}`,
+ *                   `posts/{postId}/videos/{fileId}`, `news/{newsId}/images/{fileId}`,
+ *                   `businesses/{businessId}/images/{fileId}`, `events/{eventId}/images/{fileId}`,
+ *                   `reports/{reportId}/images/{fileId}`
+ *   Private bucket: `private/verifications/{userId}/{requestId}/{fileId}`
  */
 export const FIRESTORE_NAMESPACE_COLLECTION = 'nextdoor' as const;
 export const FIRESTORE_NAMESPACE_DOC = 'data' as const;
 export const FIRESTORE_NAMESPACE_PREFIX = 'nextdoor/data' as const;
 
-export const STORAGE_NAMESPACE_PREFIX = 'nextdoor' as const;
-
 export const FIRESTORE_COLLECTIONS = {
   users: 'users',
   localities: 'localities',
   posts: 'posts',
+  media: 'media',
   publishers: 'publishers',
   news: 'news',
   citizenReports: 'citizenReports',
@@ -46,37 +49,38 @@ export function firestoreDocPath(...segments: string[]): string {
   return `${FIRESTORE_NAMESPACE_PREFIX}/${segments.join('/')}`;
 }
 
-export function storageAvatarPath(uid: string, fileName: string): string {
-  return `${STORAGE_NAMESPACE_PREFIX}/public/avatars/${uid}/${fileName}`;
+export function r2AvatarKey(userId: string, fileId: string): string {
+  return `users/${userId}/avatar/${fileId}`;
 }
 
-export function storagePostMediaPath(
-  uid: string,
-  postId: string,
-  fileName: string
-): string {
-  return `${STORAGE_NAMESPACE_PREFIX}/public/posts/${uid}/${postId}/${fileName}`;
+export function r2PostImageKey(postId: string, fileId: string): string {
+  return `posts/${postId}/images/${fileId}`;
 }
 
-export function storageReportMediaPath(
-  uid: string,
-  reportId: string,
-  fileName: string
-): string {
-  return `${STORAGE_NAMESPACE_PREFIX}/public/reports/${uid}/${reportId}/${fileName}`;
+export function r2PostVideoKey(postId: string, fileId: string): string {
+  return `posts/${postId}/videos/${fileId}`;
 }
 
-export function storageNewsMediaPath(
-  publisherId: string,
-  fileName: string
-): string {
-  return `${STORAGE_NAMESPACE_PREFIX}/public/news/${publisherId}/${fileName}`;
+export function r2NewsImageKey(newsId: string, fileId: string): string {
+  return `news/${newsId}/images/${fileId}`;
 }
 
-export function storageVerificationProofPath(
-  uid: string,
+export function r2BusinessImageKey(businessId: string, fileId: string): string {
+  return `businesses/${businessId}/images/${fileId}`;
+}
+
+export function r2EventImageKey(eventId: string, fileId: string): string {
+  return `events/${eventId}/images/${fileId}`;
+}
+
+export function r2ReportImageKey(reportId: string, fileId: string): string {
+  return `reports/${reportId}/images/${fileId}`;
+}
+
+export function r2VerificationProofKey(
+  userId: string,
   requestId: string,
-  fileName: string
+  fileId: string
 ): string {
-  return `${STORAGE_NAMESPACE_PREFIX}/private/verifications/${uid}/${requestId}/${fileName}`;
+  return `private/verifications/${userId}/${requestId}/${fileId}`;
 }

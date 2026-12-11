@@ -67,9 +67,9 @@ export function MediaGalleryViewer({
           }}
         >
           {media.map((item, idx) => (
-            <View key={item.storagePath || idx} style={[styles.slide, { width: windowWidth }]}>
+            <View key={item.mediaId || item.objectKey || idx} style={[styles.slide, { width: windowWidth }]}>
               <Image
-                source={{ uri: item.url }}
+                source={{ uri: item.url, cache: 'force-cache' }}
                 style={styles.fullImage}
                 resizeMode="contain"
               />

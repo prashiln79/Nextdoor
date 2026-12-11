@@ -4,7 +4,6 @@ import { useNavigation } from '@react-navigation/native';
 import { Camera, MapPin } from 'lucide-react-native';
 import {
   CONTENT_LIMITS,
-  storageAvatarPath,
   type LocalitySnapshot,
 } from "../../../shared";
 import {
@@ -17,7 +16,7 @@ import {
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import {
   pickSingleImageFromLibrary,
-  uploadCompressedImage,
+  uploadCompressedImageToR2,
 } from '../../../services/mediaService';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -37,6 +36,7 @@ export function EditProfileScreen(): React.JSX.Element {
   );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleUploadAvatar = async () => {
@@ -46,16 +46,22 @@ export function EditProfileScreen(): React.JSX.Element {
       const picked = await pickSingleImageFromLibrary();
       if (!picked) return;
       setSaving(true);
-      const res = await uploadCompressedImage(
-        picked.uri,
-        storageAvatarPath(firebaseUser.uid, `avatar_${Date.now()}.jpg`),
-        512
-      );
-      setAvatarUrl(res.url);
+      setUploadPercent(0);
+      const res = await uploadCompressedImageToR2({
+        localUri: picked.uri,
+        scope: 'avatar',
+        entityId: firebaseUser.uid,
+        ownerId: firebaseUser.uid,
+        maxWidth: 512,
+        includeThumbnail: true,
+        onProgress: (p) => setUploadPercent(Math.round(p * 100)),
+      });
+      setAvatarUrl(res.thumbUrl ?? res.url);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
       setSaving(false);
+      setUploadPercent(null);
     }
   };
 
@@ -143,6 +149,12 @@ export function EditProfileScreen(): React.JSX.Element {
           <Text style={[typography.label, { color: colors.primary }]}>Change</Text>
         </Pressable>
       </View>
+
+      {uploadPercent !== null ? (
+        <Text style={[typography.caption, { color: colors.textSecondary, textAlign: 'center' }]}>
+          Uploading avatar ({uploadPercent}%)...
+        </Text>
+      ) : null}
 
       {errorMsg ? (
         <Text style={[typography.bodySmall, { color: colors.error }]}>{errorMsg}</Text>

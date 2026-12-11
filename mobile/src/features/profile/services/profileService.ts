@@ -9,7 +9,6 @@ import {
   writeBatch,
 } from '../../../config/firestoreClient';
 import {
-  storageVerificationProofPath,
   type Bookmark,
   type LocalitySnapshot,
   type NotificationPreferences,
@@ -21,7 +20,7 @@ import {
 } from "../../../shared";
 import { getFirebaseDb } from '../../../config/firebase';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
-import { uploadCompressedImage } from '../../../services/mediaService';
+import { uploadCompressedImageToR2 } from '../../../services/mediaService';
 
 export async function fetchUserPublicProfile(userId: string): Promise<UserPublic | null> {
   const db = getFirebaseDb();
@@ -159,20 +158,23 @@ export async function submitVerificationRequest(params: {
 }): Promise<VerificationRequest> {
   const db = getFirebaseDb();
   const requestId = `ver_${params.userId.slice(0, 8)}_${Date.now()}`;
-  const storagePath = storageVerificationProofPath(
-    params.userId,
-    requestId,
-    'proof.jpg'
-  );
 
-  await uploadCompressedImage(params.localImageUri, storagePath, 1440);
+  const uploaded = await uploadCompressedImageToR2({
+    localUri: params.localImageUri,
+    scope: 'verification_proof',
+    entityId: requestId,
+    ownerId: params.userId,
+    maxWidth: 1440,
+    includeThumbnail: false,
+  });
 
   const payload: VerificationRequest = {
     id: requestId,
     userId: params.userId,
     type: params.type,
     localityId: params.localityId,
-    proofStoragePaths: [storagePath],
+    proofObjectKeys: [uploaded.objectKey],
+    proofMediaIds: [uploaded.mediaId],
     notes: params.notes.trim().slice(0, 500),
     status: 'pending',
     reviewedBy: null,

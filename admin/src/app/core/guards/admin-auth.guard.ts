@@ -4,7 +4,7 @@ import { FirebaseService } from '../firebase/firebase.service';
 
 /**
  * Protects admin/moderator routes using Firebase Auth custom claims (`admin` | `moderator`).
- * Never grants access based on mutable client state; Firestore/Functions enforce claims server-side.
+ * Never grants access based on mutable client state; Firestore Rules and Cloudflare Workers enforce claims server-side.
  */
 export const adminAuthGuard: CanActivateFn = async () => {
   const firebase = inject(FirebaseService);

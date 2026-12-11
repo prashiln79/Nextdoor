@@ -469,7 +469,7 @@
             <tr>
               <td><strong>Resident / Publisher Verification (Optional)</strong></td>
               <td>Optional proof documents voluntarily uploaded if you apply for a Verified Resident, Publisher, or Business badge</td>
-              <td>Stored in private access-restricted Cloud Storage accessible only to you and authorised moderators/admins. Never made public.</td>
+              <td>Stored in a private Cloudflare R2 bucket with short-lived Worker-signed access accessible only to you and authorised moderators/admins. Never made public.</td>
             </tr>
             <tr>
               <td><strong>Notifications & Diagnostics</strong></td>
@@ -503,10 +503,15 @@
       <h2>4. Third-Party Services & Cloud Infrastructure</h2>
       <ul>
         <li>
-          <strong>Google Firebase &amp; Google Sign-In (Google LLC):</strong> Firebase Authentication, Cloud Firestore, Firebase Storage, Firebase Cloud Messaging, Firebase App Check, Firebase Analytics, Firebase Crashlytics, and Firebase Remote Config power backend data storage, authentication, and diagnostics.
+          <strong>Google Firebase &amp; Google Sign-In (Google LLC):</strong> Firebase Authentication, Cloud Firestore, Firebase Cloud Messaging, Firebase App Check, Firebase Analytics, Firebase Crashlytics, and Firebase Remote Config power backend database storage, authentication, notifications, and diagnostics.
           <br>
           <a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">Firebase Privacy &amp; Security Documentation</a> &bull;
           <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a>
+        </li>
+        <li>
+          <strong>Cloudflare R2 &amp; Cloudflare Workers (Cloudflare, Inc.):</strong> Used for compressed media storage, CDN delivery of public community photos, and private access-signed verification proofs.
+          <br>
+          <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener">Cloudflare Privacy Policy</a>
         </li>
         <li>
           <strong>Expo &amp; EAS (650 Industries, Inc.):</strong> Used to build and package the Android application runtime.

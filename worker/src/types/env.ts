@@ -1,0 +1,45 @@
+export interface R2ObjectSummary {
+  key: string;
+  size: number;
+  etag: string;
+}
+
+export interface R2ListedObjects {
+  objects: R2ObjectSummary[];
+  truncated: boolean;
+  cursor?: string;
+}
+
+export interface R2BucketBinding {
+  delete(keys: string | string[]): Promise<void>;
+  list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<R2ListedObjects>;
+  head(key: string): Promise<R2ObjectSummary | null>;
+}
+
+export interface KVNamespaceBinding {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+export interface WorkerEnv {
+  FIREBASE_PROJECT_ID: string;
+  R2_PUBLIC_BUCKET_NAME: string;
+  R2_PRIVATE_BUCKET_NAME: string;
+  R2_PUBLIC_BASE_URL: string;
+  ALLOWED_ORIGINS?: string;
+
+  // R2 S3 API credentials stored exclusively in Cloudflare Worker Secrets
+  R2_ACCOUNT_ID: string;
+  R2_ACCESS_KEY_ID: string;
+  R2_SECRET_ACCESS_KEY: string;
+
+  // Optional Service Account JSON secret for Firebase REST Admin operations on Spark plan
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+
+  // Cloudflare R2 bucket bindings
+  R2_PUBLIC?: R2BucketBinding;
+  R2_PRIVATE?: R2BucketBinding;
+
+  // Optional KV store for multi-POP rate limiting
+  RATE_LIMIT_KV?: KVNamespaceBinding;
+}

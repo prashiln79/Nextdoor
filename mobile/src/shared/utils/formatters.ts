@@ -63,7 +63,7 @@ export function isValidCitizenReportTransition(
 }
 
 /**
- * Deterministic notification document ID guaranteeing idempotency in Cloud Functions.
+ * Deterministic notification document ID guaranteeing idempotency across client & Worker handlers.
  */
 export function getDeterministicNotificationId(
   type: NotificationType,

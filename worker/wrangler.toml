@@ -1,0 +1,32 @@
+name = "goa-connect-media-worker"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "money-manager-b394e"
+R2_PUBLIC_BUCKET_NAME = "goa-connect-media-public"
+R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
+R2_PUBLIC_BASE_URL = "https://media.goaconnect.app"
+ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
+
+[[r2_buckets]]
+binding = "R2_PUBLIC"
+bucket_name = "goa-connect-media-public"
+
+[[r2_buckets]]
+binding = "R2_PRIVATE"
+bucket_name = "goa-connect-media-private"
+
+# Optional KV namespace for distributed upload rate limiting across Worker isolates:
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Required Cloudflare Secrets (NEVER commit values to git):
+# npx wrangler secret put R2_ACCOUNT_ID
+# npx wrangler secret put R2_ACCESS_KEY_ID
+# npx wrangler secret put R2_SECRET_ACCESS_KEY
+#
+# Optional Cloudflare Secret for Spark-plan privileged operations
+# (Firestore media record cleanup & Firebase Auth custom claims via REST API):
+# npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON

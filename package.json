@@ -4,16 +4,20 @@
   "private": true,
   "workspaces": [
     "mobile",
-    "admin"
+    "admin",
+    "worker"
   ],
   "scripts": {
     "start": "npm start --workspace=@goa-connect/mobile",
     "android": "npm run android --workspace=@goa-connect/mobile",
     "web": "npm run web --workspace=@goa-connect/mobile",
     "admin:start": "npm start --workspace=@goa-connect/admin",
-    "ts:check": "npm run ts:check --workspace=@goa-connect/mobile && npm run ts:check --workspace=@goa-connect/admin",
+    "worker:dev": "npm run dev --workspace=@goa-connect/worker",
+    "worker:deploy": "npm run deploy --workspace=@goa-connect/worker",
+    "ts:check": "npm run ts:check --workspace=@goa-connect/mobile && npm run ts:check --workspace=@goa-connect/admin && npm run ts:check --workspace=@goa-connect/worker",
     "test:mobile": "npm test --workspace=@goa-connect/mobile",
-    "test": "npm test --workspace=@goa-connect/mobile",
+    "test:worker": "npm test --workspace=@goa-connect/worker",
+    "test": "npm test --workspace=@goa-connect/mobile && npm test --workspace=@goa-connect/worker",
     "admin:build": "npm run build --workspace=@goa-connect/admin",
     "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin",
     "version:bump": "npm run version:bump --workspace=@goa-connect/mobile",

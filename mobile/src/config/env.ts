@@ -23,3 +23,8 @@ export const EMULATOR_HOST: string =
 
 export const GOOGLE_WEB_CLIENT_ID: string =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
+
+export const R2_WORKER_URL: string = (
+  process.env.EXPO_PUBLIC_R2_WORKER_URL ||
+  (USE_FIREBASE_EMULATORS ? `http://${EMULATOR_HOST}:8787` : '')
+).replace(/\/+$/, '');

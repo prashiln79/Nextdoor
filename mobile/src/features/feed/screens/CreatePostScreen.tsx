@@ -94,6 +94,8 @@ export function CreatePostScreen(): React.JSX.Element {
   const [localImages, setLocalImages] = useState<PickedImageAsset[]>([]);
   const [localitySheetOpen, setLocalitySheetOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -177,16 +179,24 @@ export function CreatePostScreen(): React.JSX.Element {
       return;
     }
 
+    setPublishError(null);
     setSubmitting(true);
+    setUploadPercent(localImages.length > 0 ? 0 : null);
     try {
       if (isEditing && editingPost) {
+        const keptKeys = new Set(keptMedia.map((m) => m.mediaId || m.objectKey));
+        const removedMedia = editingPost.media.filter(
+          (m) => !keptKeys.has(m.mediaId || m.objectKey)
+        );
         const updated = await updateOwnPost({
           postId: editingPost.id,
           authorId: profile.id,
           body: trimmed,
           categoryTag,
           keptMedia,
+          removedMedia,
           newImages: localImages,
+          onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
         });
         patchPostAcrossCaches(queryClient, updated.id, () => updated);
         void queryClient.invalidateQueries({ queryKey: ['homeFeed'] });
@@ -204,18 +214,22 @@ export function CreatePostScreen(): React.JSX.Element {
         visibility,
         categoryTag,
         localImages,
+        onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
       });
 
       void queryClient.invalidateQueries({ queryKey: ['homeFeed'] });
       void queryClient.invalidateQueries({ queryKey: ['userPosts', profile.id] });
       navigation.goBack();
     } catch (err) {
+      const friendly = getFriendlyErrorMessage(err);
+      setPublishError(friendly);
       Alert.alert(
         isEditing ? 'Could not update post' : 'Could not publish post',
-        getFriendlyErrorMessage(err)
+        friendly
       );
     } finally {
       setSubmitting(false);
+      setUploadPercent(null);
     }
   };
 
@@ -414,7 +428,7 @@ export function CreatePostScreen(): React.JSX.Element {
           {totalMediaCount > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
               {keptMedia.map((item, idx) => (
-                <View key={item.storagePath || idx} style={styles.thumbBox}>
+                <View key={item.mediaId || item.objectKey || idx} style={styles.thumbBox}>
                   <Image
                     source={{ uri: item.thumbUrl ?? item.url }}
                     style={[styles.thumbImg, { borderRadius: radii.md }]}
@@ -454,6 +468,54 @@ export function CreatePostScreen(): React.JSX.Element {
               Attach up to 10 photos. Images are automatically compressed before upload.
             </Text>
           )}
+          {uploadPercent !== null ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                Uploading compressed photos & thumbnails ({uploadPercent}%)...
+              </Text>
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: colors.primary,
+                      width: `${Math.max(4, Math.min(100, uploadPercent))}%`,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : null}
+
+          {publishError ? (
+            <View
+              style={[
+                styles.errorBox,
+                {
+                  backgroundColor: colors.surfaceMuted,
+                  borderColor: colors.error,
+                  borderRadius: radii.md,
+                  padding: spacing.md,
+                },
+              ]}
+            >
+              <Text style={[typography.caption, { color: colors.error, flex: 1 }]}>
+                {publishError}
+              </Text>
+              <AppButton
+                title="Retry"
+                size="sm"
+                variant="outline"
+                onPress={() => void handlePublish()}
+                disabled={submitting}
+              />
+            </View>
+          ) : null}
         </View>
 
         <AppButton
@@ -531,5 +593,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.68)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  progressTrack: {
+    height: 6,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 10,
   },
 });

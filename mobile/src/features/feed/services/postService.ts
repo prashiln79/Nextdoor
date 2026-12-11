@@ -4,7 +4,6 @@ import {
   createContentReportSchema,
   createPostSchema,
   getDeterministicNotificationId,
-  storagePostMediaPath,
   type Comment,
   type ContentReport,
   type ContentReportReason,
@@ -39,7 +38,9 @@ import {
 } from '../../../config/firestoreClient';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
-  uploadCompressedImage,
+  cleanupEntityMediaViaWorker,
+  deleteMediaObjectViaWorker,
+  uploadCompressedImageToR2,
   type PickedImageAsset,
 } from '../../../services/mediaService';
 import type { FeedTabFilter } from '../../../store/localityStore';
@@ -117,21 +118,43 @@ async function sendBestEffortPostNotification(params: {
 async function uploadPostImages(
   uid: string,
   postId: string,
-  assets: readonly PickedImageAsset[]
+  assets: readonly PickedImageAsset[],
+  onProgress?: (fraction: number) => void
 ): Promise<MediaAttachment[]> {
   if (assets.length === 0) return [];
+  const progressByIdx = new Array<number>(assets.length).fill(0);
+  const reportAggregate = () => {
+    if (!onProgress) return;
+    const sum = progressByIdx.reduce((acc, n) => acc + n, 0);
+    onProgress(sum / assets.length);
+  };
+
   const uploads = await Promise.all(
     assets.map(async (asset, idx) => {
-      const storagePath = storagePostMediaPath(
-        uid,
+      const uploaded = await uploadCompressedImageToR2({
+        localUri: asset.uri,
+        scope: 'post_image',
+        entityId: postId,
+        ownerId: uid,
         postId,
-        `img_${Date.now()}_${idx}.jpg`
-      );
-      const uploaded = await uploadCompressedImage(asset.uri, storagePath, 1280);
+        maxWidth: 1280,
+        includeThumbnail: true,
+        onProgress: (p) => {
+          progressByIdx[idx] = p;
+          reportAggregate();
+        },
+      });
       return {
-        storagePath: uploaded.storagePath,
+        mediaId: uploaded.mediaId,
+        objectKey: uploaded.objectKey,
         url: uploaded.url,
+        ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+        ...(uploaded.thumbnailObjectKey
+          ? { thumbnailObjectKey: uploaded.thumbnailObjectKey }
+          : {}),
         type: 'image' as const,
+        mimeType: uploaded.mimeType,
+        fileSize: uploaded.fileSize,
         width: Math.round(uploaded.width),
         height: Math.round(uploaded.height),
       };
@@ -149,13 +172,14 @@ export async function createPost(params: {
   visibility: Extract<PostVisibility, 'public' | 'locality'>;
   categoryTag?: string | null;
   localImages?: readonly PickedImageAsset[];
+  onUploadProgress?: (fraction: number) => void;
 }): Promise<Post> {
   const db = getFirebaseDb();
   const postId = generateId('post', params.author.id);
   const localImages = (params.localImages ?? []).slice(0, CONTENT_LIMITS.POST_MEDIA_MAX);
 
   const [media, localityAncestors] = await Promise.all([
-    uploadPostImages(params.author.id, postId, localImages),
+    uploadPostImages(params.author.id, postId, localImages, params.onUploadProgress),
     resolveLocalityAncestors(params.locality.id),
   ]);
 
@@ -214,7 +238,9 @@ export async function updateOwnPost(params: {
   body: string;
   categoryTag?: string | null;
   keptMedia: readonly MediaAttachment[];
+  removedMedia?: readonly MediaAttachment[];
   newImages?: readonly PickedImageAsset[];
+  onUploadProgress?: (fraction: number) => void;
 }): Promise<Post> {
   const trimmedBody = params.body.trim();
   if (trimmedBody.length < 1 || trimmedBody.length > CONTENT_LIMITS.POST_BODY_MAX) {
@@ -229,7 +255,12 @@ export async function updateOwnPost(params: {
   }
 
   const db = getFirebaseDb();
-  const uploaded = await uploadPostImages(params.authorId, params.postId, newImages);
+  const uploaded = await uploadPostImages(
+    params.authorId,
+    params.postId,
+    newImages,
+    params.onUploadProgress
+  );
   const nextMedia = [...params.keptMedia, ...uploaded];
   const normalizedTag = params.categoryTag?.trim()
     ? params.categoryTag.trim().slice(0, 40)
@@ -246,6 +277,17 @@ export async function updateOwnPost(params: {
     updatedAt: now,
   });
 
+  if (params.removedMedia && params.removedMedia.length > 0) {
+    await Promise.allSettled(
+      params.removedMedia.map((removed) =>
+        deleteMediaObjectViaWorker({
+          mediaId: removed.mediaId,
+          objectKey: removed.objectKey,
+        })
+      )
+    );
+  }
+
   const snap = await getDoc(postRef);
   if (!snap.exists()) {
     throw new Error('Updated post could not be reloaded.');
@@ -256,6 +298,11 @@ export async function updateOwnPost(params: {
 export async function deleteOwnPost(postId: string): Promise<void> {
   const db = getFirebaseDb();
   await deleteDoc(appDoc(db, 'posts', postId));
+  try {
+    await cleanupEntityMediaViaWorker({ scope: 'post', postId });
+  } catch {
+    // Non-blocking R2 cleanup if worker is unreachable offline
+  }
 }
 
 export async function fetchPostById(postId: string): Promise<Post | null> {

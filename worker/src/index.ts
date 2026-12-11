@@ -1,0 +1,493 @@
+import {
+  AuthError,
+  extractBearerToken,
+  verifyFirebaseIdToken,
+  type VerifiedFirebaseUser,
+} from './lib/firebaseAuth';
+import {
+  fetchMediaMetadataRecord,
+  listMediaRecordsByField,
+  markMediaDeletedInFirestore,
+  setFirebaseCustomClaimsViaRest,
+} from './lib/firebaseRestAdmin';
+import {
+  PolicyError,
+  canUserDeleteKeyDirectly,
+  canUserReadPrivateObject,
+  checkUploadRateLimit,
+  validateAndPlanUpload,
+  type PresignUploadRequest,
+} from './lib/mediaPolicy';
+import { createR2PresignedUrl } from './lib/r2SigV4';
+import type { R2BucketBinding, WorkerEnv } from './types/env';
+
+function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  const allowedList = (env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const allowedOrigin =
+    origin && (allowedList.length === 0 || allowedList.includes(origin))
+      ? origin
+      : allowedList[0] || '*';
+
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+function jsonResponse(
+  status: number,
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  extraHeaders: Record<string, string> = {}
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...corsHeaders,
+      ...extraHeaders,
+    },
+  });
+}
+
+async function parseJsonBody<T>(request: Request): Promise<T> {
+  try {
+    return (await request.json()) as T;
+  } catch {
+    throw new PolicyError(400, 'Invalid JSON request body.');
+  }
+}
+
+function assertR2SigningSecrets(env: WorkerEnv): void {
+  if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) {
+    throw new PolicyError(
+      500,
+      'Cloudflare R2 credentials are not configured in Worker secrets.'
+    );
+  }
+}
+
+function buildPublicCdnUrl(baseUrl: string, objectKey: string): string {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const cleanKey = objectKey.replace(/^\/+/, '');
+  return `${cleanBase}/${cleanKey}`;
+}
+
+async function deletePrefixFromR2(
+  bucket: R2BucketBinding | undefined,
+  prefix: string
+): Promise<number> {
+  if (!bucket) return 0;
+  let cursor: string | undefined;
+  let deleted = 0;
+
+  do {
+    const listed = await bucket.list({ prefix, limit: 500, cursor });
+    if (listed.objects.length > 0) {
+      await bucket.delete(listed.objects.map((o) => o.key));
+      deleted += listed.objects.length;
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+
+  return deleted;
+}
+
+async function deleteKeysFromR2(
+  env: WorkerEnv,
+  keys: readonly string[]
+): Promise<number> {
+  const publicKeys: string[] = [];
+  const privateKeys: string[] = [];
+
+  for (const rawKey of keys) {
+    const clean = rawKey.replace(/^\/+/, '');
+    if (!clean) continue;
+    if (clean.startsWith('private/')) privateKeys.push(clean);
+    else publicKeys.push(clean);
+  }
+
+  let deleted = 0;
+  if (publicKeys.length > 0 && env.R2_PUBLIC) {
+    await env.R2_PUBLIC.delete(publicKeys);
+    deleted += publicKeys.length;
+  }
+  if (privateKeys.length > 0 && env.R2_PRIVATE) {
+    await env.R2_PRIVATE.delete(privateKeys);
+    deleted += privateKeys.length;
+  }
+  return deleted;
+}
+
+async function handlePresignUpload(
+  request: Request,
+  env: WorkerEnv,
+  user: VerifiedFirebaseUser,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  assertR2SigningSecrets(env);
+  const rate = await checkUploadRateLimit(user.uid, env.RATE_LIMIT_KV);
+  if (!rate.allowed) {
+    return jsonResponse(
+      429,
+      { error: 'Upload rate limit exceeded. Please wait a few minutes before uploading again.' },
+      corsHeaders,
+      { 'Retry-After': String(Math.max(1, Math.ceil((rate.resetAtMs - Date.now()) / 1000))) }
+    );
+  }
+
+  const body = await parseJsonBody<PresignUploadRequest>(request);
+  const plan = validateAndPlanUpload(user, body);
+  const bucketName = plan.isPrivate
+    ? env.R2_PRIVATE_BUCKET_NAME
+    : env.R2_PUBLIC_BUCKET_NAME;
+
+  const uploadUrl = await createR2PresignedUrl({
+    method: 'PUT',
+    accountId: env.R2_ACCOUNT_ID,
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    bucketName,
+    objectKey: plan.objectKey,
+    expiresInSeconds: plan.expiresInSeconds,
+    contentType: plan.mimeType,
+    cacheControl: plan.cacheControl,
+  });
+
+  let thumbnailUploadUrl: string | null = null;
+  if (plan.thumbnailObjectKey && plan.thumbMimeType) {
+    thumbnailUploadUrl = await createR2PresignedUrl({
+      method: 'PUT',
+      accountId: env.R2_ACCOUNT_ID,
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      bucketName,
+      objectKey: plan.thumbnailObjectKey,
+      expiresInSeconds: plan.expiresInSeconds,
+      contentType: plan.thumbMimeType,
+      cacheControl: plan.cacheControl,
+    });
+  }
+
+  return jsonResponse(
+    200,
+    {
+      mediaId: plan.mediaId,
+      bucketKind: plan.bucketKind,
+      mediaType: plan.mediaType,
+      objectKey: plan.objectKey,
+      uploadUrl,
+      publicUrl: plan.isPrivate ? null : buildPublicCdnUrl(env.R2_PUBLIC_BASE_URL, plan.objectKey),
+      thumbnailObjectKey: plan.thumbnailObjectKey,
+      thumbnailUploadUrl,
+      thumbnailUrl:
+        plan.thumbnailObjectKey && !plan.isPrivate
+          ? buildPublicCdnUrl(env.R2_PUBLIC_BASE_URL, plan.thumbnailObjectKey)
+          : null,
+      requiredHeaders: {
+        'Content-Type': plan.mimeType,
+        'Cache-Control': plan.cacheControl,
+      },
+      thumbnailRequiredHeaders: plan.thumbMimeType
+        ? {
+            'Content-Type': plan.thumbMimeType,
+            'Cache-Control': plan.cacheControl,
+          }
+        : null,
+      expiresInSeconds: plan.expiresInSeconds,
+      rateLimitRemaining: rate.remaining,
+    },
+    corsHeaders
+  );
+}
+
+async function handlePresignRead(
+  request: Request,
+  env: WorkerEnv,
+  user: VerifiedFirebaseUser,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  assertR2SigningSecrets(env);
+  const body = await parseJsonBody<{ objectKey?: string }>(request);
+  const objectKey = typeof body.objectKey === 'string' ? body.objectKey.trim() : '';
+
+  if (!canUserReadPrivateObject(user, objectKey)) {
+    throw new PolicyError(403, 'Not authorised to read this private media object.');
+  }
+
+  const expiresInSeconds = 120;
+  const signedUrl = await createR2PresignedUrl({
+    method: 'GET',
+    accountId: env.R2_ACCOUNT_ID,
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    bucketName: env.R2_PRIVATE_BUCKET_NAME,
+    objectKey,
+    expiresInSeconds,
+  });
+
+  return jsonResponse(
+    200,
+    {
+      objectKey,
+      url: signedUrl,
+      expiresInSeconds,
+    },
+    corsHeaders
+  );
+}
+
+async function handleDeleteMedia(
+  request: Request,
+  env: WorkerEnv,
+  user: VerifiedFirebaseUser,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  const body = await parseJsonBody<{ mediaId?: string; objectKey?: string }>(request);
+  const mediaId = typeof body.mediaId === 'string' ? body.mediaId.trim() : '';
+  const objectKey = typeof body.objectKey === 'string' ? body.objectKey.trim() : '';
+
+  if (mediaId && env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    const record = await fetchMediaMetadataRecord(env.FIREBASE_SERVICE_ACCOUNT_JSON, mediaId);
+    if (!record) {
+      return jsonResponse(200, { deletedCount: 0, mediaId }, corsHeaders);
+    }
+    if (record.ownerId !== user.uid && user.role !== 'admin' && user.role !== 'moderator') {
+      throw new PolicyError(403, 'You do not own this media object.');
+    }
+    const keys = [record.objectKey, record.thumbnailObjectKey].filter(
+      (k): k is string => Boolean(k)
+    );
+    const deletedCount = await deleteKeysFromR2(env, keys);
+    await markMediaDeletedInFirestore(env.FIREBASE_SERVICE_ACCOUNT_JSON, mediaId);
+    return jsonResponse(200, { deletedCount, mediaId }, corsHeaders);
+  }
+
+  if (!objectKey) {
+    throw new PolicyError(400, 'Provide mediaId or objectKey.');
+  }
+  if (!canUserDeleteKeyDirectly(user, objectKey)) {
+    throw new PolicyError(
+      403,
+      'Unauthorized object deletion. Provide an owned mediaId or staff credentials.'
+    );
+  }
+
+  const deletedCount = await deleteKeysFromR2(env, [objectKey]);
+  return jsonResponse(200, { deletedCount, objectKey }, corsHeaders);
+}
+
+async function handleCleanupMedia(
+  request: Request,
+  env: WorkerEnv,
+  user: VerifiedFirebaseUser,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  const body = await parseJsonBody<{
+    scope?: 'post' | 'account';
+    postId?: string;
+    targetUid?: string;
+  }>(request);
+
+  if (body.scope === 'post') {
+    const postId = typeof body.postId === 'string' ? body.postId.trim() : '';
+    if (!postId) {
+      throw new PolicyError(400, 'postId is required for post cleanup.');
+    }
+
+    if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      const records = await listMediaRecordsByField(
+        env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        'postId',
+        postId
+      );
+      const unauthorized = records.find(
+        (r) => r.ownerId !== user.uid && user.role !== 'admin' && user.role !== 'moderator'
+      );
+      if (unauthorized) {
+        throw new PolicyError(403, 'Cannot clean up media belonging to another user.');
+      }
+      const keys = records.flatMap((r) =>
+        [r.objectKey, r.thumbnailObjectKey].filter((k): k is string => Boolean(k))
+      );
+      const deletedCount = await deleteKeysFromR2(env, keys);
+      await Promise.all(
+        records.map((r) =>
+          markMediaDeletedInFirestore(env.FIREBASE_SERVICE_ACCOUNT_JSON!, r.mediaId)
+        )
+      );
+      return jsonResponse(200, { deletedCount, scope: 'post', postId }, corsHeaders);
+    }
+
+    if (user.role === 'admin' || user.role === 'moderator') {
+      const deletedCount = await deletePrefixFromR2(env.R2_PUBLIC, `posts/${postId}/`);
+      return jsonResponse(200, { deletedCount, scope: 'post', postId }, corsHeaders);
+    }
+
+    throw new PolicyError(
+      403,
+      'Server-side media metadata verification secret is required for non-staff post cleanup.'
+    );
+  }
+
+  if (body.scope === 'account') {
+    const targetUid =
+      typeof body.targetUid === 'string' && body.targetUid.trim().length > 0
+        ? body.targetUid.trim()
+        : user.uid;
+    if (targetUid !== user.uid && user.role !== 'admin') {
+      throw new PolicyError(403, 'Cannot clean up another account.');
+    }
+
+    let deletedCount = 0;
+    deletedCount += await deletePrefixFromR2(env.R2_PUBLIC, `users/${targetUid}/avatar/`);
+    deletedCount += await deletePrefixFromR2(
+      env.R2_PRIVATE,
+      `private/verifications/${targetUid}/`
+    );
+
+    if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      const records = await listMediaRecordsByField(
+        env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        'ownerId',
+        targetUid
+      );
+      const keys = records.flatMap((r) =>
+        [r.objectKey, r.thumbnailObjectKey].filter((k): k is string => Boolean(k))
+      );
+      deletedCount += await deleteKeysFromR2(env, keys);
+      await Promise.all(
+        records.map((r) =>
+          markMediaDeletedInFirestore(env.FIREBASE_SERVICE_ACCOUNT_JSON!, r.mediaId)
+        )
+      );
+    }
+
+    return jsonResponse(200, { deletedCount, scope: 'account', targetUid }, corsHeaders);
+  }
+
+  throw new PolicyError(400, 'Unsupported cleanup scope. Use "post" or "account".');
+}
+
+async function handleAdminSetClaims(
+  request: Request,
+  env: WorkerEnv,
+  user: VerifiedFirebaseUser,
+  corsHeaders: Record<string, string>
+): Promise<Response> {
+  if (user.role !== 'admin') {
+    throw new PolicyError(403, 'Admin custom claim required.');
+  }
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    throw new PolicyError(
+      501,
+      'FIREBASE_SERVICE_ACCOUNT_JSON secret must be configured to update custom claims externally on Spark plan.'
+    );
+  }
+
+  const body = await parseJsonBody<{
+    targetUid?: string;
+    role?: 'user' | 'moderator' | 'admin';
+    accountStatus?: 'active' | 'suspended' | 'deleted';
+    verifiedResident?: boolean;
+    verifiedLocalityId?: string | null;
+    verifiedPublisher?: boolean;
+    verifiedBusiness?: boolean;
+  }>(request);
+
+  if (!body.targetUid || typeof body.targetUid !== 'string') {
+    throw new PolicyError(400, 'targetUid is required.');
+  }
+
+  const nextClaims: Record<string, unknown> = {
+    role: body.role ?? 'user',
+    accountStatus: body.accountStatus ?? 'active',
+    verifiedResident: Boolean(body.verifiedResident),
+    verifiedLocalityId: body.verifiedLocalityId ?? null,
+    verifiedPublisher: Boolean(body.verifiedPublisher),
+    verifiedBusiness: Boolean(body.verifiedBusiness),
+  };
+
+  await setFirebaseCustomClaimsViaRest(
+    env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    body.targetUid.trim(),
+    nextClaims
+  );
+
+  return jsonResponse(
+    200,
+    { ok: true, targetUid: body.targetUid.trim(), claims: nextClaims },
+    corsHeaders
+  );
+}
+
+export async function handleWorkerRequest(
+  request: Request,
+  env: WorkerEnv,
+  authResolver?: (req: Request, env: WorkerEnv) => Promise<VerifiedFirebaseUser>
+): Promise<Response> {
+  const corsHeaders = resolveCorsHeaders(request, env);
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  const url = new URL(request.url);
+  if (request.method === 'GET' && url.pathname === '/health') {
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        service: 'goa-connect-media-worker',
+        storage: 'cloudflare-r2',
+        timestamp: Date.now(),
+      },
+      corsHeaders
+    );
+  }
+
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
+  }
+
+  try {
+    const user = authResolver
+      ? await authResolver(request, env)
+      : await verifyFirebaseIdToken(extractBearerToken(request), env.FIREBASE_PROJECT_ID);
+
+    if (url.pathname === '/v1/media/presign-upload') {
+      return await handlePresignUpload(request, env, user, corsHeaders);
+    }
+    if (url.pathname === '/v1/media/presign-read') {
+      return await handlePresignRead(request, env, user, corsHeaders);
+    }
+    if (url.pathname === '/v1/media/delete') {
+      return await handleDeleteMedia(request, env, user, corsHeaders);
+    }
+    if (url.pathname === '/v1/media/cleanup') {
+      return await handleCleanupMedia(request, env, user, corsHeaders);
+    }
+    if (url.pathname === '/v1/admin/set-claims') {
+      return await handleAdminSetClaims(request, env, user, corsHeaders);
+    }
+
+    return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
+  } catch (err) {
+    if (err instanceof AuthError || err instanceof PolicyError) {
+      return jsonResponse(err.status, { error: err.message }, corsHeaders);
+    }
+    const msg = err instanceof Error ? err.message : 'Internal worker error.';
+    return jsonResponse(500, { error: msg }, corsHeaders);
+  }
+}
+
+export default {
+  fetch: (request: Request, env: WorkerEnv) => handleWorkerRequest(request, env),
+};

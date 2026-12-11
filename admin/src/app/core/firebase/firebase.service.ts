@@ -12,16 +12,6 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import {
-  connectFunctionsEmulator,
-  getFunctions,
-  type Functions,
-} from 'firebase/functions';
-import {
-  connectStorageEmulator,
-  getStorage,
-  type FirebaseStorage,
-} from 'firebase/storage';
 import type { UserRole } from '../../shared';
 import { environment } from '../../../environments/environment';
 
@@ -30,8 +20,6 @@ export class FirebaseService {
   readonly app: FirebaseApp;
   readonly auth: Auth;
   readonly db: Firestore;
-  readonly storage: FirebaseStorage;
-  readonly functions: Functions;
 
   private emulatorsConnected = false;
 
@@ -40,16 +28,12 @@ export class FirebaseService {
       getApps().length === 0 ? initializeApp(environment.firebase) : getApp();
     this.auth = getAuth(this.app);
     this.db = getFirestore(this.app);
-    this.storage = getStorage(this.app);
-    this.functions = getFunctions(this.app, 'asia-south1');
 
     if (environment.useEmulators && !this.emulatorsConnected) {
       connectAuthEmulator(this.auth, 'http://127.0.0.1:9099', {
         disableWarnings: true,
       });
       connectFirestoreEmulator(this.db, '127.0.0.1', 8080);
-      connectStorageEmulator(this.storage, '127.0.0.1', 9199);
-      connectFunctionsEmulator(this.functions, '127.0.0.1', 5001);
       this.emulatorsConnected = true;
     }
   }
@@ -63,14 +47,68 @@ export class FirebaseService {
     });
   }
 
-  async getCurrentStaffRole(forceRefresh = false): Promise<UserRole | null> {
+  async getCurrentStaffRole(
+    forceRefresh = false
+  ): Promise<'admin' | 'moderator' | null> {
     const user = this.auth.currentUser ?? (await this.waitForAuthState());
     if (!user) return null;
-    const tokenResult = await user.getIdTokenResult(forceRefresh);
-    const role = tokenResult.claims['role'];
+    const token = await user.getIdTokenResult(forceRefresh);
+    const role = token.claims['role'];
+    const accountStatus = token.claims['accountStatus'];
+    if (accountStatus === 'suspended' || accountStatus === 'deleted') {
+      return null;
+    }
     if (role === 'admin' || role === 'moderator') {
       return role;
     }
     return null;
+  }
+
+  async getCurrentUserRole(): Promise<UserRole> {
+    return (await this.getCurrentStaffRole(false)) ?? 'user';
+  }
+
+  async callWorker<T>(path: string, body: unknown): Promise<T> {
+    const baseUrl = environment.r2WorkerUrl.replace(/\/+$/, '');
+    if (!baseUrl) {
+      throw new Error('Cloudflare Worker URL is not configured in Admin environment.');
+    }
+    const user = this.auth.currentUser;
+    if (!user) {
+      throw new Error('Authentication required.');
+    }
+    const idToken = await user.getIdToken();
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json()) as { error?: string } & T;
+    if (!res.ok) {
+      throw new Error(json.error || `Worker request failed (${res.status}).`);
+    }
+    return json;
+  }
+
+  async getPrivateMediaSignedUrl(objectKey: string): Promise<string> {
+    const res = await this.callWorker<{ url: string }>('/v1/media/presign-read', {
+      objectKey,
+    });
+    return res.url;
+  }
+
+  async setUserClaimsViaWorker(payload: {
+    targetUid: string;
+    role?: UserRole;
+    accountStatus?: 'active' | 'suspended' | 'deleted';
+    verifiedResident?: boolean;
+    verifiedLocalityId?: string | null;
+    verifiedPublisher?: boolean;
+    verifiedBusiness?: boolean;
+  }): Promise<void> {
+    await this.callWorker('/v1/admin/set-claims', payload);
   }
 }

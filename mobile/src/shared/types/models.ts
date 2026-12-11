@@ -115,11 +115,34 @@ export interface Locality {
   updatedAt: TimestampMillis;
 }
 
+export type MediaUploadStatus = 'pending' | 'uploaded' | 'failed' | 'deleted';
+
+export interface MediaAsset {
+  mediaId: string;
+  ownerId: string;
+  postId: string | null;
+  objectKey: string;
+  publicUrl: string | null;
+  mediaType: 'image' | 'video';
+  mimeType: string;
+  fileSize: number;
+  width: number | null;
+  height: number | null;
+  thumbnailUrl: string | null;
+  thumbnailObjectKey: string | null;
+  createdAt: TimestampMillis;
+  uploadStatus: MediaUploadStatus;
+}
+
 export interface MediaAttachment {
-  storagePath: string;
+  mediaId: string;
+  objectKey: string;
   url: string;
   thumbUrl?: string;
+  thumbnailObjectKey?: string;
   type: 'image' | 'video';
+  mimeType?: string;
+  fileSize?: number;
   width?: number;
   height?: number;
   durationSec?: number;
@@ -413,7 +436,8 @@ export interface VerificationRequest {
   userId: string;
   type: VerificationType;
   localityId: string;
-  proofStoragePaths: string[];
+  proofObjectKeys: string[];
+  proofMediaIds?: string[];
   notes: string;
   status: VerificationStatus;
   reviewedBy: string | null;

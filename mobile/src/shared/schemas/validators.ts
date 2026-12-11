@@ -34,13 +34,34 @@ export const localitySnapshotSchema = z.object({
 });
 
 export const mediaAttachmentSchema = z.object({
-  storagePath: z.string().min(3).max(300),
+  mediaId: z.string().min(3).max(128),
+  objectKey: z.string().min(5).max(300),
   url: safeHttpUrl,
   thumbUrl: safeHttpUrl.optional(),
+  thumbnailObjectKey: z.string().min(5).max(300).optional(),
   type: z.enum(['image', 'video']),
+  mimeType: z.string().min(3).max(100).optional(),
+  fileSize: z.number().int().positive().max(CONTENT_LIMITS.VIDEO_MAX_BYTES).optional(),
   width: z.number().int().positive().max(10000).optional(),
   height: z.number().int().positive().max(10000).optional(),
   durationSec: z.number().positive().max(180).optional(),
+});
+
+export const mediaAssetSchema = z.object({
+  mediaId: z.string().min(3).max(128),
+  ownerId: z.string().min(2).max(128),
+  postId: z.string().min(2).max(128).nullable(),
+  objectKey: z.string().min(5).max(300),
+  publicUrl: safeHttpUrl.nullable(),
+  mediaType: z.enum(['image', 'video']),
+  mimeType: z.string().min(3).max(100),
+  fileSize: z.number().int().positive().max(CONTENT_LIMITS.VIDEO_MAX_BYTES),
+  width: z.number().int().positive().max(10000).nullable(),
+  height: z.number().int().positive().max(10000).nullable(),
+  thumbnailUrl: safeHttpUrl.nullable(),
+  thumbnailObjectKey: z.string().min(5).max(300).nullable(),
+  createdAt: z.number().int().positive(),
+  uploadStatus: z.enum(['pending', 'uploaded', 'failed', 'deleted']),
 });
 
 export const updateUserProfileSchema = z.object({
@@ -132,7 +153,8 @@ export const createContentReportSchema = z.object({
 export const verificationRequestSchema = z.object({
   type: z.enum(VERIFICATION_TYPES),
   localityId: z.string().min(2).max(120),
-  proofStoragePaths: z.array(z.string().min(5).max(300)).min(1).max(4),
+  proofObjectKeys: z.array(z.string().min(5).max(300)).min(1).max(4),
+  proofMediaIds: z.array(z.string().min(3).max(128)).min(1).max(4).optional(),
   notes: z.string().trim().max(500).default(''),
 });
 

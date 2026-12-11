@@ -27,5 +27,8 @@ jobs:
       - name: Mobile & shared unit tests
         run: npm run test:mobile
 
+      - name: Cloudflare Worker unit & security tests
+        run: npm run test:worker
+
       - name: Build Angular Admin (production check)
         run: npm run admin:build

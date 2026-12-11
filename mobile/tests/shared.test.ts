@@ -3,7 +3,6 @@ import {
   CONTENT_LIMITS,
   FIRESTORE_NAMESPACE_PREFIX,
   GOA_LOCALITIES_SEED,
-  STORAGE_NAMESPACE_PREFIX,
   buildLocalitySnapshot,
   createCitizenReportSchema,
   createNewsSchema,
@@ -15,10 +14,15 @@ import {
   getDeterministicNotificationId,
   isValidCitizenReportTransition,
   localityNodeSchema,
-  storageAvatarPath,
-  storagePostMediaPath,
-  storageReportMediaPath,
-  storageVerificationProofPath,
+  mediaAssetSchema,
+  r2AvatarKey,
+  r2BusinessImageKey,
+  r2EventImageKey,
+  r2NewsImageKey,
+  r2PostImageKey,
+  r2PostVideoKey,
+  r2ReportImageKey,
+  r2VerificationProofKey,
 } from '../src/shared';
 
 console.log('--- RUNNING @goa-connect/shared TESTS ---');
@@ -122,10 +126,9 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
   console.log('PASS 4: Indian formatters & deterministic notification IDs verified');
 }
 
-// 5. Verify nextdoor/ Firestore & Storage namespace path helpers
+// 5. Verify nextdoor/ Firestore & Cloudflare R2 structured object keys
 {
   assert.equal(FIRESTORE_NAMESPACE_PREFIX, 'nextdoor/data');
-  assert.equal(STORAGE_NAMESPACE_PREFIX, 'nextdoor');
   assert.deepEqual(firestoreCollectionSegments('users', 'u1'), [
     'nextdoor',
     'data',
@@ -133,14 +136,37 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
     'u1',
   ]);
   assert.equal(firestoreDocPath('posts', 'p1'), 'nextdoor/data/posts/p1');
-  assert.equal(storageAvatarPath('u1', 'a.jpg'), 'nextdoor/public/avatars/u1/a.jpg');
-  assert.equal(storagePostMediaPath('u1', 'p1', 'img.jpg'), 'nextdoor/public/posts/u1/p1/img.jpg');
-  assert.equal(storageReportMediaPath('u1', 'r1', 'rep.jpg'), 'nextdoor/public/reports/u1/r1/rep.jpg');
+  assert.equal(r2AvatarKey('u1', 'a.jpg'), 'users/u1/avatar/a.jpg');
+  assert.equal(r2PostImageKey('p1', 'img.jpg'), 'posts/p1/images/img.jpg');
+  assert.equal(r2PostVideoKey('p1', 'vid.mp4'), 'posts/p1/videos/vid.mp4');
+  assert.equal(r2NewsImageKey('n1', 'n.jpg'), 'news/n1/images/n.jpg');
+  assert.equal(r2BusinessImageKey('b1', 'b.jpg'), 'businesses/b1/images/b.jpg');
+  assert.equal(r2EventImageKey('e1', 'e.jpg'), 'events/e1/images/e.jpg');
+  assert.equal(r2ReportImageKey('r1', 'rep.jpg'), 'reports/r1/images/rep.jpg');
   assert.equal(
-    storageVerificationProofPath('u1', 'v1', 'doc.pdf'),
-    'nextdoor/private/verifications/u1/v1/doc.pdf'
+    r2VerificationProofKey('u1', 'v1', 'doc.pdf'),
+    'private/verifications/u1/v1/doc.pdf'
   );
-  console.log('PASS 5: nextdoor/ Firestore & Storage namespace helpers verified');
+  assert.equal(
+    mediaAssetSchema.safeParse({
+      mediaId: 'med_abc123',
+      ownerId: 'u1',
+      postId: 'p1',
+      objectKey: 'posts/p1/images/img.jpg',
+      publicUrl: 'https://media.goaconnect.app/posts/p1/images/img.jpg',
+      mediaType: 'image',
+      mimeType: 'image/jpeg',
+      fileSize: 204800,
+      width: 1280,
+      height: 720,
+      thumbnailUrl: 'https://media.goaconnect.app/posts/p1/images/thumb_img.jpg',
+      thumbnailObjectKey: 'posts/p1/images/thumb_img.jpg',
+      createdAt: Date.now(),
+      uploadStatus: 'uploaded',
+    }).success,
+    true
+  );
+  console.log('PASS 5: nextdoor/ Firestore & Cloudflare R2 keys & media metadata verified');
 }
 
 // 6. Verify complete Goa Census / Panchayat locality seed coverage

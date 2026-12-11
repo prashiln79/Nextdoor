@@ -4,7 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Camera } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CONTENT_LIMITS, storageAvatarPath } from "../../../shared";
+import { CONTENT_LIMITS } from "../../../shared";
 import {
   AppButton,
   AppInput,
@@ -15,7 +15,7 @@ import type { OnboardingStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import {
   pickSingleImageFromLibrary,
-  uploadCompressedImage,
+  uploadCompressedImageToR2,
 } from '../../../services/mediaService';
 import { useAuth } from '../../auth/context/AuthContext';
 
@@ -29,6 +29,7 @@ export function NameAndAvatarScreen(): React.JSX.Element {
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile?.avatarUrl ?? null);
   const [uploading, setUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handlePickAvatar = async () => {
@@ -38,12 +39,17 @@ export function NameAndAvatarScreen(): React.JSX.Element {
       const picked = await pickSingleImageFromLibrary();
       if (!picked) return;
       setUploading(true);
-      const uploaded = await uploadCompressedImage(
-        picked.uri,
-        storageAvatarPath(firebaseUser.uid, `avatar_${Date.now()}.jpg`),
-        512
-      );
-      setAvatarUrl(uploaded.url);
+      setUploadPercent(0);
+      const uploaded = await uploadCompressedImageToR2({
+        localUri: picked.uri,
+        scope: 'avatar',
+        entityId: firebaseUser.uid,
+        ownerId: firebaseUser.uid,
+        maxWidth: 512,
+        includeThumbnail: true,
+        onProgress: (p) => setUploadPercent(Math.round(p * 100)),
+      });
+      setAvatarUrl(uploaded.thumbUrl ?? uploaded.url);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -99,7 +105,9 @@ export function NameAndAvatarScreen(): React.JSX.Element {
             </View>
           </Pressable>
           <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
-            {uploading ? 'Compressing & uploading photo...' : 'Tap to add photo (optional)'}
+            {uploading
+              ? `Compressing & uploading photo (${uploadPercent}%)...`
+              : 'Tap to add photo (optional)'}
           </Text>
         </View>
 

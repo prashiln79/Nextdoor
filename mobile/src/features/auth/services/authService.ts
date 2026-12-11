@@ -33,6 +33,7 @@ import type {
 } from "../../../shared";
 import { GOOGLE_WEB_CLIENT_ID } from '../../../config/env';
 import { getFirebaseAuth, getFirebaseDb } from '../../../config/firebase';
+import { cleanupEntityMediaViaWorker } from '../../../services/mediaService';
 
 export interface UserClaimsState {
   role: UserRole;
@@ -290,6 +291,12 @@ export async function deleteCurrentUserAccount(passwordForReauth?: string): Prom
   if (passwordForReauth && user.email) {
     const cred = EmailAuthProvider.credential(user.email, passwordForReauth);
     await reauthenticateWithCredential(user, cred);
+  }
+
+  try {
+    await cleanupEntityMediaViaWorker({ scope: 'account', targetUid: user.uid });
+  } catch {
+    // Non-blocking cleanup if media worker is unreachable during account deletion
   }
 
   await deleteUser(user);
