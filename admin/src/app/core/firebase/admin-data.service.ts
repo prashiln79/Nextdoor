@@ -81,7 +81,29 @@ export class AdminDataService {
     await setDoc(adminDoc(this.fb.db, 'moderationLogs', logId), entry);
   }
 
+  private async withTimeout<T>(promise: Promise<T>, label: string, ms = 12_000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Timed out loading ${label}.`)), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async fetchOverviewStats(): Promise<OverviewStats> {
+    const safeDocs = async (promise: Promise<{ docs: Array<{ data: () => unknown }>; size: number }>) => {
+      try {
+        return await this.withTimeout(promise, 'Firestore overview', 12_000);
+      } catch {
+        return { docs: [], size: 0 };
+      }
+    };
+
     const [
       usersSnap,
       locSnap,
@@ -92,16 +114,18 @@ export class AdminDataService {
       alertsSnap,
       logsSnap,
     ] = await Promise.all([
-      getDocs(query(adminCollection(this.fb.db, 'users'), limit(100))),
-      getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250))),
-      getDocs(query(adminCollection(this.fb.db, 'news'), limit(100))),
-      getDocs(query(adminCollection(this.fb.db, 'citizenReports'), limit(100))),
-      getDocs(query(adminCollection(this.fb.db, 'contentReports'), limit(100))),
-      getDocs(query(adminCollection(this.fb.db, 'verificationRequests'), limit(100))),
-      getDocs(query(adminCollection(this.fb.db, 'localityAlerts'), limit(50))),
-      getDocs(
-        query(adminCollection(this.fb.db, 'moderationLogs'), orderBy('createdAt', 'desc'), limit(15))
-      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'moderationLogs'), limit(15)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'users'), limit(100)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'news'), limit(100)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'citizenReports'), limit(100)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'contentReports'), limit(100)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'verificationRequests'), limit(100)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'localityAlerts'), limit(50)))),
+      safeDocs(
+        getDocs(
+          query(adminCollection(this.fb.db, 'moderationLogs'), orderBy('createdAt', 'desc'), limit(15))
+        ).catch(() => getDocs(query(adminCollection(this.fb.db, 'moderationLogs'), limit(15))))
+      ),
     ]);
 
     const newsItems = newsSnap.docs.map((d) => d.data() as NewsItem);

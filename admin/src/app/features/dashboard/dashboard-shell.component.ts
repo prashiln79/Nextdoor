@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
@@ -183,6 +183,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
 export class DashboardShellComponent implements OnInit {
   private readonly fb = inject(FirebaseService);
   private readonly router = inject(Router);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   staffEmail = '';
   staffRoleLabel = 'STAFF';
@@ -192,6 +193,7 @@ export class DashboardShellComponent implements OnInit {
     this.staffEmail = user?.email ?? user?.uid ?? '';
     const role = await this.fb.getCurrentStaffRole(false);
     this.staffRoleLabel = (role ?? 'staff').toUpperCase();
+    this.cdr.detectChanges();
   }
 
   async logout(): Promise<void> {

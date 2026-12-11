@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -350,6 +350,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 export class NewsPublishersComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
   private readonly snack = inject(MatSnackBar);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   readonly categories = NEWS_CATEGORIES;
   readonly labels = NEWS_LABELS;
@@ -386,12 +387,20 @@ export class NewsPublishersComponent implements OnInit {
   }
 
   async load(): Promise<void> {
-    const [n, p] = await Promise.all([
-      this.adminData.fetchNewsList(),
-      this.adminData.fetchPublishers(),
-    ]);
-    this.newsList = n;
-    this.publishers = p;
+    try {
+      const [n, p] = await Promise.all([
+        this.adminData.fetchNewsList(),
+        this.adminData.fetchPublishers(),
+      ]);
+      this.newsList = n;
+      this.publishers = p;
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed to load news/publishers', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.cdr.detectChanges();
+    }
   }
 
   async publishNews(): Promise<void> {

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -203,6 +203,7 @@ import {
 })
 export class OverviewComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   loading = false;
   errorMsg = '';
@@ -215,12 +216,14 @@ export class OverviewComponent implements OnInit {
   async load(): Promise<void> {
     this.loading = true;
     this.errorMsg = '';
+    this.cdr.detectChanges();
     try {
       this.stats = await this.adminData.fetchOverviewStats();
     } catch (err) {
       this.errorMsg = err instanceof Error ? err.message : 'Could not load overview metrics.';
     } finally {
       this.loading = false;
+      this.cdr.detectChanges();
     }
   }
 

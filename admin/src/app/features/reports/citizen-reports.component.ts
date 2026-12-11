@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -197,6 +197,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 export class CitizenReportsComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
   private readonly snack = inject(MatSnackBar);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   readonly allStatuses = CITIZEN_REPORT_STATUSES;
   reports: CitizenReport[] = [];
@@ -209,7 +210,15 @@ export class CitizenReportsComponent implements OnInit {
   }
 
   async load(): Promise<void> {
-    this.reports = await this.adminData.fetchCitizenReports();
+    try {
+      this.reports = await this.adminData.fetchCitizenReports();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed to load citizen reports', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.cdr.detectChanges();
+    }
   }
 
   filteredReports(): CitizenReport[] {

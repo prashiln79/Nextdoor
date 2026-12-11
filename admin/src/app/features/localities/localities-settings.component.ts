@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -214,6 +214,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 export class LocalitiesSettingsComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
   private readonly snack = inject(MatSnackBar);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   readonly seedCount = GOA_LOCALITIES_SEED.length;
   readonly parentOptions = GOA_LOCALITIES_SEED.filter(
@@ -233,12 +234,20 @@ export class LocalitiesSettingsComponent implements OnInit {
   }
 
   async load(): Promise<void> {
-    const [locs, appSettings] = await Promise.all([
-      this.adminData.fetchLocalities(),
-      this.adminData.fetchAppSettings(),
-    ]);
-    this.localities = locs;
-    this.settings = appSettings;
+    try {
+      const [locs, appSettings] = await Promise.all([
+        this.adminData.fetchLocalities(),
+        this.adminData.fetchAppSettings(),
+      ]);
+      this.localities = locs;
+      this.settings = appSettings;
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed loading localities/settings', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.cdr.detectChanges();
+    }
   }
 
   filteredLocalities(): Locality[] {

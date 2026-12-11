@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -239,6 +239,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 export class ModerationAlertsComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
   private readonly snack = inject(MatSnackBar);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   readonly severities = ALERT_SEVERITIES;
   readonly localityOptions = GOA_LOCALITIES_SEED.filter(
@@ -267,14 +268,22 @@ export class ModerationAlertsComponent implements OnInit {
   }
 
   async load(): Promise<void> {
-    const [cr, al, overview] = await Promise.all([
-      this.adminData.fetchContentReports(),
-      this.adminData.fetchLocalityAlerts(),
-      this.adminData.fetchOverviewStats(),
-    ]);
-    this.contentReports = cr;
-    this.alerts = al;
-    this.logs = overview.recentLogs;
+    try {
+      const [cr, al, overview] = await Promise.all([
+        this.adminData.fetchContentReports(),
+        this.adminData.fetchLocalityAlerts(),
+        this.adminData.fetchOverviewStats(),
+      ]);
+      this.contentReports = cr;
+      this.alerts = al;
+      this.logs = overview.recentLogs;
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed loading moderation queue', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.cdr.detectChanges();
+    }
   }
 
   async resolve(
