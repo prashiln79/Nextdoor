@@ -72,6 +72,13 @@ export async function updateOwnPrivateSettings(
   return next;
 }
 
+export async function fetchFollowingUserIds(userId: string): Promise<string[]> {
+  if (!userId) return [];
+  const db = getFirebaseDb();
+  const snap = await getDocs(appCollection(db, 'users', userId, 'following'));
+  return snap.docs.map((d) => d.id);
+}
+
 export async function isFollowingUser(myUid: string, targetUid: string): Promise<boolean> {
   if (!myUid || !targetUid || myUid === targetUid) return false;
   const db = getFirebaseDb();

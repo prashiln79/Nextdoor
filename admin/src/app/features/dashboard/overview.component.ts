@@ -51,6 +51,11 @@ import {
           <a routerLink="../localities" class="kpi-link">Edit hierarchy →</a>
         </mat-card>
         <mat-card class="kpi-card">
+          <div class="kpi-label">Community Posts</div>
+          <div class="kpi-value">{{ stats.activePostsCount }}</div>
+          <a routerLink="../moderation" class="kpi-link">Review posts →</a>
+        </mat-card>
+        <mat-card class="kpi-card">
           <div class="kpi-label">Published News</div>
           <div class="kpi-value">{{ stats.publishedNewsCount }}</div>
           <a routerLink="../news" class="kpi-link">Manage news →</a>

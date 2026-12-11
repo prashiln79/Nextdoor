@@ -43,6 +43,17 @@ export function getSeedLocalityById(localityId: string): Locality | null {
 }
 
 /**
+ * Resolves ancestor IDs synchronously from the bundled Goa seed hierarchy.
+ */
+export function getSeedLocalityAncestors(localityId: string): string[] {
+  const seeded = seedById.get(localityId);
+  if (seeded?.ancestors?.length) {
+    return [...seeded.ancestors];
+  }
+  return ['loc_in', 'loc_in_ga', localityId];
+}
+
+/**
  * Resolves full ancestor IDs for a locality ID using the bundled Goa seed first,
  * falling back to Firestore `localities/{localityId}` for admin-added localities.
  */
@@ -74,7 +85,7 @@ export async function resolveLocalityAncestors(localityId: string): Promise<stri
     // Offline fallback below
   }
 
-  return ['loc_in', 'loc_in_ga', localityId];
+  return getSeedLocalityAncestors(localityId);
 }
 
 function scoreSearchMatch(node: (typeof GOA_LOCALITIES_SEED)[number], normalized: string): number {

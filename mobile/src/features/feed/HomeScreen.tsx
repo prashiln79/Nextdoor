@@ -27,12 +27,8 @@ import {
   flushUserOutbox,
   useOutboxStore,
 } from '../../cache/offlineOutbox';
+import { createOutboxHandlers } from '../../cache/outboxHandlers';
 import { performanceTracker } from '../../cache/performanceMetrics';
-import {
-  addPostComment,
-  createPost,
-  togglePostLike,
-} from './services/postService';
 import {
   ConfirmDialog,
   EmptyState,
@@ -60,6 +56,7 @@ import { MediaGalleryViewer } from './components/MediaGalleryViewer';
 import { PostActionsSheet } from './components/PostActionsSheet';
 import {
   useHomeFeedQuery,
+  useLiveHomeFeedSync,
   useLocalNewsCarouselQuery,
   usePostEngagementActions,
   useUserBookmarksSet,
@@ -137,6 +134,8 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     const pendingSet = new Set(outboxPostStateById.keys());
     return filterVisibleCachedPosts(raw, pendingSet);
   }, [feedQuery.data?.pages, outboxPostStateById]);
+
+  useLiveHomeFeedSync(posts);
 
   useEffect(() => {
     if (posts.length > 0) {
@@ -511,24 +510,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
       uid: myUid,
       queryClient,
       includeFailed: true,
-      handlers: {
-        createPost: async (p) => {
-          await createPost(p);
-        },
-        addComment: async (p) => {
-          await addPostComment(p);
-        },
-        toggleLike: async (p) => {
-          await togglePostLike(p);
-        },
-        toggleFollow: async (p) => {
-          await toggleFollowUser({
-            me: p.me,
-            target: p.target,
-            desiredFollowing: p.desiredFollowing,
-          });
-        },
-      },
+      handlers: createOutboxHandlers(),
     });
   }, [myUid, queryClient]);
 

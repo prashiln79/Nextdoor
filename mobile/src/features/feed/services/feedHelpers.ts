@@ -6,6 +6,11 @@ import type {
   PostType,
   UserBadges,
 } from "../../../shared";
+import { GOA_LOCALITIES_SEED } from "../../../shared";
+
+const seedAncestorsById = new Map(
+  GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc.ancestors])
+);
 
 export const ZERO_USER_BADGES: UserBadges = {
   verifiedResident: false,
@@ -168,6 +173,111 @@ export function buildCommentThreads(comments: readonly Comment[]): CommentThread
     parent,
     replies: repliesByRoot.get(parent.id) ?? [],
   }));
+}
+
+export function isMissingIndexError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code).toLowerCase() : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message).toLowerCase() : '';
+  return code.includes('failed-precondition') || msg.includes('requires an index');
+}
+
+export function isPostVisibleInPublicFeed(post: Post | null | undefined): post is Post {
+  return Boolean(
+    post &&
+      post.moderationStatus === 'active' &&
+      (post.groupVisibility === null || post.groupVisibility === undefined)
+  );
+}
+
+export function resolveSeedAncestorsSync(localityId: string): string[] {
+  const found = seedAncestorsById.get(localityId);
+  return found?.length ? [...found] : ['loc_in', 'loc_in_ga', localityId];
+}
+
+export function doesPostMatchFeedScope(params: {
+  post: Post;
+  filter: 'for_you' | 'nearby' | 'following' | 'latest' | 'my_locality';
+  activeLocalityId: string;
+  followedLocalityIds?: readonly string[];
+  followedUserIds?: ReadonlySet<string>;
+  includeOwnInFollowing?: boolean;
+}): boolean {
+  const { post, filter, activeLocalityId } = params;
+  if (!isPostVisibleInPublicFeed(post)) return false;
+
+  const ancestors = post.localityAncestors ?? [];
+
+  switch (filter) {
+    case 'latest':
+      return ancestors.includes('loc_in_ga') || ancestors.includes('loc_in') || post.visibility === 'public';
+    case 'my_locality':
+      return post.localityId === activeLocalityId;
+    case 'nearby': {
+      const nearbyScope = resolveNearbyScopeLocalityId(
+        activeLocalityId,
+        resolveSeedAncestorsSync(activeLocalityId)
+      );
+      return (
+        post.localityId === activeLocalityId ||
+        ancestors.includes(activeLocalityId) ||
+        ancestors.includes(nearbyScope)
+      );
+    }
+    case 'following':
+      if (params.followedUserIds?.has(post.authorId)) return true;
+      return Boolean(params.includeOwnInFollowing && post.authorId);
+    case 'for_you': {
+      if (post.visibility === 'public') return true;
+      if (post.localityId === activeLocalityId || ancestors.includes(activeLocalityId)) {
+        return true;
+      }
+      return (params.followedLocalityIds ?? []).some(
+        (locId) => post.localityId === locId || ancestors.includes(locId)
+      );
+    }
+  }
+}
+
+/**
+ * Checks whether an optimistic/newly-created post belongs in a cached React Query
+ * feed query key (`['feed', filter, uid, localityId?, followedIdsKey?]`).
+ */
+export function doesPostBelongToFeedQueryKey(
+  post: Post,
+  queryKey: readonly unknown[]
+): boolean {
+  if (!Array.isArray(queryKey) || queryKey[0] !== 'feed') return false;
+  const filter = queryKey[1];
+  if (
+    filter !== 'for_you' &&
+    filter !== 'nearby' &&
+    filter !== 'following' &&
+    filter !== 'latest' &&
+    filter !== 'my_locality'
+  ) {
+    return false;
+  }
+
+  if (filter === 'following') {
+    // Only prepend to 'following' if viewer doesn't require an explicit follow list match
+    return false;
+  }
+
+  const localityId = typeof queryKey[3] === 'string' ? queryKey[3] : '';
+  const followedRaw = typeof queryKey[4] === 'string' ? queryKey[4] : '';
+  const followedIds = followedRaw ? followedRaw.split(',').filter(Boolean) : [];
+
+  if (!localityId && filter !== 'latest') {
+    return filter === 'for_you' && post.visibility === 'public';
+  }
+
+  return doesPostMatchFeedScope({
+    post,
+    filter,
+    activeLocalityId: localityId || post.localityId,
+    followedLocalityIds: followedIds,
+  });
 }
 
 export function formatPostShareText(

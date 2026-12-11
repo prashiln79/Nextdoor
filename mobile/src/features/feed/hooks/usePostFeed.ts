@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, Share } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import {
   useInfiniteQuery,
   useMutation,
@@ -26,14 +27,22 @@ import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
-import { fetchUserBookmarks, fetchUserPublicProfile } from '../../profile/services/profileService';
-import { formatPostShareText } from '../services/feedHelpers';
+import {
+  fetchFollowingUserIds,
+  fetchUserBookmarks,
+  fetchUserPublicProfile,
+} from '../../profile/services/profileService';
+import {
+  doesPostMatchFeedScope,
+  formatPostShareText,
+} from '../services/feedHelpers';
 import {
   deleteOwnPost,
   fetchFeedPage,
   fetchLocalNewsCarousel,
   fetchPostById,
   fetchPostComments,
+  subscribeToRecentPosts,
   togglePostBookmark,
   togglePostLike,
   type FeedCursorState,
@@ -92,6 +101,132 @@ export function useHomeFeedQuery() {
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
+}
+
+/**
+ * Watches newest public posts in Firestore while the Home screen is focused & online
+ * and merges or invalidates cached feed queries when another user publishes, edits,
+ * or moderates a post.
+ */
+export function useLiveHomeFeedSync(currentFeedPosts: readonly Post[]): void {
+  const isFocused = useIsFocused();
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
+  const queryClient = useQueryClient();
+  const { firebaseUser } = useAuth();
+  const uid = firebaseUser?.uid ?? null;
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const followedLocalities = useLocalityStore((s) => s.followedLocalities);
+  const activeFeedFilter = useLocalityStore((s) => s.activeFeedFilter);
+
+  const followedLocalityIds = useMemo(
+    () => followedLocalities.map((l) => l.id),
+    [followedLocalities]
+  );
+  const followedIdsKey = useMemo(
+    () => [...followedLocalityIds].sort().join(','),
+    [followedLocalityIds]
+  );
+  const feedKey = useMemo(
+    () =>
+      queryKeys.feeds.byFilter({
+        filter: activeFeedFilter,
+        uid,
+        localityId: activeLocality.id,
+        followedIdsKey,
+      }),
+    [activeFeedFilter, activeLocality.id, followedIdsKey, uid]
+  );
+
+  const currentPostsRef = useRef<readonly Post[]>(currentFeedPosts);
+  currentPostsRef.current = currentFeedPosts;
+
+  const followedUsersRef = useRef<Set<string> | null>(null);
+  const seenLiveIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    if (activeFeedFilter !== 'following' || !uid) {
+      followedUsersRef.current = null;
+      return;
+    }
+    fetchFollowingUserIds(uid)
+      .then((ids) => {
+        if (!cancelled) {
+          followedUsersRef.current = new Set(ids);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFeedFilter, uid]);
+
+  useEffect(() => {
+    seenLiveIdsRef.current.clear();
+  }, [feedKey]);
+
+  useEffect(() => {
+    if (!isFocused || isOffline || !uid) return;
+
+    return subscribeToRecentPosts({
+      maxItems: 25,
+      onUpdate: (liveRecent, meta) => {
+        // Wait for local offline cache echo to flush to server before diffing remote state
+        if (meta.hasPendingWrites && meta.fromCache) {
+          return;
+        }
+
+        const matching = liveRecent.filter((post) =>
+          doesPostMatchFeedScope({
+            post,
+            filter: activeFeedFilter,
+            activeLocalityId: activeLocality.id,
+            followedLocalityIds,
+            followedUserIds: followedUsersRef.current ?? undefined,
+          })
+        );
+
+        const currentById = new Map(currentPostsRef.current.map((p) => [p.id, p]));
+        const matchingById = new Map(matching.map((p) => [p.id, p]));
+        let needsFeedInvalidate = false;
+
+        for (const livePost of matching) {
+          const existing = currentById.get(livePost.id);
+          if (!existing) {
+            needsFeedInvalidate = true;
+          } else if (
+            existing.updatedAt !== livePost.updatedAt ||
+            existing.engagement.likeCount !== livePost.engagement.likeCount ||
+            existing.engagement.commentCount !== livePost.engagement.commentCount ||
+            existing.body !== livePost.body
+          ) {
+            patchPostAcrossAllFeedCaches(queryClient, livePost.id, () => livePost);
+          }
+        }
+
+        for (const prevLiveId of seenLiveIdsRef.current) {
+          if (!matchingById.has(prevLiveId)) {
+            invalidateOnPostDeletedOrModerated(queryClient, prevLiveId);
+          }
+        }
+
+        seenLiveIdsRef.current = new Set(matching.map((p) => p.id));
+
+        if (needsFeedInvalidate) {
+          void queryClient.invalidateQueries({ queryKey: feedKey });
+        }
+      },
+    });
+  }, [
+    activeFeedFilter,
+    activeLocality.id,
+    feedKey,
+    followedLocalityIds,
+    isFocused,
+    isOffline,
+    queryClient,
+    uid,
+  ]);
 }
 
 export function usePostDetailQuery(postId: string) {
@@ -340,9 +475,9 @@ export function usePostEngagementActions() {
   });
 
   const deletePostMutation = useMutation({
-    mutationFn: (postId: string) => deleteOwnPost(postId),
+    mutationFn: (postId: string) => deleteOwnPost(postId, uid ?? undefined),
     onSuccess: (_res, postId) => {
-      invalidateOnPostDeletedOrModerated(queryClient, postId);
+      invalidateOnPostDeletedOrModerated(queryClient, postId, uid ?? undefined);
     },
     onError: (err) => {
       Alert.alert('Could not delete post', getFriendlyErrorMessage(err));

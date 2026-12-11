@@ -6,6 +6,7 @@ import {
   invalidateOnCommentChanged,
   invalidateOnFollowChanged,
   invalidateOnLocalityChanged,
+  invalidateOnPostCreated,
   invalidateOnPostDeletedOrModerated,
   invalidateOnPostEdited,
   patchLikedInFeedCaches,
@@ -19,6 +20,7 @@ import {
   shouldDehydrateCacheQuery,
 } from '../src/cache/cachePolicies';
 import {
+  computeOutboxBackoffMs,
   enqueueOutboxItem,
   processOutboxQueue,
   type OutboxHandlers,
@@ -26,6 +28,11 @@ import {
 } from '../src/cache/outboxCore';
 import { performanceTracker } from '../src/cache/performanceMetrics';
 import { queryKeys } from '../src/cache/queryKeys';
+import {
+  doesPostBelongToFeedQueryKey,
+  doesPostMatchFeedScope,
+  resolveSeedAncestorsSync,
+} from '../src/features/feed/services/feedHelpers';
 import type { Comment, LocalitySnapshot, Post, UserPublic } from '../src/shared';
 
 console.log('--- RUNNING PRODUCTION CACHING ARCHITECTURE TESTS ---');
@@ -346,6 +353,122 @@ async function runOutboxTests(): Promise<void> {
   assert.equal(snap.imageLoadAvgMs, 60);
   assert.equal(snap.imageLoadMaxMs, 75);
   console.log('PASS 5: Cache telemetry & performance metrics verified');
+
+  // 6. Cross-feed post syncing, visibility routing & backoff deferral
+  const panajiAncestors = resolveSeedAncestorsSync(panaji.id);
+  assert.equal(panajiAncestors.includes('loc_in_ga_ng_tiswadi'), true);
+
+  const localityOnlyPost = makePost('p_loc_only', {
+    localityId: panaji.id,
+    localityAncestors: panajiAncestors,
+    visibility: 'locality',
+  });
+  const allGoaPost = makePost('p_all_goa', {
+    localityId: panaji.id,
+    localityAncestors: panajiAncestors,
+    visibility: 'public',
+  });
+
+  // "All Goa" post reaches default For You feed in Salcete, whereas Panaji-only stays local
+  assert.equal(
+    doesPostMatchFeedScope({
+      post: allGoaPost,
+      filter: 'for_you',
+      activeLocalityId: 'loc_in_ga_sg_salcete',
+    }),
+    true
+  );
+  assert.equal(
+    doesPostMatchFeedScope({
+      post: localityOnlyPost,
+      filter: 'for_you',
+      activeLocalityId: 'loc_in_ga_sg_salcete',
+    }),
+    false
+  );
+  assert.equal(
+    doesPostBelongToFeedQueryKey(
+      localityOnlyPost,
+      queryKeys.feeds.locality('u2', 'loc_in_ga_sg_salcete')
+    ),
+    false
+  );
+  assert.equal(
+    doesPostBelongToFeedQueryKey(
+      localityOnlyPost,
+      queryKeys.feeds.nearby('u2', 'loc_in_ga_ng_tiswadi')
+    ),
+    true
+  );
+
+  // Scoped cache invalidation covers feed, userPosts, searchPosts, and userPublic
+  const syncQc = new QueryClient();
+  const salceteKey = queryKeys.feeds.locality(sampleUser.id, 'loc_in_ga_sg_salcete');
+  const panajiKey = queryKeys.feeds.locality(sampleUser.id, panaji.id);
+  const authorPostsKey = queryKeys.feeds.userProfilePosts('other_viewer', sampleUser.id);
+  const searchKey = ['searchPosts', panaji.id, ''] as const;
+  const profileKey = queryKeys.profiles.publicProfile(sampleUser.id);
+
+  syncQc.setQueryData(salceteKey, { pageParams: [null], pages: [{ items: [], likedByPostId: {}, nextCursor: null }] });
+  syncQc.setQueryData(panajiKey, { pageParams: [null], pages: [{ items: [], likedByPostId: {}, nextCursor: null }] });
+  syncQc.setQueryData(authorPostsKey, []);
+  syncQc.setQueryData(searchKey, []);
+  syncQc.setQueryData(profileKey, sampleUser);
+
+  prependOptimisticPostToFeedCaches(syncQc, localityOnlyPost);
+  assert.equal((syncQc.getQueryData<{ pages: Array<{ items: Post[] }> }>(salceteKey))?.pages[0]?.items.length, 0);
+  assert.equal((syncQc.getQueryData<{ pages: Array<{ items: Post[] }> }>(panajiKey))?.pages[0]?.items.length, 1);
+  assert.equal((syncQc.getQueryData<Post[]>(authorPostsKey))?.length, 1);
+
+  invalidateOnPostCreated(syncQc, sampleUser.id, localityOnlyPost);
+  assert.equal(syncQc.getQueryState(searchKey)?.isInvalidated, true);
+  assert.equal(syncQc.getQueryState(authorPostsKey)?.isInvalidated, true);
+  assert.equal(syncQc.getQueryState(profileKey)?.isInvalidated, true);
+
+  // Backoff scheduling prevents tight-loop exhaustion on momentary outage
+  assert.equal(computeOutboxBackoffMs(1), 2000);
+  let virtualNow = 10_000;
+  const transientFail = await processOutboxQueue({
+    queue: [postItem],
+    handlers: outageHandlers,
+    respectBackoff: true,
+    nowMs: () => virtualNow,
+  });
+  assert.equal(transientFail.remaining[0]?.retryCount, 1);
+  assert.equal(transientFail.remaining[0]?.retryAt, 12_000);
+
+  // Calling again at +500ms respects backoff and does NOT burn retries
+  virtualNow = 10_500;
+  let attemptsWhileDeferred = 0;
+  const deferredRun = await processOutboxQueue({
+    queue: transientFail.remaining,
+    handlers: {
+      ...successHandlers,
+      createPost: async () => {
+        attemptsWhileDeferred += 1;
+      },
+    },
+    respectBackoff: true,
+    nowMs: () => virtualNow,
+  });
+  assert.equal(attemptsWhileDeferred, 0);
+  assert.equal(deferredRun.remaining[0]?.retryCount, 1);
+
+  // Advancing past retryAt flushes and returns created Post metadata
+  virtualNow = 12_100;
+  const readyRun = await processOutboxQueue({
+    queue: deferredRun.remaining,
+    handlers: {
+      ...successHandlers,
+      createPost: async (p) => makePost(p.clientPostId, { body: p.body }),
+    },
+    respectBackoff: true,
+    nowMs: () => virtualNow,
+  });
+  assert.equal(readyRun.syncedItems.length, 1);
+  assert.equal(readyRun.syncedPostsByItemId[postItem.id]?.id, 'p_offline_1');
+
+  console.log('PASS 6: Cross-feed visibility sync, invalidation & outbox backoff verified');
 }
 
 void runOutboxTests();

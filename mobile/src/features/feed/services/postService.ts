@@ -23,7 +23,9 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
+  increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -46,6 +48,8 @@ import {
 import type { FeedTabFilter } from '../../../store/localityStore';
 import { resolveLocalityAncestors } from '../../localities/services/localityService';
 import {
+  isMissingIndexError,
+  isPostVisibleInPublicFeed,
   mergeAndSortFeedPosts,
   resolveForYouLocalityTargets,
   resolveNearbyScopeLocalityId,
@@ -250,14 +254,25 @@ export async function createPost(params: {
     updatedAt: now,
   };
 
-  return runTransaction(db, async (tx) => {
+  let createdNew = false;
+  const saved = await runTransaction(db, async (tx) => {
     const snap = await tx.get(postRef);
     if (snap.exists()) {
       return snap.data() as Post;
     }
     tx.set(postRef, postDoc);
+    createdNew = true;
     return postDoc;
   });
+
+  if (createdNew) {
+    await updateDoc(appDoc(db, 'users', params.author.id), {
+      postCount: increment(1),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
+  }
+
+  return saved;
 }
 
 export async function updateOwnPost(params: {
@@ -323,13 +338,35 @@ export async function updateOwnPost(params: {
   return snap.data() as Post;
 }
 
-export async function deleteOwnPost(postId: string): Promise<void> {
+export async function deleteOwnPost(postId: string, authorId?: string): Promise<void> {
   const db = getFirebaseDb();
-  await deleteDoc(appDoc(db, 'posts', postId));
+  const postRef = appDoc(db, 'posts', postId);
+  let resolvedAuthorId = authorId;
+  if (!resolvedAuthorId) {
+    const snap = await getDoc(postRef).catch(() => null);
+    if (snap?.exists()) {
+      resolvedAuthorId = (snap.data() as Post).authorId;
+    }
+  }
+
+  await deleteDoc(postRef);
   try {
     await cleanupEntityMediaViaWorker({ scope: 'post', postId });
   } catch {
     // Non-blocking R2 cleanup if worker is unreachable offline
+  }
+
+  if (resolvedAuthorId) {
+    const userRef = appDoc(db, 'users', resolvedAuthorId);
+    await runTransaction(db, async (tx) => {
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) return;
+      const currentCount = Math.max(0, (userSnap.data() as UserPublic).postCount ?? 0);
+      tx.update(userRef, {
+        postCount: Math.max(0, currentCount - 1),
+        updatedAt: Date.now(),
+      });
+    }).catch(() => undefined);
   }
 }
 
@@ -469,6 +506,8 @@ export async function togglePostBookmark(params: {
 async function runSingleStreamQuery(params: {
   streamKey: string;
   baseQuery: Query<DocumentData>;
+  fallbackQuery?: Query<DocumentData>;
+  filterFallback?: (post: Post) => boolean;
   pageSize: number;
   prevCreatedAt?: number;
   prevPostId?: string;
@@ -491,26 +530,64 @@ async function runSingleStreamQuery(params: {
       ? query(params.baseQuery, startAfter(params.prevCreatedAt), limit(params.pageSize))
       : query(params.baseQuery, limit(params.pageSize));
 
-  const snap = await getDocs(q);
-  const rawDocsCount = snap.docs.length;
-  const posts = snap.docs
-    .map((d) => d.data() as Post)
-    .filter((p) => p && p.moderationStatus === 'active');
+  try {
+    const snap = await getDocs(q);
+    const rawDocsCount = snap.docs.length;
+    const posts = snap.docs
+      .map((d) => d.data() as Post)
+      .filter((p) => isPostVisibleInPublicFeed(p));
 
-  const lastDoc = rawDocsCount > 0 ? snap.docs[rawDocsCount - 1]! : null;
-  const lastPost = lastDoc ? (lastDoc.data() as Post) : null;
-  if (lastDoc && lastPost) {
-    streamSnapshotCache.set(snapshotCacheKey(params.streamKey, lastPost.id), lastDoc);
+    const lastDoc = rawDocsCount > 0 ? snap.docs[rawDocsCount - 1]! : null;
+    const lastPost = lastDoc ? (lastDoc.data() as Post) : null;
+    if (lastDoc && lastPost) {
+      streamSnapshotCache.set(snapshotCacheKey(params.streamKey, lastPost.id), lastDoc);
+    }
+
+    return {
+      streamKey: params.streamKey,
+      posts,
+      lastCreatedAt: lastPost?.createdAt ?? null,
+      lastPostId: lastPost?.id ?? null,
+      rawDocsCount,
+      exhausted: rawDocsCount < params.pageSize,
+    };
+  } catch (err) {
+    if (!isMissingIndexError(err) || !params.fallbackQuery) {
+      throw err;
+    }
+
+    const fallbackSnap = await getDocs(
+      query(params.fallbackQuery, limit(Math.max(params.pageSize * 4, 80)))
+    );
+    const eligible = mergeAndSortFeedPosts(
+      fallbackSnap.docs
+        .map((d) => d.data() as Post)
+        .filter((p) => isPostVisibleInPublicFeed(p) && (params.filterFallback?.(p) ?? true))
+    );
+
+    const cursorFiltered =
+      typeof params.prevCreatedAt === 'number'
+        ? eligible.filter(
+            (p) =>
+              p.createdAt < params.prevCreatedAt! ||
+              (p.createdAt === params.prevCreatedAt! &&
+                params.prevPostId !== undefined &&
+                p.id.localeCompare(params.prevPostId) > 0)
+          )
+        : eligible;
+
+    const posts = cursorFiltered.slice(0, params.pageSize);
+    const lastPost = posts.length > 0 ? posts[posts.length - 1]! : null;
+
+    return {
+      streamKey: params.streamKey,
+      posts,
+      lastCreatedAt: lastPost?.createdAt ?? null,
+      lastPostId: lastPost?.id ?? null,
+      rawDocsCount: fallbackSnap.docs.length,
+      exhausted: cursorFiltered.length <= params.pageSize,
+    };
   }
-
-  return {
-    streamKey: params.streamKey,
-    posts,
-    lastCreatedAt: lastPost?.createdAt ?? null,
-    lastPostId: lastPost?.id ?? null,
-    rawDocsCount,
-    exhausted: rawDocsCount < params.pageSize,
-  };
 }
 
 export async function fetchFeedPage(params: {
@@ -524,8 +601,13 @@ export async function fetchFeedPage(params: {
   const db = getFirebaseDb();
   const pageSize = params.pageSize ?? CONTENT_LIMITS.FEED_PAGE_SIZE;
   const prevExhausted = new Set(params.cursor?.exhaustedKeys ?? []);
-  const streamSpecs: Array<{ key: string; baseQuery: Query<DocumentData>; limitPerStream: number }> =
-    [];
+  const streamSpecs: Array<{
+    key: string;
+    baseQuery: Query<DocumentData>;
+    fallbackQuery?: Query<DocumentData>;
+    filterFallback?: (post: Post) => boolean;
+    limitPerStream: number;
+  }> = [];
   let followingChunks = params.cursor?.followingChunks;
 
   if (params.filter === 'my_locality') {
@@ -538,6 +620,10 @@ export async function fetchFeedPage(params: {
         where('groupVisibility', '==', null),
         where('localityId', '==', params.activeLocality.id),
         orderBy('createdAt', 'desc')
+      ),
+      fallbackQuery: query(
+        appCollection(db, 'posts'),
+        where('localityId', '==', params.activeLocality.id)
       ),
     });
   } else if (params.filter === 'nearby') {
@@ -553,6 +639,10 @@ export async function fetchFeedPage(params: {
         where('localityAncestors', 'array-contains', nearbyId),
         orderBy('createdAt', 'desc')
       ),
+      fallbackQuery: query(
+        appCollection(db, 'posts'),
+        where('localityAncestors', 'array-contains', nearbyId)
+      ),
     });
   } else if (params.filter === 'latest') {
     const ancestors = await resolveLocalityAncestors(params.activeLocality.id);
@@ -567,6 +657,12 @@ export async function fetchFeedPage(params: {
         where('localityAncestors', 'array-contains', stateOrGoaId),
         orderBy('createdAt', 'desc')
       ),
+      fallbackQuery: query(
+        appCollection(db, 'posts'),
+        orderBy('createdAt', 'desc')
+      ),
+      filterFallback: (p) =>
+        (p.localityAncestors ?? []).includes(stateOrGoaId) || p.visibility === 'public',
     });
   } else if (params.filter === 'following') {
     if (!params.currentUserId) {
@@ -609,16 +705,21 @@ export async function fetchFeedPage(params: {
           where('authorId', 'in', chunk),
           orderBy('createdAt', 'desc')
         ),
+        fallbackQuery: query(
+          appCollection(db, 'posts'),
+          where('authorId', 'in', chunk)
+        ),
       });
     });
   } else {
-    // 'for_you': blend active locality + up to 2 additional followed localities
+    // 'for_you': blend active locality + followed localities + "All Goa" public posts
     const targets = resolveForYouLocalityTargets(
       params.activeLocality,
       params.followedLocalities,
       3
     );
-    const perTargetLimit = targets.length > 1 ? Math.max(8, Math.ceil(pageSize / targets.length) + 2) : pageSize;
+    const totalStreams = targets.length + 1;
+    const perTargetLimit = Math.max(8, Math.ceil(pageSize / totalStreams) + 3);
     for (const targetLocId of targets) {
       streamSpecs.push({
         key: `for_you_${targetLocId}`,
@@ -630,8 +731,27 @@ export async function fetchFeedPage(params: {
           where('localityAncestors', 'array-contains', targetLocId),
           orderBy('createdAt', 'desc')
         ),
+        fallbackQuery: query(
+          appCollection(db, 'posts'),
+          where('localityAncestors', 'array-contains', targetLocId)
+        ),
       });
     }
+    streamSpecs.push({
+      key: 'for_you_public_goa',
+      limitPerStream: perTargetLimit,
+      baseQuery: query(
+        appCollection(db, 'posts'),
+        where('moderationStatus', '==', 'active'),
+        where('groupVisibility', '==', null),
+        where('visibility', '==', 'public'),
+        orderBy('createdAt', 'desc')
+      ),
+      fallbackQuery: query(
+        appCollection(db, 'posts'),
+        where('visibility', '==', 'public')
+      ),
+    });
   }
 
   const activeSpecs = streamSpecs.filter((spec) => !prevExhausted.has(spec.key));
@@ -649,6 +769,8 @@ export async function fetchFeedPage(params: {
       runSingleStreamQuery({
         streamKey: spec.key,
         baseQuery: spec.baseQuery,
+        fallbackQuery: spec.fallbackQuery,
+        filterFallback: spec.filterFallback,
         pageSize: spec.limitPerStream,
         prevCreatedAt: params.cursor?.lastCreatedAtByKey[spec.key],
         prevPostId: params.cursor?.lastPostIdByKey[spec.key],
@@ -718,8 +840,25 @@ export async function fetchPostsByAuthor(
     orderBy('createdAt', 'desc'),
     limit(maxItems)
   );
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => d.data() as Post);
+  try {
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as Post).filter((p) => isPostVisibleInPublicFeed(p));
+  } catch (err) {
+    if (!isMissingIndexError(err)) {
+      throw err;
+    }
+    const fallbackSnap = await getDocs(
+      query(
+        appCollection(db, 'posts'),
+        where('authorId', '==', authorId),
+        limit(Math.max(maxItems * 3, 60))
+      )
+    );
+    return mergeAndSortFeedPosts(
+      fallbackSnap.docs.map((d) => d.data() as Post).filter((p) => isPostVisibleInPublicFeed(p)),
+      maxItems
+    );
+  }
 }
 
 export async function searchPostsInLocality(params: {
@@ -728,17 +867,42 @@ export async function searchPostsInLocality(params: {
   limitCount?: number;
 }): Promise<Post[]> {
   const db = getFirebaseDb();
+  const limitCount = params.limitCount ?? 45;
   const q = query(
     appCollection(db, 'posts'),
     where('moderationStatus', '==', 'active'),
     where('groupVisibility', '==', null),
     where('localityAncestors', 'array-contains', params.localityId),
     orderBy('createdAt', 'desc'),
-    limit(params.limitCount ?? 45)
+    limit(limitCount)
   );
-  const snap = await getDocs(q);
+
+  let posts: Post[];
+  try {
+    const snap = await getDocs(q);
+    posts = snap.docs.map((d) => d.data() as Post).filter((p) => isPostVisibleInPublicFeed(p));
+  } catch (err) {
+    if (!isMissingIndexError(err)) {
+      throw err;
+    }
+    const fallbackSnap = await getDocs(
+      query(appCollection(db, 'posts'), orderBy('createdAt', 'desc'), limit(Math.max(limitCount * 2, 90)))
+    );
+    posts = mergeAndSortFeedPosts(
+      fallbackSnap.docs
+        .map((d) => d.data() as Post)
+        .filter(
+          (p) =>
+            isPostVisibleInPublicFeed(p) &&
+            (p.localityId === params.localityId ||
+              (p.localityAncestors ?? []).includes(params.localityId) ||
+              (params.localityId === 'loc_in_ga' && p.visibility === 'public'))
+        ),
+      limitCount
+    );
+  }
+
   const needle = params.searchText.trim().toLowerCase();
-  const posts = snap.docs.map((d) => d.data() as Post);
   if (!needle) return posts.slice(0, 15);
   return posts.filter(
     (p) =>
@@ -746,6 +910,76 @@ export async function searchPostsInLocality(params: {
       p.authorSnapshot.displayName.toLowerCase().includes(needle) ||
       p.localitySnapshot.name.toLowerCase().includes(needle) ||
       (p.categoryTag?.toLowerCase().includes(needle) ?? false)
+  );
+}
+
+/**
+ * Lightweight real-time listener over the newest posts (single-field `createdAt` index;
+ * no composite index needed) so feeds sync across devices automatically.
+ */
+export function subscribeToRecentPosts(params: {
+  maxItems?: number;
+  onUpdate: (
+    posts: Post[],
+    meta: { fromCache: boolean; hasPendingWrites: boolean }
+  ) => void;
+  onError?: (err: unknown) => void;
+}): () => void {
+  const db = getFirebaseDb();
+  const q = query(
+    appCollection(db, 'posts'),
+    orderBy('createdAt', 'desc'),
+    limit(params.maxItems ?? 25)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const posts = mergeAndSortFeedPosts(
+        snap.docs.map((d) => d.data() as Post).filter((p) => isPostVisibleInPublicFeed(p))
+      );
+      const metadata = (snap as { metadata?: { fromCache?: boolean; hasPendingWrites?: boolean } })
+        .metadata;
+      params.onUpdate(posts, {
+        fromCache: Boolean(metadata?.fromCache),
+        hasPendingWrites: Boolean(metadata?.hasPendingWrites),
+      });
+    },
+    (err) => {
+      params.onError?.(err);
+    }
+  );
+}
+
+/**
+ * Real-time listener for an author's public posts (`where('authorId', '==', ...)` single-field index).
+ */
+export function subscribeToAuthorPosts(params: {
+  authorId: string;
+  maxItems?: number;
+  onUpdate: (posts: Post[]) => void;
+  onError?: (err: unknown) => void;
+}): () => void {
+  const db = getFirebaseDb();
+  const maxItems = params.maxItems ?? 25;
+  const q = query(
+    appCollection(db, 'posts'),
+    where('authorId', '==', params.authorId),
+    limit(Math.max(maxItems * 2, 50))
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const posts = mergeAndSortFeedPosts(
+        snap.docs.map((d) => d.data() as Post).filter((p) => isPostVisibleInPublicFeed(p)),
+        maxItems
+      );
+      params.onUpdate(posts);
+    },
+    (err) => {
+      params.onError?.(err);
+    }
   );
 }
 

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { useQuery } from '@tanstack/react-query';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Post } from "../../../shared";
 import {
   ConfirmDialog,
@@ -14,13 +14,18 @@ import {
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { queryKeys } from '../../../cache/queryKeys';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import { ContentReportModal } from '../../moderation/ContentReportModal';
 import {
   usePostEngagementActions,
   useUserBookmarksSet,
 } from '../hooks/usePostFeed';
-import { fetchLikedPostIds, fetchPostsByAuthor } from '../services/postService';
+import {
+  fetchLikedPostIds,
+  fetchPostsByAuthor,
+  subscribeToAuthorPosts,
+} from '../services/postService';
 import { PostActionsSheet } from './PostActionsSheet';
 
 export interface AuthorPostsSectionProps {
@@ -36,6 +41,9 @@ export function AuthorPostsSection({
 }: AuthorPostsSectionProps): React.JSX.Element {
   const { spacing } = useTheme();
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
+  const queryClient = useQueryClient();
   const { firebaseUser } = useAuth();
   const myUid = firebaseUser?.uid ?? null;
 
@@ -54,6 +62,17 @@ export function AuthorPostsSection({
     queryFn: () => fetchPostsByAuthor(userId, CACHE_POLICIES.feed.pageSize),
     enabled: Boolean(userId),
   });
+
+  useEffect(() => {
+    if (!userId || !isFocused || isOffline) return;
+    return subscribeToAuthorPosts({
+      authorId: userId,
+      maxItems: CACHE_POLICIES.feed.pageSize,
+      onUpdate: (livePosts) => {
+        queryClient.setQueryData(queryKeys.feeds.userProfilePosts(myUid, userId), livePosts);
+      },
+    });
+  }, [isFocused, isOffline, myUid, queryClient, userId]);
 
   const postIdsKey = (postsQuery.data ?? []).map((p) => p.id).join(',');
   const likedQuery = useQuery({

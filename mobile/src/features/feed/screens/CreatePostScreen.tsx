@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -46,6 +46,7 @@ import {
 import { enqueueOfflinePost } from '../../../cache/offlineOutbox';
 import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
 import { useAuth } from '../../auth/context/AuthContext';
+import { getSeedLocalityAncestors } from '../../localities/services/localityService';
 import { resolvePostTypeForMedia, resolveTokenSafeBadges, ZERO_ENGAGEMENT_COUNTERS } from '../services/feedHelpers';
 import {
   createPost,
@@ -76,7 +77,7 @@ export function CreatePostScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'CreatePost'>>();
   const queryClient = useQueryClient();
-  const { profile, claims } = useAuth();
+  const { profile, claims, refreshProfile } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
   const activeLocality = useLocalityStore((s) => s.activeLocality);
@@ -99,6 +100,7 @@ export function CreatePostScreen(): React.JSX.Element {
     useState<Extract<PostVisibility, 'public' | 'locality'>>('locality');
   const [selectedLocality, setSelectedLocality] =
     useState<LocalitySnapshot>(activeLocality);
+  const hasCustomLocalityRef = useRef(false);
   const [keptMedia, setKeptMedia] = useState<MediaAttachment[]>([]);
   const [localImages, setLocalImages] = useState<PickedImageAsset[]>([]);
   const [localitySheetOpen, setLocalitySheetOpen] = useState(false);
@@ -111,6 +113,12 @@ export function CreatePostScreen(): React.JSX.Element {
       title: isEditing ? 'Edit post' : 'Create post',
     });
   }, [isEditing, navigation]);
+
+  useEffect(() => {
+    if (!isEditing && !hasCustomLocalityRef.current) {
+      setSelectedLocality(activeLocality);
+    }
+  }, [activeLocality, isEditing]);
 
   useEffect(() => {
     if (!editPostId) return;
@@ -167,6 +175,12 @@ export function CreatePostScreen(): React.JSX.Element {
       Alert.alert('Photo error', getFriendlyErrorMessage(err));
     }
   };
+
+  useEffect(() => {
+    if (!isEditing && !hasCustomLocalityRef.current) {
+      setSelectedLocality(activeLocality);
+    }
+  }, [activeLocality, isEditing]);
 
   useEffect(() => {
     if (!isEditing && route.params?.openPicker) {
@@ -226,7 +240,7 @@ export function CreatePostScreen(): React.JSX.Element {
           type: 'image' as const,
         })),
         localityId: selectedLocality.id,
-        localityAncestors: ['loc_in', 'loc_in_ga', selectedLocality.id],
+        localityAncestors: getSeedLocalityAncestors(selectedLocality.id),
         localitySnapshot: selectedLocality,
         visibility,
         groupId: null,
@@ -264,7 +278,6 @@ export function CreatePostScreen(): React.JSX.Element {
           onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
         });
         invalidateOnPostEdited(queryClient, updated);
-        void queryClient.invalidateQueries({ queryKey: ['userPosts', profile.id] });
         navigation.goBack();
         return;
       }
@@ -292,8 +305,8 @@ export function CreatePostScreen(): React.JSX.Element {
           onUploadProgress: (p) => setUploadPercent(Math.round(p * 100)),
         });
 
-        prependOptimisticPostToFeedCaches(queryClient, created);
-        invalidateOnPostCreated(queryClient, profile.id);
+        invalidateOnPostCreated(queryClient, profile.id, created);
+        void refreshProfile().catch(() => undefined);
         navigation.goBack();
       } catch (innerErr) {
         if (isLikelyNetworkOutageError(innerErr)) {
@@ -616,7 +629,10 @@ export function CreatePostScreen(): React.JSX.Element {
         activeLocality={selectedLocality}
         homeLocality={homeLocality}
         followedLocalities={followedLocalities}
-        onSelectLocality={setSelectedLocality}
+        onSelectLocality={(loc) => {
+          hasCustomLocalityRef.current = true;
+          setSelectedLocality(loc);
+        }}
         onToggleFollowLocality={toggleFollowLocality}
       />
     </KeyboardAvoidingView>

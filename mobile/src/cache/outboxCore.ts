@@ -1,5 +1,6 @@
 import type {
   LocalitySnapshot,
+  Post,
   PostType,
   PostVisibility,
   UserBadges,
@@ -55,6 +56,7 @@ export type OutboxItem =
       payload: OutboxCreatePostPayload;
       status: OutboxItemStatus;
       retryCount: number;
+      retryAt?: number;
       lastError: string | null;
       createdAt: number;
       updatedAt: number;
@@ -66,6 +68,7 @@ export type OutboxItem =
       payload: OutboxAddCommentPayload;
       status: OutboxItemStatus;
       retryCount: number;
+      retryAt?: number;
       lastError: string | null;
       createdAt: number;
       updatedAt: number;
@@ -77,6 +80,7 @@ export type OutboxItem =
       payload: OutboxToggleLikePayload;
       status: OutboxItemStatus;
       retryCount: number;
+      retryAt?: number;
       lastError: string | null;
       createdAt: number;
       updatedAt: number;
@@ -88,13 +92,14 @@ export type OutboxItem =
       payload: OutboxToggleFollowPayload;
       status: OutboxItemStatus;
       retryCount: number;
+      retryAt?: number;
       lastError: string | null;
       createdAt: number;
       updatedAt: number;
     };
 
 export interface OutboxHandlers {
-  createPost: (payload: OutboxCreatePostPayload) => Promise<void>;
+  createPost: (payload: OutboxCreatePostPayload) => Promise<Post | void>;
   addComment: (payload: OutboxAddCommentPayload) => Promise<void>;
   toggleLike: (payload: OutboxToggleLikePayload) => Promise<void>;
   toggleFollow: (payload: OutboxToggleFollowPayload) => Promise<void>;
@@ -144,22 +149,30 @@ export function removeOutboxItemById(
   return queue.filter((item) => item.id !== itemId);
 }
 
+export function computeOutboxBackoffMs(retryCount: number): number {
+  if (retryCount <= 0) return 0;
+  return Math.min(60_000, 2_000 * 2 ** (retryCount - 1));
+}
+
 export async function processOutboxQueue(params: {
   queue: readonly OutboxItem[];
   handlers: OutboxHandlers;
   includeFailed?: boolean;
+  respectBackoff?: boolean;
   maxAutoRetries?: number;
   nowMs?: () => number;
 }): Promise<{
   remaining: OutboxItem[];
   syncedItems: OutboxItem[];
   failedItems: OutboxItem[];
+  syncedPostsByItemId: Record<string, Post>;
 }> {
   const nowFn = params.nowMs ?? (() => Date.now());
   const maxRetries = params.maxAutoRetries ?? 3;
   const remaining: OutboxItem[] = [];
   const syncedItems: OutboxItem[] = [];
   const failedItems: OutboxItem[] = [];
+  const syncedPostsByItemId: Record<string, Post> = {};
 
   for (const item of params.queue) {
     if (item.status === 'failed' && !params.includeFailed) {
@@ -167,11 +180,26 @@ export async function processOutboxQueue(params: {
       continue;
     }
 
+    const now = nowFn();
+    if (
+      params.respectBackoff &&
+      item.status === 'pending' &&
+      typeof item.retryAt === 'number' &&
+      now < item.retryAt
+    ) {
+      remaining.push(item);
+      continue;
+    }
+
     try {
       switch (item.type) {
-        case 'create_post':
-          await params.handlers.createPost(item.payload);
+        case 'create_post': {
+          const created = await params.handlers.createPost(item.payload);
+          if (created) {
+            syncedPostsByItemId[item.id] = created;
+          }
           break;
+        }
         case 'add_comment':
           await params.handlers.addComment(item.payload);
           break;
@@ -188,12 +216,16 @@ export async function processOutboxQueue(params: {
       const nextRetryCount = item.retryCount + 1;
       const errMsg = err instanceof Error ? err.message : String(err);
       const keepPending = transient && nextRetryCount < maxRetries;
+      const failedAt = nowFn();
       const updated: OutboxItem = {
         ...item,
         status: keepPending ? 'pending' : 'failed',
         retryCount: nextRetryCount,
+        ...(keepPending
+          ? { retryAt: failedAt + computeOutboxBackoffMs(nextRetryCount) }
+          : { retryAt: undefined }),
         lastError: errMsg,
-        updatedAt: nowFn(),
+        updatedAt: failedAt,
       };
       remaining.push(updated);
       if (!keepPending) {
@@ -202,5 +234,5 @@ export async function processOutboxQueue(params: {
     }
   }
 
-  return { remaining, syncedItems, failedItems };
+  return { remaining, syncedItems, failedItems, syncedPostsByItemId };
 }

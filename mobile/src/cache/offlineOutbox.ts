@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import type { QueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { getUserOutboxStorageKey } from './cachePolicies';
@@ -182,10 +183,11 @@ export async function flushUserOutbox(params: {
 
   store.setFlushing(true);
   try {
-    const { remaining, syncedItems } = await processOutboxQueue({
+    const { remaining, syncedItems, syncedPostsByItemId } = await processOutboxQueue({
       queue: store.items,
       handlers: params.handlers,
       includeFailed: params.includeFailed,
+      respectBackoff: !params.includeFailed,
     });
 
     // Only overwrite items if user didn't log out mid-flight
@@ -196,7 +198,11 @@ export async function flushUserOutbox(params: {
 
     for (const item of syncedItems) {
       if (item.type === 'create_post') {
-        invalidateOnPostCreated(params.queryClient, item.payload.author.id);
+        invalidateOnPostCreated(
+          params.queryClient,
+          item.payload.author.id,
+          syncedPostsByItemId[item.id]
+        );
       } else if (item.type === 'add_comment') {
         invalidateOnCommentChanged(params.queryClient, item.payload.postId);
       } else if (item.type === 'toggle_like') {
@@ -217,8 +223,9 @@ export async function flushUserOutbox(params: {
 }
 
 /**
- * Automatically flushes queued offline actions whenever connectivity returns
- * and the authenticated user has pending items in the outbox.
+ * Automatically flushes queued offline actions with exponential backoff while
+ * avoiding tight retry loops, and retries recoverable items on reconnection or
+ * returning to the foreground.
  */
 export function useOutboxAutoSync(params: {
   uid: string | null;
@@ -229,20 +236,78 @@ export function useOutboxAutoSync(params: {
   const items = useOutboxStore((s) => s.items);
   const handlersRef = useRef(params.handlers);
   handlersRef.current = params.handlers;
+  const wasOfflineRef = useRef(isOffline);
 
   useEffect(() => {
     void hydrateOutboxForUser(params.uid);
   }, [params.uid]);
 
   useEffect(() => {
-    if (!params.uid || isOffline) return;
-    const hasPending = items.some((i) => i.status === 'pending');
-    if (!hasPending) return;
+    const reconnected = wasOfflineRef.current && !isOffline;
+    wasOfflineRef.current = isOffline;
 
-    void flushUserOutbox({
-      uid: params.uid,
-      queryClient: params.queryClient,
-      handlers: handlersRef.current,
-    });
+    if (!params.uid || isOffline) return;
+
+    if (reconnected && items.length > 0) {
+      void flushUserOutbox({
+        uid: params.uid,
+        queryClient: params.queryClient,
+        handlers: handlersRef.current,
+        includeFailed: true,
+      });
+      return;
+    }
+
+    const pendingItems = items.filter((i) => i.status === 'pending');
+    if (pendingItems.length === 0) return;
+
+    const now = Date.now();
+    const readyNow = pendingItems.some(
+      (item) => typeof item.retryAt !== 'number' || now >= item.retryAt
+    );
+
+    if (readyNow) {
+      void flushUserOutbox({
+        uid: params.uid,
+        queryClient: params.queryClient,
+        handlers: handlersRef.current,
+      });
+      return;
+    }
+
+    const nextRetryAt = Math.min(
+      ...pendingItems.map((item) => item.retryAt ?? now + 2_000)
+    );
+    const delayMs = Math.max(250, nextRetryAt - now);
+    const timer = setTimeout(() => {
+      if (!useUiPrefsStore.getState().isOffline && params.uid) {
+        void flushUserOutbox({
+          uid: params.uid,
+          queryClient: params.queryClient,
+          handlers: handlersRef.current,
+        });
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
   }, [isOffline, items, params.queryClient, params.uid]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (
+        nextState === 'active' &&
+        params.uid &&
+        !useUiPrefsStore.getState().isOffline &&
+        useOutboxStore.getState().items.length > 0
+      ) {
+        void flushUserOutbox({
+          uid: params.uid,
+          queryClient: params.queryClient,
+          handlers: handlersRef.current,
+          includeFailed: true,
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [params.queryClient, params.uid]);
 }

@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { CACHE_POLICIES } from '../cache/cachePolicies';
 import { initConnectivityAndFocusSync } from '../cache/networkMonitor';
 import { clearOutboxForUser, useOutboxAutoSync } from '../cache/offlineOutbox';
+import { createOutboxHandlers } from '../cache/outboxHandlers';
 import type { OutboxHandlers } from '../cache/outboxCore';
 import {
   clearUserSessionCaches,
@@ -18,12 +19,6 @@ import {
 import { initFirebaseServices } from '../config/firebase';
 import { ThemeProvider, useTheme } from '../design-system';
 import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
-import {
-  addPostComment,
-  createPost,
-  togglePostLike,
-} from '../features/feed/services/postService';
-import { toggleFollowUser } from '../features/profile/services/profileService';
 import i18n from '../i18n';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
@@ -39,53 +34,7 @@ function OutboxSyncCoordinator({
   uid: string | null;
   queryClient: QueryClient;
 }): null {
-  const handlers = useMemo<OutboxHandlers>(
-    () => ({
-      createPost: async (payload) => {
-        await createPost({
-          clientPostId: payload.clientPostId,
-          author: payload.author,
-          tokenBadges: payload.tokenBadges,
-          type: payload.type,
-          body: payload.body,
-          locality: payload.locality,
-          visibility: payload.visibility,
-          categoryTag: payload.categoryTag,
-          localImages: payload.localImages,
-        });
-      },
-      addComment: async (payload) => {
-        await addPostComment({
-          clientCommentId: payload.clientCommentId,
-          postId: payload.postId,
-          postAuthorId: payload.postAuthorId,
-          author: payload.author,
-          tokenBadges: payload.tokenBadges,
-          body: payload.body,
-          parentCommentId: payload.parentCommentId,
-          parentCommentAuthorId: payload.parentCommentAuthorId,
-        });
-      },
-      toggleLike: async (payload) => {
-        await togglePostLike({
-          postId: payload.postId,
-          userId: payload.userId,
-          postAuthorId: payload.postAuthorId,
-          actorName: payload.actorName,
-          actorAvatarUrl: payload.actorAvatarUrl,
-          desiredLiked: payload.desiredLiked,
-        });
-      },
-      toggleFollow: async (payload) => {
-        await toggleFollowUser({
-          me: payload.me,
-          target: payload.target,
-          desiredFollowing: payload.desiredFollowing,
-        });
-      },
-    }),
-    []
-  );
+  const handlers = useMemo<OutboxHandlers>(() => createOutboxHandlers(), []);
 
   useOutboxAutoSync({ uid, queryClient, handlers });
   return null;

@@ -16,6 +16,8 @@ import {
   type ContentReport,
   type LocalityAlert,
   type ModerationLog,
+  type ModerationStatus,
+  type Post,
 } from '../../shared';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
 
@@ -82,6 +84,52 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
             </mat-card>
           } @empty {
             <mat-card class="panel">No reported content in queue.</mat-card>
+          }
+        </div>
+      </mat-tab>
+
+      <mat-tab label="Community Posts ({{ posts.length }})">
+        <div class="tab-body stack">
+          @for (post of posts; track post.id) {
+            <mat-card class="panel">
+              <div class="row-between">
+                <div>
+                  <span class="pill">{{ post.moderationStatus }}</span>
+                  <span class="pill">{{ post.type }}</span>
+                  <span class="pill">{{ post.visibility }}</span>
+                  <span class="pill">{{ post.localitySnapshot.name }}</span>
+                  <div class="muted">
+                    By <strong>{{ post.authorSnapshot.displayName }}</strong> ·
+                    {{ formatTime(post.createdAt) }} · Likes {{ post.engagement.likeCount }} ·
+                    Comments {{ post.engagement.commentCount }} · Photos {{ post.media.length }}
+                  </div>
+                  <p>{{ post.body }}</p>
+                </div>
+                <div class="action-row" style="border-top: 0; margin-top: 0; padding-top: 0;">
+                  @if (post.moderationStatus === 'active') {
+                    <button
+                      mat-stroked-button
+                      color="warn"
+                      type="button"
+                      (click)="setPostStatus(post, 'hidden')"
+                    >
+                      Hide Post
+                    </button>
+                  } @else {
+                    <button
+                      mat-stroked-button
+                      color="primary"
+                      type="button"
+                      (click)="setPostStatus(post, 'active')"
+                    >
+                      Restore Active
+                    </button>
+                  }
+                </div>
+              </div>
+            </mat-card>
+          } @empty {
+            <mat-card class="panel">No community posts synced yet.</mat-card>
           }
         </div>
       </mat-tab>
@@ -247,6 +295,7 @@ export class ModerationAlertsComponent implements OnInit {
   );
 
   contentReports: ContentReport[] = [];
+  posts: Post[] = [];
   alerts: LocalityAlert[] = [];
   logs: ModerationLog[] = [];
   resolutionNotes: Record<string, string> = {};
@@ -269,12 +318,14 @@ export class ModerationAlertsComponent implements OnInit {
 
   async load(): Promise<void> {
     try {
-      const [cr, al, overview] = await Promise.all([
+      const [cr, rp, al, overview] = await Promise.all([
         this.adminData.fetchContentReports(),
+        this.adminData.fetchRecentPosts(),
         this.adminData.fetchLocalityAlerts(),
         this.adminData.fetchOverviewStats(),
       ]);
       this.contentReports = cr;
+      this.posts = rp;
       this.alerts = al;
       this.logs = overview.recentLogs;
     } catch (err) {
@@ -284,6 +335,16 @@ export class ModerationAlertsComponent implements OnInit {
     } finally {
       this.cdr.detectChanges();
     }
+  }
+
+  async setPostStatus(post: Post, moderationStatus: ModerationStatus): Promise<void> {
+    await this.adminData.updatePostModerationStatus({
+      post,
+      moderationStatus,
+      note: `Admin set post status to ${moderationStatus}`,
+    });
+    this.snack.open(`Post marked ${moderationStatus}`, 'OK', { duration: 2500 });
+    await this.load();
   }
 
   async resolve(

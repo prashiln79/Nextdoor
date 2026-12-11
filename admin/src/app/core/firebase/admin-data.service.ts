@@ -25,11 +25,13 @@ import {
   type LocalityAlert,
   type LocalityLevel,
   type ModerationLog,
+  type ModerationStatus,
   type NewsCategory,
   type NewsCorrection,
   type NewsItem,
   type NewsLabel,
   type NewsSourceType,
+  type Post,
   type Publisher,
   type UserPublic,
   type UserRole,
@@ -41,6 +43,7 @@ import { adminCollection, adminDoc } from './firestore-paths';
 export interface OverviewStats {
   totalUsersLoaded: number;
   activeLocalitiesLoaded: number;
+  activePostsCount: number;
   publishedNewsCount: number;
   openCitizenReportsCount: number;
   pendingContentReportsCount: number;
@@ -107,6 +110,7 @@ export class AdminDataService {
     const [
       usersSnap,
       locSnap,
+      postsSnap,
       newsSnap,
       reportsSnap,
       contentReportsSnap,
@@ -116,6 +120,7 @@ export class AdminDataService {
     ] = await Promise.all([
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'users'), limit(100)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250)))),
+      safeDocs(getDocs(query(adminCollection(this.fb.db, 'posts'), limit(200)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'news'), limit(100)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'citizenReports'), limit(100)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'contentReports'), limit(100)))),
@@ -128,6 +133,7 @@ export class AdminDataService {
       ),
     ]);
 
+    const posts = postsSnap.docs.map((d) => d.data() as Post);
     const newsItems = newsSnap.docs.map((d) => d.data() as NewsItem);
     const citizenReports = reportsSnap.docs.map((d) => d.data() as CitizenReport);
     const contentReports = contentReportsSnap.docs.map((d) => d.data() as ContentReport);
@@ -141,6 +147,7 @@ export class AdminDataService {
       totalUsersLoaded: usersSnap.size,
       activeLocalitiesLoaded: locSnap.docs.filter((d) => (d.data() as Locality).isActive !== false)
         .length,
+      activePostsCount: posts.filter((p) => p.moderationStatus === 'active').length,
       publishedNewsCount: newsItems.filter(
         (n) => n.status === 'published' || n.status === 'corrected'
       ).length,
@@ -495,7 +502,33 @@ export class AdminDataService {
     );
   }
 
-  // ── Content Moderation & Emergency Alerts ───────────────────────────────
+  // ── Content Moderation, Community Posts & Emergency Alerts ──────────────
+
+  async fetchRecentPosts(maxCount = 80): Promise<Post[]> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'posts'), orderBy('createdAt', 'desc'), limit(maxCount))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'posts'), limit(maxCount))));
+    return snap.docs
+      .map((d) => d.data() as Post)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async updatePostModerationStatus(params: {
+    post: Post;
+    moderationStatus: ModerationStatus;
+    note: string;
+  }): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'posts', params.post.id), {
+      moderationStatus: params.moderationStatus,
+      updatedAt: Date.now(),
+    });
+    await this.writeAuditLog(
+      `post_${params.moderationStatus}`,
+      'post',
+      params.post.id,
+      params.note || `Marked post ${params.moderationStatus}`
+    );
+  }
 
   async fetchContentReports(maxCount = 80): Promise<ContentReport[]> {
     const snap = await getDocs(

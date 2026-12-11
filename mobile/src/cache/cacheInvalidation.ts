@@ -1,4 +1,5 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import { doesPostBelongToFeedQueryKey } from '../features/feed/services/feedHelpers';
 import type { Comment, Post } from '../shared';
 import type { FeedCursorState, FeedPageResult } from '../features/feed/services/postService';
 
@@ -95,11 +96,12 @@ export function prependOptimisticPostToFeedCaches(
   queryClient: QueryClient,
   post: Post
 ): void {
-  queryClient.setQueriesData<FeedInfinite>({ queryKey: ['feed'] }, (old) => {
-    if (!old || old.pages.length === 0) return old;
+  for (const [key, old] of queryClient.getQueriesData<FeedInfinite>({ queryKey: ['feed'] })) {
+    if (!old || old.pages.length === 0) continue;
+    if (!doesPostBelongToFeedQueryKey(post, key)) continue;
     const firstPage = old.pages[0]!;
-    if (firstPage.items.some((item) => item.id === post.id)) return old;
-    return {
+    if (firstPage.items.some((item) => item.id === post.id)) continue;
+    queryClient.setQueryData<FeedInfinite>(key, {
       ...old,
       pages: [
         {
@@ -108,14 +110,16 @@ export function prependOptimisticPostToFeedCaches(
         },
         ...old.pages.slice(1),
       ],
-    };
-  });
+    });
+  }
 
   queryClient.setQueryData<Post | null>(['postDetail', post.id], post);
-  queryClient.setQueriesData<Post[]>(
-    { queryKey: ['userPosts'] },
-    (old, ) => (old ? (old.some((p) => p.id === post.id) ? old : [post, ...old]) : old)
-  );
+
+  for (const [key, old] of queryClient.getQueriesData<Post[]>({ queryKey: ['userPosts'] })) {
+    if (!old || key[2] !== post.authorId) continue;
+    if (old.some((p) => p.id === post.id)) continue;
+    queryClient.setQueryData<Post[]>(key, [post, ...old]);
+  }
 }
 
 export function removePostAcrossAllFeedCaches(
@@ -145,26 +149,45 @@ export function removePostAcrossAllFeedCaches(
 
 export function invalidateOnPostCreated(
   queryClient: QueryClient,
-  authorId: string
+  authorId: string,
+  createdPost?: Post
 ): void {
+  if (createdPost) {
+    prependOptimisticPostToFeedCaches(queryClient, createdPost);
+  }
   void queryClient.invalidateQueries({ queryKey: ['feed'] });
   void queryClient.invalidateQueries({
     predicate: (q) => q.queryKey[0] === 'userPosts' && q.queryKey[2] === authorId,
   });
+  void queryClient.invalidateQueries({ queryKey: ['searchPosts'] });
+  void queryClient.invalidateQueries({ queryKey: ['userPublic', authorId] });
 }
 
 export function invalidateOnPostEdited(queryClient: QueryClient, updatedPost: Post): void {
   patchPostAcrossAllFeedCaches(queryClient, updatedPost.id, () => updatedPost);
   void queryClient.invalidateQueries({ queryKey: ['feed'] });
   void queryClient.invalidateQueries({ queryKey: ['postDetail', updatedPost.id] });
+  void queryClient.invalidateQueries({
+    predicate: (q) => q.queryKey[0] === 'userPosts' && q.queryKey[2] === updatedPost.authorId,
+  });
+  void queryClient.invalidateQueries({ queryKey: ['searchPosts'] });
 }
 
 export function invalidateOnPostDeletedOrModerated(
   queryClient: QueryClient,
-  postId: string
+  postId: string,
+  authorId?: string
 ): void {
   removePostAcrossAllFeedCaches(queryClient, postId);
   void queryClient.invalidateQueries({ queryKey: ['feed'] });
+  void queryClient.invalidateQueries({
+    predicate: (q) =>
+      q.queryKey[0] === 'userPosts' && (!authorId || q.queryKey[2] === authorId),
+  });
+  void queryClient.invalidateQueries({ queryKey: ['searchPosts'] });
+  if (authorId) {
+    void queryClient.invalidateQueries({ queryKey: ['userPublic', authorId] });
+  }
 }
 
 export function invalidateOnCommentChanged(
