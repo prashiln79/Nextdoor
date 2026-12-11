@@ -3,6 +3,7 @@ export interface FirebaseWebEnvironment {
   useEmulators: boolean;
   appName: string;
   r2WorkerUrl: string;
+  googleWebClientId?: string;
   firebase: {
     apiKey: string;
     authDomain: string;

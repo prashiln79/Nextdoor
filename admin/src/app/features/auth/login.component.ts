@@ -1,5 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import {
+  AfterViewInit,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  NgZone,
+  OnInit,
+  ViewChild,
+  inject,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -10,11 +19,48 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import {
   GoogleAuthProvider,
+  getRedirectResult,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
+import { environment } from '../../../environments/environment';
 import { FirebaseService } from '../../core/firebase/firebase.service';
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleAccountsIdApi {
+  initialize: (config: {
+    client_id: string;
+    use_fedcm_for_prompt?: boolean;
+    callback: (response: GoogleCredentialResponse) => void;
+  }) => void;
+  renderButton: (
+    parent: HTMLElement,
+    options: {
+      type?: 'standard' | 'icon';
+      theme?: 'outline' | 'filled_blue' | 'filled_black';
+      size?: 'large' | 'medium' | 'small';
+      text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+      shape?: 'rectangular' | 'pill';
+      width?: number;
+    }
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: GoogleAccountsIdApi;
+      };
+    };
+  }
+}
 
 @Component({
   selector: 'app-login',
@@ -84,22 +130,39 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           </button>
         </form>
 
-        <div class="divider"><span>or</span></div>
+        <div class="divider"><span>or continue with Google</span></div>
 
-        <button
-          mat-stroked-button
-          type="button"
-          class="full-width submit-btn"
-          [disabled]="loading"
-          (click)="signInWithGoogle()"
-        >
-          <mat-icon>login</mat-icon>
-          <span>Sign in with Google</span>
-        </button>
+        @if (hasGoogleClientId) {
+          <div #gisContainer class="gis-slot"></div>
+        }
+
+        <div class="google-fallbacks">
+          <button
+            mat-stroked-button
+            type="button"
+            class="full-width submit-btn"
+            [disabled]="loading"
+            (click)="signInWithGoogleRedirect()"
+          >
+            <mat-icon>open_in_new</mat-icon>
+            <span>Sign in with Google (Redirect)</span>
+          </button>
+
+          <button
+            mat-button
+            type="button"
+            class="full-width secondary-btn"
+            [disabled]="loading"
+            (click)="signInWithGooglePopup()"
+          >
+            Try Firebase Google Popup
+          </button>
+        </div>
 
         <p class="footnote">
           Access requires Firebase Custom Claims (<code>role: 'admin'</code> or
-          <code>'moderator'</code>). Client-side accounts without staff claims are rejected.
+          <code>'moderator'</code>). If browser COOP blocks popups, use the Google button above,
+          Google Redirect, or Email & Password.
         </p>
       </mat-card>
     </div>
@@ -116,7 +179,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
       }
       .login-card {
         width: 100%;
-        max-width: 420px;
+        max-width: 440px;
         padding: 28px;
         border-radius: 16px;
         border: 1px solid var(--gc-border);
@@ -163,6 +226,21 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         justify-content: center;
         gap: 8px;
       }
+      .secondary-btn {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .gis-slot {
+        display: flex;
+        justify-content: center;
+        min-height: 42px;
+        margin-bottom: 10px;
+      }
+      .google-fallbacks {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
       .error-banner {
         background: #fdecec;
         color: #b71c1c;
@@ -170,6 +248,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         border-radius: 8px;
         padding: 10px 12px;
         font-size: 13px;
+        line-height: 1.45;
         margin-bottom: 8px;
       }
       .divider {
@@ -190,7 +269,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         padding: 0 10px;
       }
       .footnote {
-        margin: 18px 0 0;
+        margin: 16px 0 0;
         font-size: 12px;
         line-height: 1.5;
         color: var(--gc-text-secondary);
@@ -198,9 +277,15 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
     `,
   ],
 })
-export class LoginComponent implements OnInit {
+export class LoginComponent implements OnInit, AfterViewInit {
   private readonly fb = inject(FirebaseService);
   private readonly router = inject(Router);
+  private readonly ngZone = inject(NgZone);
+  private readonly cdr = inject(ChangeDetectorRef);
+
+  @ViewChild('gisContainer') gisContainer?: ElementRef<HTMLDivElement>;
+
+  readonly hasGoogleClientId = Boolean(environment.googleWebClientId);
 
   email = '';
   password = '';
@@ -208,21 +293,111 @@ export class LoginComponent implements OnInit {
   errorMsg = '';
 
   async ngOnInit(): Promise<void> {
-    const role = await this.fb.getCurrentStaffRole(false);
-    if (role) {
-      await this.router.navigate(['/dashboard']);
+    this.loading = true;
+    try {
+      const redirectCred = await getRedirectResult(this.fb.auth).catch((err) => {
+        this.errorMsg = this.formatAuthError(err);
+        return null;
+      });
+      if (redirectCred?.user) {
+        await this.verifyStaffAndRedirect();
+        return;
+      }
+
+      const role = await this.fb.getCurrentStaffRole(false);
+      if (role) {
+        await this.router.navigate(['/dashboard']);
+      }
+    } finally {
+      this.loading = false;
+      this.cdr.detectChanges();
     }
   }
 
+  ngAfterViewInit(): void {
+    this.initGoogleIdentityButton();
+  }
+
+  private initGoogleIdentityButton(attempt = 0): void {
+    const clientId = environment.googleWebClientId?.trim();
+    const container = this.gisContainer?.nativeElement;
+    if (!clientId || !container) return;
+
+    const gis = window.google?.accounts?.id;
+    if (!gis) {
+      if (attempt < 20) {
+        setTimeout(() => this.initGoogleIdentityButton(attempt + 1), 200);
+      }
+      return;
+    }
+
+    gis.initialize({
+      client_id: clientId,
+      use_fedcm_for_prompt: true,
+      callback: (response) => {
+        void this.ngZone.run(async () => {
+          if (!response.credential) {
+            this.errorMsg = 'Google did not return a credential token.';
+            this.cdr.detectChanges();
+            return;
+          }
+          this.loading = true;
+          this.errorMsg = '';
+          this.cdr.detectChanges();
+          try {
+            const cred = GoogleAuthProvider.credential(response.credential);
+            await signInWithCredential(this.fb.auth, cred);
+            await this.verifyStaffAndRedirect();
+          } catch (err) {
+            this.errorMsg = this.formatAuthError(err);
+          } finally {
+            this.loading = false;
+            this.cdr.detectChanges();
+          }
+        });
+      },
+    });
+
+    container.innerHTML = '';
+    gis.renderButton(container, {
+      type: 'standard',
+      theme: 'outline',
+      size: 'large',
+      text: 'continue_with',
+      shape: 'rectangular',
+      width: 360,
+    });
+  }
+
   private async verifyStaffAndRedirect(): Promise<void> {
+    const currentUser = this.fb.auth.currentUser;
     const role = await this.fb.getCurrentStaffRole(true);
     if (!role) {
+      const uidNote = currentUser?.uid ? ` (UID: ${currentUser.uid})` : '';
       await signOut(this.fb.auth);
-      this.errorMsg =
-        'Access denied: this account does not have active Admin or Moderator custom claims.';
+      this.errorMsg = `Access denied: ${currentUser?.email || 'this account'}${uidNote} does not have active Admin or Moderator custom claims.`;
+      this.cdr.detectChanges();
       return;
     }
     await this.router.navigate(['/dashboard']);
+  }
+
+  private formatAuthError(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err ?? 'Sign-in failed.');
+    if (raw.includes('auth/unauthorized-domain')) {
+      return `Domain "${window.location.hostname}" is not authorized in Firebase Auth. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    }
+    if (
+      raw.includes('auth/popup-closed-by-user') ||
+      raw.includes('auth/popup-blocked') ||
+      raw.includes('auth/cancelled-popup-request')
+    ) {
+      return 'Browser popup was closed or blocked (Cross-Origin-Opener-Policy). Use the Google Identity button above, "Sign in with Google (Redirect)", or Email & Password.';
+    }
+    if (raw.includes('auth/operation-not-allowed')) {
+      return 'This sign-in method is disabled in Firebase Console -> Authentication -> Sign-in method.';
+    }
+    return raw;
   }
 
   async signInWithEmail(): Promise<void> {
@@ -236,13 +411,27 @@ export class LoginComponent implements OnInit {
       await signInWithEmailAndPassword(this.fb.auth, this.email.trim(), this.password);
       await this.verifyStaffAndRedirect();
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : 'Unable to sign in.';
+      this.errorMsg = this.formatAuthError(err);
     } finally {
       this.loading = false;
+      this.cdr.detectChanges();
     }
   }
 
-  async signInWithGoogle(): Promise<void> {
+  async signInWithGoogleRedirect(): Promise<void> {
+    this.loading = true;
+    this.errorMsg = '';
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithRedirect(this.fb.auth, provider);
+    } catch (err) {
+      this.errorMsg = this.formatAuthError(err);
+      this.loading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async signInWithGooglePopup(): Promise<void> {
     this.loading = true;
     this.errorMsg = '';
     try {
@@ -250,9 +439,10 @@ export class LoginComponent implements OnInit {
       await signInWithPopup(this.fb.auth, provider);
       await this.verifyStaffAndRedirect();
     } catch (err) {
-      this.errorMsg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      this.errorMsg = this.formatAuthError(err);
     } finally {
       this.loading = false;
+      this.cdr.detectChanges();
     }
   }
 }
