@@ -1,0 +1,252 @@
+import { useCallback, useMemo } from 'react';
+import { Alert, Share } from 'react-native';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
+import type { NewsCategory, NewsItem } from '../../../shared';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useLocalityStore } from '../../../store/localityStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { fetchUserBookmarks } from '../../profile/services/profileService';
+import { formatNewsShareText } from '../services/newsHelpers';
+import {
+  fetchFollowedPublisherIds,
+  fetchNewsFeedPage,
+  toggleFollowPublisher,
+  toggleNewsBookmark,
+  toggleNewsLike,
+  type NewsPageResult,
+} from '../services/newsService';
+import type { DocumentData, QueryDocumentSnapshot } from '../../../config/firestoreClient';
+
+type NewsFeedInfinite = InfiniteData<NewsPageResult, QueryDocumentSnapshot<DocumentData> | null>;
+
+function patchNewsAcrossCaches(
+  queryClient: QueryClient,
+  newsId: string,
+  updater: (article: NewsItem) => NewsItem
+): void {
+  queryClient.setQueriesData<NewsFeedInfinite>({ queryKey: ['newsFeed'] }, (old) => {
+    if (!old) return old;
+    return {
+      ...old,
+      pages: old.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === newsId ? updater(item) : item)),
+      })),
+    };
+  });
+
+  queryClient.setQueryData<NewsItem | null>(['newsDetail', newsId], (old) =>
+    old ? updater(old) : old
+  );
+
+  queryClient.setQueriesData<NewsItem[]>({ queryKey: ['localNewsCarousel'] }, (old) =>
+    old ? old.map((item) => (item.id === newsId ? updater(item) : item)) : old
+  );
+}
+
+function patchNewsLikedCaches(
+  queryClient: QueryClient,
+  newsId: string,
+  liked: boolean
+): void {
+  queryClient.setQueriesData<NewsFeedInfinite>({ queryKey: ['newsFeed'] }, (old) => {
+    if (!old) return old;
+    return {
+      ...old,
+      pages: old.pages.map((page) => ({
+        ...page,
+        likedByNewsId: {
+          ...page.likedByNewsId,
+          [newsId]: liked,
+        },
+      })),
+    };
+  });
+  queryClient.setQueryData<boolean>(['newsLiked', newsId], liked);
+}
+
+export function useFollowedPublishersQuery() {
+  const { firebaseUser } = useAuth();
+  return useQuery({
+    queryKey: ['followedPublishers', firebaseUser?.uid],
+    enabled: Boolean(firebaseUser?.uid),
+    queryFn: () => fetchFollowedPublisherIds(firebaseUser?.uid),
+  });
+}
+
+export function useNewsFeedQuery(params: {
+  category: NewsCategory | 'all';
+  followedOnly: boolean;
+  ancestors: readonly string[];
+}) {
+  const { firebaseUser } = useAuth();
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
+
+  return useInfiniteQuery<
+    NewsPageResult,
+    Error,
+    NewsFeedInfinite,
+    readonly unknown[],
+    QueryDocumentSnapshot<DocumentData> | null
+  >({
+    queryKey: [
+      'newsFeed',
+      params.category,
+      params.followedOnly,
+      activeLocality.id,
+      followedPublisherIds.join(','),
+      firebaseUser?.uid ?? 'anon',
+    ],
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.lastDoc : undefined),
+    queryFn: ({ pageParam }) =>
+      fetchNewsFeedPage({
+        category: params.category,
+        localityId: activeLocality.id,
+        localityAncestors: params.ancestors,
+        followedOnly: params.followedOnly,
+        followedPublisherIds,
+        userId: firebaseUser?.uid,
+        cursor: pageParam,
+      }),
+  });
+}
+
+export function useNewsBookmarkIds() {
+  const { firebaseUser } = useAuth();
+  const { data } = useQuery({
+    queryKey: ['userBookmarks', firebaseUser?.uid],
+    enabled: Boolean(firebaseUser?.uid),
+    queryFn: () => fetchUserBookmarks(firebaseUser!.uid),
+  });
+
+  return useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const item of data ?? []) {
+      if (item.targetType === 'news') {
+        map[item.targetId] = true;
+      }
+    }
+    return map;
+  }, [data]);
+}
+
+export function useNewsEngagementActions() {
+  const { firebaseUser } = useAuth();
+  const queryClient = useQueryClient();
+
+  const likeMutation = useMutation({
+    mutationFn: async (params: { article: NewsItem; currentlyLiked: boolean }) => {
+      if (!firebaseUser) {
+        throw new Error('Please sign in to like articles.');
+      }
+      return toggleNewsLike({
+        newsId: params.article.id,
+        userId: firebaseUser.uid,
+      });
+    },
+    onMutate: async ({ article, currentlyLiked }) => {
+      const nextLiked = !currentlyLiked;
+      const delta = nextLiked ? 1 : -1;
+      patchNewsLikedCaches(queryClient, article.id, nextLiked);
+      patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
+        ...prev,
+        engagement: {
+          ...prev.engagement,
+          likeCount: Math.max(0, prev.engagement.likeCount + delta),
+        },
+      }));
+      return { article, currentlyLiked };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx) {
+        patchNewsLikedCaches(queryClient, ctx.article.id, ctx.currentlyLiked);
+        patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
+      }
+      Alert.alert('Action failed', getFriendlyErrorMessage(err));
+    },
+  });
+
+  const bookmarkMutation = useMutation({
+    mutationFn: async (params: { article: NewsItem; currentlyBookmarked: boolean }) => {
+      if (!firebaseUser) {
+        throw new Error('Please sign in to bookmark articles.');
+      }
+      return toggleNewsBookmark({
+        article: params.article,
+        userId: firebaseUser.uid,
+      });
+    },
+    onMutate: async ({ article, currentlyBookmarked }) => {
+      const delta = currentlyBookmarked ? -1 : 1;
+      patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
+        ...prev,
+        engagement: {
+          ...prev.engagement,
+          bookmarkCount: Math.max(0, prev.engagement.bookmarkCount + delta),
+        },
+      }));
+      return { article };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['userBookmarks', firebaseUser?.uid] });
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx) {
+        patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
+      }
+      Alert.alert('Bookmark failed', getFriendlyErrorMessage(err));
+    },
+  });
+
+  const followPublisherMutation = useMutation({
+    mutationFn: async (params: {
+      publisherId: string;
+      publisherName: string;
+      currentlyFollowing: boolean;
+    }) => {
+      if (!firebaseUser) {
+        throw new Error('Please sign in to follow publishers.');
+      }
+      return toggleFollowPublisher({
+        userId: firebaseUser.uid,
+        publisherId: params.publisherId,
+        publisherName: params.publisherName,
+        currentlyFollowing: params.currentlyFollowing,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['followedPublishers', firebaseUser?.uid] });
+    },
+    onError: (err) => {
+      Alert.alert('Follow failed', getFriendlyErrorMessage(err));
+    },
+  });
+
+  const handleShareNews = useCallback(async (article: NewsItem) => {
+    try {
+      await Share.share({
+        message: formatNewsShareText(article),
+        title: article.headline,
+      });
+    } catch {
+      // Cancelled share dialog
+    }
+  }, []);
+
+  return {
+    toggleLike: likeMutation.mutate,
+    toggleBookmark: bookmarkMutation.mutate,
+    toggleFollowPublisher: followPublisherMutation.mutate,
+    followPublisherPending: followPublisherMutation.isPending,
+    handleShareNews,
+  };
+}

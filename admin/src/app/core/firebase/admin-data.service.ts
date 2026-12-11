@@ -1,0 +1,687 @@
+import { Injectable, inject } from '@angular/core';
+import {
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  GOA_LOCALITIES_SEED,
+  REMOTE_CONFIG_DEFAULTS,
+  buildLocalitySnapshot,
+  isValidCitizenReportTransition,
+  type AlertSeverity,
+  type AppSettings,
+  type CitizenReport,
+  type CitizenReportStatus,
+  type CitizenReportStatusEvent,
+  type ContentReport,
+  type ContentReportStatus,
+  type Locality,
+  type LocalityAlert,
+  type LocalityLevel,
+  type ModerationLog,
+  type NewsCategory,
+  type NewsCorrection,
+  type NewsItem,
+  type NewsLabel,
+  type NewsSourceType,
+  type Publisher,
+  type UserPublic,
+  type UserRole,
+  type VerificationRequest,
+} from '../../shared';
+import { FirebaseService } from './firebase.service';
+import { adminCollection, adminDoc } from './firestore-paths';
+
+export interface OverviewStats {
+  totalUsersLoaded: number;
+  activeLocalitiesLoaded: number;
+  publishedNewsCount: number;
+  openCitizenReportsCount: number;
+  pendingContentReportsCount: number;
+  pendingVerificationsCount: number;
+  activeAlertsCount: number;
+  recentLogs: ModerationLog[];
+}
+
+@Injectable({ providedIn: 'root' })
+export class AdminDataService {
+  private readonly fb = inject(FirebaseService);
+
+  private currentActor(): { actorId: string; actorRole: UserRole } {
+    const uid = this.fb.auth.currentUser?.uid ?? 'admin-unknown';
+    return { actorId: uid, actorRole: 'admin' };
+  }
+
+  async writeAuditLog(
+    action: string,
+    targetType: string,
+    targetId: string,
+    note: string
+  ): Promise<void> {
+    const role = (await this.fb.getCurrentStaffRole(false)) ?? 'moderator';
+    const uid = this.fb.auth.currentUser?.uid ?? 'staff-unknown';
+    const now = Date.now();
+    const logId = `log_${uid.slice(0, 8)}_${now}_${Math.floor(Math.random() * 1000)}`;
+    const entry: ModerationLog = {
+      id: logId,
+      actorId: uid,
+      actorRole: role,
+      action,
+      targetType,
+      targetId,
+      note: note.trim().slice(0, 500),
+      createdAt: now,
+    };
+    await setDoc(adminDoc(this.fb.db, 'moderationLogs', logId), entry);
+  }
+
+  async fetchOverviewStats(): Promise<OverviewStats> {
+    const [
+      usersSnap,
+      locSnap,
+      newsSnap,
+      reportsSnap,
+      contentReportsSnap,
+      verificationsSnap,
+      alertsSnap,
+      logsSnap,
+    ] = await Promise.all([
+      getDocs(query(adminCollection(this.fb.db, 'users'), limit(100))),
+      getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250))),
+      getDocs(query(adminCollection(this.fb.db, 'news'), limit(100))),
+      getDocs(query(adminCollection(this.fb.db, 'citizenReports'), limit(100))),
+      getDocs(query(adminCollection(this.fb.db, 'contentReports'), limit(100))),
+      getDocs(query(adminCollection(this.fb.db, 'verificationRequests'), limit(100))),
+      getDocs(query(adminCollection(this.fb.db, 'localityAlerts'), limit(50))),
+      getDocs(
+        query(adminCollection(this.fb.db, 'moderationLogs'), orderBy('createdAt', 'desc'), limit(15))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'moderationLogs'), limit(15)))),
+    ]);
+
+    const newsItems = newsSnap.docs.map((d) => d.data() as NewsItem);
+    const citizenReports = reportsSnap.docs.map((d) => d.data() as CitizenReport);
+    const contentReports = contentReportsSnap.docs.map((d) => d.data() as ContentReport);
+    const verifications = verificationsSnap.docs.map((d) => d.data() as VerificationRequest);
+    const alerts = alertsSnap.docs.map((d) => d.data() as LocalityAlert);
+    const recentLogs = logsSnap.docs
+      .map((d) => d.data() as ModerationLog)
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    return {
+      totalUsersLoaded: usersSnap.size,
+      activeLocalitiesLoaded: locSnap.docs.filter((d) => (d.data() as Locality).isActive !== false)
+        .length,
+      publishedNewsCount: newsItems.filter(
+        (n) => n.status === 'published' || n.status === 'corrected'
+      ).length,
+      openCitizenReportsCount: citizenReports.filter(
+        (r) => r.status !== 'resolved' && r.status !== 'rejected'
+      ).length,
+      pendingContentReportsCount: contentReports.filter(
+        (c) => c.status === 'pending' || c.status === 'reviewing'
+      ).length,
+      pendingVerificationsCount: verifications.filter((v) => v.status === 'pending').length,
+      activeAlertsCount: alerts.filter((a) => a.active).length,
+      recentLogs,
+    };
+  }
+
+  // ── Users & Verifications ───────────────────────────────────────────────
+
+  async fetchUsers(maxCount = 80): Promise<UserPublic[]> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'users'), orderBy('createdAt', 'desc'), limit(maxCount))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'users'), limit(maxCount))));
+    return snap.docs.map((d) => d.data() as UserPublic);
+  }
+
+  async updateUserAccountStatusAndRole(params: {
+    user: UserPublic;
+    accountStatus?: 'active' | 'suspended';
+    role?: UserRole;
+    note: string;
+  }): Promise<void> {
+    await this.fb.setUserClaimsViaWorker({
+      targetUid: params.user.id,
+      ...(params.accountStatus ? { accountStatus: params.accountStatus } : {}),
+      ...(params.role ? { role: params.role } : {}),
+    });
+
+    await updateDoc(adminDoc(this.fb.db, 'users', params.user.id), {
+      ...(params.accountStatus ? { accountStatus: params.accountStatus } : {}),
+      ...(params.role ? { role: params.role } : {}),
+      updatedAt: Date.now(),
+    });
+
+    await this.writeAuditLog(
+      params.accountStatus === 'suspended'
+        ? 'user_suspended'
+        : params.role
+          ? 'user_role_updated'
+          : 'user_status_updated',
+      'user',
+      params.user.id,
+      params.note || `Updated account (${params.user.displayName})`
+    );
+  }
+
+  async fetchVerificationRequests(maxCount = 80): Promise<VerificationRequest[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'verificationRequests'),
+        orderBy('createdAt', 'desc'),
+        limit(maxCount)
+      )
+    ).catch(() =>
+      getDocs(query(adminCollection(this.fb.db, 'verificationRequests'), limit(maxCount)))
+    );
+    return snap.docs
+      .map((d) => d.data() as VerificationRequest)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async resolveVerificationRequest(params: {
+    request: VerificationRequest;
+    approve: boolean;
+    reasonOrNote: string;
+  }): Promise<void> {
+    const { actorId } = this.currentActor();
+    const now = Date.now();
+    const nextStatus = params.approve ? 'approved' : 'rejected';
+
+    if (params.approve) {
+      const claimPayload =
+        params.request.type === 'resident'
+          ? {
+              verifiedResident: true,
+              verifiedLocalityId: params.request.localityId,
+            }
+          : params.request.type === 'publisher'
+            ? { verifiedPublisher: true }
+            : { verifiedBusiness: true };
+
+      await this.fb.setUserClaimsViaWorker({
+        targetUid: params.request.userId,
+        ...claimPayload,
+      });
+
+      const userRef = adminDoc(this.fb.db, 'users', params.request.userId);
+      const userSnap = await getDoc(userRef);
+      if (userSnap.exists()) {
+        const existingBadges = (userSnap.data() as UserPublic).badges;
+        await updateDoc(userRef, {
+          badges: {
+            ...existingBadges,
+            ...claimPayload,
+          },
+          updatedAt: now,
+        });
+      }
+      await updateDoc(adminDoc(this.fb.db, 'users', params.request.userId, 'private', 'profile'), {
+        verificationStatus: 'approved',
+        updatedAt: now,
+      }).catch(() => undefined);
+    } else {
+      await updateDoc(adminDoc(this.fb.db, 'users', params.request.userId, 'private', 'profile'), {
+        verificationStatus: 'rejected',
+        updatedAt: now,
+      }).catch(() => undefined);
+    }
+
+    await updateDoc(adminDoc(this.fb.db, 'verificationRequests', params.request.id), {
+      status: nextStatus,
+      reviewedBy: actorId,
+      rejectionReason: params.approve ? null : params.reasonOrNote.trim(),
+      reviewedAt: now,
+    });
+
+    await this.writeAuditLog(
+      params.approve ? `verification_approved_${params.request.type}` : 'verification_rejected',
+      'verificationRequest',
+      params.request.id,
+      params.reasonOrNote || `${nextStatus} ${params.request.type} verification for ${params.request.userId}`
+    );
+  }
+
+  // ── Publishers & News ───────────────────────────────────────────────────
+
+  async fetchPublishers(): Promise<Publisher[]> {
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(100)));
+    return snap.docs
+      .map((d) => d.data() as Publisher)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async createOrUpdatePublisher(input: {
+    id?: string;
+    name: string;
+    type: Publisher['type'];
+    bio: string;
+    websiteUrl: string;
+    isVerified: boolean;
+    status: Publisher['status'];
+  }): Promise<Publisher> {
+    const now = Date.now();
+    const id = input.id || `pub_${input.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 24)}_${now}`;
+    const docData: Publisher = {
+      id,
+      name: input.name.trim(),
+      type: input.type,
+      logoUrl: null,
+      bio: input.bio.trim(),
+      websiteUrl: input.websiteUrl.trim(),
+      approvedLocalityIds: ['loc_in_ga'],
+      ownerUserIds: [],
+      rssFeedUrl: null,
+      rssApproved: false,
+      isVerified: input.isVerified,
+      status: input.status,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await setDoc(adminDoc(this.fb.db, 'publishers', id), docData, { merge: true });
+    await this.writeAuditLog('publisher_upserted', 'publisher', id, `${docData.name} (${docData.status})`);
+    return docData;
+  }
+
+  async updatePublisherStatus(
+    publisher: Publisher,
+    status: Publisher['status'],
+    isVerified: boolean
+  ): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'publishers', publisher.id), {
+      status,
+      isVerified,
+      updatedAt: Date.now(),
+    });
+    await this.writeAuditLog(
+      'publisher_status_updated',
+      'publisher',
+      publisher.id,
+      `${publisher.name} -> ${status}, verified=${isVerified}`
+    );
+  }
+
+  async fetchNewsList(maxCount = 80): Promise<NewsItem[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'news'),
+        orderBy('sourcePublishedAt', 'desc'),
+        limit(maxCount)
+      )
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'news'), limit(maxCount))));
+    return snap.docs
+      .map((d) => d.data() as NewsItem)
+      .sort((a, b) => b.sourcePublishedAt - a.sourcePublishedAt);
+  }
+
+  async publishNewsItem(input: {
+    headline: string;
+    excerpt: string;
+    category: NewsCategory;
+    label: NewsLabel;
+    sourceType: NewsSourceType;
+    publisherId: string | null;
+    sourceName: string;
+    sourceUrl: string;
+    thumbnailUrl: string | null;
+    localityId: string;
+  }): Promise<NewsItem> {
+    const now = Date.now();
+    const uid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+    const node = seedById.get(input.localityId) ?? seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(node, seedById);
+    const newsId = `news_${now}_${Math.floor(Math.random() * 1000)}`;
+
+    const item: NewsItem = {
+      id: newsId,
+      headline: input.headline.trim(),
+      excerpt: input.excerpt.trim().slice(0, 500),
+      category: input.category,
+      label: input.label,
+      sourceType: input.sourceType,
+      publisherId: input.publisherId,
+      publisherSnapshot: {
+        name: input.sourceName.trim(),
+        logoUrl: null,
+        isVerified: input.label === 'verified_news' || input.label === 'official_update',
+      },
+      authorId: uid,
+      sourceName: input.sourceName.trim(),
+      sourceUrl: input.sourceUrl.trim(),
+      thumbnailUrl: input.thumbnailUrl?.trim() || null,
+      localityId: node.id,
+      localityAncestors: [...node.ancestors],
+      localitySnapshot: snapshot,
+      sourcePublishedAt: now,
+      ingestedAt: now,
+      status: 'published',
+      engagement: { likeCount: 0, commentCount: 0, shareCount: 0, bookmarkCount: 0 },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc(adminDoc(this.fb.db, 'news', newsId), item);
+    await this.writeAuditLog('news_published', 'news', newsId, item.headline);
+    return item;
+  }
+
+  async updateNewsStatus(news: NewsItem, nextStatus: NewsItem['status'], note: string): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'news', news.id), {
+      status: nextStatus,
+      updatedAt: Date.now(),
+    });
+    await this.writeAuditLog('news_status_updated', 'news', news.id, `${nextStatus}: ${note}`);
+  }
+
+  async issueNewsCorrection(params: {
+    news: NewsItem;
+    updatedHeadline: string;
+    updatedExcerpt: string;
+    correctionSummary: string;
+  }): Promise<void> {
+    const now = Date.now();
+    const uid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const corrId = `corr_${now}`;
+    const correction: NewsCorrection = {
+      id: corrId,
+      summary: params.correctionSummary.trim(),
+      ...(params.updatedHeadline.trim() !== params.news.headline
+        ? { previousHeadline: params.news.headline }
+        : {}),
+      correctedBy: uid,
+      correctedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.update(adminDoc(this.fb.db, 'news', params.news.id), {
+      headline: params.updatedHeadline.trim(),
+      excerpt: params.updatedExcerpt.trim().slice(0, 500),
+      status: 'corrected',
+      updatedAt: now,
+    });
+    batch.set(adminDoc(this.fb.db, 'news', params.news.id, 'corrections', corrId), correction);
+    await batch.commit();
+
+    await this.writeAuditLog('news_corrected', 'news', params.news.id, params.correctionSummary);
+  }
+
+  // ── Citizen Reports ─────────────────────────────────────────────────────
+
+  async fetchCitizenReports(maxCount = 80): Promise<CitizenReport[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'citizenReports'),
+        orderBy('createdAt', 'desc'),
+        limit(maxCount)
+      )
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'citizenReports'), limit(maxCount))));
+    return snap.docs
+      .map((d) => d.data() as CitizenReport)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async transitionCitizenReport(params: {
+    report: CitizenReport;
+    toStatus: CitizenReportStatus;
+    note: string;
+  }): Promise<void> {
+    if (!isValidCitizenReportTransition(params.report.status, params.toStatus)) {
+      throw new Error(
+        `Transition from "${params.report.status}" to "${params.toStatus}" is not permitted.`
+      );
+    }
+    const role = (await this.fb.getCurrentStaffRole(false)) ?? 'moderator';
+    const uid = this.fb.auth.currentUser?.uid ?? 'mod';
+    const now = Date.now();
+    const eventId = `evt_${now}`;
+    const eventDoc: CitizenReportStatusEvent = {
+      id: eventId,
+      fromStatus: params.report.status,
+      toStatus: params.toStatus,
+      note: params.note.trim(),
+      actorId: uid,
+      actorRole: role,
+      createdAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.update(adminDoc(this.fb.db, 'citizenReports', params.report.id), {
+      status: params.toStatus,
+      updatedAt: now,
+    });
+    batch.set(
+      adminDoc(this.fb.db, 'citizenReports', params.report.id, 'statusHistory', eventId),
+      eventDoc
+    );
+    await batch.commit();
+
+    await this.writeAuditLog(
+      `citizen_report_${params.toStatus}`,
+      'citizenReport',
+      params.report.id,
+      params.note
+    );
+  }
+
+  // ── Content Moderation & Emergency Alerts ───────────────────────────────
+
+  async fetchContentReports(maxCount = 80): Promise<ContentReport[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'contentReports'),
+        orderBy('createdAt', 'desc'),
+        limit(maxCount)
+      )
+    ).catch(() =>
+      getDocs(query(adminCollection(this.fb.db, 'contentReports'), limit(maxCount)))
+    );
+    return snap.docs
+      .map((d) => d.data() as ContentReport)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async resolveContentReport(params: {
+    report: ContentReport;
+    status: ContentReportStatus;
+    hideTargetContent: boolean;
+    note: string;
+  }): Promise<void> {
+    const uid = this.fb.auth.currentUser?.uid ?? 'mod';
+    const now = Date.now();
+
+    if (params.hideTargetContent) {
+      if (params.report.targetType === 'post') {
+        await updateDoc(adminDoc(this.fb.db, 'posts', params.report.targetId), {
+          moderationStatus: 'removed',
+          updatedAt: now,
+        }).catch(() => undefined);
+      } else if (params.report.targetType === 'news') {
+        await updateDoc(adminDoc(this.fb.db, 'news', params.report.targetId), {
+          status: 'removed',
+          updatedAt: now,
+        }).catch(() => undefined);
+      }
+    }
+
+    await updateDoc(adminDoc(this.fb.db, 'contentReports', params.report.id), {
+      status: params.status,
+      reviewedBy: uid,
+      resolutionNote: params.note.trim(),
+      resolvedAt: now,
+    });
+
+    await this.writeAuditLog(
+      `content_report_${params.status}`,
+      params.report.targetType,
+      params.report.targetId,
+      params.note
+    );
+  }
+
+  async fetchLocalityAlerts(): Promise<LocalityAlert[]> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'localityAlerts'), orderBy('createdAt', 'desc'), limit(60))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'localityAlerts'), limit(60))));
+    return snap.docs
+      .map((d) => d.data() as LocalityAlert)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async publishLocalityAlert(input: {
+    localityId: string;
+    title: string;
+    body: string;
+    severity: AlertSeverity;
+    expiresInHours: number | null;
+  }): Promise<LocalityAlert> {
+    const now = Date.now();
+    const uid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+    const node = seedById.get(input.localityId) ?? seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(node, seedById);
+    const id = `alert_${now}`;
+
+    const alert: LocalityAlert = {
+      id,
+      localityId: node.id,
+      localityAncestors: [...node.ancestors],
+      localitySnapshot: snapshot,
+      title: input.title.trim(),
+      body: input.body.trim(),
+      severity: input.severity,
+      active: true,
+      expiresAt: input.expiresInHours ? now + input.expiresInHours * 3600_000 : null,
+      createdBy: uid,
+      createdAt: now,
+    };
+
+    await setDoc(adminDoc(this.fb.db, 'localityAlerts', id), alert);
+    await this.writeAuditLog('locality_alert_published', 'localityAlert', id, alert.title);
+    return alert;
+  }
+
+  async deactivateLocalityAlert(alert: LocalityAlert): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
+    await this.writeAuditLog('locality_alert_deactivated', 'localityAlert', alert.id, alert.title);
+  }
+
+  // ── Localities & App Settings ───────────────────────────────────────────
+
+  async fetchLocalities(): Promise<Locality[]> {
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'localities'), limit(350)));
+    return snap.docs
+      .map((d) => d.data() as Locality)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async syncSeedLocalitiesToFirestore(): Promise<number> {
+    const now = Date.now();
+    let count = 0;
+    for (let i = 0; i < GOA_LOCALITIES_SEED.length; i += 400) {
+      const chunk = GOA_LOCALITIES_SEED.slice(i, i + 400);
+      const batch = writeBatch(this.fb.db);
+      for (const node of chunk) {
+        const docData: Locality = {
+          ...node,
+          createdAt: now,
+          updatedAt: now,
+        };
+        batch.set(adminDoc(this.fb.db, 'localities', node.id), docData, { merge: true });
+        count += 1;
+      }
+      await batch.commit();
+    }
+    await this.writeAuditLog('localities_seed_synced', 'locality', 'goa', `Synced ${count} nodes`);
+    return count;
+  }
+
+  async createLocalityNode(input: {
+    name: string;
+    level: LocalityLevel;
+    parentId: string;
+  }): Promise<Locality> {
+    const cleanSlug = input.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const idSlug = cleanSlug.replace(/-/g, '_');
+    const id = `${input.parentId}_${idSlug}`.slice(0, 120);
+    const parentSnap = await getDoc(adminDoc(this.fb.db, 'localities', input.parentId));
+    const seedParent = GOA_LOCALITIES_SEED.find((l) => l.id === input.parentId);
+    const parentAncestors = parentSnap.exists()
+      ? (parentSnap.data() as Locality).ancestors
+      : seedParent?.ancestors ?? ['loc_in', 'loc_in_ga', input.parentId];
+    const now = Date.now();
+
+    const locality: Locality = {
+      id,
+      name: input.name.trim(),
+      slug: cleanSlug,
+      level: input.level,
+      parentId: input.parentId,
+      ancestors: [...parentAncestors, id],
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc(adminDoc(this.fb.db, 'localities', id), locality);
+    await this.writeAuditLog('locality_created', 'locality', id, locality.name);
+    return locality;
+  }
+
+  async toggleLocalityActive(locality: Locality): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'localities', locality.id), {
+      isActive: !locality.isActive,
+      updatedAt: Date.now(),
+    });
+    await this.writeAuditLog(
+      'locality_toggled',
+      'locality',
+      locality.id,
+      `${locality.name} -> isActive=${!locality.isActive}`
+    );
+  }
+
+  async fetchAppSettings(): Promise<AppSettings> {
+    const snap = await getDoc(adminDoc(this.fb.db, 'appSettings', 'global'));
+    if (snap.exists()) {
+      return snap.data() as AppSettings;
+    }
+    return {
+      id: 'global',
+      appDisplayName: REMOTE_CONFIG_DEFAULTS.app_display_name,
+      featureFlags: {
+        marketplaceEnabled: REMOTE_CONFIG_DEFAULTS.marketplace_enabled,
+        groupsEnabled: REMOTE_CONFIG_DEFAULTS.groups_enabled,
+        eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
+        businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
+      },
+      updatedAt: Date.now(),
+    };
+  }
+
+  async saveAppSettings(settings: AppSettings): Promise<void> {
+    const payload: AppSettings = {
+      ...settings,
+      id: 'global',
+      updatedAt: Date.now(),
+    };
+    await setDoc(adminDoc(this.fb.db, 'appSettings', 'global'), payload, { merge: true });
+    await this.writeAuditLog(
+      'app_settings_updated',
+      'appSettings',
+      'global',
+      JSON.stringify(payload.featureFlags)
+    );
+  }
+}

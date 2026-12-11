@@ -1,24 +1,158 @@
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Linking,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { Newspaper } from 'lucide-react-native';
-import { NEWS_CATEGORIES, type NewsCategory } from "../../shared";
-import { CategoryChip, EmptyState, useTheme } from '../../design-system';
+import {
+  NEWS_CATEGORIES,
+  type NewsCategory,
+  type NewsItem,
+} from '../../shared';
+import {
+  CategoryChip,
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  NewsCard,
+  OfflineBanner,
+  useTheme,
+} from '../../design-system';
+import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import { useLocalityStore } from '../../store/localityStore';
-
-function formatCategoryLabel(cat: NewsCategory): string {
-  return cat
-    .split('_')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
-}
+import { useUiPrefsStore } from '../../store/uiPrefsStore';
+import { resolveLocalityAncestors } from '../localities/services/localityService';
+import {
+  useFollowedPublishersQuery,
+  useNewsBookmarkIds,
+  useNewsEngagementActions,
+  useNewsFeedQuery,
+} from './hooks/useNewsFeed';
+import { NEWS_CATEGORY_LABELS } from './services/newsHelpers';
 
 export function NewsScreen(): React.JSX.Element {
-  const { colors, spacing } = useTheme();
+  const { colors, spacing, typography } = useTheme();
+  const navigation = useNavigation();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
-  const [selectedCategory, setSelectedCategory] = useState<'all' | NewsCategory>('all');
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
+
+  const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
+  const [followedOnly, setFollowedOnly] = useState(false);
+  const [ancestors, setAncestors] = useState<string[]>([
+    'loc_in',
+    'loc_in_ga',
+    activeLocality.id,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    resolveLocalityAncestors(activeLocality.id)
+      .then((res) => {
+        if (!cancelled) setAncestors(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLocality.id]);
+
+  const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
+  const bookmarkMap = useNewsBookmarkIds();
+  const { toggleLike, toggleBookmark, handleShareNews } = useNewsEngagementActions();
+
+  const newsQuery = useNewsFeedQuery({
+    category: selectedCategory,
+    followedOnly,
+    ancestors,
+  });
+
+  const articles = useMemo(
+    () => newsQuery.data?.pages.flatMap((p) => p.items) ?? [],
+    [newsQuery.data]
+  );
+
+  const likedMap = useMemo(() => {
+    const merged: Record<string, boolean> = {};
+    for (const page of newsQuery.data?.pages ?? []) {
+      Object.assign(merged, page.likedByNewsId);
+    }
+    return merged;
+  }, [newsQuery.data]);
+
+  const handleOpenOriginal = useCallback(async (url: string | null) => {
+    if (!url || !/^https?:\/\//i.test(url)) {
+      Alert.alert('Source link unavailable', 'No external article link was provided for this item.');
+      return;
+    }
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Could not open link', 'Unable to open the publisher source in your browser.');
+    }
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: NewsItem }) => {
+      const liked = Boolean(likedMap[item.id]);
+      const bookmarked = Boolean(bookmarkMap[item.id]);
+      return (
+        <View style={{ paddingHorizontal: spacing.lg, marginBottom: spacing.md }}>
+          <NewsCard
+            article={item}
+            liked={liked}
+            bookmarked={bookmarked}
+            onPressCard={() => navigation.navigate('NewsDetail', { newsId: item.id })}
+            onPressReadOriginal={() => handleOpenOriginal(item.sourceUrl)}
+            onPressLike={() => toggleLike({ article: item, currentlyLiked: liked })}
+            onPressComment={() => navigation.navigate('NewsDetail', { newsId: item.id })}
+            onPressBookmark={() =>
+              toggleBookmark({ article: item, currentlyBookmarked: bookmarked })
+            }
+            onPressShare={() => handleShareNews(item)}
+          />
+        </View>
+      );
+    },
+    [
+      bookmarkMap,
+      handleOpenOriginal,
+      handleShareNews,
+      likedMap,
+      navigation,
+      spacing.lg,
+      spacing.md,
+      toggleBookmark,
+      toggleLike,
+    ]
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm }}>
+        <Text style={[typography.h3, { color: colors.textPrimary }]}>
+          Local & Goa News · {activeLocality.name}
+        </Text>
+        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+          Source-attributed stories, official advisories, and community updates
+        </Text>
+      </View>
+    ),
+    [activeLocality.name, colors.textPrimary, colors.textSecondary, spacing.lg, spacing.md, spacing.sm, typography.caption, typography.h3]
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {isOffline ? <OfflineBanner message="You are offline — showing cached local news." /> : null}
+
+      {/* Category & Following Publishers Bar */}
       <View
         style={[
           styles.filterBar,
@@ -35,33 +169,94 @@ export function NewsScreen(): React.JSX.Element {
           }}
         >
           <CategoryChip
-            label="All"
-            selected={selectedCategory === 'all'}
-            onPress={() => setSelectedCategory('all')}
+            label={`Following (${followedPublisherIds.length})`}
+            selected={followedOnly}
+            onPress={() => setFollowedOnly((v) => !v)}
           />
-          {NEWS_CATEGORIES.map((cat) => (
+          <CategoryChip
+            label="All News"
+            selected={!followedOnly && selectedCategory === 'all'}
+            onPress={() => {
+              setFollowedOnly(false);
+              setSelectedCategory('all');
+            }}
+          />
+          {NEWS_CATEGORIES.map((category) => (
             <CategoryChip
-              key={cat}
-              label={formatCategoryLabel(cat)}
-              selected={selectedCategory === cat}
-              onPress={() => setSelectedCategory(cat)}
+              key={category}
+              label={NEWS_CATEGORY_LABELS[category]}
+              selected={selectedCategory === category}
+              onPress={() => setSelectedCategory(category)}
             />
           ))}
         </ScrollView>
       </View>
 
-      <ScrollView
-        contentContainerStyle={{
-          padding: spacing.lg,
-          paddingBottom: spacing.xxxl + 64,
-        }}
-      >
-        <EmptyState
-          title={`Local news for ${activeLocality.name}`}
-          body="Verified local news, official updates, and publisher stories will populate here in Step 6."
-          icon={<Newspaper size={24} color={colors.primary} />}
+      {newsQuery.isLoading ? (
+        <View style={{ padding: spacing.lg, gap: spacing.md }}>
+          <LoadingSkeleton count={3} />
+        </View>
+      ) : newsQuery.isError ? (
+        <View style={{ padding: spacing.lg }}>
+          <ErrorState
+            title="Could not load local news"
+            body={getFriendlyErrorMessage(newsQuery.error)}
+            onRetry={() => newsQuery.refetch()}
+          />
+        </View>
+      ) : (
+        <FlatList
+          data={articles}
+          keyExtractor={(item) => item.id}
+          renderItem={renderItem}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={newsQuery.isRefetching && !newsQuery.isFetchingNextPage}
+              onRefresh={() => {
+                void newsQuery.refetch();
+              }}
+              tintColor={colors.primary}
+            />
+          }
+          onEndReached={() => {
+            if (newsQuery.hasNextPage && !newsQuery.isFetchingNextPage) {
+              newsQuery.fetchNextPage();
+            }
+          }}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={
+            newsQuery.isFetchingNextPage ? (
+              <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
+                <ActivityIndicator color={colors.primary} />
+              </View>
+            ) : undefined
+          }
+          ListEmptyComponent={
+            <View style={{ padding: spacing.lg }}>
+              <EmptyState
+                title={followedOnly ? 'No stories from followed publishers' : 'No published news yet'}
+                body={
+                  followedOnly
+                    ? 'Open any news article and tap Follow Publisher to build your reading list.'
+                    : `No stories match ${selectedCategory === 'all' ? 'this filter' : NEWS_CATEGORY_LABELS[selectedCategory]} in ${activeLocality.name} right now.`
+                }
+                icon={<Newspaper size={24} color={colors.primary} />}
+                actionLabel={selectedCategory !== 'all' || followedOnly ? 'Show all news' : undefined}
+                onAction={
+                  selectedCategory !== 'all' || followedOnly
+                    ? () => {
+                        setSelectedCategory('all');
+                        setFollowedOnly(false);
+                      }
+                    : undefined
+                }
+              />
+            </View>
+          }
         />
-      </ScrollView>
+      )}
     </View>
   );
 }

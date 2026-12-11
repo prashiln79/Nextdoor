@@ -26,7 +26,7 @@
 - [x] Upload rate limiting (`checkUploadRateLimit`) & MIME/size/RBAC policy enforcement (`validateAndPlanUpload`)
 - [x] Structured Firestore `MediaAsset` metadata model under `nextdoor/data/media/{mediaId}`
 - [x] Client direct R2 upload with compression, 480px feed thumbnail variant, progress reporting, retry backoff, and post/account cleanup (`mobile/src/services/r2MediaClient.ts`)
-- [ ] Configure Cloudflare R2 buckets, CORS, custom CDN domain, and deploy `worker/` via Wrangler (`docs/R2_DEPLOYMENT_AND_TESTING.md`)
+- [x] Configure Cloudflare R2 buckets, CORS, public `.r2.dev` / CDN delivery, and deploy `worker/` via Wrangler (`https://goa-connect-media-worker.prashiln79.workers.dev`)
 
 ## Step 4: Auth, Onboarding & Profile (Mobile)
 - [x] Welcome, Email/Password, Google Sign-In, Phone OTP
@@ -42,23 +42,24 @@
 - [x] PostDetail with threaded comments, replies, share, follow author, content reporting, plus Search & Author posts views
 
 ## Step 6: News, Citizen Reports & Notifications (Mobile)
-- [ ] News tab (12 categories, label badges, publisher attribution, excerpt + Read Article link, correction log, follow publisher)
-- [ ] Citizen reporting (9 categories, photos via R2 `reports/{reportId}/images/`, locality, optional pin, disclaimer, 7-stage timeline, comments, subscribe)
-- [ ] Explore hub (Citizen alerts, localities, local people, Phase 2 feature-flagged sections)
-- [ ] Marketplace Phase 1 feature-flagged preview screen (Tab 4)
-- [ ] Notifications inbox, category settings, FCM deep linking
+- [x] News tab (12 categories, 5 verification label badges, publisher attribution, excerpt + Read Article link, correction log, follow publisher, comments & flag)
+- [x] Citizen reporting (9 categories, compressed photos via R2 `reports/{reportId}/images/`, locality, optional civic pin, disclaimer, 7-stage timeline, comments, subscribe)
+- [x] Explore hub (Citizen alerts, locality alerts, local people discovery, Phase 2 feature-flagged sections)
+- [x] Marketplace Phase 1 feature-flagged preview screen (Tab 4)
+- [x] Notifications inbox, 11-item category settings synced with private profile, FCM token registration & deep linking
 
 ## Step 7: Angular Admin Dashboard (`admin`)
-- [ ] Auth login + Custom Claims guard (`admin` / `moderator`)
-- [ ] Responsive Angular Material light-theme shell
-- [ ] Dashboard KPIs & active localities analytics
-- [ ] Locality hierarchy CRUD
-- [ ] User search, resident & publisher verification review (via `FirebaseService.getPrivateMediaSignedUrl`), suspension & external custom claims (`setUserClaimsViaWorker`)
-- [ ] News publishing/approval/corrections & citizen report 7-stage triage
-- [ ] Content moderation queue, emergency alerts, audit logs, Remote Config guidance
-- [ ] Verified GitHub Pages production build & Actions deployment workflow
+- [x] Auth login (Email/Password & Google Sign-In) + Custom Claims guard (`admin` / `moderator`)
+- [x] Responsive Angular Material light-theme shell
+- [x] Dashboard KPIs, active localities metrics & recent audit log
+- [x] Locality hierarchy CRUD & one-click Goa seed sync
+- [x] User search, resident & publisher verification review (via `FirebaseService.getPrivateMediaSignedUrl`), suspension & external custom claims (`setUserClaimsViaWorker`)
+- [x] News publishing/approval/corrections & citizen report 7-stage triage
+- [x] Content moderation queue, emergency alerts, audit logs, AppSettings flag mirror & Remote Config guidance
+- [x] Verified GitHub Pages production build (`npm run admin:build:gh-pages`) & Actions deployment workflow
 
 ## Step 8: End-to-End QA & Hardening
-- [ ] End-to-end R2 upload, thumbnail delivery, private proof signed read, and post/account cleanup QA (`docs/R2_DEPLOYMENT_AND_TESTING.md`)
-- [ ] Worker & security regression test run (`npm run test:worker && npm run test:mobile`)
-- [ ] Android EAS production/preview build check
+- [x] TypeScript verification (`npm run ts:check` across `mobile`, `admin`, `worker`) & Metro Android bundle export
+- [x] Worker & mobile unit test regression run (`npm test`: `test:mobile` + `test:worker`)
+- [ ] Live device E2E QA (Firestore composite indexes in Console, R2 upload + signed private read + post/account cleanup, `FIREBASE_SERVICE_ACCOUNT_JSON` Worker secret & GitHub Pages Auth domain)
+- [ ] Android EAS production `.aab` / preview `.apk` build (`npm run build:prod` in EAS cloud or local Gradle after freeing macOS disk space)

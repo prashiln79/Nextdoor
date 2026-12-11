@@ -1,19 +1,201 @@
-import { Component } from '@angular/core';
-import { MatCardModule } from '@angular/material/card';
+import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject } from '@angular/core';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatChipsModule } from '@angular/material/chips';
+import { MatIconModule } from '@angular/material/icon';
+import { MatListModule } from '@angular/material/list';
+import { MatSidenavModule } from '@angular/material/sidenav';
+import { MatToolbarModule } from '@angular/material/toolbar';
+import { signOut } from 'firebase/auth';
+import { FirebaseService } from '../../core/firebase/firebase.service';
 
 @Component({
   selector: 'app-dashboard-shell',
   standalone: true,
-  imports: [MatCardModule],
+  imports: [
+    CommonModule,
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    MatSidenavModule,
+    MatToolbarModule,
+    MatListModule,
+    MatIconModule,
+    MatButtonModule,
+    MatChipsModule,
+  ],
   template: `
-    <div style="padding: 24px;">
-      <mat-card style="padding: 20px;">
-        <h2 style="margin: 0 0 8px;">Admin Console Ready</h2>
-        <p style="margin: 0; color: var(--gc-text-secondary);">
-          Verified staff route active. Dashboard KPIs and moderation views arrive in Step 7.
-        </p>
-      </mat-card>
-    </div>
+    <mat-sidenav-container class="shell-container">
+      <mat-sidenav #drawer mode="side" opened class="shell-sidenav">
+        <div class="nav-brand">
+          <div class="nav-logo">GC</div>
+          <div>
+            <div class="nav-title">Goa Connect</div>
+            <div class="nav-sub">Admin Console</div>
+          </div>
+        </div>
+
+        <mat-nav-list class="nav-list">
+          <a mat-list-item routerLink="overview" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>dashboard</mat-icon>
+            <span matListItemTitle>Overview & KPIs</span>
+          </a>
+          <a mat-list-item routerLink="users" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>verified_user</mat-icon>
+            <span matListItemTitle>Users & Verifications</span>
+          </a>
+          <a mat-list-item routerLink="news" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>newspaper</mat-icon>
+            <span matListItemTitle>News & Publishers</span>
+          </a>
+          <a mat-list-item routerLink="reports" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>report_problem</mat-icon>
+            <span matListItemTitle>Citizen Reports</span>
+          </a>
+          <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>gavel</mat-icon>
+            <span matListItemTitle>Moderation & Alerts</span>
+          </a>
+          <a mat-list-item routerLink="localities" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>map</mat-icon>
+            <span matListItemTitle>Localities & Flags</span>
+          </a>
+        </mat-nav-list>
+      </mat-sidenav>
+
+      <mat-sidenav-content class="shell-content">
+        <mat-toolbar class="topbar">
+          <button
+            mat-icon-button
+            type="button"
+            class="menu-btn"
+            (click)="drawer.toggle()"
+            aria-label="Toggle navigation"
+          >
+            <mat-icon>menu</mat-icon>
+          </button>
+          <span class="toolbar-title">Goa Neighbourhood Operations</span>
+          <span class="spacer"></span>
+          <span class="role-badge">{{ staffRoleLabel }}</span>
+          <span class="staff-email">{{ staffEmail }}</span>
+          <button mat-stroked-button type="button" (click)="logout()">
+            <mat-icon>logout</mat-icon>
+            Sign out
+          </button>
+        </mat-toolbar>
+
+        <main class="main-body">
+          <router-outlet></router-outlet>
+        </main>
+      </mat-sidenav-content>
+    </mat-sidenav-container>
   `,
+  styles: [
+    `
+      .shell-container {
+        height: 100vh;
+        background: var(--gc-bg);
+      }
+      .shell-sidenav {
+        width: 256px;
+        background: var(--gc-surface);
+        border-right: 1px solid var(--gc-border);
+      }
+      .nav-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 18px 16px;
+        border-bottom: 1px solid var(--gc-border);
+      }
+      .nav-logo {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--gc-primary);
+        color: #ffffff;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+      }
+      .nav-title {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .nav-sub {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .nav-list {
+        padding: 8px;
+      }
+      .active-link {
+        background: var(--gc-primary-light) !important;
+        color: var(--gc-primary-dark) !important;
+        border-radius: 10px;
+        font-weight: 600;
+      }
+      .topbar {
+        background: var(--gc-surface);
+        border-bottom: 1px solid var(--gc-border);
+        gap: 12px;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .toolbar-title {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .role-badge {
+        background: var(--gc-primary-light);
+        color: var(--gc-primary-dark);
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .staff-email {
+        font-size: 13px;
+        color: var(--gc-text-secondary);
+      }
+      .main-body {
+        padding: 24px;
+        max-width: 1320px;
+        margin: 0 auto;
+      }
+      @media (max-width: 768px) {
+        .staff-email {
+          display: none;
+        }
+        .main-body {
+          padding: 16px;
+        }
+      }
+    `,
+  ],
 })
-export class DashboardShellComponent {}
+export class DashboardShellComponent implements OnInit {
+  private readonly fb = inject(FirebaseService);
+  private readonly router = inject(Router);
+
+  staffEmail = '';
+  staffRoleLabel = 'STAFF';
+
+  async ngOnInit(): Promise<void> {
+    const user = this.fb.auth.currentUser;
+    this.staffEmail = user?.email ?? user?.uid ?? '';
+    const role = await this.fb.getCurrentStaffRole(false);
+    this.staffRoleLabel = (role ?? 'staff').toUpperCase();
+  }
+
+  async logout(): Promise<void> {
+    await signOut(this.fb.auth);
+    await this.router.navigate(['/login']);
+  }
+}

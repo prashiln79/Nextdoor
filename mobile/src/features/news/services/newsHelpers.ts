@@ -1,0 +1,99 @@
+import type { NewsCategory, NewsItem, NewsLabel, NewsSourceType } from '../../../shared';
+
+export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
+  goa_news: 'Goa News',
+  local_news: 'Local News',
+  government: 'Politics & Govt',
+  infrastructure: 'Infrastructure',
+  roads: 'Roads & Transport',
+  education: 'Education',
+  tourism: 'Tourism',
+  environment: 'Environment',
+  business: 'Business',
+  agriculture: 'Agriculture',
+  sports: 'Sports',
+  events: 'Events',
+};
+
+export interface NewsLabelMeta {
+  title: string;
+  tone: 'success' | 'brand' | 'warning' | 'neutral';
+  explanation: string;
+  requiresEditorialDisclaimer: boolean;
+}
+
+export const NEWS_LABEL_META: Record<NewsLabel, NewsLabelMeta> = {
+  verified_news: {
+    title: 'Verified News',
+    tone: 'success',
+    explanation: 'Reported by an approved Goa Connect publisher or journalist with source attribution.',
+    requiresEditorialDisclaimer: false,
+  },
+  official_update: {
+    title: 'Official Update',
+    tone: 'brand',
+    explanation: 'Official civic or administrative announcement published with verified attribution.',
+    requiresEditorialDisclaimer: false,
+  },
+  citizen_report: {
+    title: 'Citizen Report',
+    tone: 'warning',
+    explanation:
+      'Submitted by a community member and not yet verified as confirmed journalism.',
+    requiresEditorialDisclaimer: true,
+  },
+  under_review: {
+    title: 'Under Review',
+    tone: 'warning',
+    explanation: 'Currently under editorial verification by Goa Connect moderators.',
+    requiresEditorialDisclaimer: true,
+  },
+  sponsored: {
+    title: 'Sponsored Content',
+    tone: 'neutral',
+    explanation: 'Paid or promotional partner story clearly separated from independent news.',
+    requiresEditorialDisclaimer: false,
+  },
+};
+
+export const NEWS_SOURCE_TYPE_LABELS: Record<NewsSourceType, string> = {
+  publisher: 'Approved Publisher',
+  journalist: 'Local Journalist',
+  official: 'Official Government Source',
+  admin: 'Goa Connect Editorial',
+  citizen: 'Citizen Submission',
+};
+
+export function shouldShowNewsInPublicFeed(article: Pick<NewsItem, 'status'>): boolean {
+  return article.status === 'published' || article.status === 'corrected';
+}
+
+export function sortNewsArticles(items: readonly NewsItem[]): NewsItem[] {
+  return [...items].sort((a, b) => {
+    const timeDiff = (b.sourcePublishedAt || b.ingestedAt) - (a.sourcePublishedAt || a.ingestedAt);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function formatNewsShareText(article: NewsItem): string {
+  const sourcePart = article.sourceUrl ? `\nRead original: ${article.sourceUrl}` : '';
+  return `${article.headline}\n— ${article.publisherSnapshot.name} (${article.localitySnapshot.name})${sourcePart}\n\nShared via Goa Connect`;
+}
+
+export function isNewsRelevantToLocality(
+  article: Pick<NewsItem, 'category' | 'localityId' | 'localityAncestors'>,
+  activeLocalityId: string,
+  activeAncestors: readonly string[]
+): boolean {
+  if (article.category === 'goa_news') return true;
+  if (article.localityId === activeLocalityId) return true;
+  if (article.localityAncestors.includes(activeLocalityId)) return true;
+  if (activeAncestors.includes(article.localityId)) return true;
+  // Share district / taluka stories gracefully when nearby locality is selected
+  const activeDistrict = activeAncestors.find((id) => id.includes('_ng') || id.includes('_sg'));
+  if (activeDistrict && article.localityAncestors.includes(activeDistrict)) {
+    return true;
+  }
+  return false;
+}

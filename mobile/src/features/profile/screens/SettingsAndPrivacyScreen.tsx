@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "../../../shared";
+import {
+  SUPPORTED_LANGUAGES,
+  type NotificationPreferences,
+  type SupportedLanguage,
+} from '../../../shared';
+import { NOTIFICATION_PREF_OPTIONS } from '../../notifications/services/notificationHelpers';
 import {
   AppButton,
   AppInput,
@@ -35,6 +40,30 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   const [reauthPassword, setReauthPassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
+
+  const handleToggleNotificationPref = async (
+    key: keyof NotificationPreferences,
+    nextVal: boolean
+  ) => {
+    if (!firebaseUser || !privateProfile) return;
+    setErrorMsg(null);
+    setSavingNotifKey(key);
+    try {
+      await updateOwnPrivateSettings(firebaseUser.uid, privateProfile, {
+        notificationPrefs: {
+          ...privateProfile.notificationPrefs,
+          [key]: nextVal,
+        },
+      });
+      await refreshProfile();
+    } catch (err) {
+      setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingNotifKey(null);
+    }
+  };
 
   const handleLanguageChange = async (next: SupportedLanguage) => {
     setLanguage(next);
@@ -123,6 +152,48 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
         </View>
       </View>
 
+      {/* Notification Preferences */}
+      <View
+        style={[
+          styles.card,
+          shadows.subtle,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            borderRadius: radii.card,
+            padding: spacing.lg,
+            gap: spacing.md,
+          },
+        ]}
+      >
+        <Text style={[typography.h3, { color: colors.textPrimary }]}>
+          Notifications & Alerts
+        </Text>
+        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+          Control which push and inbox categories notify you. High-traffic posts are automatically
+          throttled; emergency locality alerts use a dedicated priority channel.
+        </Text>
+        {privateProfile?.notificationPrefs
+          ? NOTIFICATION_PREF_OPTIONS.map((opt) => (
+              <View key={opt.key} style={styles.prefRow}>
+                <View style={{ flex: 1, marginRight: spacing.md }}>
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>
+                    {opt.title}
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+                    {opt.subtitle}
+                  </Text>
+                </View>
+                <Switch
+                  value={Boolean(privateProfile.notificationPrefs[opt.key])}
+                  disabled={savingNotifKey === opt.key}
+                  onValueChange={(val) => handleToggleNotificationPref(opt.key, val)}
+                />
+              </View>
+            ))
+          : null}
+      </View>
+
       {/* Privacy & Account */}
       <View
         style={[
@@ -197,5 +268,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  prefRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
   },
 });

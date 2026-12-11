@@ -1,6 +1,6 @@
 {
   "name": "@goa-connect/mobile",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "main": "index.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "android": "expo run:android",
     "web": "expo start --web",
     "ts:check": "tsc --noEmit",
-    "test": "tsx tests/shared.test.ts && tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts && tsx tests/versionBump.test.ts",
+    "test": "tsx tests/shared.test.ts && tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts && tsx tests/step6CommunityModules.test.ts && tsx tests/versionBump.test.ts",
     "version:bump": "node ./scripts/bump-version.mjs",
     "prebuild:android": "npx expo prebuild --platform android",
     "build:apk": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk node ./scripts/bump-version.mjs --run eas build -p android --profile preview --local --output=./build/goa-connect-preview.apk",

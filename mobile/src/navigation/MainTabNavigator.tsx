@@ -21,6 +21,7 @@ import { HomeScreen } from '../features/feed/HomeScreen';
 import { MarketplaceScreen } from '../features/marketplace/MarketplaceScreen';
 import { NewsScreen } from '../features/news/NewsScreen';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
+import { useUnreadNotificationsCount } from '../features/notifications/hooks/useNotifications';
 import { useLocalityStore } from '../store/localityStore';
 import type { MainTabParamList } from './types';
 
@@ -32,6 +33,7 @@ export function MainTabNavigator(): React.JSX.Element {
   const { profile } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
+  const unreadNotificationsCount = useUnreadNotificationsCount();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const setActiveLocality = useLocalityStore((s) => s.setActiveLocality);
@@ -80,6 +82,7 @@ export function MainTabNavigator(): React.JSX.Element {
           header: () => (
             <AppHeader
               localityName={activeLocality.name}
+              unreadNotificationsCount={unreadNotificationsCount}
               userName={profile?.displayName ?? 'Neighbour'}
               userAvatarUrl={profile?.avatarUrl ?? null}
               onPressLocality={() => setLocalitySheetOpen(true)}

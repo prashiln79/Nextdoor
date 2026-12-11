@@ -1,0 +1,621 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Alert,
+  Image,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertTriangle,
+  Bookmark,
+  ExternalLink,
+  Flag,
+  Heart,
+  History,
+  MessageCircle,
+  Send,
+  Share2,
+} from 'lucide-react-native';
+import {
+  formatIndianDateTime,
+  formatRelativeTime,
+  type Comment,
+} from '../../../shared';
+import {
+  AppButton,
+  AppInput,
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  StatusPill,
+  UserAvatar,
+  VerificationBadge,
+  useTheme,
+} from '../../../design-system';
+import type { RootStackParamList } from '../../../navigation/types';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useAuth } from '../../auth/context/AuthContext';
+import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
+import { ContentReportModal } from '../../moderation/ContentReportModal';
+import {
+  useFollowedPublishersQuery,
+  useNewsBookmarkIds,
+  useNewsEngagementActions,
+} from '../hooks/useNewsFeed';
+import {
+  NEWS_CATEGORY_LABELS,
+  NEWS_LABEL_META,
+  NEWS_SOURCE_TYPE_LABELS,
+} from '../services/newsHelpers';
+import {
+  addNewsComment,
+  fetchLikedNewsIds,
+  fetchNewsById,
+  fetchNewsComments,
+  fetchNewsCorrections,
+} from '../services/newsService';
+
+export function NewsDetailScreen(): React.JSX.Element {
+  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const route = useRoute<RouteProp<RootStackParamList, 'NewsDetail'>>();
+  const navigation = useNavigation();
+  const { newsId } = route.params;
+  const queryClient = useQueryClient();
+  const { firebaseUser, profile, claims } = useAuth();
+
+  const [commentText, setCommentText] = useState('');
+  const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [reportVisible, setReportVisible] = useState(false);
+
+  const { data: article, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['newsDetail', newsId],
+    queryFn: () => fetchNewsById(newsId),
+  });
+
+  const { data: liked = false } = useQuery({
+    queryKey: ['newsLiked', newsId],
+    enabled: Boolean(firebaseUser?.uid),
+    queryFn: async () => {
+      const res = await fetchLikedNewsIds(firebaseUser?.uid, [newsId]);
+      return Boolean(res[newsId]);
+    },
+  });
+
+  const { data: corrections = [] } = useQuery({
+    queryKey: ['newsCorrections', newsId],
+    queryFn: () => fetchNewsCorrections(newsId),
+  });
+
+  const { data: comments = [] } = useQuery({
+    queryKey: ['newsComments', newsId],
+    queryFn: () => fetchNewsComments(newsId),
+  });
+
+  const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
+  const bookmarkMap = useNewsBookmarkIds();
+  const bookmarked = Boolean(bookmarkMap[newsId]);
+
+  const {
+    toggleLike,
+    toggleBookmark,
+    toggleFollowPublisher,
+    followPublisherPending,
+    handleShareNews,
+  } = useNewsEngagementActions();
+
+  const commentMutation = useMutation({
+    mutationFn: async () => {
+      if (!firebaseUser || !profile) {
+        throw new Error('Please sign in to post a comment.');
+      }
+      return addNewsComment({
+        newsId,
+        authorId: firebaseUser.uid,
+        authorSnapshot: {
+          displayName: profile.displayName,
+          avatarUrl: profile.avatarUrl,
+          badges: profile.badges,
+        },
+        tokenBadges: resolveTokenSafeBadges(claims?.badges, profile.badges),
+        body: replyTo ? `@${replyTo.authorSnapshot.displayName} ${commentText.trim()}` : commentText,
+        parentCommentId: replyTo?.id ?? null,
+      });
+    },
+    onSuccess: (created) => {
+      setCommentText('');
+      setReplyTo(null);
+      queryClient.setQueryData<Comment[]>(['newsComments', newsId], (prev) => [
+        ...(prev ?? []),
+        created,
+      ]);
+      queryClient.invalidateQueries({ queryKey: ['newsDetail', newsId] });
+      queryClient.invalidateQueries({ queryKey: ['newsFeed'] });
+    },
+    onError: (err) => {
+      Alert.alert('Comment failed', getFriendlyErrorMessage(err));
+    },
+  });
+
+  const isFollowingPublisher = useMemo(
+    () =>
+      Boolean(article?.publisherId && followedPublisherIds.includes(article.publisherId)),
+    [article, followedPublisherIds]
+  );
+
+  const handleOpenOriginal = async () => {
+    const url = article?.sourceUrl;
+    if (!url || !/^https?:\/\//i.test(url)) {
+      Alert.alert('Source link unavailable', 'This update was published directly without an external URL.');
+      return;
+    }
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Cannot open link', 'Unable to launch the publisher website.');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
+        <LoadingSkeleton count={3} />
+      </View>
+    );
+  }
+
+  if (isError) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
+        <ErrorState body={getFriendlyErrorMessage(error)} onRetry={() => refetch()} />
+      </View>
+    );
+  }
+
+  if (!article) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
+        <EmptyState
+          title="News story unavailable"
+          body="This news item may have been removed by editorial moderators."
+          actionLabel="Go back"
+          onAction={() => navigation.goBack()}
+        />
+      </View>
+    );
+  }
+
+  const labelMeta = NEWS_LABEL_META[article.label];
+
+  return (
+    <KeyboardAvoidingView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      behavior={Platform.OS === 'android' ? undefined : 'padding'}
+      keyboardVerticalOffset={88}
+    >
+      <ScrollView
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: 110 }}
+      >
+        <View
+          style={[
+            styles.card,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+              gap: spacing.md,
+            },
+          ]}
+        >
+          {/* Verification Label & Category */}
+          <View style={styles.badgeRow}>
+            <StatusPill label={labelMeta.title} tone={labelMeta.tone} />
+            <StatusPill label={NEWS_CATEGORY_LABELS[article.category]} tone="neutral" />
+            <StatusPill label={article.localitySnapshot.name} tone="brand" />
+          </View>
+
+          {labelMeta.requiresEditorialDisclaimer ? (
+            <View
+              style={[
+                styles.disclaimerBox,
+                {
+                  backgroundColor: colors.surfaceMuted,
+                  borderColor: colors.warning,
+                  borderRadius: radii.md,
+                  padding: spacing.md,
+                },
+              ]}
+            >
+              <View style={styles.rowCenter}>
+                <AlertTriangle size={16} color={colors.warning} />
+                <Text style={[typography.label, { color: colors.textPrimary, marginLeft: spacing.xs }]}>
+                  Unverified citizen submission notice
+                </Text>
+              </View>
+              <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]}>
+                {labelMeta.explanation} It must not be treated as confirmed journalism.
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Headline & Permitted Excerpt */}
+          <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
+
+          {article.thumbnailUrl ? (
+            <Image
+              source={{ uri: article.thumbnailUrl }}
+              style={[styles.heroImage, { borderRadius: radii.md, backgroundColor: colors.surfaceMuted }]}
+              resizeMode="cover"
+            />
+          ) : null}
+
+          <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24 }]}>
+            {article.excerpt}
+          </Text>
+
+          {/* Publisher Attribution Box */}
+          <View
+            style={[
+              styles.publisherBox,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                borderRadius: radii.md,
+                padding: spacing.md,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <View style={styles.publisherTop}>
+              <UserAvatar
+                name={article.publisherSnapshot.name}
+                uri={article.publisherSnapshot.logoUrl}
+                size="md"
+              />
+              <View style={{ flex: 1, marginLeft: spacing.sm }}>
+                <View style={styles.rowCenter}>
+                  <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}>
+                    {article.publisherSnapshot.name}
+                  </Text>
+                  {article.publisherSnapshot.isVerified ? (
+                    <VerificationBadge kind="publisher" compact />
+                  ) : null}
+                </View>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  {NEWS_SOURCE_TYPE_LABELS[article.sourceType]}
+                </Text>
+              </View>
+              {article.publisherId ? (
+                <AppButton
+                  title={isFollowingPublisher ? 'Following' : 'Follow'}
+                  size="sm"
+                  variant={isFollowingPublisher ? 'secondary' : 'primary'}
+                  loading={followPublisherPending}
+                  onPress={() =>
+                    toggleFollowPublisher({
+                      publisherId: article.publisherId!,
+                      publisherName: article.publisherSnapshot.name,
+                      currentlyFollowing: isFollowingPublisher,
+                    })
+                  }
+                />
+              ) : null}
+            </View>
+
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Published by source: {formatIndianDateTime(article.sourcePublishedAt)} · Listed in Goa
+              Connect: {formatIndianDateTime(article.ingestedAt)}
+            </Text>
+
+            {article.sourceUrl ? (
+              <AppButton
+                title={`Read full article on ${article.publisherSnapshot.name}`}
+                variant="outline"
+                fullWidth
+                onPress={handleOpenOriginal}
+                leftIcon={<ExternalLink size={16} color={colors.primary} />}
+              />
+            ) : null}
+          </View>
+
+          {/* Action Bar */}
+          <View style={[styles.actionsBar, { borderTopColor: colors.border, paddingTop: spacing.md }]}>
+            <Pressable
+              onPress={() => toggleLike({ article, currentlyLiked: liked })}
+              style={[
+                styles.actionPill,
+                { backgroundColor: liked ? colors.primaryLight : colors.surfaceMuted, borderRadius: radii.pill },
+              ]}
+            >
+              <Heart
+                size={16}
+                color={liked ? colors.primary : colors.textPrimary}
+                fill={liked ? colors.primary : 'transparent'}
+              />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
+                {article.engagement.likeCount}
+              </Text>
+            </Pressable>
+
+            <View
+              style={[
+                styles.actionPill,
+                { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+              ]}
+            >
+              <MessageCircle size={16} color={colors.textPrimary} />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
+                {comments.length}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => toggleBookmark({ article, currentlyBookmarked: bookmarked })}
+              style={[
+                styles.actionPill,
+                {
+                  backgroundColor: bookmarked ? colors.primaryLight : colors.surfaceMuted,
+                  borderRadius: radii.pill,
+                },
+              ]}
+            >
+              <Bookmark
+                size={16}
+                color={bookmarked ? colors.primary : colors.textPrimary}
+                fill={bookmarked ? colors.primary : 'transparent'}
+              />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
+                {bookmarked ? 'Saved' : 'Save'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => handleShareNews(article)}
+              style={[
+                styles.actionPill,
+                { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+              ]}
+            >
+              <Share2 size={16} color={colors.textPrimary} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => setReportVisible(true)}
+              style={[
+                styles.actionPill,
+                { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+              ]}
+            >
+              <Flag size={16} color={colors.error} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Correction History */}
+        <View
+          style={[
+            styles.card,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+              gap: spacing.sm,
+            },
+          ]}
+        >
+          <View style={styles.rowCenter}>
+            <History size={18} color={colors.primary} />
+            <Text style={[typography.h3, { color: colors.textPrimary, marginLeft: spacing.sm }]}>
+              Correction & Editorial History ({corrections.length})
+            </Text>
+          </View>
+          {corrections.length === 0 ? (
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              No post-publication corrections have been issued for this story. You can flag errors
+              using the report icon above.
+            </Text>
+          ) : (
+            corrections.map((corr) => (
+              <View
+                key={corr.id}
+                style={[
+                  styles.correctionRow,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    borderRadius: radii.md,
+                    padding: spacing.md,
+                  },
+                ]}
+              >
+                <Text style={[typography.label, { color: colors.warning }]}>
+                  Corrected {formatIndianDateTime(corr.correctedAt)}
+                </Text>
+                <Text style={[typography.bodySmall, { color: colors.textPrimary, marginTop: 4 }]}>
+                  {corr.summary}
+                </Text>
+                {corr.previousHeadline && corr.previousHeadline !== article.headline ? (
+                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]}>
+                    Previous headline: "{corr.previousHeadline}"
+                  </Text>
+                ) : null}
+              </View>
+            ))
+          )}
+        </View>
+
+        {/* Comments */}
+        <View
+          style={[
+            styles.card,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+              gap: spacing.md,
+            },
+          ]}
+        >
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>
+            Neighbourhood Discussion ({comments.length})
+          </Text>
+
+          {comments.length === 0 ? (
+            <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
+              Be the first neighbour in {article.localitySnapshot.name} to comment.
+            </Text>
+          ) : (
+            comments.map((c) => (
+              <View
+                key={c.id}
+                style={[
+                  styles.commentRow,
+                  {
+                    borderColor: colors.border,
+                    marginLeft: c.parentCommentId ? spacing.xl : 0,
+                  },
+                ]}
+              >
+                <View style={styles.rowCenter}>
+                  <UserAvatar
+                    name={c.authorSnapshot.displayName}
+                    uri={c.authorSnapshot.avatarUrl}
+                    size="sm"
+                  />
+                  <View style={{ flex: 1, marginLeft: spacing.sm }}>
+                    <Text style={[typography.label, { color: colors.textPrimary }]}>
+                      {c.authorSnapshot.displayName}
+                    </Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      {formatRelativeTime(c.createdAt)}
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => setReplyTo(c)}>
+                    <Text style={[typography.caption, { color: colors.primary }]}>Reply</Text>
+                  </Pressable>
+                </View>
+                <Text style={[typography.bodySmall, { color: colors.textPrimary, marginTop: 6 }]}>
+                  {c.body}
+                </Text>
+              </View>
+            ))
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Bottom Comment Bar */}
+      <View
+        style={[
+          styles.composerBar,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            padding: spacing.md,
+          },
+        ]}
+      >
+        {replyTo ? (
+          <View style={styles.replyBanner}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Replying to {replyTo.authorSnapshot.displayName}
+            </Text>
+            <Pressable onPress={() => setReplyTo(null)}>
+              <Text style={[typography.caption, { color: colors.error }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        <View style={styles.composerRow}>
+          <View style={{ flex: 1 }}>
+            <AppInput
+              placeholder="Add a local perspective..."
+              value={commentText}
+              onChangeText={setCommentText}
+              multiline
+            />
+          </View>
+          <Pressable
+            onPress={() => {
+              if (!commentText.trim() || commentMutation.isPending) return;
+              commentMutation.mutate();
+            }}
+            style={[styles.sendBtn, { backgroundColor: colors.primary }]}
+            accessibilityLabel="Post comment"
+          >
+            <Send size={18} color={colors.onPrimary} />
+          </Pressable>
+        </View>
+      </View>
+
+      <ContentReportModal
+        visible={reportVisible}
+        targetType="news"
+        targetId={article.id}
+        targetPath={`nextdoor/data/news/${article.id}`}
+        targetPreview={article.headline}
+        onClose={() => setReportVisible(false)}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  card: { borderWidth: 1 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  rowCenter: { flexDirection: 'row', alignItems: 'center' },
+  disclaimerBox: { borderWidth: 1 },
+  heroImage: { width: '100%', aspectRatio: 16 / 9 },
+  publisherBox: { borderWidth: 1 },
+  publisherTop: { flexDirection: 'row', alignItems: 'center' },
+  actionsBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    borderTopWidth: 1,
+  },
+  actionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  correctionRow: { borderWidth: 1 },
+  commentRow: {
+    borderTopWidth: 1,
+    paddingTop: 10,
+  },
+  composerBar: {
+    borderTopWidth: 1,
+  },
+  replyBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  composerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  sendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+});

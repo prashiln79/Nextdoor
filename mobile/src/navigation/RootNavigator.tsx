@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import {
   DefaultTheme,
   NavigationContainer,
+  useNavigationContainerRef,
   type Theme as NavigationTheme,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -20,11 +21,12 @@ import { PostDetailScreen } from '../features/feed/screens/PostDetailScreen';
 import { LocalityPrivacyAndFollowScreen } from '../features/onboarding/screens/LocalityPrivacyAndFollowScreen';
 import { NameAndAvatarScreen } from '../features/onboarding/screens/NameAndAvatarScreen';
 import { SelectLocalityHierarchyScreen } from '../features/onboarding/screens/SelectLocalityHierarchyScreen';
-import {
-  CreateCitizenReportShellScreen,
-  GenericDetailShellScreen,
-  NotificationsInboxScreen,
-} from '../features/placeholders/DetailRouteShells';
+import { NewsDetailScreen } from '../features/news/screens/NewsDetailScreen';
+import { useFcmNotificationWiring } from '../features/notifications/hooks/useNotifications';
+import { NotificationsScreen } from '../features/notifications/screens/NotificationsScreen';
+import type { NotificationRouteTarget } from '../features/notifications/services/notificationHelpers';
+import { CitizenReportDetailScreen } from '../features/reports/screens/CitizenReportDetailScreen';
+import { CreateCitizenReportScreen } from '../features/reports/screens/CreateCitizenReportScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
 import { PrivacyPolicyScreen } from '../features/profile/screens/PrivacyPolicyScreen';
@@ -107,6 +109,39 @@ function OnboardingNavigator(): React.JSX.Element {
 export function RootNavigator(): React.JSX.Element {
   const { isDark, colors } = useTheme();
   const { status, logout } = useAuth();
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
+
+  const handleNotificationNavigation = useCallback(
+    (target: NotificationRouteTarget) => {
+      if (!navigationRef.isReady()) return;
+      switch (target.screen) {
+        case 'PostDetail':
+          navigationRef.navigate('PostDetail', target.params);
+          break;
+        case 'NewsDetail':
+          navigationRef.navigate('NewsDetail', target.params);
+          break;
+        case 'CitizenReportDetail':
+          navigationRef.navigate('CitizenReportDetail', target.params);
+          break;
+        case 'UserProfile':
+          navigationRef.navigate('UserProfile', target.params);
+          break;
+        case 'VerificationRequest':
+          navigationRef.navigate('VerificationRequest');
+          break;
+        case 'MainTabs':
+          navigationRef.navigate('MainTabs', target.params);
+          break;
+        case 'Notifications':
+          navigationRef.navigate('Notifications');
+          break;
+      }
+    },
+    [navigationRef]
+  );
+
+  useFcmNotificationWiring(handleNotificationNavigation);
 
   const navTheme: NavigationTheme = {
     ...DefaultTheme,
@@ -139,6 +174,7 @@ export function RootNavigator(): React.JSX.Element {
 
   return (
     <NavigationContainer
+      ref={navigationRef}
       theme={navTheme}
       linking={status === 'authenticated' ? APP_LINKING_CONFIG : undefined}
     >
@@ -165,7 +201,7 @@ export function RootNavigator(): React.JSX.Element {
           <RootStack.Screen name="Search" component={SearchScreen} options={{ title: 'Search' }} />
           <RootStack.Screen
             name="Notifications"
-            component={NotificationsInboxScreen}
+            component={NotificationsScreen}
             options={{ title: 'Notifications' }}
           />
           <RootStack.Screen
@@ -175,7 +211,7 @@ export function RootNavigator(): React.JSX.Element {
           />
           <RootStack.Screen
             name="CreateCitizenReport"
-            component={CreateCitizenReportShellScreen}
+            component={CreateCitizenReportScreen}
             options={{ title: 'Report local issue', presentation: 'modal' }}
           />
           <RootStack.Screen
@@ -183,12 +219,16 @@ export function RootNavigator(): React.JSX.Element {
             component={PostDetailScreen}
             options={{ title: 'Post' }}
           />
-          <RootStack.Screen name="NewsDetail" options={{ title: 'Local News' }}>
-            {() => <GenericDetailShellScreen title="News Story" />}
-          </RootStack.Screen>
-          <RootStack.Screen name="CitizenReportDetail" options={{ title: 'Citizen Report' }}>
-            {() => <GenericDetailShellScreen title="Citizen Report Timeline" />}
-          </RootStack.Screen>
+          <RootStack.Screen
+            name="NewsDetail"
+            component={NewsDetailScreen}
+            options={{ title: 'Local News' }}
+          />
+          <RootStack.Screen
+            name="CitizenReportDetail"
+            component={CitizenReportDetailScreen}
+            options={{ title: 'Citizen Report' }}
+          />
           <RootStack.Screen
             name="UserProfile"
             component={UserProfileScreen}

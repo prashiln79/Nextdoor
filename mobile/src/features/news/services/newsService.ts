@@ -1,0 +1,327 @@
+import {
+  deleteDoc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  startAfter,
+  where,
+  writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
+} from '../../../config/firestoreClient';
+import { getFirebaseDb } from '../../../config/firebase';
+import { appCollection, appDoc } from '../../../config/firestorePaths';
+import {
+  CONTENT_LIMITS,
+  createCommentSchema,
+  type AuthorSnapshot,
+  type Bookmark,
+  type Comment,
+  type NewsCategory,
+  type NewsCorrection,
+  type NewsItem,
+  type Publisher,
+  type UserBadges,
+} from '../../../shared';
+import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
+import {
+  isNewsRelevantToLocality,
+  shouldShowNewsInPublicFeed,
+  sortNewsArticles,
+} from './newsHelpers';
+
+export interface NewsPageResult {
+  items: NewsItem[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+  likedByNewsId: Record<string, boolean>;
+}
+
+function isMissingIndexError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message) : '';
+  return code.includes('failed-precondition') || msg.toLowerCase().includes('requires an index');
+}
+
+export async function fetchLikedNewsIds(
+  userId: string | null | undefined,
+  newsIds: readonly string[]
+): Promise<Record<string, boolean>> {
+  if (!userId || newsIds.length === 0) return {};
+  const db = getFirebaseDb();
+  const unique = Array.from(new Set(newsIds));
+  const entries = await Promise.all(
+    unique.map(async (newsId) => {
+      try {
+        const snap = await getDoc(appDoc(db, 'news', newsId, 'reactions', userId));
+        return [newsId, snap.exists()] as const;
+      } catch {
+        return [newsId, false] as const;
+      }
+    })
+  );
+  return Object.fromEntries(entries);
+}
+
+export async function fetchNewsFeedPage(params: {
+  category: NewsCategory | 'all';
+  localityId: string;
+  localityAncestors: readonly string[];
+  followedOnly?: boolean;
+  followedPublisherIds?: readonly string[];
+  userId?: string | null;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+  pageSize?: number;
+}): Promise<NewsPageResult> {
+  const db = getFirebaseDb();
+  const pageSize = params.pageSize ?? CONTENT_LIMITS.FEED_PAGE_SIZE;
+  const followedSet = new Set(params.followedPublisherIds ?? []);
+  const newsRef = appCollection(db, 'news');
+
+  let docs: QueryDocumentSnapshot<DocumentData>[] = [];
+  let hasMore = false;
+
+  try {
+    const constraints = [
+      where('status', 'in', ['published', 'corrected']),
+      ...(params.category !== 'all' ? [where('category', '==', params.category)] : []),
+      orderBy('sourcePublishedAt', 'desc'),
+      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      limit(pageSize + 5),
+    ];
+    const snap = await getDocs(query(newsRef, ...constraints));
+    docs = snap.docs;
+    hasMore = docs.length > pageSize;
+  } catch (err) {
+    if (!isMissingIndexError(err)) {
+      throw err;
+    }
+    const fallbackSnap = await getDocs(
+      query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(60))
+    );
+    docs = fallbackSnap.docs;
+    hasMore = false;
+  }
+
+  let items = docs
+    .map((d) => d.data() as NewsItem)
+    .filter((item) => shouldShowNewsInPublicFeed(item))
+    .filter((item) => (params.category === 'all' ? true : item.category === params.category));
+
+  if (params.followedOnly) {
+    items = items.filter((item) => Boolean(item.publisherId && followedSet.has(item.publisherId)));
+  } else {
+    const localMatches = items.filter((item) =>
+      isNewsRelevantToLocality(item, params.localityId, params.localityAncestors)
+    );
+    if (localMatches.length > 0) {
+      items = localMatches;
+    }
+  }
+
+  items = sortNewsArticles(items).slice(0, pageSize);
+  const lastDoc = docs.length > 0 ? docs[Math.min(docs.length - 1, pageSize - 1)] ?? null : null;
+  const likedByNewsId = await fetchLikedNewsIds(
+    params.userId,
+    items.map((item) => item.id)
+  );
+
+  return {
+    items,
+    lastDoc,
+    hasMore,
+    likedByNewsId,
+  };
+}
+
+export async function fetchNewsById(newsId: string): Promise<NewsItem | null> {
+  const db = getFirebaseDb();
+  const snap = await getDoc(appDoc(db, 'news', newsId));
+  return snap.exists() ? (snap.data() as NewsItem) : null;
+}
+
+export async function fetchPublisherById(publisherId: string): Promise<Publisher | null> {
+  if (!publisherId) return null;
+  const db = getFirebaseDb();
+  const snap = await getDoc(appDoc(db, 'publishers', publisherId));
+  return snap.exists() ? (snap.data() as Publisher) : null;
+}
+
+export async function fetchNewsCorrections(newsId: string): Promise<NewsCorrection[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(appCollection(db, 'news', newsId, 'corrections'), orderBy('correctedAt', 'desc'))
+  );
+  return snap.docs.map((d) => d.data() as NewsCorrection);
+}
+
+export async function fetchNewsComments(newsId: string): Promise<Comment[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(appCollection(db, 'news', newsId, 'comments'), orderBy('createdAt', 'asc'), limit(100))
+  );
+  return snap.docs
+    .map((d) => d.data() as Comment)
+    .filter((c) => c.moderationStatus !== 'hidden' && c.moderationStatus !== 'removed');
+}
+
+export async function addNewsComment(params: {
+  newsId: string;
+  authorId: string;
+  authorSnapshot: AuthorSnapshot;
+  tokenBadges?: UserBadges | null;
+  body: string;
+  parentCommentId?: string | null;
+}): Promise<Comment> {
+  const parsed = createCommentSchema.safeParse({
+    body: params.body,
+    parentCommentId: params.parentCommentId ?? null,
+  });
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || 'Comment cannot be empty.');
+  }
+
+  const db = getFirebaseDb();
+  const newsRef = appDoc(db, 'news', params.newsId);
+  const newsSnap = await getDoc(newsRef);
+  if (!newsSnap.exists()) {
+    throw new Error('This news story is no longer available.');
+  }
+
+  const now = Date.now();
+  const commentId = `ncmt_${params.authorId.slice(0, 8)}_${now}`;
+  const commentRef = appDoc(db, 'news', params.newsId, 'comments', commentId);
+  const safeAuthorSnapshot: AuthorSnapshot = {
+    displayName: params.authorSnapshot.displayName,
+    avatarUrl: params.authorSnapshot.avatarUrl,
+    badges: resolveTokenSafeBadges(params.tokenBadges, params.authorSnapshot.badges),
+  };
+
+  const newComment: Comment = {
+    id: commentId,
+    authorId: params.authorId,
+    authorSnapshot: safeAuthorSnapshot,
+    body: parsed.data.body,
+    parentCommentId: parsed.data.parentCommentId,
+    replyCount: 0,
+    moderationStatus: 'active',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(commentRef, newComment);
+  batch.update(newsRef, {
+    'engagement.commentCount': increment(1),
+  });
+  await batch.commit();
+
+  return newComment;
+}
+
+export async function toggleNewsLike(params: {
+  newsId: string;
+  userId: string;
+}): Promise<boolean> {
+  const db = getFirebaseDb();
+  const newsRef = appDoc(db, 'news', params.newsId);
+  const reactionRef = appDoc(db, 'news', params.newsId, 'reactions', params.userId);
+
+  const [reactionSnap, newsSnap] = await Promise.all([getDoc(reactionRef), getDoc(newsRef)]);
+  if (!newsSnap.exists()) {
+    throw new Error('This news article is no longer available.');
+  }
+  const fresh = newsSnap.data() as NewsItem;
+  const batch = writeBatch(db);
+
+  if (reactionSnap.exists()) {
+    batch.delete(reactionRef);
+    if (fresh.engagement.likeCount > 0) {
+      batch.update(newsRef, { 'engagement.likeCount': increment(-1) });
+    }
+    await batch.commit();
+    return false;
+  }
+
+  batch.set(reactionRef, {
+    userId: params.userId,
+    type: 'like',
+    createdAt: Date.now(),
+  });
+  batch.update(newsRef, { 'engagement.likeCount': increment(1) });
+  await batch.commit();
+  return true;
+}
+
+export async function toggleNewsBookmark(params: {
+  article: NewsItem;
+  userId: string;
+}): Promise<boolean> {
+  const db = getFirebaseDb();
+  const bookmarkId = `news_${params.article.id}`;
+  const newsRef = appDoc(db, 'news', params.article.id);
+  const bmRef = appDoc(db, 'users', params.userId, 'bookmarks', bookmarkId);
+
+  const [bmSnap, newsSnap] = await Promise.all([getDoc(bmRef), getDoc(newsRef)]);
+  if (!newsSnap.exists()) {
+    throw new Error('This news article is no longer available.');
+  }
+  const fresh = newsSnap.data() as NewsItem;
+  const batch = writeBatch(db);
+
+  if (bmSnap.exists()) {
+    batch.delete(bmRef);
+    if (fresh.engagement.bookmarkCount > 0) {
+      batch.update(newsRef, { 'engagement.bookmarkCount': increment(-1) });
+    }
+    await batch.commit();
+    return false;
+  }
+
+  const bookmark: Bookmark = {
+    id: bookmarkId,
+    targetType: 'news',
+    targetId: params.article.id,
+    titleSnapshot: params.article.headline.slice(0, 140),
+    localityName: params.article.localitySnapshot.name,
+    createdAt: Date.now(),
+  };
+  batch.set(bmRef, bookmark);
+  batch.update(newsRef, { 'engagement.bookmarkCount': increment(1) });
+  await batch.commit();
+  return true;
+}
+
+export async function fetchFollowedPublisherIds(userId: string | undefined): Promise<string[]> {
+  if (!userId) return [];
+  const db = getFirebaseDb();
+  const snap = await getDocs(appCollection(db, 'users', userId, 'followedPublishers'));
+  return snap.docs.map((d) => d.id);
+}
+
+export async function toggleFollowPublisher(params: {
+  userId: string;
+  publisherId: string;
+  publisherName: string;
+  currentlyFollowing: boolean;
+}): Promise<boolean> {
+  const db = getFirebaseDb();
+  const ref = appDoc(db, 'users', params.userId, 'followedPublishers', params.publisherId);
+
+  if (params.currentlyFollowing) {
+    await deleteDoc(ref);
+    return false;
+  }
+
+  await setDoc(ref, {
+    publisherId: params.publisherId,
+    publisherName: params.publisherName,
+    createdAt: Date.now(),
+  });
+  return true;
+}
