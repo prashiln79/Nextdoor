@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.goaconnect.app",
+      "sha256_cert_fingerprints": [
+        "AD:E4:F2:4B:4E:90:B7:92:E9:BC:1C:FA:F4:91:B6:6A:CE:F8:94:FE:0B:C2:6E:60:7E:0A:BE:98:BC:FC:21:6D"
+      ]
+    }
+  }
+]
