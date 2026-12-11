@@ -10,6 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { RouterLink } from '@angular/router';
 import type {
   NewsCategory,
   Publisher,
@@ -39,6 +40,7 @@ import {
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
+    RouterLink,
   ],
   template: `
     <div class="page-head">
@@ -65,14 +67,30 @@ import {
     <div class="two-col">
       <mat-card class="panel">
         <h2>Connect Feed / API / Sitemap Source</h2>
+        @if (!loading && publishers.length === 0) {
+          <div class="warn-banner">
+            <div>
+              <strong>No publishers created yet.</strong> Add a publisher first (or onboard one
+              using the 5-step wizard), then attach feeds to it.
+            </div>
+            <a mat-stroked-button color="primary" routerLink="/dashboard/news/publishers">
+              Go to Publishers
+            </a>
+          </div>
+        }
         <div class="form-grid">
           <mat-form-field appearance="outline">
             <mat-label>Publisher</mat-label>
-            <mat-select [(ngModel)]="newPublisherId">
+            <mat-select [(ngModel)]="newPublisherId" [disabled]="publishers.length === 0">
               @for (p of publishers; track p.id) {
                 <mat-option [value]="p.id">{{ p.name }}</mat-option>
               }
             </mat-select>
+            @if (publishers.length === 0) {
+              <mat-hint>Create a publisher in Publishers first</mat-hint>
+            } @else if (!newPublisherId) {
+              <mat-hint>Select a publisher to enable saving</mat-hint>
+            }
           </mat-form-field>
 
           <mat-form-field appearance="outline">
@@ -135,6 +153,15 @@ import {
             Confirm & Save Source
           </button>
         </div>
+        @if (!newPublisherId && newFeedUrl.trim()) {
+          <div class="warn-text" style="margin-top: 8px;">
+            {{
+              publishers.length === 0
+                ? 'Cannot save source yet: create a Publisher first under News Management -> Publishers.'
+                : 'Select a Publisher above to enable Confirm & Save Source.'
+            }}
+          </div>
+        }
 
         @if (newTestPreview; as tr) {
           <div class="preview-box">
@@ -281,6 +308,11 @@ import {
       .muted { font-size: 12px; color: var(--gc-text-secondary); margin-top: 4px; }
       .preview-box { margin-top: 12px; padding: 10px; border-radius: 8px; background: var(--gc-bg); border: 1px solid var(--gc-border); font-size: 13px; }
       .warn-text { color: #a15500; font-size: 12px; margin-top: 4px; }
+      .warn-banner {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; border-radius: 8px;
+        background: #fff3e0; border: 1px solid #f59e0b; color: #7c2d12; font-size: 13px;
+      }
       .err-text { color: #b71c1c; font-size: 12px; margin-top: 4px; }
       .center-pad { padding: 32px; display: flex; justify-content: center; }
     `,
