@@ -29,19 +29,24 @@ In the Cloudflare Dashboard -> **R2 Object Storage -> Create bucket** (select **
 Add this CORS policy to **both** `goa-connect-media-public` and `goa-connect-media-private` (**Bucket -> Settings -> CORS Policy**) so Android Web/Expo Web and Angular Admin can perform direct presigned uploads/reads cleanly:
 
 ```json
-[
-  {
-    "AllowedOrigins": [
-      "https://prashiln79.github.io",
-      "http://localhost:8081",
-      "http://localhost:4200"
-    ],
-    "AllowedMethods": ["PUT", "GET", "HEAD"],
-    "AllowedHeaders": ["Content-Type", "Cache-Control"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
+{
+  "rules": [
+    {
+      "id": "Goa Connect Uploads",
+      "allowed": {
+        "origins": [
+          "https://prashiln79.github.io",
+          "http://localhost:8081",
+          "http://localhost:4200"
+        ],
+        "methods": ["PUT", "GET", "HEAD"],
+        "headers": ["Content-Type", "Cache-Control"]
+      },
+      "exposeHeaders": ["ETag"],
+      "maxAgeSeconds": 3600
+    }
+  ]
+}
 ```
 
 *(Native Android `XMLHttpRequest` direct `PUT` calls do not send a browser `Origin` header, while browsers/Expo Web/Admin require the explicit `AllowedOrigins` above.)*

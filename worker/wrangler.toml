@@ -6,7 +6,7 @@ compatibility_date = "2025-05-01"
 FIREBASE_PROJECT_ID = "money-manager-b394e"
 R2_PUBLIC_BUCKET_NAME = "goa-connect-media-public"
 R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
-R2_PUBLIC_BASE_URL = "https://media.goaconnect.app"
+R2_PUBLIC_BASE_URL = "https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev"
 ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
 
 [[r2_buckets]]
@@ -17,10 +17,9 @@ bucket_name = "goa-connect-media-public"
 binding = "R2_PRIVATE"
 bucket_name = "goa-connect-media-private"
 
-# Optional KV namespace for distributed upload rate limiting across Worker isolates:
-# [[kv_namespaces]]
-# binding = "RATE_LIMIT_KV"
-# id = "YOUR_KV_NAMESPACE_ID"
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "4c150dfe877240809313618485c6b25d"
 
 # Required Cloudflare Secrets (NEVER commit values to git):
 # npx wrangler secret put R2_ACCOUNT_ID

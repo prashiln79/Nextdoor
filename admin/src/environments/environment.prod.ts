@@ -4,7 +4,7 @@ export const environment: FirebaseWebEnvironment = {
   production: true,
   useEmulators: false,
   appName: 'Goa Connect Admin',
-  r2WorkerUrl: 'https://goa-connect-media-worker.YOUR_SUBDOMAIN.workers.dev',
+  r2WorkerUrl: 'https://goa-connect-media-worker.prashiln79.workers.dev',
   firebase: {
     apiKey: 'REPLACE_AT_BUILD_OR_FIREBASE_CONFIG',
     authDomain: 'goa-connect-prod.firebaseapp.com',
