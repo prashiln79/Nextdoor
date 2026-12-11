@@ -1,15 +1,15 @@
 # Goa Connect — Implementation Checklist
 
 ## Step 0: Monorepo, Tooling, Shared Core & CI Foundation
-- [x] Root workspace (`package.json`, `tsconfig.base.json`, `.gitignore`)
-- [x] `packages/shared`: strict TypeScript types, Zod schemas, state-machine validators, Goa locality seed hierarchy, `en-IN` formatters, unit tests
-- [x] `apps/mobile`: Android-only Expo Dev Build (`app.config.ts`, `eas.json`, `@react-native-firebase/*` plugins, Play Store compliance plugin, design-system tokens)
-- [x] `apps/admin`: Angular + TypeScript + Angular Material standalone app scaffold configured for GitHub Pages (`--base-href`)
-- [x] GitHub Actions CI (`ts:check`, shared/mobile tests, Angular build) + GitHub Pages deploy workflow for `apps/admin`
+- [x] Root workspace (`package.json`, `tsconfig.base.json`, `.gitignore`, `.easignore`)
+- [x] `mobile/src/shared` & `admin/src/app/shared`: strict TypeScript types, Zod schemas, state-machine validators, Goa locality seed hierarchy, `en-IN` formatters, unit tests
+- [x] `mobile`: Android-only Expo Dev Build (`app.config.ts`, `eas.json`, `@react-native-firebase/*` plugins, Play Store compliance plugin, design-system tokens)
+- [x] `admin`: Angular + TypeScript + Angular Material standalone app scaffold configured for GitHub Pages (`--base-href`)
+- [x] GitHub Actions CI (`ts:check`, mobile/shared tests, Angular build) + GitHub Pages deploy workflow for `admin`
 
 ## Step 1: Database Design, Goa Seed & Console Rules
 - [x] Firebase Console rules configured for shared `money-manager-b394e` project under `nextdoor/` namespace
-- [x] Full 474-node Goa locality seed hierarchy bundled in `packages/shared` (`India -> Goa -> North/South Goa -> 12 Talukas -> Cities/Towns/Villages/Wards`)
+- [x] Full 474-node Goa locality seed hierarchy bundled in `mobile/src/shared` (`India -> Goa -> North/South Goa -> 12 Talukas -> Cities/Towns/Villages/Wards`)
 
 ## Step 2: Mobile Design System & 5-Tab Navigation Shell
 - [x] Central theme provider (Light primary + Dark mode) & typography/spacing tokens
@@ -40,7 +40,7 @@
 - [ ] Marketplace Phase 1 feature-flagged preview screen (Tab 4)
 - [ ] Notifications inbox, category settings, FCM deep linking
 
-## Step 7: Angular Admin Dashboard (`apps/admin`)
+## Step 7: Angular Admin Dashboard (`admin`)
 - [ ] Auth login + Custom Claims guard (`admin` / `moderator`)
 - [ ] Responsive Angular Material light-theme shell
 - [ ] Dashboard KPIs & active localities analytics

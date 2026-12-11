@@ -1,0 +1,250 @@
+export const USER_ROLES = ['user', 'moderator', 'admin'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const ACCOUNT_STATUSES = ['active', 'suspended', 'deleted'] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+export const LOCALITY_LEVELS = [
+  'country',
+  'state',
+  'district',
+  'taluka',
+  'city_village',
+  'ward',
+] as const;
+export type LocalityLevel = (typeof LOCALITY_LEVELS)[number];
+
+export const POST_TYPES = [
+  'text',
+  'photo',
+  'multi_photo',
+  'video',
+  'question',
+  'recommendation',
+  'announcement',
+  'poll',
+] as const;
+export type PostType = (typeof POST_TYPES)[number];
+
+export const POST_VISIBILITIES = ['public', 'locality', 'group'] as const;
+export type PostVisibility = (typeof POST_VISIBILITIES)[number];
+
+export const GROUP_VISIBILITIES = ['public', 'private'] as const;
+export type GroupVisibility = (typeof GROUP_VISIBILITIES)[number];
+
+export const MODERATION_STATUSES = [
+  'active',
+  'under_review',
+  'hidden',
+  'removed',
+] as const;
+export type ModerationStatus = (typeof MODERATION_STATUSES)[number];
+
+export const NEWS_CATEGORIES = [
+  'goa_news',
+  'local_news',
+  'government',
+  'infrastructure',
+  'roads',
+  'education',
+  'tourism',
+  'environment',
+  'business',
+  'agriculture',
+  'sports',
+  'events',
+] as const;
+export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
+
+export const NEWS_LABELS = [
+  'verified_news',
+  'official_update',
+  'citizen_report',
+  'under_review',
+  'sponsored',
+] as const;
+export type NewsLabel = (typeof NEWS_LABELS)[number];
+
+export const NEWS_SOURCE_TYPES = [
+  'publisher',
+  'journalist',
+  'official',
+  'admin',
+  'citizen',
+] as const;
+export type NewsSourceType = (typeof NEWS_SOURCE_TYPES)[number];
+
+export const NEWS_STATUSES = [
+  'pending_review',
+  'published',
+  'rejected',
+  'removed',
+  'corrected',
+] as const;
+export type NewsStatus = (typeof NEWS_STATUSES)[number];
+
+export const CITIZEN_REPORT_CATEGORIES = [
+  'road_damage',
+  'water_supply',
+  'electricity',
+  'garbage',
+  'streetlight',
+  'traffic',
+  'infrastructure',
+  'environment',
+  'public_safety',
+] as const;
+export type CitizenReportCategory = (typeof CITIZEN_REPORT_CATEGORIES)[number];
+
+export const CITIZEN_REPORT_STATUSES = [
+  'submitted',
+  'under_review',
+  'verified',
+  'forwarded_to_authority',
+  'action_taken',
+  'resolved',
+  'rejected',
+] as const;
+export type CitizenReportStatus = (typeof CITIZEN_REPORT_STATUSES)[number];
+
+/**
+ * Valid server-enforced lifecycle transitions for citizen civic reports.
+ */
+export const CITIZEN_REPORT_TRANSITIONS: Record<
+  CitizenReportStatus,
+  readonly CitizenReportStatus[]
+> = {
+  submitted: ['under_review', 'verified', 'rejected'],
+  under_review: ['verified', 'forwarded_to_authority', 'rejected'],
+  verified: ['forwarded_to_authority', 'action_taken', 'resolved', 'rejected'],
+  forwarded_to_authority: ['action_taken', 'resolved', 'rejected'],
+  action_taken: ['resolved', 'rejected'],
+  resolved: [],
+  rejected: ['under_review'],
+};
+
+export const CONTENT_REPORT_TARGET_TYPES = [
+  'post',
+  'comment',
+  'news',
+  'citizenReport',
+  'group',
+  'user',
+  'business',
+] as const;
+export type ContentReportTargetType = (typeof CONTENT_REPORT_TARGET_TYPES)[number];
+
+export const CONTENT_REPORT_REASONS = [
+  'spam',
+  'harassment',
+  'misinformation',
+  'hate_speech',
+  'privacy_violation',
+  'inappropriate_media',
+  'scam_or_fraud',
+  'other',
+] as const;
+export type ContentReportReason = (typeof CONTENT_REPORT_REASONS)[number];
+
+export const CONTENT_REPORT_STATUSES = [
+  'pending',
+  'reviewing',
+  'action_taken',
+  'dismissed',
+] as const;
+export type ContentReportStatus = (typeof CONTENT_REPORT_STATUSES)[number];
+
+export const VERIFICATION_TYPES = ['resident', 'publisher', 'business'] as const;
+export type VerificationType = (typeof VERIFICATION_TYPES)[number];
+
+export const VERIFICATION_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
+
+export const NOTIFICATION_TYPES = [
+  'post_like',
+  'post_comment',
+  'comment_reply',
+  'new_follower',
+  'locality_post',
+  'local_news',
+  'emergency_alert',
+  'citizen_report_update',
+  'verification_update',
+  'event_reminder',
+  'group_activity',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const SUPPORTED_LANGUAGES = ['en', 'kok', 'mr', 'hi'] as const;
+export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+
+export const MARKETPLACE_CATEGORIES = [
+  'furniture',
+  'electronics',
+  'vehicles',
+  'home_appliances',
+  'household',
+  'gardening',
+  'sports_equipment',
+  'free_items',
+] as const;
+export type MarketplaceCategory = (typeof MARKETPLACE_CATEGORIES)[number];
+
+export const BUSINESS_CATEGORIES = [
+  'restaurants',
+  'hotels',
+  'shops',
+  'electricians',
+  'plumbers',
+  'mechanics',
+  'healthcare',
+  'travel_operators',
+  'local_professionals',
+  'home_services',
+] as const;
+export type BusinessCategory = (typeof BUSINESS_CATEGORIES)[number];
+
+export const EVENT_CATEGORIES = [
+  'festivals',
+  'cultural',
+  'sports',
+  'workshops',
+  'music',
+  'community_meetings',
+  'religious_social',
+  'educational',
+] as const;
+export type EventCategory = (typeof EVENT_CATEGORIES)[number];
+
+export const ALERT_SEVERITIES = ['advisory', 'warning', 'emergency'] as const;
+export type AlertSeverity = (typeof ALERT_SEVERITIES)[number];
+
+export const CONTENT_LIMITS = {
+  DISPLAY_NAME_MIN: 2,
+  DISPLAY_NAME_MAX: 50,
+  BIO_MAX: 250,
+  POST_BODY_MAX: 3000,
+  POST_MEDIA_MAX: 10,
+  COMMENT_BODY_MAX: 1000,
+  NEWS_HEADLINE_MAX: 160,
+  NEWS_EXCERPT_MAX: 500,
+  CITIZEN_REPORT_TITLE_MAX: 140,
+  CITIZEN_REPORT_DESC_MAX: 2500,
+  CITIZEN_REPORT_MEDIA_MAX: 5,
+  CONTENT_REPORT_DETAILS_MAX: 1000,
+  LOCALITY_ANCESTORS_MAX: 6,
+  IMAGE_MAX_BYTES: 10 * 1024 * 1024,
+  VIDEO_MAX_BYTES: 50 * 1024 * 1024,
+  FEED_PAGE_SIZE: 15,
+} as const;
+
+export const REMOTE_CONFIG_DEFAULTS = {
+  app_display_name: 'Goa Connect',
+  marketplace_enabled: false,
+  groups_enabled: false,
+  events_enabled: false,
+  businesses_enabled: false,
+  rss_ingestion_enabled: false,
+  video_posts_enabled: false,
+  max_followed_localities: 15,
+} as const;

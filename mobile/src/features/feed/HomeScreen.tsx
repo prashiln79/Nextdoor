@@ -1,0 +1,614 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Linking,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Camera, Newspaper } from 'lucide-react-native';
+import type { MediaAttachment, NewsItem, Post } from "../../shared";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  FeedFilter,
+  LoadingSkeleton,
+  NewsCard,
+  OfflineBanner,
+  SocialPostCard,
+  UserAvatar,
+  useTheme,
+} from '../../design-system';
+import { useTranslation } from 'react-i18next';
+import { getFriendlyErrorMessage } from '../../services/errorHandler';
+import { useLocalityStore } from '../../store/localityStore';
+import { useUiPrefsStore } from '../../store/uiPrefsStore';
+import { useAuth } from '../auth/context/AuthContext';
+import { ContentReportModal } from '../moderation/ContentReportModal';
+import {
+  fetchUserPublicProfile,
+  isFollowingUser,
+  toggleFollowUser,
+} from '../profile/services/profileService';
+import { MediaGalleryViewer } from './components/MediaGalleryViewer';
+import { PostActionsSheet } from './components/PostActionsSheet';
+import {
+  useHomeFeedQuery,
+  useLocalNewsCarouselQuery,
+  usePostEngagementActions,
+  useUserBookmarksSet,
+} from './hooks/usePostFeed';
+
+export interface HomeScreenProps {
+  onOpenCreate?: () => void;
+}
+
+const FILTER_SUBTITLES = {
+  for_you: 'Recommended updates in your neighbourhood & followed localities',
+  nearby: 'Posts across surrounding towns and villages',
+  following: 'Updates from neighbours you follow',
+  latest: 'Latest posts across Goa',
+  my_locality: 'Posts strictly inside your selected locality',
+} as const;
+
+export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element {
+  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { t } = useTranslation();
+  const navigation = useNavigation();
+  const queryClient = useQueryClient();
+  const { firebaseUser, profile } = useAuth();
+  const myUid = firebaseUser?.uid ?? profile?.id ?? null;
+
+  const isOffline = useUiPrefsStore((s) => s.isOffline);
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const activeFeedFilter = useLocalityStore((s) => s.activeFeedFilter);
+  const setActiveFeedFilter = useLocalityStore((s) => s.setActiveFeedFilter);
+
+  const feedQuery = useHomeFeedQuery();
+  const newsQuery = useLocalNewsCarouselQuery();
+  const { bookmarkedPostIds } = useUserBookmarksSet();
+  const { toggleLike, toggleBookmark, deletePost, sharePost } =
+    usePostEngagementActions();
+
+  const [actionPost, setActionPost] = useState<Post | null>(null);
+  const [followingActionAuthor, setFollowingActionAuthor] = useState(false);
+  const [confirmDeletePost, setConfirmDeletePost] = useState<Post | null>(null);
+  const [reportTargetPost, setReportTargetPost] = useState<Post | null>(null);
+  const [galleryState, setGalleryState] = useState<{
+    visible: boolean;
+    media: readonly MediaAttachment[];
+    index: number;
+  }>({ visible: false, media: [], index: 0 });
+
+  const posts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Post[] = [];
+    for (const page of feedQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [feedQuery.data?.pages]);
+
+  const likedMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const page of feedQuery.data?.pages ?? []) {
+      Object.assign(map, page.likedByPostId);
+    }
+    return map;
+  }, [feedQuery.data?.pages]);
+
+  const lastEmptyReason = feedQuery.data?.pages?.[0]?.emptyReason;
+
+  const handleOpenPostActions = useCallback(
+    async (post: Post) => {
+      setActionPost(post);
+      setFollowingActionAuthor(false);
+      if (myUid && post.authorId !== myUid) {
+        try {
+          const following = await isFollowingUser(myUid, post.authorId);
+          setFollowingActionAuthor(following);
+        } catch {
+          // Ignore non-fatal lookup error
+        }
+      }
+    },
+    [myUid]
+  );
+
+  const handleToggleFollowAuthor = useCallback(
+    async (post: Post) => {
+      if (!profile || post.authorId === profile.id) return;
+      try {
+        const target = await fetchUserPublicProfile(post.authorId);
+        if (!target) {
+          Alert.alert('Profile unavailable', 'Could not load neighbour details.');
+          return;
+        }
+        const nowFollowing = await toggleFollowUser({
+          me: profile,
+          target,
+          currentlyFollowing: followingActionAuthor,
+        });
+        setFollowingActionAuthor(nowFollowing);
+        void queryClient.invalidateQueries({ queryKey: ['isFollowing', profile.id, post.authorId] });
+        void queryClient.invalidateQueries({ queryKey: ['homeFeed', 'following'] });
+      } catch (err) {
+        Alert.alert('Could not update follow', getFriendlyErrorMessage(err));
+      }
+    },
+    [followingActionAuthor, profile, queryClient]
+  );
+
+  const handleOpenAuthor = useCallback(
+    (authorId: string) => {
+      if (myUid && authorId === myUid) {
+        navigation.navigate('MainTabs', { screen: 'ProfileTab' });
+      } else {
+        navigation.navigate('UserProfile', { userId: authorId });
+      }
+    },
+    [myUid, navigation]
+  );
+
+  const handleShareNews = useCallback(async (article: NewsItem) => {
+    try {
+      await Share.share({
+        message: `${article.headline}\nSource: ${article.sourceName}\n${article.sourceUrl}`,
+      });
+    } catch {
+      // Ignore cancel
+    }
+  }, []);
+
+  const handleRefresh = useCallback(() => {
+    void Promise.all([feedQuery.refetch(), newsQuery.refetch()]);
+  }, [feedQuery, newsQuery]);
+
+  const handleEndReached = useCallback(() => {
+    if (feedQuery.hasNextPage && !feedQuery.isFetchingNextPage) {
+      void feedQuery.fetchNextPage();
+    }
+  }, [feedQuery]);
+
+  const renderListHeader = useCallback(() => {
+    const newsItems = newsQuery.data ?? [];
+
+    return (
+      <View style={{ gap: spacing.md, marginBottom: spacing.sm }}>
+        {/* Compact Quick Composer Bar */}
+        <View
+          style={[
+            styles.composerCard,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.md,
+            },
+          ]}
+        >
+          <View style={styles.composerTop}>
+            <UserAvatar
+              name={profile?.displayName ?? 'Neighbour'}
+              uri={profile?.avatarUrl ?? null}
+              size="sm"
+            />
+            <Pressable
+              onPress={() => navigation.navigate('CreatePost', { initialType: 'text' })}
+              accessibilityRole="button"
+              accessibilityLabel={`Post in ${activeLocality.name}`}
+              style={[
+                styles.composerInputPill,
+                {
+                  backgroundColor: colors.surfaceMuted,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.md,
+                  marginLeft: spacing.sm,
+                },
+              ]}
+            >
+              <Text style={[typography.bodySmall, { color: colors.textSecondary }]} numberOfLines={1}>
+                What's happening in {activeLocality.name}?
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.composerQuickRow, { borderTopColor: colors.border, marginTop: spacing.sm, paddingTop: spacing.sm }]}>
+            <Pressable
+              onPress={() =>
+                navigation.navigate('CreatePost', { initialType: 'photo', openPicker: true })
+              }
+              style={styles.composerShortcut}
+            >
+              <Camera size={16} color={colors.primary} />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
+                Photo
+              </Text>
+            </Pressable>
+
+            <View style={[styles.shortcutDivider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              onPress={() => navigation.navigate('CreatePost', { initialType: 'question' })}
+              style={styles.composerShortcut}
+            >
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                Ask Neighbours
+              </Text>
+            </Pressable>
+
+            <View style={[styles.shortcutDivider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              onPress={() => navigation.navigate('CreateCitizenReport')}
+              style={styles.composerShortcut}
+            >
+              <AlertTriangle size={15} color={colors.warning} />
+              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
+                Report Issue
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Today's Local News Carousel */}
+        <View style={styles.sectionHeader}>
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>
+            {t('feed.todaysNews')} · {activeLocality.name}
+          </Text>
+          <Text
+            onPress={() => navigation.navigate('MainTabs', { screen: 'NewsTab' })}
+            style={[typography.label, { color: colors.primary }]}
+          >
+            {t('feed.seeAll')}
+          </Text>
+        </View>
+
+        {newsQuery.isLoading ? (
+          <View
+            style={[
+              styles.newsLoadingCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: radii.lg,
+                padding: spacing.lg,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: spacing.sm }]}>
+              Loading local news...
+            </Text>
+          </View>
+        ) : newsItems.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: spacing.md, paddingRight: spacing.lg }}
+          >
+            {newsItems.map((article) => (
+              <NewsCard
+                key={article.id}
+                article={article}
+                variant="carousel"
+                onPressCard={() => navigation.navigate('NewsDetail', { newsId: article.id })}
+                onPressReadOriginal={() => void Linking.openURL(article.sourceUrl)}
+                onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
+                onPressShare={() => void handleShareNews(article)}
+              />
+            ))}
+          </ScrollView>
+        ) : (
+          <Pressable
+            onPress={() => navigation.navigate('MainTabs', { screen: 'NewsTab' })}
+            style={[
+              styles.newsNoticeCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+              },
+            ]}
+          >
+            <Newspaper size={18} color={colors.primary} />
+            <Text style={[typography.bodySmall, { color: colors.textSecondary, flex: 1, marginLeft: spacing.sm }]}>
+              Verified Goa & {activeLocality.name} news stories will appear here as approved publishers publish updates.
+            </Text>
+          </Pressable>
+        )}
+
+        {/* Feed Scope Subtitle */}
+        <View style={styles.feedMetaRow}>
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>
+            {t(`feed.filters.${activeFeedFilter}`)}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+            {FILTER_SUBTITLES[activeFeedFilter]}
+          </Text>
+        </View>
+      </View>
+    );
+  }, [
+    activeFeedFilter,
+    activeLocality.name,
+    colors.border,
+    colors.primary,
+    colors.surface,
+    colors.surfaceMuted,
+    colors.textPrimary,
+    colors.textSecondary,
+    colors.warning,
+    handleShareNews,
+    navigation,
+    newsQuery.data,
+    newsQuery.isLoading,
+    profile?.avatarUrl,
+    profile?.displayName,
+    radii.card,
+    radii.lg,
+    radii.pill,
+    shadows.subtle,
+    spacing.lg,
+    spacing.md,
+    spacing.sm,
+    t,
+    typography.bodySmall,
+    typography.caption,
+    typography.h3,
+    typography.label,
+  ]);
+
+  const renderEmpty = useCallback(() => {
+    if (feedQuery.isLoading) {
+      return <LoadingSkeleton count={3} />;
+    }
+    if (feedQuery.isError) {
+      return (
+        <ErrorState
+          body={getFriendlyErrorMessage(
+            feedQuery.error,
+            'Could not load your neighbourhood feed right now.'
+          )}
+          onRetry={() => void feedQuery.refetch()}
+        />
+      );
+    }
+    if (activeFeedFilter === 'following' && lastEmptyReason === 'not_following_anyone') {
+      return (
+        <EmptyState
+          title="Not following any neighbours yet"
+          body="Tap any neighbour's name on a post to follow their updates here."
+          actionLabel="Explore Nearby"
+          onAction={() => setActiveFeedFilter('nearby')}
+        />
+      );
+    }
+    return (
+      <EmptyState
+        title={t('feed.emptyTitle')}
+        body={t('feed.emptyBody', { locality: activeLocality.name })}
+        actionLabel="Share first update"
+        onAction={onOpenCreate ?? (() => navigation.navigate('CreatePost'))}
+      />
+    );
+  }, [
+    activeFeedFilter,
+    activeLocality.name,
+    feedQuery,
+    lastEmptyReason,
+    navigation,
+    onOpenCreate,
+    setActiveFeedFilter,
+    t,
+  ]);
+
+  const renderFooter = useCallback(() => {
+    if (feedQuery.isFetchingNextPage) {
+      return (
+        <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
+          <ActivityIndicator size="small" color={colors.primary} />
+        </View>
+      );
+    }
+    if (posts.length > 0 && !feedQuery.hasNextPage) {
+      return (
+        <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            You're all caught up in {activeLocality.name}
+          </Text>
+        </View>
+      );
+    }
+    return null;
+  }, [
+    activeLocality.name,
+    colors.primary,
+    colors.textSecondary,
+    feedQuery.hasNextPage,
+    feedQuery.isFetchingNextPage,
+    posts.length,
+    spacing.lg,
+    typography.caption,
+  ]);
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {isOffline ? <OfflineBanner message={t('feed.offlineBanner')} /> : null}
+
+      <FeedFilter selected={activeFeedFilter} onSelect={setActiveFeedFilter} />
+
+      <FlatList
+        data={posts}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <SocialPostCard
+            post={item}
+            liked={Boolean(likedMap[item.id])}
+            bookmarked={bookmarkedPostIds.has(item.id)}
+            onPressCard={() => navigation.navigate('PostDetail', { postId: item.id })}
+            onPressAuthor={() => handleOpenAuthor(item.authorId)}
+            onPressMedia={(index) =>
+              setGalleryState({ visible: true, media: item.media, index })
+            }
+            onPressLike={() =>
+              toggleLike({ post: item, currentlyLiked: Boolean(likedMap[item.id]) })
+            }
+            onPressComment={() => navigation.navigate('PostDetail', { postId: item.id })}
+            onPressBookmark={() =>
+              toggleBookmark({
+                post: item,
+                currentlyBookmarked: bookmarkedPostIds.has(item.id),
+              })
+            }
+            onPressShare={() => void sharePost(item)}
+            onPressMore={() => void handleOpenPostActions(item)}
+          />
+        )}
+        ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
+        ListHeaderComponent={renderListHeader}
+        ListEmptyComponent={renderEmpty}
+        ListFooterComponent={renderFooter}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.45}
+        refreshControl={
+          <RefreshControl
+            refreshing={feedQuery.isRefetching && !feedQuery.isFetchingNextPage}
+            onRefresh={handleRefresh}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        }
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: spacing.xxxl + 72,
+        }}
+      />
+
+      <PostActionsSheet
+        visible={Boolean(actionPost)}
+        post={actionPost}
+        isOwnPost={Boolean(actionPost && myUid && actionPost.authorId === myUid)}
+        isBookmarked={Boolean(actionPost && bookmarkedPostIds.has(actionPost.id))}
+        isFollowingAuthor={followingActionAuthor}
+        onClose={() => setActionPost(null)}
+        onPressEdit={(post) =>
+          navigation.navigate('CreatePost', { editPostId: post.id })
+        }
+        onPressDelete={(post) => setConfirmDeletePost(post)}
+        onPressToggleBookmark={(post) =>
+          toggleBookmark({
+            post,
+            currentlyBookmarked: bookmarkedPostIds.has(post.id),
+          })
+        }
+        onPressShare={(post) => void sharePost(post)}
+        onPressViewAuthor={(post) => handleOpenAuthor(post.authorId)}
+        onPressToggleFollowAuthor={(post) => void handleToggleFollowAuthor(post)}
+        onPressReport={(post) => setReportTargetPost(post)}
+      />
+
+      <ConfirmDialog
+        visible={Boolean(confirmDeletePost)}
+        title="Delete this post?"
+        body="This post and its comments will be permanently removed for your neighbourhood."
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        destructive
+        onCancel={() => setConfirmDeletePost(null)}
+        onConfirm={() => {
+          const target = confirmDeletePost;
+          setConfirmDeletePost(null);
+          if (target) {
+            void deletePost(target.id);
+          }
+        }}
+      />
+
+      <ContentReportModal
+        visible={Boolean(reportTargetPost)}
+        targetType="post"
+        targetId={reportTargetPost?.id ?? ''}
+        targetPath={reportTargetPost ? `nextdoor/data/posts/${reportTargetPost.id}` : ''}
+        targetPreview={reportTargetPost?.body}
+        onClose={() => setReportTargetPost(null)}
+      />
+
+      <MediaGalleryViewer
+        visible={galleryState.visible}
+        media={galleryState.media}
+        initialIndex={galleryState.index}
+        onClose={() => setGalleryState({ visible: false, media: [], index: 0 })}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  composerCard: {
+    borderWidth: 1,
+  },
+  composerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  composerInputPill: {
+    flex: 1,
+    height: 40,
+    justifyContent: 'center',
+  },
+  composerQuickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    borderTopWidth: 1,
+  },
+  composerShortcut: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  shortcutDivider: {
+    width: 1,
+    height: 16,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  newsLoadingCard: {
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  newsNoticeCard: {
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  feedMetaRow: {
+    marginTop: 4,
+    gap: 2,
+  },
+});

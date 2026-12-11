@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import {
+  GOA_LOCALITIES_SEED,
+  buildLocalitySnapshot,
+  createCommentSchema,
+  createContentReportSchema,
+  createPostSchema,
+  type Comment,
+  type Post,
+  type UserBadges,
+} from "../src/shared";
+import {
+  ZERO_ENGAGEMENT_COUNTERS,
+  ZERO_USER_BADGES,
+  buildCommentThreads,
+  formatPostShareText,
+  mergeAndSortFeedPosts,
+  resolveForYouLocalityTargets,
+  resolveNearbyScopeLocalityId,
+  resolvePostTypeForMedia,
+  resolveTokenSafeBadges,
+  sanitizeLocalitySnapshot,
+} from '../src/features/feed/services/feedHelpers';
+
+console.log('--- RUNNING STEP 5 HOME FEED & SOCIAL POSTS TESTS ---');
+
+const byId = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+const panaji = byId.get('loc_in_ga_ng_tiswadi_panaji')!;
+const margao = byId.get('loc_in_ga_sg_salcete_margao')!;
+const pon = byId.get('loc_in_ga_ng_ponda_ponda_town')!;
+const altinho = byId.get('loc_in_ga_ng_tiswadi_panaji_altinho')!;
+const goa = byId.get('loc_in_ga')!;
+
+const panajiSnap = buildLocalitySnapshot(panaji, byId);
+const margaoSnap = buildLocalitySnapshot(margao, byId);
+const pondaSnap = buildLocalitySnapshot(pon, byId);
+const altinhoSnap = buildLocalitySnapshot(altinho, byId);
+
+// 1. Token-safe author badges never spoof ungranted claims
+{
+  const staleProfileBadges: UserBadges = {
+    verifiedResident: true,
+    verifiedLocalityId: panaji.id,
+    verifiedPublisher: true,
+    verifiedBusiness: false,
+  };
+  assert.deepEqual(
+    resolveTokenSafeBadges(null, staleProfileBadges),
+    ZERO_USER_BADGES
+  );
+
+  const tokenBadges: UserBadges = {
+    verifiedResident: true,
+    verifiedLocalityId: panaji.id,
+    verifiedPublisher: false,
+    verifiedBusiness: false,
+  };
+  const safe = resolveTokenSafeBadges(tokenBadges, staleProfileBadges);
+  assert.equal(safe.verifiedResident, true);
+  assert.equal(safe.verifiedLocalityId, panaji.id);
+  assert.equal(safe.verifiedPublisher, false);
+  console.log('PASS 1: Token-safe author badge clamping verified');
+}
+
+// 2. Post type media resolution & locality scope resolvers
+{
+  assert.equal(resolvePostTypeForMedia('text', 0), 'text');
+  assert.equal(resolvePostTypeForMedia('text', 1), 'photo');
+  assert.equal(resolvePostTypeForMedia('photo', 3), 'multi_photo');
+  assert.equal(resolvePostTypeForMedia('question', 2), 'question');
+  assert.equal(resolvePostTypeForMedia('announcement', 1), 'announcement');
+
+  assert.equal(
+    resolveNearbyScopeLocalityId(altinho.id, altinho.ancestors),
+    panaji.id
+  );
+  assert.equal(
+    resolveNearbyScopeLocalityId(panaji.id, panaji.ancestors),
+    'loc_in_ga_ng_tiswadi'
+  );
+  assert.equal(resolveNearbyScopeLocalityId(goa.id, goa.ancestors), goa.id);
+
+  const targets = resolveForYouLocalityTargets(panajiSnap, [
+    panajiSnap,
+    margaoSnap,
+    pondaSnap,
+    altinhoSnap,
+  ]);
+  assert.deepEqual(targets, [panajiSnap.id, margaoSnap.id, pondaSnap.id]);
+  console.log('PASS 2: Post type resolution & locality feed scopes verified');
+}
+
+// 3. Feed deduplication & chronological sorting
+{
+  const makePost = (id: string, createdAt: number, updatedAt = createdAt): Post => ({
+    id,
+    authorId: 'user_1',
+    authorSnapshot: {
+      displayName: 'Test Neighbour',
+      avatarUrl: null,
+      badges: ZERO_USER_BADGES,
+    },
+    type: 'text',
+    body: `Post ${id}`,
+    media: [],
+    localityId: panajiSnap.id,
+    localityAncestors: panaji.ancestors,
+    localitySnapshot: sanitizeLocalitySnapshot(panajiSnap),
+    visibility: 'locality',
+    groupId: null,
+    groupVisibility: null,
+    categoryTag: null,
+    moderationStatus: 'active',
+    engagement: ZERO_ENGAGEMENT_COUNTERS,
+    isEdited: false,
+    editedAt: null,
+    createdAt,
+    updatedAt,
+  });
+
+  const merged = mergeAndSortFeedPosts([
+    makePost('p1', 1000, 1000),
+    makePost('p2', 3000, 3000),
+    makePost('p1', 1000, 2000),
+    makePost('p3', 2000, 2000),
+  ]);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(
+    merged.map((p) => p.id),
+    ['p2', 'p3', 'p1']
+  );
+  assert.equal(merged[2]?.updatedAt, 2000);
+  console.log('PASS 3: Feed deduplication & descending sort verified');
+}
+
+// 4. Threaded comment grouping (parents + nested reply-to-reply flattening)
+{
+  const makeComment = (
+    id: string,
+    parentCommentId: string | null,
+    createdAt: number
+  ): Comment => ({
+    id,
+    authorId: 'u1',
+    authorSnapshot: {
+      displayName: 'Neighbour',
+      avatarUrl: null,
+      badges: ZERO_USER_BADGES,
+    },
+    parentCommentId,
+    body: `Comment ${id}`,
+    replyCount: 0,
+    moderationStatus: 'active',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  const threads = buildCommentThreads([
+    makeComment('r2', 'r1', 300),
+    makeComment('c2', null, 400),
+    makeComment('r1', 'c1', 200),
+    makeComment('c1', null, 100),
+  ]);
+
+  assert.equal(threads.length, 2);
+  assert.equal(threads[0]?.parent.id, 'c1');
+  assert.deepEqual(
+    threads[0]?.replies.map((r) => r.id),
+    ['r1', 'r2']
+  );
+  assert.equal(threads[1]?.parent.id, 'c2');
+  assert.equal(threads[1]?.replies.length, 0);
+  console.log('PASS 4: Threaded comment grouping verified');
+}
+
+// 5. Post, comment, content report Zod validation & share formatting
+{
+  const badPost = createPostSchema.safeParse({
+    type: 'text',
+    body: '   ',
+    media: [],
+    localityId: panajiSnap.id,
+    localityAncestors: panaji.ancestors,
+    localitySnapshot: panajiSnap,
+    visibility: 'locality',
+    groupId: null,
+    categoryTag: null,
+  });
+  assert.equal(badPost.success, false);
+
+  const validPost = createPostSchema.safeParse({
+    type: 'recommendation',
+    body: 'Clean organic market opens Saturdays near Campal.',
+    media: [
+      {
+        storagePath: 'nextdoor/public/posts/u1/p1/img_0.jpg',
+        url: 'https://example.com/img_0.jpg',
+        type: 'image',
+        width: 1200,
+        height: 800,
+      },
+    ],
+    localityId: panajiSnap.id,
+    localityAncestors: panaji.ancestors,
+    localitySnapshot: sanitizeLocalitySnapshot(panajiSnap),
+    visibility: 'public',
+    groupId: null,
+    categoryTag: 'Recommendations',
+  });
+  assert.equal(validPost.success, true);
+
+  assert.equal(
+    createCommentSchema.safeParse({ body: 'Thanks for sharing!', parentCommentId: null })
+      .success,
+    true
+  );
+  assert.equal(
+    createContentReportSchema.safeParse({
+      targetType: 'post',
+      targetId: 'post_123',
+      targetPath: 'nextdoor/data/posts/post_123',
+      reason: 'misinformation',
+      details: 'Inaccurate road closure date.',
+    }).success,
+    true
+  );
+
+  const shareText = formatPostShareText({
+    id: 'post_123',
+    authorSnapshot: {
+      displayName: 'Rohan',
+      avatarUrl: null,
+      badges: ZERO_USER_BADGES,
+    },
+    localitySnapshot: panajiSnap,
+    body: 'Water maintenance finished early in Fontainhas.',
+  });
+  assert.ok(shareText.includes('https://goaconnect.app/posts/post_123'));
+  console.log('PASS 5: Post, comment, report Zod validation & share formatter verified');
+}

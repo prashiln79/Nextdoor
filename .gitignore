@@ -20,17 +20,17 @@ google-services*.json
 GoogleService-Info*.plist
 
 # Expo & React Native
-apps/mobile/.expo/
-apps/mobile/android/
-apps/mobile/build/
-apps/mobile/dist/
+mobile/.expo/
+mobile/android/
+mobile/build/
+mobile/dist/
 *.apk
 *.aab
 expo-env.d.ts
 
 # Angular
-apps/admin/.angular/
-apps/admin/dist/
+admin/.angular/
+admin/dist/
 
 # Build & tool caches
 

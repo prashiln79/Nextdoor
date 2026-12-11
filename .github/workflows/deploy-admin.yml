@@ -4,8 +4,7 @@ on:
   push:
     branches: [ main ]
     paths:
-      - 'apps/admin/**'
-      - 'packages/shared/**'
+      - 'admin/**'
       - '.github/workflows/deploy-admin.yml'
   workflow_dispatch:
 
@@ -40,7 +39,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/admin/dist/admin/browser
+          path: admin/dist/admin/browser
 
   deploy:
     environment:

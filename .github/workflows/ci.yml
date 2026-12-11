@@ -24,10 +24,7 @@ jobs:
       - name: TypeScript checks
         run: npm run ts:check
 
-      - name: Shared unit tests
-        run: npm run test:shared
-
-      - name: Mobile design system tests
+      - name: Mobile & shared unit tests
         run: npm run test:mobile
 
       - name: Build Angular Admin (production check)
