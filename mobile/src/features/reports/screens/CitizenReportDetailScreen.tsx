@@ -38,6 +38,7 @@ import {
   StatusPill,
   UserAvatar,
   VerificationBadge,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
@@ -65,6 +66,8 @@ import {
 
 export function CitizenReportDetailScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.md);
   const route = useRoute<RouteProp<RootStackParamList, 'CitizenReportDetail'>>();
   const navigation = useNavigation();
   const { reportId } = route.params;
@@ -189,10 +192,13 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'android' ? undefined : 'padding'}
-      keyboardVerticalOffset={88}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: 110 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xl }}
+      >
         {/* Main Report Card */}
         <View
           style={[
@@ -522,7 +528,13 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
       <View
         style={[
           styles.composerBar,
-          { backgroundColor: colors.surface, borderTopColor: colors.border, padding: spacing.md },
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            paddingHorizontal: spacing.md,
+            paddingTop: spacing.md,
+            paddingBottom: composerPaddingBottom,
+          },
         ]}
       >
         <View style={styles.composerRow}>

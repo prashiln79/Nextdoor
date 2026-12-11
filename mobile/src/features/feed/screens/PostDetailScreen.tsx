@@ -42,6 +42,7 @@ import {
   UserAvatar,
   VerificationBadge,
   computeClampedAspectRatio,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
@@ -89,6 +90,8 @@ import {
 
 export function PostDetailScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.sm);
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'PostDetail'>>();
   const queryClient = useQueryClient();
@@ -445,13 +448,14 @@ export function PostDetailScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={84}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           padding: spacing.lg,
-          paddingBottom: spacing.xxxl,
+          paddingBottom: spacing.xl,
           gap: spacing.lg,
         }}
       >
@@ -690,7 +694,8 @@ export function PostDetailScreen(): React.JSX.Element {
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
             paddingHorizontal: spacing.lg,
-            paddingVertical: spacing.sm,
+            paddingTop: spacing.sm,
+            paddingBottom: composerPaddingBottom,
           },
         ]}
       >

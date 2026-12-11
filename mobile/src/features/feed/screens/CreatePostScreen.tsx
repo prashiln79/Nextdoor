@@ -28,6 +28,7 @@ import {
   LoadingSkeleton,
   LocalitySelector,
   UserAvatar,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
@@ -74,6 +75,8 @@ const CATEGORY_TAGS = [
 
 export function CreatePostScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const { bottomSafeInset, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.lg);
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'CreatePost'>>();
   const queryClient = useQueryClient();
@@ -339,12 +342,13 @@ export function CreatePostScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
       <ScrollView
         contentContainerStyle={{
           padding: spacing.lg,
-          paddingBottom: spacing.xxxl,
+          paddingBottom: spacing.xxxl + bottomSafeInset,
           gap: spacing.lg,
         }}
         keyboardShouldPersistTaps="handled"

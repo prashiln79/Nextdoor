@@ -18,3 +18,5 @@ export * from './components/MarketplaceItemCard';
 export * from './components/BusinessAndEventCards';
 export * from './components/ProfileHeader';
 export * from './components/CachedImage';
+export * from './hooks/composerLayoutHelpers';
+export * from './hooks/useSafeComposerLayout';

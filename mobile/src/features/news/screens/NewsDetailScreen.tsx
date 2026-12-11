@@ -38,6 +38,7 @@ import {
   StatusPill,
   UserAvatar,
   VerificationBadge,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
@@ -66,6 +67,8 @@ import {
 
 export function NewsDetailScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.md);
   const route = useRoute<RouteProp<RootStackParamList, 'NewsDetail'>>();
   const navigation = useNavigation();
   const { newsId } = route.params;
@@ -204,11 +207,12 @@ export function NewsDetailScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'android' ? undefined : 'padding'}
-      keyboardVerticalOffset={88}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
       <ScrollView
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: 110 }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xl }}
       >
         <View
           style={[
@@ -530,7 +534,9 @@ export function NewsDetailScreen(): React.JSX.Element {
           {
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
-            padding: spacing.md,
+            paddingHorizontal: spacing.md,
+            paddingTop: spacing.md,
+            paddingBottom: composerPaddingBottom,
           },
         ]}
       >

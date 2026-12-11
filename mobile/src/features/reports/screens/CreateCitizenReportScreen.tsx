@@ -34,6 +34,7 @@ import {
   AppInput,
   CategoryChip,
   LocalitySelector,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
@@ -50,6 +51,8 @@ import {
 
 export function CreateCitizenReportScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { bottomSafeInset, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.lg);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const queryClient = useQueryClient();
   const { firebaseUser, profile, claims } = useAuth();
@@ -155,10 +158,16 @@ export function CreateCitizenReportScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'android' ? undefined : 'padding'}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
       <ScrollView
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: spacing.lg,
+          gap: spacing.lg,
+          paddingBottom: 48 + bottomSafeInset,
+        }}
       >
         <View
           style={[

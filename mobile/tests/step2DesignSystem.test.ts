@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { REMOTE_CONFIG_DEFAULTS } from "../src/shared";
 import {
+  computeKeyboardVerticalOffset,
+  computeSafeComposerBottomPadding,
+} from '../src/design-system/hooks/composerLayoutHelpers';
+import {
   darkColors,
   lightColors,
   radii,
@@ -62,4 +66,35 @@ console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
   assert.equal(en.marketplace.title, 'Local Marketplace coming soon');
   assert.ok(en.citizenReports.disclaimer.length > 20);
   console.log('PASS 3: Phase 1 Remote Config gate & i18n copy verified');
+}
+
+// 4. Verify safe composer insets & keyboard offset above Android navigation bar
+{
+  assert.equal(
+    computeSafeComposerBottomPadding({
+      bottomInset: 48,
+      basePadding: 8,
+      keyboardVisible: false,
+    }),
+    56
+  );
+  assert.equal(
+    computeSafeComposerBottomPadding({
+      bottomInset: 48,
+      basePadding: 8,
+      keyboardVisible: true,
+    }),
+    8
+  );
+  assert.equal(
+    computeSafeComposerBottomPadding({
+      bottomInset: 0,
+      basePadding: 12,
+      keyboardVisible: false,
+    }),
+    12
+  );
+  assert.equal(computeKeyboardVerticalOffset({ topInset: 32, platformOS: 'android' }), 88);
+  assert.equal(computeKeyboardVerticalOffset({ topInset: 44, platformOS: 'ios' }), 88);
+  console.log('PASS 4: Safe composer insets & keyboard offsets verified');
 }

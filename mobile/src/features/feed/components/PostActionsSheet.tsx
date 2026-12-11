@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bookmark,
   Edit3,
@@ -89,6 +90,7 @@ export function PostActionsSheet({
   onPressReport,
 }: PostActionsSheetProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
 
   if (!post) {
     return <View />;
@@ -106,7 +108,7 @@ export function PostActionsSheet({
               borderTopLeftRadius: radii.sheet,
               borderTopRightRadius: radii.sheet,
               padding: spacing.lg,
-              paddingBottom: spacing.xxl,
+              paddingBottom: insets.bottom + spacing.xxl,
             },
           ]}
         >
