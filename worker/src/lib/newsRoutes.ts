@@ -1,11 +1,12 @@
 import {
+  buildUserTokenFirestoreAuth,
   firestoreGetDoc,
   firestoreListCollection,
   firestorePatchDoc,
   firestoreQueryByField,
   firestoreSetDoc,
 } from './firebaseRestAdmin';
-import type { VerifiedFirebaseUser } from './firebaseAuth';
+import { extractBearerToken, type VerifiedFirebaseUser } from './firebaseAuth';
 import {
   discoverPublisherSources,
   testExternalNewsSource,
@@ -60,14 +61,12 @@ function requireAdmin(user: VerifiedFirebaseUser): void {
   }
 }
 
-function requireServiceAccount(env: WorkerEnv): string {
-  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    throw new PolicyError(
-      501,
-      'FIREBASE_SERVICE_ACCOUNT_JSON secret is required on the Worker to manage news persistence.'
-    );
+function resolveFirestoreCredential(env: WorkerEnv, request: Request): string {
+  if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return env.FIREBASE_SERVICE_ACCOUNT_JSON;
   }
-  return env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const bearer = extractBearerToken(request);
+  return buildUserTokenFirestoreAuth(env.FIREBASE_PROJECT_ID, bearer);
 }
 
 async function parseJson<T>(request: Request): Promise<T> {
@@ -314,8 +313,8 @@ export async function handleNewsAdminRoutes(params: {
     requireAdmin(user);
   }
 
-  // All remaining routes read/write Firestore via Service Account
-  const saJson = requireServiceAccount(env);
+  // Use Service Account when configured; otherwise use the verified staff member's Firebase ID Token
+  const saJson = resolveFirestoreCredential(env, request);
 
   // ── Publishers Collection ─────────────────────────────────────────────────
   if (request.method === 'GET' && pathname === '/v1/admin/news/publishers') {

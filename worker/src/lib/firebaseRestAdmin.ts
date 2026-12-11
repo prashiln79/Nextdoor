@@ -4,6 +4,19 @@ interface ServiceAccountConfig {
   private_key: string;
 }
 
+interface FirebaseUserTokenAuth {
+  __firebaseUserToken: string;
+  projectId: string;
+}
+
+export function buildUserTokenFirestoreAuth(projectId: string, idToken: string): string {
+  const payload: FirebaseUserTokenAuth = {
+    __firebaseUserToken: idToken,
+    projectId,
+  };
+  return JSON.stringify(payload);
+}
+
 let cachedGoogleToken: { token: string; expiresAtMs: number } | null = null;
 
 function base64UrlEncode(input: string | Uint8Array): string {
@@ -32,7 +45,14 @@ async function getServiceAccountAccessToken(rawJson: string): Promise<{
   accessToken: string;
   projectId: string;
 }> {
-  const sa = JSON.parse(rawJson) as ServiceAccountConfig;
+  const parsed = JSON.parse(rawJson) as Partial<ServiceAccountConfig & FirebaseUserTokenAuth>;
+  if (parsed.__firebaseUserToken && parsed.projectId) {
+    return {
+      accessToken: parsed.__firebaseUserToken,
+      projectId: parsed.projectId,
+    };
+  }
+  const sa = parsed as ServiceAccountConfig;
   const nowMs = Date.now();
   if (cachedGoogleToken && nowMs < cachedGoogleToken.expiresAtMs - 60_000) {
     return { accessToken: cachedGoogleToken.token, projectId: sa.project_id };

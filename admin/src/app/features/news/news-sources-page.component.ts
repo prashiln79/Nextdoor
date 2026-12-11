@@ -77,7 +77,7 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Source Type</mat-label>
-            <mat-select [(ngModel)]="newSourceType">
+            <mat-select [(ngModel)]="newSourceType" (ngModelChange)="newTestPreview = null">
               <mat-option value="rss">RSS 2.0</mat-option>
               <mat-option value="atom">Atom 1.0</mat-option>
               <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
@@ -88,7 +88,12 @@ import {
 
           <mat-form-field appearance="outline" class="span-2">
             <mat-label>Feed / Sitemap / API Endpoint URL</mat-label>
-            <input matInput [(ngModel)]="newFeedUrl" placeholder="https://publisher.example/feed" />
+            <input
+              matInput
+              [(ngModel)]="newFeedUrl"
+              (ngModelChange)="newTestPreview = null"
+              placeholder="https://publisher.example/feed"
+            />
           </mat-form-field>
 
           <mat-form-field appearance="outline">
@@ -395,6 +400,8 @@ export class NewsSourcesPageComponent implements OnInit {
       this.snack.open(err instanceof Error ? err.message : 'Failed saving source', 'Close', {
         duration: 4500,
       });
+    } finally {
+      this.cdr.detectChanges();
     }
   }
 

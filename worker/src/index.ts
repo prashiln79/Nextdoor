@@ -447,7 +447,9 @@ export async function handleWorkerRequest(
   }
 
   const url = new URL(request.url);
-  if (request.method === 'GET' && url.pathname === '/health') {
+  const normalizedPathname =
+    url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+  if (request.method === 'GET' && normalizedPathname === '/health') {
     return jsonResponse(
       200,
       {
@@ -463,7 +465,7 @@ export async function handleWorkerRequest(
   const supportedMethod =
     request.method === 'POST' ||
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
-      url.pathname.startsWith('/v1/admin/news/'));
+      normalizedPathname.startsWith('/v1/admin/news/'));
 
   if (!supportedMethod) {
     return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
@@ -474,31 +476,31 @@ export async function handleWorkerRequest(
       ? await authResolver(request, env)
       : await verifyFirebaseIdToken(extractBearerToken(request), env.FIREBASE_PROJECT_ID);
 
-    if (url.pathname.startsWith('/v1/admin/news/')) {
+    if (normalizedPathname.startsWith('/v1/admin/news/')) {
       const handled = await handleNewsAdminRoutes({
         request,
         env,
         user,
-        pathname: url.pathname,
+        pathname: normalizedPathname,
         respond: (status, body, extraHeaders) =>
           jsonResponse(status, body, corsHeaders, extraHeaders),
       });
       if (handled) return handled;
     }
 
-    if (url.pathname === '/v1/media/presign-upload') {
+    if (normalizedPathname === '/v1/media/presign-upload') {
       return await handlePresignUpload(request, env, user, corsHeaders);
     }
-    if (url.pathname === '/v1/media/presign-read') {
+    if (normalizedPathname === '/v1/media/presign-read') {
       return await handlePresignRead(request, env, user, corsHeaders);
     }
-    if (url.pathname === '/v1/media/delete') {
+    if (normalizedPathname === '/v1/media/delete') {
       return await handleDeleteMedia(request, env, user, corsHeaders);
     }
-    if (url.pathname === '/v1/media/cleanup') {
+    if (normalizedPathname === '/v1/media/cleanup') {
       return await handleCleanupMedia(request, env, user, corsHeaders);
     }
-    if (url.pathname === '/v1/admin/set-claims') {
+    if (normalizedPathname === '/v1/admin/set-claims') {
       return await handleAdminSetClaims(request, env, user, corsHeaders);
     }
 

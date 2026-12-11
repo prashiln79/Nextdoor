@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { buildUserTokenFirestoreAuth } from '../src/lib/firebaseRestAdmin';
 import { handleWorkerRequest } from '../src/index';
 import type { WorkerEnv } from '../src/types/env';
 import type { VerifiedFirebaseUser } from '../src/lib/firebaseAuth';
@@ -596,7 +597,7 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.equal(modAdminOnlyBlocked.status, 403);
 
     const ssrfBlocked = await handleWorkerRequest(
-      new Request('https://worker.test/v1/admin/news/sources/discover', {
+      new Request('https://worker.test/v1/admin/news/sources/discover/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ websiteUrl: 'http://127.0.0.1/secret' }),
@@ -605,7 +606,13 @@ Sitemap: https://news.example.com/sitemap.xml
       async () => ADMIN_USER
     );
     assert.equal(ssrfBlocked.status, 403);
-    console.log('PASS 7: Worker RBAC & SSRF endpoint rejection verified');
+
+    const tokenCred = JSON.parse(
+      buildUserTokenFirestoreAuth('money-manager-b394e', 'eyJ.fake.token')
+    ) as { __firebaseUserToken?: string; projectId?: string };
+    assert.equal(tokenCred.__firebaseUserToken, 'eyJ.fake.token');
+    assert.equal(tokenCred.projectId, 'money-manager-b394e');
+    console.log('PASS 7: Worker RBAC, trailing-slash normalization & SSRF rejection verified');
   }
 }
 
