@@ -4,6 +4,33 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const ACCOUNT_STATUSES = ['active', 'suspended', 'deleted'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
+export const AUTH_ACCOUNT_STATES = [
+  'GUEST',
+  'EMAIL_UNVERIFIED',
+  'REGISTERED',
+  'VERIFIED_MEMBER',
+  'SUSPENDED',
+] as const;
+export type AuthAccountState = (typeof AUTH_ACCOUNT_STATES)[number];
+
+export const RESTRICTED_ACTION_KINDS = [
+  'create_post',
+  'upload_media',
+  'comment',
+  'like',
+  'bookmark',
+  'follow_user',
+  'join_locality',
+  'verify_resident',
+  'create_citizen_report',
+  'create_event_or_group',
+  'marketplace',
+  'report_content',
+  'select_locality',
+  'follow_locality',
+] as const;
+export type RestrictedActionKind = (typeof RESTRICTED_ACTION_KINDS)[number];
+
 export const LOCALITY_LEVELS = [
   'country',
   'state',
@@ -354,4 +381,20 @@ export const REMOTE_CONFIG_DEFAULTS = {
   rss_ingestion_enabled: false,
   video_posts_enabled: false,
   max_followed_localities: 15,
+  guest_access_enabled: true,
+  guest_can_post: false,
+  guest_can_comment: false,
+  guest_can_like: false,
+  guest_can_bookmark: false,
+  guest_can_upload_media: false,
+  guest_can_follow_users: false,
+  guest_can_join_neighbourhood: false,
+  guest_can_events_and_groups: false,
+  guest_can_marketplace: false,
+  guest_can_create_citizen_report: false,
+  guest_can_report_content: true,
+  guest_can_select_locality: true,
+  guest_can_follow_localities: true,
+  guest_max_reports_per_hour: 5,
+  guest_max_followed_localities: 5,
 } as const;

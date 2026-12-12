@@ -57,7 +57,7 @@ export interface ExploreScreenProps {
 export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const navigation = useNavigation();
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const isOffline = useUiPrefsStore((s) => s.isOffline);
 
@@ -295,7 +295,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
               title={`No citizen reports in ${activeLocality.name}`}
               body="Notice a pothole, water interruption, garbage pile, or broken streetlight? Submit a civic report for your neighbours."
               actionLabel="Report a local issue"
-              onAction={() => navigation.navigate('CreateCitizenReport')}
+              onAction={() => {
+                if (!guardAction('create_citizen_report', 'Explore')) return;
+                navigation.navigate('CreateCitizenReport');
+              }}
             />
           ) : (
             reportsQuery.data!.map((report) => (
@@ -397,9 +400,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
             return (
               <Pressable
                 key={item.title}
-                onPress={() =>
-                  setPhase2Dialog({ title: item.dialogTitle, body: item.dialogBody })
-                }
+                onPress={() => {
+                  if (item.enabled && !guardAction('create_event_or_group', 'Explore')) return;
+                  setPhase2Dialog({ title: item.dialogTitle, body: item.dialogBody });
+                }}
                 style={[
                   styles.card,
                   shadows.subtle,

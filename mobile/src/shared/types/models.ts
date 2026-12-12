@@ -3,6 +3,7 @@ import type {
   AlertSeverity,
   ArticlePublishingStatus,
   ArticleValidationStatus,
+  AuthAccountState,
   BusinessCategory,
   CitizenReportCategory,
   CitizenReportStatus,
@@ -79,6 +80,9 @@ export interface UserPublic {
   followingCount: number;
   postCount: number;
   accountStatus: AccountStatus;
+  /** Informational UI hint only; never trust for client/server authorization. */
+  isGuest?: boolean;
+  authProviders?: string[];
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
 }
@@ -107,6 +111,10 @@ export interface UserPrivate {
   preferredLanguage: SupportedLanguage;
   verificationStatus: VerificationStatus | 'unverified';
   notificationPrefs: NotificationPreferences;
+  accountState?: AuthAccountState;
+  linkedProviders?: string[];
+  accountLinkedAt?: TimestampMillis | null;
+  migratedFromGuestUid?: string | null;
   updatedAt: TimestampMillis;
 }
 
@@ -707,6 +715,25 @@ export interface AnalyticsDaily {
   updatedAt: TimestampMillis;
 }
 
+export interface GuestAccessConfig {
+  guestAccessEnabled: boolean;
+  allowGuestLocalitySelection: boolean;
+  allowGuestFollowLocalities: boolean;
+  allowGuestContentReports: boolean;
+  allowGuestPostCreate: boolean;
+  allowGuestMediaUpload: boolean;
+  allowGuestComment: boolean;
+  allowGuestLike: boolean;
+  allowGuestBookmark: boolean;
+  allowGuestFollowUsers: boolean;
+  allowGuestJoinNeighbourhood: boolean;
+  allowGuestCreateCitizenReport: boolean;
+  allowGuestEventsAndGroups: boolean;
+  allowGuestMarketplace: boolean;
+  maxGuestReportsPerHour: number;
+  maxGuestFollowedLocalities: number;
+}
+
 export interface AppSettings {
   id: string;
   appDisplayName: string;
@@ -716,5 +743,6 @@ export interface AppSettings {
     eventsEnabled: boolean;
     businessesEnabled: boolean;
   };
+  guestAccess?: GuestAccessConfig;
   updatedAt: TimestampMillis;
 }

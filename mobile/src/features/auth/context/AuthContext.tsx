@@ -1,5 +1,23 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { UserPrivate, UserPublic } from "../../../shared";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
+  checkAccountActionPermission,
+  resolveAuthAccountState,
+  resolveUserCapabilities,
+  type AccountCapabilityMap,
+  type AuthAccountState,
+  type GuestAccessConfig,
+  type RestrictedActionKind,
+  type UserPrivate,
+  type UserPublic,
+} from '../../../shared';
 import {
   getApp,
   getCrashlytics,
@@ -17,6 +35,11 @@ import {
   signOutAll,
   type UserClaimsState,
 } from '../services/authService';
+import {
+  fetchDynamicGuestAccessConfig,
+  getCachedGuestAccessConfig,
+  trackAuthAnalyticsEvent,
+} from '../services/guestAccessService';
 
 export type AuthSessionStatus =
   | 'initializing'
@@ -25,15 +48,36 @@ export type AuthSessionStatus =
   | 'suspended'
   | 'authenticated';
 
+export interface UpgradePromptState {
+  visible: boolean;
+  action: RestrictedActionKind;
+  sourceScreen: string;
+  title: string;
+  message: string;
+}
+
 interface AuthContextValue {
   status: AuthSessionStatus;
   firebaseUser: FirebaseAuthUser | null;
   profile: UserPublic | null;
   privateProfile: UserPrivate | null;
   claims: UserClaimsState | null;
+  accountState: AuthAccountState;
+  isGuest: boolean;
+  emailVerified: boolean;
+  linkedProviders: string[];
+  guestConfig: GuestAccessConfig;
+  capabilities: AccountCapabilityMap;
+  upgradePrompt: UpgradePromptState | null;
+  guardAction: (action: RestrictedActionKind, sourceScreen: string) => boolean;
+  dismissUpgradePrompt: () => void;
+  prepareForAccountSwitch: (previousUid: string | null) => Promise<void>;
+  refreshGuestConfig: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   logout: () => Promise<void>;
 }
+
+const DEFAULT_CAPABILITIES = resolveUserCapabilities('GUEST', DEFAULT_GUEST_ACCESS_CONFIG);
 
 const AuthContext = createContext<AuthContextValue>({
   status: 'initializing',
@@ -41,6 +85,17 @@ const AuthContext = createContext<AuthContextValue>({
   profile: null,
   privateProfile: null,
   claims: null,
+  accountState: 'GUEST',
+  isGuest: true,
+  emailVerified: false,
+  linkedProviders: [],
+  guestConfig: DEFAULT_GUEST_ACCESS_CONFIG,
+  capabilities: DEFAULT_CAPABILITIES,
+  upgradePrompt: null,
+  guardAction: () => false,
+  dismissUpgradePrompt: () => undefined,
+  prepareForAccountSwitch: async () => undefined,
+  refreshGuestConfig: async () => undefined,
   refreshProfile: async () => undefined,
   logout: async () => undefined,
 });
@@ -57,6 +112,10 @@ export function AuthProvider({
   const [profile, setProfile] = useState<UserPublic | null>(null);
   const [privateProfile, setPrivateProfile] = useState<UserPrivate | null>(null);
   const [claims, setClaims] = useState<UserClaimsState | null>(null);
+  const [guestConfig, setGuestConfig] = useState<GuestAccessConfig>(() =>
+    getCachedGuestAccessConfig()
+  );
+  const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptState | null>(null);
 
   const setHomeLocality = useLocalityStore((s) => s.setHomeLocality);
   const setActiveLocality = useLocalityStore((s) => s.setActiveLocality);
@@ -64,19 +123,26 @@ export function AuthProvider({
   const resetLocalityState = useLocalityStore((s) => s.resetLocalityState);
   const setLanguage = useUiPrefsStore((s) => s.setLanguage);
 
+  const refreshGuestConfig = useCallback(async () => {
+    const next = await fetchDynamicGuestAccessConfig();
+    setGuestConfig(next);
+  }, []);
+
   const loadSession = useCallback(
     async (user: FirebaseAuthUser) => {
       try {
-        const [{ publicProfile, privateProfile: priv }, userClaims, followed] =
+        const [{ publicProfile, privateProfile: priv }, userClaims, followed, dynGuestConfig] =
           await Promise.all([
             ensureUserDocuments(user),
             readUserClaims(user),
             fetchFollowedLocalities(user.uid).catch(() => []),
+            fetchDynamicGuestAccessConfig().catch(() => getCachedGuestAccessConfig()),
           ]);
 
         setProfile(publicProfile);
         setPrivateProfile(priv);
         setClaims(userClaims);
+        setGuestConfig(dynGuestConfig);
         setLanguage(priv.preferredLanguage);
 
         if (publicProfile.homeLocalitySnapshot) {
@@ -101,7 +167,8 @@ export function AuthProvider({
           return;
         }
 
-        if (!publicProfile.homeLocalityId || !publicProfile.homeLocalitySnapshot) {
+        // Anonymous guests browse immediately with default Goa locality and optional switching
+        if (!user.isAnonymous && (!publicProfile.homeLocalityId || !publicProfile.homeLocalitySnapshot)) {
           setStatus('needs_onboarding');
           return;
         }
@@ -109,7 +176,7 @@ export function AuthProvider({
         setStatus('authenticated');
       } catch (err) {
         console.warn('[AuthProvider] loadSession notice:', err);
-        setStatus('needs_onboarding');
+        setStatus(user.isAnonymous ? 'authenticated' : 'needs_onboarding');
       }
     },
     [setActiveLocality, setFollowedLocalities, setHomeLocality, setLanguage]
@@ -121,6 +188,7 @@ export function AuthProvider({
       const auth = getFirebaseAuth();
       unsubscribe = onAuthStateChanged(auth, async (user) => {
         setFirebaseUser(user);
+        setUpgradePrompt(null);
         if (!user) {
           setProfile(null);
           setPrivateProfile(null);
@@ -137,11 +205,81 @@ export function AuthProvider({
     return () => unsubscribe?.();
   }, [loadSession, resetLocalityState]);
 
+  const linkedProviders = useMemo(() => {
+    return (firebaseUser?.providerData ?? [])
+      .map((p) => p?.providerId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  }, [firebaseUser]);
+
+  const accountState = useMemo<AuthAccountState>(() => {
+    const accountStatus = claims?.accountStatus ?? profile?.accountStatus ?? 'active';
+    return resolveAuthAccountState({
+      isAuthenticated: Boolean(firebaseUser),
+      isAnonymous: Boolean(firebaseUser?.isAnonymous),
+      emailVerified: Boolean(firebaseUser?.emailVerified),
+      providerIds: linkedProviders,
+      verifiedResident: Boolean(claims?.badges.verifiedResident),
+      accountStatus,
+    });
+  }, [
+    claims?.accountStatus,
+    claims?.badges.verifiedResident,
+    firebaseUser,
+    linkedProviders,
+    profile?.accountStatus,
+  ]);
+
+  const isGuest = accountState === 'GUEST';
+  const emailVerified = Boolean(firebaseUser?.emailVerified);
+
+  const capabilities = useMemo(
+    () => resolveUserCapabilities(accountState, guestConfig),
+    [accountState, guestConfig]
+  );
+
+  const guardAction = useCallback(
+    (action: RestrictedActionKind, sourceScreen: string): boolean => {
+      const decision = checkAccountActionPermission(action, accountState, guestConfig);
+      if (decision.allowed) {
+        return true;
+      }
+
+      trackAuthAnalyticsEvent('registration_prompt_shown', {
+        action,
+        source_screen: sourceScreen,
+        account_state: accountState,
+      });
+
+      setUpgradePrompt({
+        visible: true,
+        action,
+        sourceScreen,
+        title: decision.promptTitle,
+        message: decision.promptMessage,
+      });
+      return false;
+    },
+    [accountState, guestConfig]
+  );
+
+  const dismissUpgradePrompt = useCallback(() => {
+    setUpgradePrompt(null);
+  }, []);
+
   const refreshProfile = useCallback(async () => {
-    if (firebaseUser) {
-      await loadSession(firebaseUser);
+    const current = getFirebaseAuth().currentUser ?? firebaseUser;
+    if (current) {
+      setFirebaseUser(current);
+      await loadSession(current);
     }
   }, [firebaseUser, loadSession]);
+
+  const prepareForAccountSwitch = useCallback(
+    async (previousUid: string | null) => {
+      await onBeforeLogout?.(previousUid);
+    },
+    [onBeforeLogout]
+  );
 
   const logout = useCallback(async () => {
     const prevUid = firebaseUser?.uid ?? null;
@@ -160,6 +298,17 @@ export function AuthProvider({
         profile,
         privateProfile,
         claims,
+        accountState,
+        isGuest,
+        emailVerified,
+        linkedProviders,
+        guestConfig,
+        capabilities,
+        upgradePrompt,
+        guardAction,
+        dismissUpgradePrompt,
+        prepareForAccountSwitch,
+        refreshGuestConfig,
         refreshProfile,
         logout,
       }}

@@ -390,7 +390,7 @@ async function handleAdminSetClaims(
   user: VerifiedFirebaseUser,
   corsHeaders: Record<string, string>
 ): Promise<Response> {
-  if (user.role !== 'admin') {
+  if (user.isAnonymous || user.role !== 'admin') {
     throw new PolicyError(403, 'Admin custom claim required.');
   }
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
@@ -502,6 +502,33 @@ export async function handleWorkerRequest(
     }
     if (normalizedPathname === '/v1/admin/set-claims') {
       return await handleAdminSetClaims(request, env, user, corsHeaders);
+    }
+    if (normalizedPathname === '/v1/guest/report-rate-check') {
+      if (user.accountStatus !== 'active') {
+        throw new PolicyError(403, 'Account is suspended or inactive.');
+      }
+      if (!user.isAnonymous) {
+        return jsonResponse(200, { allowed: true, remaining: 100 }, corsHeaders);
+      }
+      const body = await parseJsonBody<{ maxPerHour?: number }>(request).catch(() => ({
+        maxPerHour: 5,
+      }));
+      const cap = Math.max(1, Math.min(50, Number(body.maxPerHour ?? 5)));
+      const rate = await checkUploadRateLimit(
+        `guest_report:${user.uid}`,
+        env.RATE_LIMIT_KV,
+        cap,
+        60 * 60 * 1000
+      );
+      if (!rate.allowed) {
+        return jsonResponse(
+          429,
+          { error: 'Guest content-report hourly limit reached. Sign up for unlimited reporting.' },
+          corsHeaders,
+          { 'Retry-After': String(Math.max(1, Math.ceil((rate.resetAtMs - Date.now()) / 1000))) }
+        );
+      }
+      return jsonResponse(200, { allowed: true, remaining: rate.remaining }, corsHeaders);
     }
 
     return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);

@@ -10,6 +10,13 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   'auth/wrong-password': 'Incorrect password. Please try again.',
   'auth/invalid-credential': 'Incorrect email or password. Please check and try again.',
   'auth/email-already-in-use': 'An account with this email already exists.',
+  'auth/credential-already-in-use':
+    'This sign-in credential is already linked to another Goa Connect account.',
+  'auth/provider-already-linked': 'This sign-in method is already linked to your account.',
+  'auth/operation-not-allowed':
+    'This sign-in method is not enabled in Firebase Authentication yet.',
+  'auth/user-token-expired': 'Your session has expired. Please try again.',
+  'auth/id-token-expired': 'Your session has expired. Please try again.',
   'auth/weak-password': 'Choose a stronger password (at least 6 characters).',
   'auth/too-many-requests': 'Too many attempts. Please wait a minute and try again.',
   'auth/network-request-failed': 'Network error. Please check your internet connection.',

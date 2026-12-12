@@ -18,6 +18,7 @@ import {
 import { AppButton, AppInput, useTheme } from '../../design-system';
 import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import { useAuth } from '../auth/context/AuthContext';
+import { enforceGuestReportRateLimit } from '../auth/services/guestAccessService';
 import { submitContentReport } from '../feed/services/postService';
 
 const REASON_LABELS: Record<ContentReportReason, string> = {
@@ -51,7 +52,7 @@ export function ContentReportModal({
   onSubmitted,
 }: ContentReportModalProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, isGuest, guestConfig, guardAction } = useAuth();
   const [reason, setReason] = useState<ContentReportReason>('spam');
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -68,9 +69,23 @@ export function ContentReportModal({
       Alert.alert('Sign in required', 'Please sign in before reporting content.');
       return;
     }
+    if (!guardAction('report_content', 'ContentReportModal')) {
+      onClose();
+      return;
+    }
 
     setSubmitting(true);
     try {
+      const rate = await enforceGuestReportRateLimit({
+        uid: firebaseUser.uid,
+        isGuest,
+        config: guestConfig,
+      });
+      if (!rate.allowed) {
+        Alert.alert('Reporting rate limit', rate.message ?? 'Hourly guest reporting limit reached.');
+        return;
+      }
+
       await submitContentReport({
         reporterId: firebaseUser.uid,
         targetType,

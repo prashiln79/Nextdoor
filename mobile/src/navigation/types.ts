@@ -1,5 +1,6 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
-import type { Locality, LocalitySnapshot, PostType } from "../shared";
+import type { Locality, LocalitySnapshot, PostType, RestrictedActionKind } from "../shared";
+import type { AccountConflictInfo } from '../features/auth/services/accountUpgradeHelpers';
 
 export type AuthStackParamList = {
   Welcome: undefined;
@@ -47,6 +48,14 @@ export type RootStackParamList = {
   VerificationRequest: undefined;
   SettingsAndPrivacy: undefined;
   PrivacyPolicy: undefined;
+  AccountUpgrade:
+    | {
+        focusMode?: 'google' | 'email';
+        sourceAction?: RestrictedActionKind;
+        sourceScreen?: string;
+        initialConflict?: AccountConflictInfo;
+      }
+    | undefined;
 };
 
 declare global {

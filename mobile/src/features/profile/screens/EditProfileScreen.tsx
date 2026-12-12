@@ -28,7 +28,7 @@ export function EditProfileScreen(): React.JSX.Element {
   const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
     useSafeComposerLayout(spacing.xxxl);
   const navigation = useNavigation();
-  const { firebaseUser, profile, refreshProfile } = useAuth();
+  const { firebaseUser, profile, refreshProfile, guardAction } = useAuth();
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
 
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
@@ -43,6 +43,7 @@ export function EditProfileScreen(): React.JSX.Element {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleUploadAvatar = async () => {
+    if (!guardAction('upload_media', 'EditProfile')) return;
     if (!firebaseUser) return;
     setErrorMsg(null);
     try {

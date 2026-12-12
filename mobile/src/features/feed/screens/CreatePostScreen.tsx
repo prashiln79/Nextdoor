@@ -80,7 +80,7 @@ export function CreatePostScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'CreatePost'>>();
   const queryClient = useQueryClient();
-  const { profile, claims, refreshProfile } = useAuth();
+  const { profile, claims, refreshProfile, guardAction } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
   const activeLocality = useLocalityStore((s) => s.activeLocality);
@@ -160,6 +160,7 @@ export function CreatePostScreen(): React.JSX.Element {
   const remainingSlots = Math.max(0, CONTENT_LIMITS.POST_MEDIA_MAX - totalMediaCount);
 
   const handlePickPhotos = async () => {
+    if (!guardAction('upload_media', 'CreatePost')) return;
     if (remainingSlots <= 0) {
       Alert.alert(
         'Photo limit reached',
@@ -194,6 +195,7 @@ export function CreatePostScreen(): React.JSX.Element {
   }, []);
 
   const handlePublish = async () => {
+    if (!guardAction('create_post', 'CreatePost')) return;
     if (!profile) {
       Alert.alert('Sign in required', 'Please wait for your profile to finish loading.');
       return;

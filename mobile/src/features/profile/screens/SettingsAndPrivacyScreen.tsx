@@ -12,13 +12,17 @@ import {
   AppInput,
   CategoryChip,
   ConfirmDialog,
+  StatusPill,
   useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useUiPrefsStore, type ThemePreference } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
-import { deleteCurrentUserAccount } from '../../auth/services/authService';
+import {
+  deleteCurrentUserAccount,
+  getGuestDepartureSummary,
+} from '../../auth/services/authService';
 import { updateOwnPrivateSettings } from '../services/profileService';
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
@@ -33,13 +37,23 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
     useSafeComposerLayout(spacing.xxxl);
   const navigation = useNavigation();
-  const { firebaseUser, privateProfile, logout, refreshProfile } = useAuth();
+  const {
+    firebaseUser,
+    privateProfile,
+    accountState,
+    isGuest,
+    linkedProviders,
+    logout,
+    refreshProfile,
+  } = useAuth();
   const themePreference = useUiPrefsStore((s) => s.themePreference);
   const setThemePreference = useUiPrefsStore((s) => s.setThemePreference);
   const language = useUiPrefsStore((s) => s.language);
   const setLanguage = useUiPrefsStore((s) => s.setLanguage);
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmGuestSignOutOpen, setConfirmGuestSignOutOpen] = useState(false);
+  const [guestLeaveBody, setGuestLeaveBody] = useState('');
   const [reauthPassword, setReauthPassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -96,6 +110,22 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
     }
   };
 
+  const handleRequestSignOut = async () => {
+    if (!isGuest || !firebaseUser?.uid) {
+      await logout();
+      return;
+    }
+    const summary = await getGuestDepartureSummary(firebaseUser.uid);
+    const unsyncedText =
+      summary.unsyncedCount > 0
+        ? ` and ${summary.unsyncedCount} unsynced offline item(s)`
+        : '';
+    setGuestLeaveBody(
+      `You are browsing as a Guest with ${summary.followedCount} saved locality preference(s)${unsyncedText}. Signing out permanently abandons this anonymous session. Cancel to upgrade and keep your data, or abandon anyway.`
+    );
+    setConfirmGuestSignOutOpen(true);
+  };
+
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
@@ -111,6 +141,46 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
           gap: spacing.lg,
         }}
       >
+      {/* Account Upgrade & Status */}
+      <View
+        style={[
+          styles.card,
+          shadows.subtle,
+          {
+            backgroundColor: colors.surface,
+            borderColor: isGuest ? colors.primary : colors.border,
+            borderRadius: radii.card,
+            padding: spacing.lg,
+            gap: spacing.sm,
+          },
+        ]}
+      >
+        <View style={styles.prefRow}>
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>Account &amp; Linking</Text>
+          <StatusPill
+            label={accountState.replace(/_/g, ' ')}
+            tone={
+              accountState === 'VERIFIED_MEMBER' || accountState === 'REGISTERED'
+                ? 'success'
+                : accountState === 'SUSPENDED'
+                  ? 'error'
+                  : 'warning'
+            }
+          />
+        </View>
+        <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
+          {isGuest
+            ? 'Guest mode active. Link Google or Email + Password without losing your UID or locality choices.'
+            : `Linked providers: ${linkedProviders.join(', ') || 'Registered'}`}
+        </Text>
+        <AppButton
+          title={isGuest ? 'Upgrade Guest Account' : 'Account Status & Linked Logins'}
+          variant={isGuest ? 'primary' : 'secondary'}
+          fullWidth
+          onPress={() => navigation.navigate('AccountUpgrade')}
+        />
+      </View>
+
       {/* Theme */}
       <View
         style={[
@@ -247,9 +317,14 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
           fullWidth
           onPress={() => navigation.navigate('PrivacyPolicy')}
         />
-        <AppButton title="Sign out" variant="outline" fullWidth onPress={logout} />
         <AppButton
-          title="Delete account"
+          title="Sign out"
+          variant="outline"
+          fullWidth
+          onPress={() => void handleRequestSignOut()}
+        />
+        <AppButton
+          title={isGuest ? 'Abandon Guest Account' : 'Delete account'}
           variant="destructive"
           fullWidth
           loading={deleting}
@@ -258,9 +333,27 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
       </View>
 
       <ConfirmDialog
+        visible={confirmGuestSignOutOpen}
+        title="Abandon guest session?"
+        body={guestLeaveBody}
+        confirmLabel="Abandon & Sign Out"
+        cancelLabel="Cancel & Keep Session"
+        destructive
+        onConfirm={() => {
+          setConfirmGuestSignOutOpen(false);
+          void logout();
+        }}
+        onCancel={() => setConfirmGuestSignOutOpen(false)}
+      />
+
+      <ConfirmDialog
         visible={confirmDeleteOpen}
-        title="Delete your Goa Connect account?"
-        body="This permanently removes your Firebase Auth login. If you recently signed in with email, enter your password above first."
+        title={isGuest ? 'Abandon and delete guest session?' : 'Delete your Goa Connect account?'}
+        body={
+          isGuest
+            ? 'This deletes your anonymous guest account and local session data. Upgrade your account first if you want to keep your preferences.'
+            : 'This permanently removes your Firebase Auth login. If you recently signed in with email, enter your password above first.'
+        }
         confirmLabel="Delete permanently"
         destructive
         onConfirm={handleDeleteAccount}
