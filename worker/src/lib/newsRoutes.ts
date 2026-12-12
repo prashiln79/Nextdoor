@@ -156,6 +156,11 @@ async function applySingleArticleDecision(params: {
   } else if (params.action === 'withdraw') {
     publishingStatus = 'withdrawn';
     isWithdrawn = true;
+  } else if (params.action === 'correct') {
+    publishingStatus = 'published';
+    isWithdrawn = false;
+  } else if (params.action === 'edit_metadata') {
+    // Metadata fields updated below while preserving current publishingStatus
   }
 
   const updated: NewsArticleRecord = {
