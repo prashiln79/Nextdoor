@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileCheck2, ShieldCheck, Upload } from 'lucide-react-native';
 import { formatIndianDate, type VerificationType } from "../../../shared";
@@ -8,6 +8,7 @@ import {
   AppInput,
   CategoryChip,
   StatusPill,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
@@ -20,6 +21,8 @@ import {
 
 export function VerificationRequestScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.xxxl);
   const queryClient = useQueryClient();
   const { firebaseUser, profile } = useAuth();
 
@@ -73,10 +76,20 @@ export function VerificationRequestScreen(): React.JSX.Element {
   };
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
+      <ScrollView
+        style={styles.container}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: composerPaddingBottom,
+          gap: spacing.lg,
+        }}
+      >
       <View
         style={[
           styles.card,
@@ -193,7 +206,8 @@ export function VerificationRequestScreen(): React.JSX.Element {
           ))}
         </View>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

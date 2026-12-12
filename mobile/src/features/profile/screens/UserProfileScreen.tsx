@@ -1,5 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,6 +24,7 @@ import {
 
 export function UserProfileScreen(): React.JSX.Element {
   const { colors, spacing } = useTheme();
+  const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'UserProfile'>>();
   const queryClient = useQueryClient();
   const { profile: myProfile } = useAuth();
@@ -77,7 +79,7 @@ export function UserProfileScreen(): React.JSX.Element {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ paddingBottom: spacing.xxxl }}
+      contentContainerStyle={{ paddingBottom: insets.bottom + spacing.xxxl }}
     >
       <ProfileHeader
         user={userQuery.data}

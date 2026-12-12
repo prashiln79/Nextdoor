@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -27,6 +28,7 @@ type ProfileTab = 'posts' | 'reports' | 'bookmarks';
 
 export function ProfileScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { firebaseUser, profile, privateProfile } = useAuth();
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
@@ -51,7 +53,7 @@ export function ProfileScreen(): React.JSX.Element {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
+      contentContainerStyle={{ paddingBottom: insets.bottom + spacing.xxxl + 64 }}
     >
       <ProfileHeader
         isSelf

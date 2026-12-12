@@ -1,5 +1,6 @@
 import React from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ShieldCheck } from 'lucide-react-native';
 import { AppButton, useTheme } from '../../../design-system';
 
@@ -33,13 +34,14 @@ const SECTIONS: Array<{ title: string; body: string }> = [
 
 export function PrivacyPolicyScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={{
         padding: spacing.lg,
-        paddingBottom: spacing.xxxl,
+        paddingBottom: insets.bottom + spacing.xxxl,
         gap: spacing.md,
       }}
     >

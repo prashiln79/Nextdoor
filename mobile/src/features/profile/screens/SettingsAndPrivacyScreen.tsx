@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
   SUPPORTED_LANGUAGES,
@@ -12,6 +12,7 @@ import {
   AppInput,
   CategoryChip,
   ConfirmDialog,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
@@ -29,6 +30,8 @@ const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
 
 export function SettingsAndPrivacyScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.xxxl);
   const navigation = useNavigation();
   const { firebaseUser, privateProfile, logout, refreshProfile } = useAuth();
   const themePreference = useUiPrefsStore((s) => s.themePreference);
@@ -94,10 +97,20 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   };
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
+      <ScrollView
+        style={styles.container}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: composerPaddingBottom,
+          gap: spacing.lg,
+        }}
+      >
       {/* Theme */}
       <View
         style={[
@@ -253,7 +266,8 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
         onConfirm={handleDeleteAccount}
         onCancel={() => setConfirmDeleteOpen(false)}
       />
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

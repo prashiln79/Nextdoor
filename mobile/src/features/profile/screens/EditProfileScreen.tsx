@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Camera, MapPin } from 'lucide-react-native';
 import {
@@ -11,6 +11,7 @@ import {
   AppInput,
   LocalitySelector,
   UserAvatar,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
@@ -24,6 +25,8 @@ import { updateOwnPublicProfile } from '../services/profileService';
 
 export function EditProfileScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.xxxl);
   const navigation = useNavigation();
   const { firebaseUser, profile, refreshProfile } = useAuth();
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
@@ -91,11 +94,20 @@ export function EditProfileScreen(): React.JSX.Element {
   };
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
-      keyboardShouldPersistTaps="handled"
+      behavior={keyboardBehavior}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: composerPaddingBottom,
+          gap: spacing.lg,
+        }}
+        keyboardShouldPersistTaps="handled"
+      >
       <View style={styles.avatarWrap}>
         <Pressable onPress={handleUploadAvatar} disabled={saving}>
           <UserAvatar name={displayName || 'G'} uri={avatarUrl} size="xl" />
@@ -172,7 +184,8 @@ export function EditProfileScreen(): React.JSX.Element {
           onSelectLocality={setHomeLocality}
         />
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
