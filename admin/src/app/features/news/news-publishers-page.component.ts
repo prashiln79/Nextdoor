@@ -34,6 +34,8 @@ import {
 import {
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_ONBOARDING_CATEGORIES,
+  SUGGESTED_GOA_PUBLISHERS,
+  type SuggestedGoaPublisherPreset,
   formatLocalityLabel,
   formatTimestampSafe,
 } from './news-ui-helpers';
@@ -71,6 +73,14 @@ import {
           Refresh
         </button>
         <button
+          mat-stroked-button
+          type="button"
+          (click)="directoryOpen = !directoryOpen"
+        >
+          <mat-icon>travel_explore</mat-icon>
+          {{ directoryOpen ? 'Hide Goa Directory' : 'Search Goa Publishers' }}
+        </button>
+        <button
           mat-flat-button
           color="primary"
           type="button"
@@ -81,6 +91,73 @@ import {
         </button>
       </div>
     </div>
+
+    <!-- Searchable Goa News Publishers Directory (always onboarded as unverified + REVIEW_REQUIRED) -->
+    @if (directoryOpen) {
+      <mat-card class="panel wizard-card">
+        <div class="row-between">
+          <div>
+            <h2>Goa News Publishers Directory (Search & Onboard)</h2>
+            <p class="muted" style="margin: 2px 0 8px;">
+              Discovered public Goa news RSS &amp; News Sitemap feeds. Every added publisher starts as
+              <strong>unverified</strong> and <strong>REVIEW_REQUIRED</strong> until an Admin
+              explicitly reviews and verifies it.
+            </p>
+          </div>
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="addingDirectory || selectedDirectoryKeys().length === 0"
+              (click)="addSelectedDirectoryPublishers()"
+            >
+              {{
+                addingDirectory
+                  ? 'Testing & Adding...'
+                  : 'Add & Test Selected (' + selectedDirectoryKeys().length + ')'
+              }}
+            </button>
+          </div>
+        </div>
+
+        <mat-form-field appearance="outline" style="width: 100%; margin-top: 6px;">
+          <mat-label>Search Goa publishers, website, or feed URL</mat-label>
+          <input matInput [(ngModel)]="directoryQuery" placeholder="Herald, Digital Goa, Prudent, Gomantak..." />
+        </mat-form-field>
+
+        <div class="dir-grid">
+          @for (item of filteredDirectory(); track item.key) {
+            <div class="dir-card">
+              <div class="row-between" style="align-items: flex-start;">
+                <mat-checkbox
+                  [disabled]="isDirectoryPresetAdded(item) || addingDirectory"
+                  [checked]="directorySelected[item.key] === true"
+                  (change)="directorySelected[item.key] = $event.checked"
+                >
+                  <strong>{{ item.name }}</strong>
+                </mat-checkbox>
+                <div>
+                  <span class="pill">{{ item.sourceType }}</span>
+                  @if (isDirectoryPresetAdded(item)) {
+                    <span class="pill ok">Already Added</span>
+                  }
+                </div>
+              </div>
+              <div class="muted">{{ item.description }}</div>
+              <div class="muted" style="margin-top: 4px; word-break: break-all;">
+                Feed: <code>{{ item.feedUrl }}</code>
+              </div>
+              <div class="btn-row" style="margin-top: 8px;">
+                <button mat-stroked-button type="button" (click)="prefillWizardFromDirectory(item)">
+                  Load in Wizard
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+      </mat-card>
+    }
 
     @if (globalPaused) {
       <mat-card class="warn-banner">
@@ -739,6 +816,8 @@ import {
       .flex-1 { flex: 1; }
       .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
       .metric-box { padding: 10px; border-radius: 8px; background: var(--gc-bg); border: 1px solid var(--gc-border); font-size: 12px; }
+      .dir-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+      .dir-card { padding: 12px; border-radius: 10px; border: 1px solid var(--gc-border); background: var(--gc-bg); }
       .center-pad { padding: 32px; display: flex; justify-content: center; }
     `,
   ],
@@ -768,6 +847,13 @@ export class NewsPublishersPageComponent implements OnInit {
   filterTrust = 'all';
   pageIndex = 0;
   pageSize = 10;
+
+  // Goa Directory state
+  readonly goaDirectory = SUGGESTED_GOA_PUBLISHERS;
+  directoryOpen = false;
+  directoryQuery = '';
+  directorySelected: Record<string, boolean> = {};
+  addingDirectory = false;
 
   // Wizard state
   wizardOpen = false;
@@ -1137,5 +1223,120 @@ export class NewsPublishersPageComponent implements OnInit {
   formatAllowedLocs(ids: string[] | undefined): string {
     if (!ids || ids.length === 0) return 'Goa';
     return ids.map((id) => formatLocalityLabel(id)).join(', ');
+  }
+
+  filteredDirectory(): SuggestedGoaPublisherPreset[] {
+    const q = this.directoryQuery.trim().toLowerCase();
+    if (!q) return [...this.goaDirectory];
+    return this.goaDirectory.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.websiteUrl.toLowerCase().includes(q) ||
+        item.feedUrl.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+    );
+  }
+
+  isDirectoryPresetAdded(item: SuggestedGoaPublisherPreset): boolean {
+    const normSite = item.websiteUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '').toLowerCase();
+    return this.publishers.some(
+      (p) =>
+        p.websiteUrl
+          .replace(/^https?:\/\/(www\.)?/, '')
+          .replace(/\/+$/, '')
+          .toLowerCase() === normSite
+    );
+  }
+
+  selectedDirectoryKeys(): string[] {
+    return this.goaDirectory
+      .filter((item) => !this.isDirectoryPresetAdded(item) && this.directorySelected[item.key] === true)
+      .map((item) => item.key);
+  }
+
+  prefillWizardFromDirectory(item: SuggestedGoaPublisherPreset): void {
+    this.resetWizard();
+    this.wizName = item.name;
+    this.wizWebsite = item.websiteUrl;
+    this.wizType = item.type;
+    this.wizDescription = item.description;
+    this.wizCategories = [...item.defaultCategories];
+    this.wizLocalities = ['loc_in_ga'];
+    this.manualFeedUrl = item.feedUrl;
+    this.selectedCandidateUrl = item.feedUrl;
+    this.manualFeedType = item.sourceType;
+    this.wizardOpen = true;
+    this.selectedPublisher = null;
+    void this.runTestSelectedSource();
+  }
+
+  async addSelectedDirectoryPublishers(): Promise<void> {
+    const keys = new Set(this.selectedDirectoryKeys());
+    const chosen = this.goaDirectory.filter((item) => keys.has(item.key));
+    if (chosen.length === 0) return;
+
+    this.addingDirectory = true;
+    this.cdr.detectChanges();
+    let createdCount = 0;
+    let sourceCount = 0;
+    const errors: string[] = [];
+
+    try {
+      for (const item of chosen) {
+        try {
+          const created = await this.newsService.createPublisher({
+            name: item.name,
+            websiteUrl: item.websiteUrl,
+            logoUrl: null,
+            description: item.description,
+            country: 'India',
+            stateId: 'loc_in_ga',
+            districtIds: [],
+            contactEmail: null,
+            contactPhone: null,
+            type: item.type,
+            allowedCategories: [...item.defaultCategories],
+            allowedLocalities: ['loc_in_ga'],
+          });
+          createdCount += 1;
+
+          const tested = await this.newsService.testSourceConnection({
+            feedUrl: item.feedUrl,
+            sourceType: item.sourceType,
+          });
+
+          if (tested.validStructure && tested.robotsAllowed) {
+            await this.newsService.registerSource({
+              publisherId: created.id,
+              sourceUrl: item.websiteUrl,
+              feedUrl: tested.feedUrl || item.feedUrl,
+              sourceType: tested.sourceType,
+              contentClassification: tested.contentClassification,
+              title: tested.feedTitle || `${item.name} Feed`,
+              description: tested.feedDescription || item.description,
+              syncFrequencyMinutes: 30,
+              autoSyncEnabled: tested.contentClassification !== 'podcast_audio',
+              isActive: tested.contentClassification !== 'podcast_audio',
+              discoveryStatus: 'confirmed',
+            });
+            sourceCount += 1;
+          }
+          this.directorySelected[item.key] = false;
+        } catch (err) {
+          errors.push(`${item.name}: ${err instanceof Error ? err.message : 'failed'}`);
+        }
+      }
+
+      const summary = `Added ${createdCount} publisher(s) in REVIEW_REQUIRED & ${sourceCount} source(s).`;
+      this.snack.open(
+        errors.length > 0 ? `${summary} Errors: ${errors.join('; ')}` : summary,
+        'OK',
+        { duration: 5000 }
+      );
+      await this.loadAll();
+    } finally {
+      this.addingDirectory = false;
+      this.cdr.detectChanges();
+    }
   }
 }
