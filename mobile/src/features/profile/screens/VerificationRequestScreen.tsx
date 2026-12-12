@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileCheck2, ShieldCheck, Upload } from 'lucide-react-native';
 import { formatIndianDate, type VerificationType } from "../../../shared";
@@ -23,8 +24,9 @@ export function VerificationRequestScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
     useSafeComposerLayout(spacing.xxxl);
+  const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, isGuest, guardAction } = useAuth();
 
   const [type, setType] = useState<VerificationType>('resident');
   const [proofUri, setProofUri] = useState<string | null>(null);
@@ -39,12 +41,14 @@ export function VerificationRequestScreen(): React.JSX.Element {
   });
 
   const handlePickProof = async () => {
+    if (!guardAction('upload_media', 'VerificationRequest')) return;
     setErrorMsg(null);
     const picked = await pickSingleImageFromLibrary();
     if (picked) setProofUri(picked.uri);
   };
 
   const handleSubmit = async () => {
+    if (!guardAction('verify_resident', 'VerificationRequest')) return;
     if (!firebaseUser || !profile?.homeLocalityId) {
       setErrorMsg('Please ensure your home locality is selected first.');
       return;
@@ -90,6 +94,40 @@ export function VerificationRequestScreen(): React.JSX.Element {
           gap: spacing.lg,
         }}
       >
+      {isGuest ? (
+        <View
+          style={[
+            styles.card,
+            shadows.subtle,
+            {
+              backgroundColor: colors.primaryLight,
+              borderColor: colors.primary,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+              gap: spacing.md,
+            },
+          ]}
+        >
+          <Text style={[typography.h3, { color: colors.primaryDark }]}>
+            Registration Required to Verify Neighbourhood
+          </Text>
+          <Text style={[typography.bodySmall, { color: colors.primaryDark }]}>
+            Create an account to verify your neighbourhood. Note that email or Google linking alone does not grant Verified Resident status.
+          </Text>
+          <AppButton
+            title="Upgrade Account Now"
+            fullWidth
+            onPress={() =>
+              navigation.navigate('AccountUpgrade', {
+                focusMode: 'google',
+                sourceAction: 'verify_resident',
+                sourceScreen: 'VerificationRequest',
+              })
+            }
+          />
+        </View>
+      ) : null}
+
       <View
         style={[
           styles.card,

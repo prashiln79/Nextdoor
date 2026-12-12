@@ -145,7 +145,7 @@ export function useNewsBookmarkIds() {
 }
 
 export function useNewsEngagementActions() {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, guardAction } = useAuth();
   const queryClient = useQueryClient();
 
   const likeMutation = useMutation({
@@ -247,10 +247,34 @@ export function useNewsEngagementActions() {
     }
   }, []);
 
+  const safeToggleLike = useCallback(
+    (vars: { article: NewsItem; currentlyLiked: boolean }) => {
+      if (!guardAction('like', 'News')) return;
+      likeMutation.mutate(vars);
+    },
+    [guardAction, likeMutation]
+  );
+
+  const safeToggleBookmark = useCallback(
+    (vars: { article: NewsItem; currentlyBookmarked: boolean }) => {
+      if (!guardAction('bookmark', 'News')) return;
+      bookmarkMutation.mutate(vars);
+    },
+    [bookmarkMutation, guardAction]
+  );
+
+  const safeToggleFollowPublisher = useCallback(
+    (vars: { publisherId: string; publisherName: string; currentlyFollowing: boolean }) => {
+      if (!guardAction('follow_user', 'News')) return;
+      followPublisherMutation.mutate(vars);
+    },
+    [followPublisherMutation, guardAction]
+  );
+
   return {
-    toggleLike: likeMutation.mutate,
-    toggleBookmark: bookmarkMutation.mutate,
-    toggleFollowPublisher: followPublisherMutation.mutate,
+    toggleLike: safeToggleLike,
+    toggleBookmark: safeToggleBookmark,
+    toggleFollowPublisher: safeToggleFollowPublisher,
     followPublisherPending: followPublisherMutation.isPending,
     handleShareNews,
   };

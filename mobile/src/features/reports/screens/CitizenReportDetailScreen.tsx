@@ -72,7 +72,7 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const { reportId } = route.params;
   const queryClient = useQueryClient();
-  const { firebaseUser, profile, claims } = useAuth();
+  const { firebaseUser, profile, claims, guardAction } = useAuth();
 
   const [commentText, setCommentText] = useState('');
   const [galleryIndex, setGalleryIndex] = useState(0);
@@ -313,7 +313,10 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
 
           <View style={[styles.actionsBar, { borderTopColor: colors.border, paddingTop: spacing.md }]}>
             <Pressable
-              onPress={() => subscribeMutation.mutate()}
+              onPress={() => {
+                if (!guardAction('follow_user', 'CitizenReportDetail')) return;
+                subscribeMutation.mutate();
+              }}
               style={[
                 styles.actionPill,
                 {
@@ -548,6 +551,7 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
           </View>
           <Pressable
             onPress={() => {
+              if (!guardAction('comment', 'CitizenReportDetail')) return;
               if (!commentText.trim() || commentMutation.isPending) return;
               commentMutation.mutate();
             }}

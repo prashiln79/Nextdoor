@@ -82,7 +82,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   const { t } = useTranslation();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, guardAction } = useAuth();
   const myUid = firebaseUser?.uid ?? profile?.id ?? null;
 
   const isOffline = useUiPrefsStore((s) => s.isOffline);
@@ -188,6 +188,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
 
   const handleToggleFollowAuthor = useCallback(
     async (post: Post) => {
+      if (!guardAction('follow_user', 'HomeFeed')) return;
       if (!profile || post.authorId === profile.id) return;
       try {
         const target = await fetchUserPublicProfile(post.authorId);
@@ -265,7 +266,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
               size="sm"
             />
             <Pressable
-              onPress={() => navigation.navigate('CreatePost', { initialType: 'text' })}
+              onPress={() => {
+                if (!guardAction('create_post', 'HomeFeed')) return;
+                navigation.navigate('CreatePost', { initialType: 'text' });
+              }}
               accessibilityRole="button"
               accessibilityLabel={`Post in ${activeLocality.name}`}
               style={[
@@ -286,9 +290,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
 
           <View style={[styles.composerQuickRow, { borderTopColor: colors.border, marginTop: spacing.sm, paddingTop: spacing.sm }]}>
             <Pressable
-              onPress={() =>
-                navigation.navigate('CreatePost', { initialType: 'photo', openPicker: true })
-              }
+              onPress={() => {
+                if (!guardAction('upload_media', 'HomeFeed')) return;
+                navigation.navigate('CreatePost', { initialType: 'photo', openPicker: true });
+              }}
               style={styles.composerShortcut}
             >
               <Camera size={16} color={colors.primary} />
@@ -300,7 +305,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
             <View style={[styles.shortcutDivider, { backgroundColor: colors.border }]} />
 
             <Pressable
-              onPress={() => navigation.navigate('CreatePost', { initialType: 'question' })}
+              onPress={() => {
+                if (!guardAction('create_post', 'HomeFeed')) return;
+                navigation.navigate('CreatePost', { initialType: 'question' });
+              }}
               style={styles.composerShortcut}
             >
               <Text style={[typography.label, { color: colors.textPrimary }]}>
@@ -311,7 +319,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
             <View style={[styles.shortcutDivider, { backgroundColor: colors.border }]} />
 
             <Pressable
-              onPress={() => navigation.navigate('CreateCitizenReport')}
+              onPress={() => {
+                if (!guardAction('create_citizen_report', 'HomeFeed')) return;
+                navigation.navigate('CreateCitizenReport');
+              }}
               style={styles.composerShortcut}
             >
               <AlertTriangle size={15} color={colors.warning} />

@@ -8,7 +8,7 @@
     "worker"
   ],
   "scripts": {
-    "start": "npm start --workspace=@goa-connect/mobile",
+    "start": "node init && npm start --workspace=@goa-connect/mobile",
     "android": "npm run android --workspace=@goa-connect/mobile",
     "web": "npm run web --workspace=@goa-connect/mobile",
     "admin:start": "npm start --workspace=@goa-connect/admin",
@@ -21,8 +21,8 @@
     "admin:build": "npm run build --workspace=@goa-connect/admin",
     "admin:build:gh-pages": "npm run build:gh-pages --workspace=@goa-connect/admin",
     "version:bump": "npm run version:bump --workspace=@goa-connect/mobile",
-    "build:apk": "npm run build:apk --workspace=@goa-connect/mobile",
-    "build:aab": "npm run build:aab --workspace=@goa-connect/mobile"
+    "build:apk": "node init && npm run build:apk --workspace=@goa-connect/mobile",
+    "build:aab": "node init && npm run build:aab --workspace=@goa-connect/mobile"
   },
   "devDependencies": {
     "tsx": "^4.19.3",

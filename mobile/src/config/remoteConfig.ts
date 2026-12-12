@@ -1,9 +1,15 @@
 import {
   fetchAndActivate,
   getBoolean,
+  getNumber,
   getString,
 } from '@react-native-firebase/remote-config';
-import { REMOTE_CONFIG_DEFAULTS } from "../shared";
+import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
+  REMOTE_CONFIG_DEFAULTS,
+  normalizeGuestAccessConfig,
+  type GuestAccessConfig,
+} from '../shared';
 import { getFirebaseRemoteConfig } from './firebase';
 
 export interface AppFeatureFlags {
@@ -13,6 +19,7 @@ export interface AppFeatureFlags {
   eventsEnabled: boolean;
   businessesEnabled: boolean;
   videoPostsEnabled: boolean;
+  guestAccess: GuestAccessConfig;
 }
 
 let cachedFlags: AppFeatureFlags = {
@@ -22,6 +29,7 @@ let cachedFlags: AppFeatureFlags = {
   eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
   businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
   videoPostsEnabled: REMOTE_CONFIG_DEFAULTS.video_posts_enabled,
+  guestAccess: { ...DEFAULT_GUEST_ACCESS_CONFIG },
 };
 
 export function getDefaultFeatureFlags(): AppFeatureFlags {
@@ -32,6 +40,7 @@ export function getDefaultFeatureFlags(): AppFeatureFlags {
     eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
     businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
     videoPostsEnabled: REMOTE_CONFIG_DEFAULTS.video_posts_enabled,
+    guestAccess: { ...DEFAULT_GUEST_ACCESS_CONFIG },
   };
 }
 
@@ -57,6 +66,24 @@ export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
       eventsEnabled: getBoolean(rc, 'events_enabled'),
       businessesEnabled: getBoolean(rc, 'businesses_enabled'),
       videoPostsEnabled: getBoolean(rc, 'video_posts_enabled'),
+      guestAccess: normalizeGuestAccessConfig({
+        guestAccessEnabled: getBoolean(rc, 'guest_access_enabled'),
+        allowGuestLocalitySelection: getBoolean(rc, 'guest_can_select_locality'),
+        allowGuestFollowLocalities: getBoolean(rc, 'guest_can_follow_localities'),
+        allowGuestContentReports: getBoolean(rc, 'guest_can_report_content'),
+        allowGuestPostCreate: getBoolean(rc, 'guest_can_post'),
+        allowGuestMediaUpload: getBoolean(rc, 'guest_can_upload_media'),
+        allowGuestComment: getBoolean(rc, 'guest_can_comment'),
+        allowGuestLike: getBoolean(rc, 'guest_can_like'),
+        allowGuestBookmark: getBoolean(rc, 'guest_can_bookmark'),
+        allowGuestFollowUsers: getBoolean(rc, 'guest_can_follow_users'),
+        allowGuestJoinNeighbourhood: getBoolean(rc, 'guest_can_join_neighbourhood'),
+        allowGuestCreateCitizenReport: getBoolean(rc, 'guest_can_create_citizen_report'),
+        allowGuestEventsAndGroups: getBoolean(rc, 'guest_can_events_and_groups'),
+        allowGuestMarketplace: getBoolean(rc, 'guest_can_marketplace'),
+        maxGuestReportsPerHour: getNumber(rc, 'guest_max_reports_per_hour'),
+        maxGuestFollowedLocalities: getNumber(rc, 'guest_max_followed_localities'),
+      }),
     };
   } catch {
     // Keep safe defaults when offline or unconfigured locally

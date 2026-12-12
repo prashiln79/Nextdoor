@@ -10,7 +10,9 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTabsModule } from '@angular/material/tabs';
 import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
+  normalizeGuestAccessConfig,
   type AppSettings,
   type Locality,
   type LocalityLevel,
@@ -136,6 +138,69 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
                 </mat-slide-toggle>
               </div>
 
+              @if (settings.guestAccess; as guestCfg) {
+                <hr style="border:none;border-top:1px solid var(--gc-border);margin:12px 0;" />
+                <h3>Guest Access &amp; Rate-Limit Controls</h3>
+                <p class="muted">
+                  Configure capabilities for Firebase Anonymous Guest users live without releasing a mobile app update.
+                  Note: Residency verification and privileged roles remain strictly locked for guests.
+                </p>
+                <div class="toggle-list">
+                  <mat-slide-toggle [(ngModel)]="guestCfg.guestAccessEnabled">
+                    Allow "Continue as Guest" Anonymous Sign-In
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestLocalitySelection">
+                    Guests can switch &amp; browse public Goa localities
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestFollowLocalities">
+                    Guests can save followed locality preferences
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestContentReports">
+                    Guests can report harmful content (rate-limited)
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestPostCreate">
+                    Guests can create neighbourhood posts
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestComment">
+                    Guests can post comments &amp; replies
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestLike">
+                    Guests can like posts &amp; news
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestBookmark">
+                    Guests can bookmark items
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestMediaUpload">
+                    Guests can upload media (note: Worker enforces media lock unless registered)
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestFollowUsers">
+                    Guests can follow neighbours &amp; publishers
+                  </mat-slide-toggle>
+                </div>
+                <div class="form-grid">
+                  <mat-form-field appearance="outline">
+                    <mat-label>Max Guest Content Reports / Hour</mat-label>
+                    <input
+                      matInput
+                      type="number"
+                      min="1"
+                      max="100"
+                      [(ngModel)]="guestCfg.maxGuestReportsPerHour"
+                    />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Max Guest Followed Localities</mat-label>
+                    <input
+                      matInput
+                      type="number"
+                      min="1"
+                      max="15"
+                      [(ngModel)]="guestCfg.maxGuestFollowedLocalities"
+                    />
+                  </mat-form-field>
+                </div>
+              }
+
               <div>
                 <button mat-flat-button color="primary" type="button" (click)="saveFlags()">
                   Save App Settings
@@ -240,7 +305,12 @@ export class LocalitiesSettingsComponent implements OnInit {
         this.adminData.fetchAppSettings(),
       ]);
       this.localities = locs;
-      this.settings = appSettings;
+      this.settings = {
+        ...appSettings,
+        guestAccess: normalizeGuestAccessConfig(
+          appSettings.guestAccess ?? DEFAULT_GUEST_ACCESS_CONFIG
+        ),
+      };
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed loading localities/settings', 'Close', {
         duration: 4000,
@@ -288,7 +358,11 @@ export class LocalitiesSettingsComponent implements OnInit {
 
   async saveFlags(): Promise<void> {
     if (!this.settings) return;
+    this.settings = {
+      ...this.settings,
+      guestAccess: normalizeGuestAccessConfig(this.settings.guestAccess),
+    };
     await this.adminData.saveAppSettings(this.settings);
-    this.snack.open('Feature flag settings saved to Firestore.', 'OK', { duration: 3000 });
+    this.snack.open('Feature flag & guest capability settings saved to Firestore.', 'OK', { duration: 3000 });
   }
 }

@@ -2,7 +2,6 @@
 node_modules/
 
 # Environment & Secrets
-.env
 .env*.local
 !.env.example
 *.pem
@@ -42,3 +41,4 @@ worker/dist/
 .idea/
 *.tsbuildinfo
 *.log
+config.bat

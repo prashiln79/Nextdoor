@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Settings,
   ShieldCheck,
+  UserPlus,
 } from 'lucide-react-native';
 import {
   CategoryChip,
@@ -30,7 +31,7 @@ export function ProfileScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { firebaseUser, profile, privateProfile } = useAuth();
+  const { firebaseUser, profile, privateProfile, accountState, isGuest, guardAction } = useAuth();
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
 
@@ -62,9 +63,50 @@ export function ProfileScreen(): React.JSX.Element {
       />
 
       <View style={{ padding: spacing.lg, gap: spacing.md }}>
+        {/* Account Upgrade / Email Verification Prompt Card */}
+        {isGuest || accountState === 'EMAIL_UNVERIFIED' ? (
+          <Pressable
+            onPress={() => navigation.navigate('AccountUpgrade')}
+            style={[
+              styles.menuCard,
+              shadows.subtle,
+              {
+                backgroundColor: colors.primaryLight,
+                borderColor: colors.primary,
+                borderRadius: radii.card,
+                padding: spacing.lg,
+              },
+            ]}
+          >
+            <View style={[styles.iconBox, { backgroundColor: colors.surface }]}>
+              <UserPlus size={20} color={colors.primaryDark} />
+            </View>
+            <View style={{ flex: 1, marginLeft: spacing.md }}>
+              <View style={styles.rowBetween}>
+                <Text style={[typography.h3, { color: colors.primaryDark }]}>
+                  {isGuest ? 'Upgrade Guest Account' : 'Verify Your Email'}
+                </Text>
+                <StatusPill
+                  label={isGuest ? 'GUEST' : 'UNVERIFIED'}
+                  tone="warning"
+                />
+              </View>
+              <Text style={[typography.caption, { color: colors.primaryDark, marginTop: 2 }]}>
+                {isGuest
+                  ? 'Link Google or Email to keep your UID, locality preferences, and activity'
+                  : 'Confirm your email link to complete account verification'}
+              </Text>
+            </View>
+            <ChevronRight size={18} color={colors.primaryDark} />
+          </Pressable>
+        ) : null}
+
         {/* Verification & Settings quick cards */}
         <Pressable
-          onPress={() => navigation.navigate('VerificationRequest')}
+          onPress={() => {
+            if (!guardAction('verify_resident', 'Profile')) return;
+            navigation.navigate('VerificationRequest');
+          }}
           style={[
             styles.menuCard,
             shadows.subtle,

@@ -55,7 +55,7 @@ export function CreateCitizenReportScreen(): React.JSX.Element {
     useSafeComposerLayout(spacing.lg);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const queryClient = useQueryClient();
-  const { firebaseUser, profile, claims } = useAuth();
+  const { firebaseUser, profile, claims, guardAction } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
   const activeLocality = useLocalityStore((s) => s.activeLocality);
@@ -79,6 +79,7 @@ export function CreateCitizenReportScreen(): React.JSX.Element {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handlePickPhotos = async () => {
+    if (!guardAction('upload_media', 'CreateCitizenReport')) return;
     try {
       const remaining = CONTENT_LIMITS.CITIZEN_REPORT_MEDIA_MAX - localImages.length;
       if (remaining <= 0) {
@@ -100,6 +101,7 @@ export function CreateCitizenReportScreen(): React.JSX.Element {
   };
 
   const handleSubmit = async () => {
+    if (!guardAction('create_citizen_report', 'CreateCitizenReport')) return;
     if (!firebaseUser || !profile) {
       Alert.alert('Sign in required', 'Please sign in before submitting a citizen report.');
       return;

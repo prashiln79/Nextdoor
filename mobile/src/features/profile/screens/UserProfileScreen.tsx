@@ -27,7 +27,7 @@ export function UserProfileScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'UserProfile'>>();
   const queryClient = useQueryClient();
-  const { profile: myProfile } = useAuth();
+  const { profile: myProfile, guardAction } = useAuth();
   const { userId } = route.params;
 
   const userQuery = useUserPublicProfileQuery(userId);
@@ -86,7 +86,12 @@ export function UserProfileScreen(): React.JSX.Element {
         isSelf={isSelf}
         isFollowing={Boolean(followingQuery.data)}
         onPressPrimaryAction={
-          isSelf ? undefined : () => followMutation.mutate()
+          isSelf
+            ? undefined
+            : () => {
+                if (!guardAction('follow_user', 'UserProfile')) return;
+                followMutation.mutate();
+              }
         }
       />
 

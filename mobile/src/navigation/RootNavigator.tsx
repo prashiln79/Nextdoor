@@ -9,6 +9,7 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from '../design-system';
 import { useAuth } from '../features/auth/context/AuthContext';
+import { AccountUpgradePromptModal } from '../features/auth/components/AccountUpgradePromptModal';
 import {
   ForgotPasswordScreen,
   SuspendedAccountScreen,
@@ -28,6 +29,7 @@ import type { NotificationRouteTarget } from '../features/notifications/services
 import { CitizenReportDetailScreen } from '../features/reports/screens/CitizenReportDetailScreen';
 import { CreateCitizenReportScreen } from '../features/reports/screens/CreateCitizenReportScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
+import { AccountUpgradeScreen } from '../features/profile/screens/AccountUpgradeScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
 import { PrivacyPolicyScreen } from '../features/profile/screens/PrivacyPolicyScreen';
 import { SettingsAndPrivacyScreen } from '../features/profile/screens/SettingsAndPrivacyScreen';
@@ -254,8 +256,14 @@ export function RootNavigator(): React.JSX.Element {
             component={PrivacyPolicyScreen}
             options={{ title: 'Privacy Policy' }}
           />
+          <RootStack.Screen
+            name="AccountUpgrade"
+            component={AccountUpgradeScreen}
+            options={{ title: 'Account & Upgrade' }}
+          />
         </RootStack.Navigator>
       )}
+      {status === 'authenticated' ? <AccountUpgradePromptModal /> : null}
     </NavigationContainer>
   );
 }

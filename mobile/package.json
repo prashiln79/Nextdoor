@@ -4,18 +4,18 @@
   "private": true,
   "main": "index.js",
   "scripts": {
-    "start": "expo start --dev-client",
+    "start": "node init && expo start --dev-client",
     "android": "expo run:android",
     "web": "expo start --web",
     "ts:check": "tsc --noEmit",
-    "test": "tsx tests/shared.test.ts && tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts && tsx tests/step6CommunityModules.test.ts && tsx tests/cachingArchitecture.test.ts && tsx tests/versionBump.test.ts",
+    "test": "tsx tests/shared.test.ts && tsx tests/step2DesignSystem.test.ts && tsx tests/step4AuthOnboarding.test.ts && tsx tests/step5HomeFeed.test.ts && tsx tests/step6CommunityModules.test.ts && tsx tests/cachingArchitecture.test.ts && tsx tests/versionBump.test.ts && tsx tests/guestAuthAndUpgrade.test.ts",
     "version:bump": "node ./scripts/bump-version.mjs",
     "prebuild:android": "npx expo prebuild --platform android",
-    "build:apk": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk node ./scripts/bump-version.mjs --run eas build -p android --profile preview --local --output=./build/goa-connect-preview.apk",
-    "build:aab": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk node ./scripts/bump-version.mjs --run eas build -p android --profile production --local --output=./build/goa-connect-production.aab",
-    "build:dev": "eas build -p android --profile development",
-    "build:preview": "node ./scripts/bump-version.mjs --run eas build -p android --profile preview",
-    "build:prod": "node ./scripts/bump-version.mjs --run eas build -p android --profile production"
+    "build:apk": "node init && mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk node ./scripts/bump-version.mjs --run eas build -p android --profile preview --local --output=./build/goa-connect-preview.apk",
+    "build:aab": "node init && mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk node ./scripts/bump-version.mjs --run eas build -p android --profile production --local --output=./build/goa-connect-production.aab",
+    "build:dev": "node init && eas build -p android --profile development",
+    "build:preview": "node init && node ./scripts/bump-version.mjs --run eas build -p android --profile preview",
+    "build:prod": "node init && node ./scripts/bump-version.mjs --run eas build -p android --profile production"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

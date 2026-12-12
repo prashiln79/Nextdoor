@@ -73,7 +73,7 @@ export function NewsDetailScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const { newsId } = route.params;
   const queryClient = useQueryClient();
-  const { firebaseUser, profile, claims } = useAuth();
+  const { firebaseUser, profile, claims, guardAction } = useAuth();
 
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
@@ -514,7 +514,12 @@ export function NewsDetailScreen(): React.JSX.Element {
                       {formatRelativeTime(c.createdAt)}
                     </Text>
                   </View>
-                  <Pressable onPress={() => setReplyTo(c)}>
+                  <Pressable
+                    onPress={() => {
+                      if (!guardAction('comment', 'NewsDetail')) return;
+                      setReplyTo(c);
+                    }}
+                  >
                     <Text style={[typography.caption, { color: colors.primary }]}>Reply</Text>
                   </Pressable>
                 </View>
@@ -561,6 +566,7 @@ export function NewsDetailScreen(): React.JSX.Element {
           </View>
           <Pressable
             onPress={() => {
+              if (!guardAction('comment', 'NewsDetail')) return;
               if (!commentText.trim() || commentMutation.isPending) return;
               commentMutation.mutate();
             }}

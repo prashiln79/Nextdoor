@@ -95,7 +95,7 @@ export function PostDetailScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'PostDetail'>>();
   const queryClient = useQueryClient();
-  const { firebaseUser, profile, claims } = useAuth();
+  const { firebaseUser, profile, claims, guardAction } = useAuth();
   const myUid = firebaseUser?.uid ?? profile?.id ?? null;
   const { postId } = route.params;
 
@@ -396,6 +396,7 @@ export function PostDetailScreen(): React.JSX.Element {
         <View style={[styles.commentActions, { marginTop: spacing.xs, gap: spacing.md }]}>
           <Pressable
             onPress={() => {
+              if (!guardAction('comment', 'PostDetail')) return;
               setEditingComment(null);
               setReplyTarget(comment);
             }}
@@ -751,7 +752,10 @@ export function PostDetailScreen(): React.JSX.Element {
             ]}
           />
           <Pressable
-            onPress={() => submitCommentMutation.mutate()}
+            onPress={() => {
+              if (!guardAction('comment', 'PostDetail')) return;
+              submitCommentMutation.mutate();
+            }}
             disabled={!commentText.trim() || submitCommentMutation.isPending}
             style={[
               styles.sendBtn,
@@ -788,7 +792,10 @@ export function PostDetailScreen(): React.JSX.Element {
         }
         onPressShare={(p) => void sharePost(p)}
         onPressViewAuthor={(p) => openAuthorProfile(p.authorId)}
-        onPressToggleFollowAuthor={() => followMutation.mutate()}
+        onPressToggleFollowAuthor={() => {
+          if (!guardAction('follow_user', 'PostDetail')) return;
+          followMutation.mutate();
+        }}
         onPressReport={(p) =>
           setReportTarget({
             type: 'post',

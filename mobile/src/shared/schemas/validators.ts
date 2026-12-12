@@ -219,3 +219,22 @@ export const registerPublisherSourceSchema = z.object({
   autoSyncEnabled: z.boolean().default(true),
   isActive: z.boolean().default(false),
 });
+
+export const guestAccessConfigSchema = z.object({
+  guestAccessEnabled: z.boolean().default(true),
+  allowGuestLocalitySelection: z.boolean().default(true),
+  allowGuestFollowLocalities: z.boolean().default(true),
+  allowGuestContentReports: z.boolean().default(true),
+  allowGuestPostCreate: z.boolean().default(false),
+  allowGuestMediaUpload: z.boolean().default(false),
+  allowGuestComment: z.boolean().default(false),
+  allowGuestLike: z.boolean().default(false),
+  allowGuestBookmark: z.boolean().default(false),
+  allowGuestFollowUsers: z.boolean().default(false),
+  allowGuestJoinNeighbourhood: z.boolean().default(false),
+  allowGuestCreateCitizenReport: z.boolean().default(false),
+  allowGuestEventsAndGroups: z.boolean().default(false),
+  allowGuestMarketplace: z.boolean().default(false),
+  maxGuestReportsPerHour: z.number().int().min(1).max(100).default(5),
+  maxGuestFollowedLocalities: z.number().int().min(1).max(15).default(5),
+});

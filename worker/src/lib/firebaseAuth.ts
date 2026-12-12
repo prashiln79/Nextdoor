@@ -11,6 +11,9 @@ export interface VerifiedFirebaseUser {
   verifiedLocalityId: string | null;
   verifiedPublisher: boolean;
   verifiedBusiness: boolean;
+  isAnonymous?: boolean;
+  signInProvider?: string | null;
+  emailVerified?: boolean;
 }
 
 interface JwkKey {
@@ -94,7 +97,9 @@ export interface JwtClaimsPayload {
   iat?: unknown;
   auth_time?: unknown;
   email?: unknown;
+  email_verified?: unknown;
   phone_number?: unknown;
+  firebase?: unknown;
   role?: unknown;
   accountStatus?: unknown;
   verifiedResident?: unknown;
@@ -138,17 +143,32 @@ export function extractVerifiedUserFromClaims(
       ? claims.accountStatus
       : 'active';
 
+  const firebaseClaim =
+    claims.firebase && typeof claims.firebase === 'object'
+      ? (claims.firebase as { sign_in_provider?: unknown })
+      : null;
+  const signInProvider =
+    typeof firebaseClaim?.sign_in_provider === 'string'
+      ? firebaseClaim.sign_in_provider
+      : null;
+  const isAnonymous = signInProvider === 'anonymous';
+
   return {
     uid,
     email: typeof claims.email === 'string' ? claims.email : null,
     phoneNumber: typeof claims.phone_number === 'string' ? claims.phone_number : null,
     role,
     accountStatus,
-    verifiedResident: claims.verifiedResident === true,
+    verifiedResident: !isAnonymous && claims.verifiedResident === true,
     verifiedLocalityId:
-      typeof claims.verifiedLocalityId === 'string' ? claims.verifiedLocalityId : null,
-    verifiedPublisher: claims.verifiedPublisher === true,
-    verifiedBusiness: claims.verifiedBusiness === true,
+      !isAnonymous && typeof claims.verifiedLocalityId === 'string'
+        ? claims.verifiedLocalityId
+        : null,
+    verifiedPublisher: !isAnonymous && claims.verifiedPublisher === true,
+    verifiedBusiness: !isAnonymous && claims.verifiedBusiness === true,
+    isAnonymous,
+    signInProvider,
+    emailVerified: claims.email_verified === true,
   };
 }
 
