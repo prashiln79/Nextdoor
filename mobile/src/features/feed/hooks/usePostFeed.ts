@@ -314,7 +314,7 @@ export function useUserBookmarksSet() {
 
 export function usePostEngagementActions() {
   const queryClient = useQueryClient();
-  const { profile, firebaseUser } = useAuth();
+  const { profile, firebaseUser, guardAction } = useAuth();
   const uid = firebaseUser?.uid ?? profile?.id ?? null;
   const inFlightLikesRef = useRef<Set<string>>(new Set());
 
@@ -397,13 +397,16 @@ export function usePostEngagementActions() {
 
   const safeToggleLike = useCallback(
     (vars: { post: Post; currentlyLiked: boolean }) => {
+      if (!guardAction('like', 'Feed')) {
+        return;
+      }
       if (inFlightLikesRef.current.has(vars.post.id)) {
         return;
       }
       inFlightLikesRef.current.add(vars.post.id);
       toggleLikeMutation.mutate(vars);
     },
-    [toggleLikeMutation]
+    [guardAction, toggleLikeMutation]
   );
 
   const toggleBookmarkMutation = useMutation({
@@ -474,6 +477,16 @@ export function usePostEngagementActions() {
     },
   });
 
+  const safeToggleBookmark = useCallback(
+    (vars: { post: Post; currentlyBookmarked: boolean }) => {
+      if (!guardAction('bookmark', 'Feed')) {
+        return;
+      }
+      toggleBookmarkMutation.mutate(vars);
+    },
+    [guardAction, toggleBookmarkMutation]
+  );
+
   const deletePostMutation = useMutation({
     mutationFn: (postId: string) => deleteOwnPost(postId, uid ?? undefined),
     onSuccess: (_res, postId) => {
@@ -496,7 +509,7 @@ export function usePostEngagementActions() {
 
   return {
     toggleLike: safeToggleLike,
-    toggleBookmark: toggleBookmarkMutation.mutate,
+    toggleBookmark: safeToggleBookmark,
     deletePost: deletePostMutation.mutateAsync,
     deletingPostId: deletePostMutation.isPending ? deletePostMutation.variables : null,
     sharePost,

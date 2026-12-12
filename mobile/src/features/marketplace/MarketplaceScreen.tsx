@@ -9,11 +9,13 @@ import {
 } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import {
+  AppButton,
   CategoryChip,
   EmptyState,
   StatusPill,
   useTheme,
 } from '../../design-system';
+import { useAuth } from '../auth/context/AuthContext';
 import { useLocalityStore } from '../../store/localityStore';
 
 const PREVIEW_CATEGORIES = [
@@ -39,9 +41,26 @@ export function MarketplaceScreen({
 }: MarketplaceScreenProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const { t } = useTranslation();
+  const { capabilities, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
 
   if (marketplaceEnabled) {
+    if (!capabilities.marketplace) {
+      return (
+        <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, justifyContent: 'center', gap: spacing.md }]}>
+          <EmptyState
+            title={`Marketplace in ${activeLocality.name}`}
+            body="Create an account to buy, sell, or give away items in your locality."
+            icon={<ShoppingBag size={24} color={colors.primary} />}
+          />
+          <AppButton
+            title="Upgrade Account to Access Marketplace"
+            fullWidth
+            onPress={() => void guardAction('marketplace', 'Marketplace')}
+          />
+        </View>
+      );
+    }
     return (
       <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
         <EmptyState

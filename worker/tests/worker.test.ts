@@ -357,6 +357,72 @@ async function runTests(): Promise<void> {
     assert.equal(forbiddenReadRes.status, 403);
     console.log('PASS 5: Upload rate limit & Worker HTTP endpoints verified');
   }
+
+  // 6. Anonymous Guest JWT detection, upload block & report rate limiting
+  {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const anonUser = extractVerifiedUserFromClaims(
+      {
+        iss: 'https://securetoken.google.com/money-manager-b394e',
+        aud: 'money-manager-b394e',
+        sub: 'guest_uid_anon_1',
+        firebase: { sign_in_provider: 'anonymous' },
+        verifiedResident: true, // spoofed claim MUST be stripped for anonymous users
+        exp: nowSec + 300,
+        iat: nowSec,
+      },
+      'money-manager-b394e',
+      nowSec
+    );
+    assert.equal(anonUser.isAnonymous, true);
+    assert.equal(anonUser.verifiedResident, false);
+
+    assert.throws(
+      () =>
+        validateAndPlanUpload(anonUser, {
+          scope: 'post_image',
+          entityId: 'post_guest_1',
+          mimeType: 'image/jpeg',
+          fileSize: 100_000,
+        }),
+      /Guest accounts cannot upload media/
+    );
+
+    const claimsBlockRes = await handleWorkerRequest(
+      new Request('https://worker.test/v1/admin/set-claims', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetUid: anonUser.uid, role: 'admin' }),
+      }),
+      TEST_ENV,
+      async () => anonUser
+    );
+    assert.equal(claimsBlockRes.status, 403);
+
+    for (let i = 0; i < 2; i += 1) {
+      const okRate = await handleWorkerRequest(
+        new Request('https://worker.test/v1/guest/report-rate-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ maxPerHour: 2 }),
+        }),
+        TEST_ENV,
+        async () => anonUser
+      );
+      assert.equal(okRate.status, 200);
+    }
+    const blockedRate = await handleWorkerRequest(
+      new Request('https://worker.test/v1/guest/report-rate-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxPerHour: 2 }),
+      }),
+      TEST_ENV,
+      async () => anonUser
+    );
+    assert.equal(blockedRate.status, 429);
+    console.log('PASS 6: Anonymous guest JWT restrictions & report rate limits verified');
+  }
 }
 
 runTests().catch((err) => {

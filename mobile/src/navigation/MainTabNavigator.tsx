@@ -19,6 +19,7 @@ import {
 } from '../design-system';
 import { ExploreScreen } from '../features/explore/ExploreScreen';
 import { useAuth } from '../features/auth/context/AuthContext';
+import { trackGuestActivityIfApplicable } from '../features/auth/services/guestAccessService';
 import { HomeScreen } from '../features/feed/HomeScreen';
 import { MarketplaceScreen } from '../features/marketplace/MarketplaceScreen';
 import { NewsScreen } from '../features/news/NewsScreen';
@@ -33,7 +34,7 @@ export function MainTabNavigator(): React.JSX.Element {
   const { t } = useTranslation();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { profile } = useAuth();
+  const { profile, accountState, isGuest, guestConfig, guardAction } = useAuth();
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
   const unreadNotificationsCount = useUnreadNotificationsCount();
@@ -58,18 +59,23 @@ export function MainTabNavigator(): React.JSX.Element {
   const handleCreateAction = (kind: CreateActionKind) => {
     switch (kind) {
       case 'post':
+        if (!guardAction('create_post', 'MainTabs')) return;
         navigation.navigate('CreatePost', { initialType: 'text' });
         break;
       case 'question':
+        if (!guardAction('create_post', 'MainTabs')) return;
         navigation.navigate('CreatePost', { initialType: 'question' });
         break;
       case 'photo':
+        if (!guardAction('upload_media', 'MainTabs')) return;
         navigation.navigate('CreatePost', { initialType: 'photo', openPicker: true });
         break;
       case 'issue':
+        if (!guardAction('create_citizen_report', 'MainTabs')) return;
         navigation.navigate('CreateCitizenReport');
         break;
       case 'event':
+        if (!guardAction('create_event_or_group', 'MainTabs')) return;
         if (!featureFlags.eventsEnabled) {
           setPhase2NoticeVisible(true);
         }
@@ -149,10 +155,22 @@ export function MainTabNavigator(): React.JSX.Element {
         homeLocality={homeLocality}
         followedLocalities={followedLocalities}
         onSelectLocality={(loc) => {
+          if (!guardAction('select_locality', 'LocalitySelector')) return;
           setActiveLocality(loc);
+          trackGuestActivityIfApplicable({
+            accountState,
+            activityType: 'select_locality',
+            localityId: loc.id,
+          });
           invalidateOnLocalityChanged(queryClient, loc.id);
         }}
         onToggleFollowLocality={(loc) => {
+          if (!guardAction('follow_locality', 'LocalitySelector')) return;
+          const alreadyFollowed = followedLocalities.some((f) => f.id === loc.id);
+          if (isGuest && !alreadyFollowed && followedLocalities.length >= guestConfig.maxGuestFollowedLocalities) {
+            guardAction('join_locality', 'LocalitySelector');
+            return;
+          }
           toggleFollowLocality(loc);
           invalidateOnLocalityChanged(queryClient, loc.id);
         }}

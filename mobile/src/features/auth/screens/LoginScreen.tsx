@@ -24,8 +24,10 @@ import {
 } from '../../../design-system';
 import type { AuthStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useAuth } from '../context/AuthContext';
 import {
   confirmPhoneOtp,
+  continueAsGuest,
   sendPhoneOtp,
   signInWithEmail,
   signInWithGoogleNative,
@@ -41,6 +43,7 @@ type EmailLoginValues = z.infer<typeof emailLoginSchema>;
 export function LoginScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<AuthStackParamList>>();
+  const { guestConfig } = useAuth();
 
   const [mode, setMode] = useState<'email' | 'phone'>('email');
   const [showPassword, setShowPassword] = useState(false);
@@ -79,6 +82,18 @@ export function LoginScreen(): React.JSX.Element {
     setSubmitting(true);
     try {
       await signInWithGoogleNative();
+    } catch (err) {
+      setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGuestEntry = async () => {
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      await continueAsGuest();
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -289,6 +304,17 @@ export function LoginScreen(): React.JSX.Element {
             disabled={submitting}
             onPress={handleGoogleSignIn}
           />
+
+          {guestConfig.guestAccessEnabled ? (
+            <AppButton
+              title="Continue as Guest"
+              variant="ghost"
+              size="md"
+              fullWidth
+              disabled={submitting}
+              onPress={handleGuestEntry}
+            />
+          ) : null}
 
           <View style={styles.switchRow}>
             <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>

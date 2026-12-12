@@ -114,6 +114,12 @@ export function validateAndPlanUpload(
   if (user.accountStatus !== 'active') {
     throw new PolicyError(403, 'Account is suspended or inactive.');
   }
+  if (user.isAnonymous) {
+    throw new PolicyError(
+      403,
+      'Guest accounts cannot upload media. Create or link an account to share photos or verification proofs.'
+    );
+  }
 
   const scope = body.scope;
   const entityId = typeof body.entityId === 'string' ? body.entityId.trim() : '';

@@ -1,4 +1,4 @@
-import { REMOTE_CONFIG_DEFAULTS } from "../shared";
+import { DEFAULT_GUEST_ACCESS_CONFIG, REMOTE_CONFIG_DEFAULTS } from "../shared";
 import type { AppFeatureFlags } from './remoteConfig';
 
 export type { AppFeatureFlags };
@@ -10,6 +10,7 @@ const DEFAULT_FLAGS: AppFeatureFlags = {
   eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
   businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
   videoPostsEnabled: REMOTE_CONFIG_DEFAULTS.video_posts_enabled,
+  guestAccess: { ...DEFAULT_GUEST_ACCESS_CONFIG },
 };
 
 export function getDefaultFeatureFlags(): AppFeatureFlags {
