@@ -1,0 +1,2682 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (Goa Connect — Namespace: nextdoor/data/*)
+    // ===============================================================
+    //
+    // Root Namespace:
+    //   All Goa Connect collections sit exclusively under:
+    //   /databases/{database}/documents/nextdoor/data/<collection>/...
+    //   Everything else in the shared Firebase project is default-denied.
+    //
+    // Auth & Custom Claim Authority Model:
+    //   - Authority is derived ONLY from verified Firebase Auth tokens & claims:
+    //     * request.auth.token.accountStatus: 'active' (default) | 'suspended' | 'deleted'
+    //     * request.auth.token.firebase.sign_in_provider: 'anonymous' for guests
+    //     * request.auth.token.role: 'user' (default) | 'moderator' | 'admin'
+    //     * request.auth.token.verifiedResident: bool
+    //     * request.auth.token.verifiedLocalityId: string | null
+    //     * request.auth.token.verifiedPublisher: bool
+    //     * request.auth.token.verifiedBusiness: bool
+    //   - Client-supplied document fields (role, badges, verificationStatus, isGuest)
+    //     are NEVER used as a source of authority.
+    //
+    // ---------------------------------------------------------------
+    // Collection: nextdoor/data/users/{userId}
+    // Document ID: Firebase Auth UID
+    // Note: Public profile ONLY (zero PII; no email, phone, address, GPS).
+    // Fields:
+    //   - id: string (required, == userId, immutable)
+    //   - displayName: string (required, 2..50 chars)
+    //   - handle: string (required, 2..60 chars)
+    //   - avatarUrl: string | null (required, http(s) URL <= 600 chars or null)
+    //   - bio: string (required, 0..250 chars)
+    //   - homeLocalityId: string | null (required, 2..120 chars or null)
+    //   - homeLocalitySnapshot: LocalitySnapshot | null (required)
+    //   - role: 'user' | 'moderator' | 'admin' (required, 'user' on owner create, immutable for non-admin)
+    //   - badges: UserBadges map (required, all false/null on owner create, immutable for non-admin)
+    //   - followerCount: int (required, 0 on owner create, >= 0, immutable for owner; +/-1 via atomic follow)
+    //   - followingCount: int (required, 0 on owner create, >= 0, immutable for non-admin)
+    //   - postCount: int (required, 0 on owner create, >= 0, immutable for non-admin)
+    //   - accountStatus: 'active' | 'suspended' | 'deleted' (required, 'active' on owner create, immutable for non-admin)
+    //   - isGuest: bool (optional, informational UI hint; true->false flip allowed only when isRegisteredUser())
+    //   - authProviders: list<string> (optional, <= 10 items, each 1..40 chars)
+    //   - createdAt: int millis (required, recent on create, immutable)
+    //   - updatedAt: int millis (required)
+    //
+    // Subcollection: nextdoor/data/users/{userId}/private/{docId}
+    // Document ID: 'profile' (PII isolated here: email, phone, preferences)
+    // Fields:
+    //   - email: string | null (required, valid email <= 254 chars or null)
+    //   - phone: string | null (required, 3..30 chars or null)
+    //   - preferredLanguage: 'en' | 'kok' | 'mr' | 'hi' (required)
+    //   - verificationStatus: 'unverified' | 'pending' | 'approved' | 'rejected' (required, 'unverified' on owner create, immutable for owner)
+    //   - notificationPrefs: map of 11 booleans (required)
+    //   - accountState: 'GUEST' | 'EMAIL_UNVERIFIED' | 'REGISTERED' | 'VERIFIED_MEMBER' | 'SUSPENDED' (optional)
+    //   - linkedProviders: list<string> (optional, <= 10 items)
+    //   - accountLinkedAt: int millis | null (optional)
+    //   - migratedFromGuestUid: string | null (optional, 2..128 chars or null)
+    //   - updatedAt: int millis (required)
+    //
+    // Subcollection: nextdoor/data/users/{userId}/followedLocalities/{localityId}
+    // Fields: localityId (== docId), localitySnapshot, ancestors (1..6), notificationsEnabled (bool), createdAt
+    //
+    // Subcollection: nextdoor/data/users/{userId}/bookmarks/{bmId}
+    // Fields: id (== bmId), targetType ('post'|'news'|'event'), targetId, titleSnapshot (0..200), localityName (1..100), createdAt
+    //
+    // Subcollections:
+    //   - users/{userId}/following/{targetUserId}: userId (== targetUserId), displayName, avatarUrl, createdAt
+    //   - users/{userId}/followers/{followerUserId}: userId (== followerUserId), displayName, avatarUrl, createdAt
+    //   - users/{userId}/followedPublishers/{publisherId}: publisherId (== publisherId), publisherName, createdAt
+    //   - users/{userId}/notifications/{notificationId}: id, type, actorId, actorName, actorAvatarUrl, targetType, targetId, deepLink, title, body, readAt, createdAt
+    //   - users/{userId}/devices/{deviceId}: token, platform ('android'|'ios'|'web'), updatedAt
+    //
+    // Collection: nextdoor/data/localities/{localityId}
+    // Fields: id (== localityId), name, slug, level, parentId, ancestors (1..6), localizedNames (optional), isActive (bool), createdAt, updatedAt
+    //
+    // Collection: nextdoor/data/posts/{postId}
+    // Document ID: postId
+    // Fields:
+    //   - id (== postId, immutable), authorId (== auth.uid on create, immutable), authorSnapshot (displayName, avatarUrl, badges matching token claims)
+    //   - type, body (1..3000), media (0..10 MediaAttachment), localityId, localityAncestors (1..6), localitySnapshot
+    //   - visibility ('public'|'locality'|'group'), groupId, groupVisibility ('public'|'private'|null), categoryTag
+    //   - moderationStatus ('active'|'under_review'|'hidden'|'removed'; 'active' on create, immutable for author)
+    //   - engagement (likeCount, commentCount, shareCount, bookmarkCount >= 0)
+    //   - isEdited (bool), editedAt (int | null), createdAt (recent, immutable), updatedAt
+    // Subcollections:
+    //   - posts/{postId}/comments/{commentId}: id, authorId, authorSnapshot (claim-checked), parentCommentId, body (1..1000), replyCount, moderationStatus, createdAt, updatedAt
+    //   - posts/{postId}/reactions/{userId} & posts/{postId}/likes/{likeId}: userId (== docId), type ('like'), createdAt
+    //
+    // Collection: nextdoor/data/media/{mediaId}
+    // Fields: mediaId (== docId), ownerId (== auth.uid on create, immutable), postId, objectKey (scoped), publicUrl, mediaType ('image'|'video'),
+    //         mimeType, fileSize (1..52428800), width, height, thumbnailUrl, thumbnailObjectKey, createdAt, uploadStatus
+    //
+    // Collection: nextdoor/data/publishers/{pubId}
+    // Note: Public active publisher profiles (read-only for active users; admin/mod write).
+    //       Keep contactEmail/contactPhone null in public records or move private contacts to admin-only storage.
+    //
+    // Collection: nextdoor/data/news/{newsId}
+    // Subcollections: news/{newsId}/comments/{commentId}, reactions/{userId}, likes/{likeId}, corrections/{correctionId}
+    //
+    // News Management Collections (Moderator / Admin only):
+    //   - publisherSources/{sourceId}
+    //   - newsArticles/{articleId}
+    //   - newsImportJobs/{jobId}
+    //   - newsImportLogs/{logId}
+    //   - newsCategories/{categoryId}
+    //   - newsPublishingSettings/{docId} ('global')
+    //   - publisherAuditLogs/{logId} (append-only)
+    //   - publisherNotifications/{notificationId}
+    //
+    // Civic & Moderation Collections:
+    //   - citizenReports/{reportId} + statusHistory/{eventId}, comments/{commentId}, subscribers/{userId}
+    //   - contentReports/{reportId} (active users incl. guests if allowed by config; status=='pending' on create)
+    //   - verificationRequests/{requestId} (registered users only; scoped private/verifications/{uid}/... proof keys)
+    //   - localityAlerts/{alertId}
+    //   - moderationLogs/{logId} (append-only)
+    //   - analyticsDaily/{dateId}
+    //   - appSettings/{docId} ('global')
+    //
+    // Phase 2 Feature-Flagged Collections (gated by appSettings/global.featureFlags):
+    //   - groups/{groupId} + members/{userId}
+    //   - events/{eventId} + rsvps/{userId}
+    //   - businesses/{businessId}
+    //   - marketplaceListings/{listingId}
+    //
+    // ===============================================================
+
+    // Default deny for the entire database (including sibling apps sharing this project)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Core Auth, Role & Account-State Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function isActiveAccount() {
+      return isSignedIn() &&
+        request.auth.token.get('accountStatus', 'active') != 'suspended' &&
+        request.auth.token.get('accountStatus', 'active') != 'deleted';
+    }
+
+    function isAnonymousGuest() {
+      return isActiveAccount() &&
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'anonymous';
+    }
+
+    function isRegisteredUser() {
+      return isActiveAccount() &&
+        'firebase' in request.auth.token &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider is string &&
+        request.auth.token.firebase.sign_in_provider != '' &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isAdmin() {
+      return isRegisteredUser() &&
+        request.auth.token.get('role', 'user') == 'admin';
+    }
+
+    function isModeratorOrAdmin() {
+      return isRegisteredUser() &&
+        request.auth.token.get('role', 'user') in ['admin', 'moderator'];
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isSignedIn() &&
+        (
+          ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+          ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+          ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+          ('ownerId' in resource.data && resource.data.ownerId == request.auth.uid)
+        );
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // ===============================================================
+    // Generic Schema, Type, Range & Temporal Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return isValidString(request.resource.data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        isValidString(request.resource.data[field], minLen, maxLen);
+    }
+
+    function isValidNullableString(val, minLen, maxLen) {
+      return val == null || isValidString(val, minLen, maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() >= 10 &&
+        url.size() <= 600 &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidNullableUrl(val) {
+      return val == null || isValidUrl(val);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 40 &&
+        dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$');
+    }
+
+    function isScopedPath(path) {
+      return path is string &&
+        path.size() <= 300 &&
+        path.matches('^users/' + request.auth.uid + '/.*');
+    }
+
+    function isPositive(field) {
+      return request.resource.data[field] is number && request.resource.data[field] > 0;
+    }
+
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // All Goa Connect timestamps use TimestampMillis (epoch ms int) or Firestore timestamp
+    function isValidMillis(val) {
+      return (val is int && val > 0 && val <= 4102444800000) ||
+        val is timestamp;
+    }
+
+    function isValidNullableMillis(val) {
+      return val == null || isValidMillis(val);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time + duration.value(1, 'm');
+    }
+
+    function isRecentTime(val) {
+      return (val is int &&
+          val > request.time.toMillis() - 300000 &&
+          val <= request.time.toMillis() + 60000) ||
+        isRecent(val);
+    }
+
+    // Bounded list inspection (up to 6 / 10 / 20 elements) — prevents unbounded element bloat
+    function isValidStringList6(list, minSize, maxSize, minLen, maxLen) {
+      return list is list &&
+        list.size() >= minSize &&
+        list.size() <= maxSize &&
+        (list.size() < 1 || isValidString(list[0], minLen, maxLen)) &&
+        (list.size() < 2 || isValidString(list[1], minLen, maxLen)) &&
+        (list.size() < 3 || isValidString(list[2], minLen, maxLen)) &&
+        (list.size() < 4 || isValidString(list[3], minLen, maxLen)) &&
+        (list.size() < 5 || isValidString(list[4], minLen, maxLen)) &&
+        (list.size() < 6 || isValidString(list[5], minLen, maxLen));
+    }
+
+    function isValidStringList10(list, minSize, maxSize, minLen, maxLen) {
+      return list is list &&
+        list.size() >= minSize &&
+        list.size() <= maxSize &&
+        (list.size() < 1 || isValidString(list[0], minLen, maxLen)) &&
+        (list.size() < 2 || isValidString(list[1], minLen, maxLen)) &&
+        (list.size() < 3 || isValidString(list[2], minLen, maxLen)) &&
+        (list.size() < 4 || isValidString(list[3], minLen, maxLen)) &&
+        (list.size() < 5 || isValidString(list[4], minLen, maxLen)) &&
+        (list.size() < 6 || isValidString(list[5], minLen, maxLen)) &&
+        (list.size() < 7 || isValidString(list[6], minLen, maxLen)) &&
+        (list.size() < 8 || isValidString(list[7], minLen, maxLen)) &&
+        (list.size() < 9 || isValidString(list[8], minLen, maxLen)) &&
+        (list.size() < 10 || isValidString(list[9], minLen, maxLen));
+    }
+
+    // ===============================================================
+    // Live App Settings & Feature Flag Helpers
+    // ===============================================================
+
+    function hasAppSettings() {
+      return exists(/databases/$(database)/documents/nextdoor/data/appSettings/global);
+    }
+
+    function guestConfigAllows(flagKey, defaultVal) {
+      return !hasAppSettings()
+        ? defaultVal
+        : get(/databases/$(database)/documents/nextdoor/data/appSettings/global).data
+            .get('guestAccess', {})
+            .get(flagKey, defaultVal) == true;
+    }
+
+    function isFeatureEnabled(flagName) {
+      return hasAppSettings() &&
+        get(/databases/$(database)/documents/nextdoor/data/appSettings/global).data
+          .get('featureFlags', {})
+          .get(flagName, false) == true;
+    }
+
+    // ===============================================================
+    // Shared Embedded Value-Object Validators
+    // ===============================================================
+
+    function isValidLocalitySnapshot(snap) {
+      return snap is map &&
+        snap.keys().hasAll(['id', 'name', 'level']) &&
+        snap.keys().hasOnly(['id', 'name', 'level', 'talukaName', 'districtName', 'stateName']) &&
+        isValidString(snap.id, 2, 120) &&
+        isValidString(snap.name, 1, 100) &&
+        snap.level in ['country', 'state', 'district', 'taluka', 'city_village', 'ward'] &&
+        (!('talukaName' in snap) || isValidString(snap.talukaName, 0, 100)) &&
+        (!('districtName' in snap) || isValidString(snap.districtName, 0, 100)) &&
+        (!('stateName' in snap) || isValidString(snap.stateName, 0, 100));
+    }
+
+    function isValidUserBadges(badges) {
+      return badges is map &&
+        badges.keys().hasAll(['verifiedResident', 'verifiedLocalityId', 'verifiedPublisher', 'verifiedBusiness']) &&
+        badges.keys().hasOnly(['verifiedResident', 'verifiedLocalityId', 'verifiedPublisher', 'verifiedBusiness']) &&
+        badges.verifiedResident is bool &&
+        isValidNullableString(badges.verifiedLocalityId, 2, 120) &&
+        badges.verifiedPublisher is bool &&
+        badges.verifiedBusiness is bool;
+    }
+
+    function badgesAreZero(badges) {
+      return isValidUserBadges(badges) &&
+        badges.verifiedResident == false &&
+        badges.verifiedLocalityId == null &&
+        badges.verifiedPublisher == false &&
+        badges.verifiedBusiness == false;
+    }
+
+    function authorBadgesMatchToken(badges) {
+      return isValidUserBadges(badges) &&
+        (badges.verifiedResident == false ||
+          request.auth.token.get('verifiedResident', false) == true) &&
+        (badges.verifiedLocalityId == null ||
+          (badges.verifiedResident == true &&
+           badges.verifiedLocalityId == request.auth.token.get('verifiedLocalityId', null))) &&
+        (badges.verifiedPublisher == false ||
+          request.auth.token.get('verifiedPublisher', false) == true) &&
+        (badges.verifiedBusiness == false ||
+          request.auth.token.get('verifiedBusiness', false) == true);
+    }
+
+    function isValidAuthorSnapshot(snap) {
+      return snap is map &&
+        snap.keys().hasAll(['displayName', 'avatarUrl', 'badges']) &&
+        snap.keys().hasOnly(['displayName', 'avatarUrl', 'badges']) &&
+        isValidString(snap.displayName, 2, 60) &&
+        isValidNullableUrl(snap.avatarUrl) &&
+        isValidUserBadges(snap.badges);
+    }
+
+    function isValidEngagementCounters(eng) {
+      return eng is map &&
+        eng.keys().hasAll(['likeCount', 'commentCount', 'shareCount', 'bookmarkCount']) &&
+        eng.keys().hasOnly(['likeCount', 'commentCount', 'shareCount', 'bookmarkCount']) &&
+        isNonNegativeInt(eng.likeCount) &&
+        isNonNegativeInt(eng.commentCount) &&
+        isNonNegativeInt(eng.shareCount) &&
+        isNonNegativeInt(eng.bookmarkCount);
+    }
+
+    function engagementIsZero(eng) {
+      return isValidEngagementCounters(eng) &&
+        eng.likeCount == 0 &&
+        eng.commentCount == 0 &&
+        eng.shareCount == 0 &&
+        eng.bookmarkCount == 0;
+    }
+
+    function isValidMediaAttachment(m) {
+      return m is map &&
+        m.keys().hasAll(['mediaId', 'objectKey', 'url', 'type']) &&
+        m.keys().hasOnly([
+          'mediaId', 'objectKey', 'url', 'thumbUrl', 'thumbnailObjectKey',
+          'type', 'mimeType', 'fileSize', 'width', 'height', 'durationSec'
+        ]) &&
+        isValidString(m.mediaId, 3, 128) &&
+        isValidString(m.objectKey, 5, 300) &&
+        !m.objectKey.matches('^private/.*') &&
+        isValidUrl(m.url) &&
+        m.type in ['image', 'video'] &&
+        (!('thumbUrl' in m) || isValidUrl(m.thumbUrl)) &&
+        (!('thumbnailObjectKey' in m) || isValidString(m.thumbnailObjectKey, 5, 300)) &&
+        (!('mimeType' in m) || isValidString(m.mimeType, 3, 100)) &&
+        (!('fileSize' in m) || (m.fileSize is int && m.fileSize > 0 && m.fileSize <= 52428800)) &&
+        (!('width' in m) || (m.width is int && m.width > 0 && m.width <= 10000)) &&
+        (!('height' in m) || (m.height is int && m.height > 0 && m.height <= 10000)) &&
+        (!('durationSec' in m) || (m.durationSec is number && m.durationSec > 0 && m.durationSec <= 180));
+    }
+
+    function isValidMediaAttachmentList(list, maxSize) {
+      return list is list &&
+        list.size() <= maxSize &&
+        (list.size() < 1 || isValidMediaAttachment(list[0])) &&
+        (list.size() < 2 || isValidMediaAttachment(list[1])) &&
+        (list.size() < 3 || isValidMediaAttachment(list[2])) &&
+        (list.size() < 4 || isValidMediaAttachment(list[3])) &&
+        (list.size() < 5 || isValidMediaAttachment(list[4])) &&
+        (list.size() < 6 || isValidMediaAttachment(list[5])) &&
+        (list.size() < 7 || isValidMediaAttachment(list[6])) &&
+        (list.size() < 8 || isValidMediaAttachment(list[7])) &&
+        (list.size() < 9 || isValidMediaAttachment(list[8])) &&
+        (list.size() < 10 || isValidMediaAttachment(list[9]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll([
+          'id', 'displayName', 'handle', 'avatarUrl', 'bio',
+          'homeLocalityId', 'homeLocalitySnapshot', 'role', 'badges',
+          'followerCount', 'followingCount', 'postCount', 'accountStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'displayName', 'handle', 'avatarUrl', 'bio',
+          'homeLocalityId', 'homeLocalitySnapshot', 'role', 'badges',
+          'followerCount', 'followingCount', 'postCount', 'accountStatus',
+          'isGuest', 'authProviders', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == userId &&
+        isValidString(data.displayName, 2, 50) &&
+        isValidString(data.handle, 2, 60) &&
+        isValidNullableUrl(data.avatarUrl) &&
+        isValidString(data.bio, 0, 250) &&
+        isValidNullableString(data.homeLocalityId, 2, 120) &&
+        (data.homeLocalitySnapshot == null || isValidLocalitySnapshot(data.homeLocalitySnapshot)) &&
+        data.role in ['user', 'moderator', 'admin'] &&
+        isValidUserBadges(data.badges) &&
+        isNonNegativeInt(data.followerCount) &&
+        isNonNegativeInt(data.followingCount) &&
+        isNonNegativeInt(data.postCount) &&
+        data.accountStatus in ['active', 'suspended', 'deleted'] &&
+        (!('isGuest' in data) || data.isGuest is bool) &&
+        (!('authProviders' in data) || isValidStringList10(data.authProviders, 0, 10, 1, 40)) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasAll([
+          'postLikes', 'postComments', 'commentReplies', 'newFollowers',
+          'localityPosts', 'localNews', 'citizenReportUpdates',
+          'emergencyAlerts', 'eventReminders', 'groupActivity', 'pushEnabled'
+        ]) &&
+        prefs.keys().hasOnly([
+          'postLikes', 'postComments', 'commentReplies', 'newFollowers',
+          'localityPosts', 'localNews', 'citizenReportUpdates',
+          'emergencyAlerts', 'eventReminders', 'groupActivity', 'pushEnabled'
+        ]) &&
+        prefs.postLikes is bool &&
+        prefs.postComments is bool &&
+        prefs.commentReplies is bool &&
+        prefs.newFollowers is bool &&
+        prefs.localityPosts is bool &&
+        prefs.localNews is bool &&
+        prefs.citizenReportUpdates is bool &&
+        prefs.emergencyAlerts is bool &&
+        prefs.eventReminders is bool &&
+        prefs.groupActivity is bool &&
+        prefs.pushEnabled is bool;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll([
+          'email', 'phone', 'preferredLanguage', 'verificationStatus',
+          'notificationPrefs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'phone', 'preferredLanguage', 'verificationStatus',
+          'notificationPrefs', 'accountState', 'linkedProviders',
+          'accountLinkedAt', 'migratedFromGuestUid', 'updatedAt'
+        ]) &&
+        (data.email == null || isValidEmail(data.email)) &&
+        isValidNullableString(data.phone, 3, 30) &&
+        data.preferredLanguage in ['en', 'kok', 'mr', 'hi'] &&
+        data.verificationStatus in ['unverified', 'pending', 'approved', 'rejected'] &&
+        isValidNotificationPrefs(data.notificationPrefs) &&
+        (!('accountState' in data) ||
+          data.accountState in ['GUEST', 'EMAIL_UNVERIFIED', 'REGISTERED', 'VERIFIED_MEMBER', 'SUSPENDED']) &&
+        (!('linkedProviders' in data) || isValidStringList10(data.linkedProviders, 0, 10, 1, 40)) &&
+        (!('accountLinkedAt' in data) || isValidNullableMillis(data.accountLinkedAt)) &&
+        (!('migratedFromGuestUid' in data) || isValidNullableString(data.migratedFromGuestUid, 2, 128)) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidFollowedLocality(data, localityId) {
+      return data.keys().hasAll([
+          'localityId', 'localitySnapshot', 'ancestors', 'notificationsEnabled', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'localitySnapshot', 'ancestors', 'notificationsEnabled', 'createdAt'
+        ]) &&
+        data.localityId == localityId &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidStringList6(data.ancestors, 1, 6, 2, 120) &&
+        data.notificationsEnabled is bool &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidBookmark(data, bmId) {
+      return data.keys().hasAll([
+          'id', 'targetType', 'targetId', 'titleSnapshot', 'localityName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'targetType', 'targetId', 'titleSnapshot', 'localityName', 'createdAt'
+        ]) &&
+        data.id == bmId &&
+        isValidString(data.id, 2, 140) &&
+        data.targetType in ['post', 'news', 'event'] &&
+        isValidString(data.targetId, 2, 120) &&
+        isValidString(data.titleSnapshot, 0, 200) &&
+        isValidString(data.localityName, 1, 100) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidFollowEdge(data, edgeUserId) {
+      return data.keys().hasAll(['userId', 'displayName', 'avatarUrl', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'avatarUrl', 'createdAt']) &&
+        data.userId == edgeUserId &&
+        isValidString(data.userId, 2, 128) &&
+        isValidString(data.displayName, 1, 60) &&
+        isValidNullableUrl(data.avatarUrl) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidFollowedPublisher(data, publisherId) {
+      return data.keys().hasAll(['publisherId', 'publisherName', 'createdAt']) &&
+        data.keys().hasOnly(['publisherId', 'publisherName', 'createdAt']) &&
+        data.publisherId == publisherId &&
+        isValidString(data.publisherId, 2, 120) &&
+        isValidString(data.publisherName, 1, 140) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+          'targetType', 'targetId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+          'targetType', 'targetId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
+        ]) &&
+        data.id == notificationId &&
+        isValidString(data.id, 2, 140) &&
+        data.type in [
+          'post_like', 'post_comment', 'comment_reply', 'new_follower',
+          'locality_post', 'local_news', 'emergency_alert',
+          'citizen_report_update', 'verification_update', 'event_reminder', 'group_activity'
+        ] &&
+        isValidString(data.actorId, 2, 128) &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidNullableUrl(data.actorAvatarUrl) &&
+        data.targetType in ['post', 'news', 'citizenReport', 'user', 'alert', 'verification'] &&
+        isValidString(data.targetId, 2, 128) &&
+        isValidString(data.deepLink, 5, 300) &&
+        data.deepLink.matches('^goaconnect://.*') &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.body, 0, 500) &&
+        isValidNullableMillis(data.readAt) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidDeviceToken(data) {
+      return data.keys().hasAll(['token', 'platform', 'updatedAt']) &&
+        data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+        isValidString(data.token, 10, 500) &&
+        data.platform in ['android', 'ios', 'web'] &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidLocalizedNames(names) {
+      return names is map &&
+        names.keys().hasOnly(['kok', 'mr', 'hi']) &&
+        (!('kok' in names) || isValidString(names.kok, 0, 100)) &&
+        (!('mr' in names) || isValidString(names.mr, 0, 100)) &&
+        (!('hi' in names) || isValidString(names.hi, 0, 100));
+    }
+
+    function isValidLocality(data, localityId) {
+      return data.keys().hasAll([
+          'id', 'name', 'slug', 'level', 'parentId', 'ancestors',
+          'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'slug', 'level', 'parentId', 'ancestors',
+          'localizedNames', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == localityId &&
+        isValidString(data.id, 2, 120) &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.slug, 1, 100) &&
+        data.level in ['country', 'state', 'district', 'taluka', 'city_village', 'ward'] &&
+        isValidNullableString(data.parentId, 2, 120) &&
+        isValidStringList6(data.ancestors, 1, 6, 2, 120) &&
+        (!('localizedNames' in data) || isValidLocalizedNames(data.localizedNames)) &&
+        data.isActive is bool &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorSnapshot', 'type', 'body', 'media',
+          'localityId', 'localityAncestors', 'localitySnapshot', 'visibility',
+          'groupId', 'groupVisibility', 'categoryTag', 'moderationStatus',
+          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorSnapshot', 'type', 'body', 'media',
+          'localityId', 'localityAncestors', 'localitySnapshot', 'visibility',
+          'groupId', 'groupVisibility', 'categoryTag', 'moderationStatus',
+          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == postId &&
+        isValidString(data.id, 2, 128) &&
+        isValidString(data.authorId, 2, 128) &&
+        isValidAuthorSnapshot(data.authorSnapshot) &&
+        data.type in ['text', 'photo', 'multi_photo', 'video', 'question', 'recommendation', 'announcement', 'poll'] &&
+        isValidString(data.body, 1, 3000) &&
+        isValidMediaAttachmentList(data.media, 10) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        data.visibility in ['public', 'locality', 'group'] &&
+        (
+          (data.visibility in ['public', 'locality'] && data.groupId == null && data.groupVisibility == null) ||
+          (data.visibility == 'group' && isValidString(data.groupId, 2, 120) && data.groupVisibility in ['public', 'private'])
+        ) &&
+        isValidNullableString(data.categoryTag, 1, 40) &&
+        data.moderationStatus in ['active', 'under_review', 'hidden', 'removed'] &&
+        isValidEngagementCounters(data.engagement) &&
+        data.isEdited is bool &&
+        isValidNullableMillis(data.editedAt) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidComment(data, commentId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorSnapshot', 'parentCommentId',
+          'body', 'replyCount', 'moderationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorSnapshot', 'parentCommentId',
+          'body', 'replyCount', 'moderationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == commentId &&
+        isValidString(data.id, 2, 128) &&
+        isValidString(data.authorId, 2, 128) &&
+        isValidAuthorSnapshot(data.authorSnapshot) &&
+        isValidNullableString(data.parentCommentId, 1, 120) &&
+        isValidString(data.body, 1, 1000) &&
+        isNonNegativeInt(data.replyCount) &&
+        data.moderationStatus in ['active', 'under_review', 'hidden', 'removed'] &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidReaction(data, reactionId) {
+      return data.keys().hasAll(['userId', 'type', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'type', 'createdAt']) &&
+        data.userId == reactionId &&
+        isValidString(data.userId, 2, 128) &&
+        data.type == 'like' &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isAllowedMediaObjectKey(objectKey, ownerUid) {
+      return isValidString(objectKey, 5, 300) &&
+        (
+          objectKey.matches('^users/' + ownerUid + '/avatar/[a-zA-Z0-9_.-]+$') ||
+          objectKey.matches('^private/verifications/' + ownerUid + '/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$') ||
+          objectKey.matches('^posts/[a-zA-Z0-9_-]+/(images|videos)/[a-zA-Z0-9_.-]+$') ||
+          objectKey.matches('^businesses/[a-zA-Z0-9_-]+/images/[a-zA-Z0-9_.-]+$') ||
+          objectKey.matches('^events/[a-zA-Z0-9_-]+/images/[a-zA-Z0-9_.-]+$') ||
+          objectKey.matches('^reports/[a-zA-Z0-9_-]+/images/[a-zA-Z0-9_.-]+$') ||
+          (objectKey.matches('^news/[a-zA-Z0-9_-]+/images/[a-zA-Z0-9_.-]+$') &&
+            (request.auth.token.get('verifiedPublisher', false) == true || isModeratorOrAdmin()))
+        );
+    }
+
+    function isValidMediaAsset(data, mediaId) {
+      return data.keys().hasAll([
+          'mediaId', 'ownerId', 'postId', 'objectKey', 'publicUrl',
+          'mediaType', 'mimeType', 'fileSize', 'width', 'height',
+          'thumbnailUrl', 'thumbnailObjectKey', 'createdAt', 'uploadStatus'
+        ]) &&
+        data.keys().hasOnly([
+          'mediaId', 'ownerId', 'postId', 'objectKey', 'publicUrl',
+          'mediaType', 'mimeType', 'fileSize', 'width', 'height',
+          'thumbnailUrl', 'thumbnailObjectKey', 'createdAt', 'uploadStatus'
+        ]) &&
+        data.mediaId == mediaId &&
+        isValidString(data.mediaId, 3, 128) &&
+        isValidString(data.ownerId, 2, 128) &&
+        isValidNullableString(data.postId, 2, 128) &&
+        isValidString(data.objectKey, 5, 300) &&
+        isValidNullableUrl(data.publicUrl) &&
+        data.mediaType in ['image', 'video'] &&
+        isValidString(data.mimeType, 3, 100) &&
+        data.fileSize is int && data.fileSize > 0 && data.fileSize <= 52428800 &&
+        (data.width == null || (data.width is int && data.width > 0 && data.width <= 10000)) &&
+        (data.height == null || (data.height is int && data.height > 0 && data.height <= 10000)) &&
+        isValidNullableUrl(data.thumbnailUrl) &&
+        isValidNullableString(data.thumbnailObjectKey, 5, 300) &&
+        isValidMillis(data.createdAt) &&
+        data.uploadStatus in ['pending', 'uploaded', 'failed', 'deleted'];
+    }
+
+    function isValidPublisherQualityMetrics(qm) {
+      return qm is map &&
+        qm.keys().hasAll([
+          'feedAvailabilityPct', 'invalidArticlePct', 'duplicateArticlePct',
+          'brokenUrlPct', 'malformedArticlePct', 'correctionWithdrawalCount',
+          'moderationIncidentsCount'
+        ]) &&
+        qm.keys().hasOnly([
+          'feedAvailabilityPct', 'invalidArticlePct', 'duplicateArticlePct',
+          'brokenUrlPct', 'malformedArticlePct', 'correctionWithdrawalCount',
+          'moderationIncidentsCount'
+        ]) &&
+        qm.feedAvailabilityPct is number && qm.feedAvailabilityPct >= 0 && qm.feedAvailabilityPct <= 100 &&
+        qm.invalidArticlePct is number && qm.invalidArticlePct >= 0 && qm.invalidArticlePct <= 100 &&
+        qm.duplicateArticlePct is number && qm.duplicateArticlePct >= 0 && qm.duplicateArticlePct <= 100 &&
+        qm.brokenUrlPct is number && qm.brokenUrlPct >= 0 && qm.brokenUrlPct <= 100 &&
+        qm.malformedArticlePct is number && qm.malformedArticlePct >= 0 && qm.malformedArticlePct <= 100 &&
+        isNonNegativeInt(qm.correctionWithdrawalCount) &&
+        isNonNegativeInt(qm.moderationIncidentsCount);
+    }
+
+    function isValidPublisher(data, pubId) {
+      return data.keys().hasAll([
+          'id', 'name', 'type', 'logoUrl', 'bio', 'websiteUrl',
+          'approvedLocalityIds', 'ownerUserIds', 'rssFeedUrl', 'rssApproved',
+          'isVerified', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'type', 'logoUrl', 'bio', 'description', 'websiteUrl',
+          'country', 'stateId', 'districtIds', 'contactEmail', 'contactPhone',
+          'approvedLocalityIds', 'ownerUserIds', 'rssFeedUrl', 'rssApproved',
+          'isVerified', 'status', 'verificationStatus', 'trustLevel', 'trustScore',
+          'publishingMode', 'autoPublishEnabled', 'maxArticlesPerSync',
+          'allowedCategories', 'allowedLocalities', 'connectedSourcesCount',
+          'importedArticleCount', 'publishedArticleCount',
+          'lastSuccessfulSyncAt', 'lastAttemptedSyncAt', 'qualityMetrics',
+          'approvedBy', 'approvedAt', 'lastReviewedAt', 'isActive',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == pubId &&
+        isValidString(data.id, 2, 120) &&
+        isValidString(data.name, 2, 120) &&
+        data.type in ['organization', 'journalist', 'official', 'news_agency', 'community_media'] &&
+        isValidNullableUrl(data.logoUrl) &&
+        isValidString(data.bio, 0, 500) &&
+        (!('description' in data) || isValidString(data.description, 0, 1000)) &&
+        data.websiteUrl is string && data.websiteUrl.size() <= 600 &&
+        (data.websiteUrl == '' || isValidUrl(data.websiteUrl)) &&
+        (!('country' in data) || isValidString(data.country, 2, 80)) &&
+        (!('stateId' in data) || isValidString(data.stateId, 2, 120)) &&
+        (!('districtIds' in data) || (data.districtIds is list && data.districtIds.size() <= 20)) &&
+        (!('contactEmail' in data) || data.contactEmail == null || isValidEmail(data.contactEmail)) &&
+        (!('contactPhone' in data) || isValidNullableString(data.contactPhone, 3, 30)) &&
+        data.approvedLocalityIds is list && data.approvedLocalityIds.size() <= 50 &&
+        isValidStringList10(data.ownerUserIds, 0, 10, 2, 128) &&
+        isValidNullableUrl(data.rssFeedUrl) &&
+        data.rssApproved is bool &&
+        data.isVerified is bool &&
+        data.status in ['pending', 'active', 'suspended'] &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']) &&
+        (!('trustLevel' in data) || data.trustLevel in ['UNVERIFIED', 'VERIFIED', 'TRUSTED', 'SUSPENDED']) &&
+        (!('trustScore' in data) || (data.trustScore is number && data.trustScore >= 0 && data.trustScore <= 100)) &&
+        (!('publishingMode' in data) || data.publishingMode in ['AUTO_PUBLISH', 'REVIEW_REQUIRED', 'IMPORT_ONLY']) &&
+        (!('autoPublishEnabled' in data) || data.autoPublishEnabled is bool) &&
+        (!('maxArticlesPerSync' in data) || (data.maxArticlesPerSync is int && data.maxArticlesPerSync >= 1 && data.maxArticlesPerSync <= 100)) &&
+        (!('allowedCategories' in data) || (data.allowedCategories is list && data.allowedCategories.size() <= 30)) &&
+        (!('allowedLocalities' in data) || (data.allowedLocalities is list && data.allowedLocalities.size() <= 50)) &&
+        (!('connectedSourcesCount' in data) || isNonNegativeInt(data.connectedSourcesCount)) &&
+        (!('importedArticleCount' in data) || isNonNegativeInt(data.importedArticleCount)) &&
+        (!('publishedArticleCount' in data) || isNonNegativeInt(data.publishedArticleCount)) &&
+        (!('lastSuccessfulSyncAt' in data) || isValidNullableMillis(data.lastSuccessfulSyncAt)) &&
+        (!('lastAttemptedSyncAt' in data) || isValidNullableMillis(data.lastAttemptedSyncAt)) &&
+        (!('qualityMetrics' in data) || isValidPublisherQualityMetrics(data.qualityMetrics)) &&
+        (!('approvedBy' in data) || isValidNullableString(data.approvedBy, 2, 128)) &&
+        (!('approvedAt' in data) || isValidNullableMillis(data.approvedAt)) &&
+        (!('lastReviewedAt' in data) || isValidNullableMillis(data.lastReviewedAt)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidAdapterConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll(['kind']) &&
+        cfg.keys().hasOnly([
+          'kind', 'itemsPath', 'titleField', 'urlField', 'summaryField',
+          'publishedAtField', 'thumbnailField', 'authorField', 'categoryField', 'customHeaders'
+        ]) &&
+        cfg.kind in ['rss_atom', 'sitemap', 'json_api', 'manual_url'] &&
+        (!('itemsPath' in cfg) || isValidString(cfg.itemsPath, 0, 120)) &&
+        (!('titleField' in cfg) || isValidString(cfg.titleField, 0, 120)) &&
+        (!('urlField' in cfg) || isValidString(cfg.urlField, 0, 120)) &&
+        (!('summaryField' in cfg) || isValidString(cfg.summaryField, 0, 120)) &&
+        (!('publishedAtField' in cfg) || isValidString(cfg.publishedAtField, 0, 120)) &&
+        (!('thumbnailField' in cfg) || isValidString(cfg.thumbnailField, 0, 120)) &&
+        (!('authorField' in cfg) || isValidString(cfg.authorField, 0, 120)) &&
+        (!('categoryField' in cfg) || isValidString(cfg.categoryField, 0, 120)) &&
+        (!('customHeaders' in cfg) || (cfg.customHeaders is map && cfg.customHeaders.keys().size() <= 10));
+    }
+
+    function isValidPublisherSource(data, sourceId) {
+      return data.keys().hasAll([
+          'id', 'publisherId', 'sourceUrl', 'feedUrl', 'sourceType',
+          'contentClassification', 'title', 'description', 'discoveryStatus',
+          'isActive', 'autoSyncEnabled', 'syncFrequencyMinutes', 'robotsAllowed',
+          'lastTestedAt', 'lastAttemptedSyncAt', 'lastSuccessfulSyncAt', 'nextSyncAt',
+          'consecutiveFailures', 'backoffUntil', 'lastError', 'articleSampleCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'publisherId', 'publisherName', 'sourceUrl', 'feedUrl', 'sourceType',
+          'contentClassification', 'title', 'description', 'discoveryStatus',
+          'isActive', 'autoSyncEnabled', 'syncFrequencyMinutes', 'robotsAllowed',
+          'adapterConfig', 'lastTestedAt', 'lastAttemptedSyncAt', 'lastSuccessfulSyncAt',
+          'nextSyncAt', 'consecutiveFailures', 'backoffUntil', 'lastError',
+          'articleSampleCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == sourceId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.publisherId, 2, 120) &&
+        (!('publisherName' in data) || isValidString(data.publisherName, 1, 140)) &&
+        isValidUrl(data.sourceUrl) &&
+        isValidUrl(data.feedUrl) &&
+        data.sourceType in ['rss', 'atom', 'api', 'sitemap', 'manual_url', 'podcast_rss'] &&
+        data.contentClassification in ['news_article', 'podcast_audio', 'video', 'unknown'] &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.description, 0, 500) &&
+        data.discoveryStatus in ['detected', 'tested', 'confirmed', 'error'] &&
+        data.isActive is bool &&
+        data.autoSyncEnabled is bool &&
+        data.syncFrequencyMinutes is int && data.syncFrequencyMinutes >= 5 && data.syncFrequencyMinutes <= 1440 &&
+        data.robotsAllowed is bool &&
+        (!('adapterConfig' in data) || isValidAdapterConfig(data.adapterConfig)) &&
+        isValidNullableMillis(data.lastTestedAt) &&
+        isValidNullableMillis(data.lastAttemptedSyncAt) &&
+        isValidNullableMillis(data.lastSuccessfulSyncAt) &&
+        isValidNullableMillis(data.nextSyncAt) &&
+        isNonNegativeInt(data.consecutiveFailures) &&
+        isValidNullableMillis(data.backoffUntil) &&
+        isValidNullableString(data.lastError, 0, 500) &&
+        isNonNegativeInt(data.articleSampleCount) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidNewsItem(data, newsId) {
+      return data.keys().hasAll([
+          'id', 'headline', 'excerpt', 'category', 'label', 'sourceType',
+          'publisherId', 'publisherSnapshot', 'authorId', 'sourceName', 'sourceUrl',
+          'thumbnailUrl', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'sourcePublishedAt', 'ingestedAt', 'status', 'engagement',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'headline', 'excerpt', 'category', 'categoryLabel', 'label',
+          'sourceType', 'publisherId', 'publisherSnapshot', 'authorId',
+          'sourceName', 'sourceUrl', 'canonicalUrl', 'thumbnailUrl',
+          'imageRightsStatus', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'sourcePublishedAt', 'ingestedAt', 'status', 'isWithdrawn',
+          'engagement', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == newsId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.headline, 3, 180) &&
+        isValidString(data.excerpt, 1, 500) &&
+        data.category in [
+          'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
+          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+        ] &&
+        (!('categoryLabel' in data) || isValidString(data.categoryLabel, 1, 80)) &&
+        data.label in ['verified_news', 'official_update', 'citizen_report', 'under_review', 'sponsored'] &&
+        data.sourceType in ['publisher', 'journalist', 'official', 'admin', 'citizen'] &&
+        isValidNullableString(data.publisherId, 2, 120) &&
+        data.publisherSnapshot is map &&
+        data.publisherSnapshot.keys().hasAll(['name', 'logoUrl', 'isVerified']) &&
+        data.publisherSnapshot.keys().hasOnly(['name', 'logoUrl', 'isVerified']) &&
+        isValidString(data.publisherSnapshot.name, 1, 140) &&
+        isValidNullableUrl(data.publisherSnapshot.logoUrl) &&
+        data.publisherSnapshot.isVerified is bool &&
+        isValidString(data.authorId, 2, 140) &&
+        isValidString(data.sourceName, 1, 140) &&
+        isValidUrl(data.sourceUrl) &&
+        (!('canonicalUrl' in data) || isValidUrl(data.canonicalUrl)) &&
+        isValidNullableUrl(data.thumbnailUrl) &&
+        (!('imageRightsStatus' in data) ||
+          data.imageRightsStatus in ['source_link_only', 'publisher_permitted', 'rehost_authorized', 'restricted']) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidMillis(data.sourcePublishedAt) &&
+        isValidMillis(data.ingestedAt) &&
+        data.status in ['pending_review', 'published', 'rejected', 'removed', 'corrected'] &&
+        (!('isWithdrawn' in data) || data.isWithdrawn is bool) &&
+        // Withdrawn stories cannot remain published/corrected in public feed
+        (!(data.status in ['published', 'corrected']) || data.get('isWithdrawn', false) == false) &&
+        isValidEngagementCounters(data.engagement) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidNewsCorrection(data, correctionId) {
+      return data.keys().hasAll(['id', 'summary', 'correctedBy', 'correctedAt']) &&
+        data.keys().hasOnly(['id', 'summary', 'previousHeadline', 'correctedBy', 'correctedAt']) &&
+        data.id == correctionId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.summary, 3, 500) &&
+        (!('previousHeadline' in data) || isValidString(data.previousHeadline, 1, 180)) &&
+        isValidString(data.correctedBy, 2, 128) &&
+        isValidMillis(data.correctedAt);
+    }
+
+    function isValidNewsArticle(data, articleId) {
+      return data.keys().hasAll([
+          'id', 'publisherId', 'publisherName', 'publisherLogoUrl', 'publisherVerified',
+          'sourceId', 'sourceType', 'externalArticleId', 'canonicalUrl', 'canonicalUrlHash',
+          'originalUrl', 'title', 'description', 'thumbnailUrl', 'imageRightsStatus',
+          'author', 'categoryId', 'categoryLabel', 'localityIds', 'originalPublishedAt',
+          'importedAt', 'publishedAt', 'updatedAt', 'contentFingerprint',
+          'validationStatus', 'validationErrors', 'publishingStatus',
+          'reviewRequired', 'rejectionReason', 'isWithdrawn'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'publisherId', 'publisherName', 'publisherLogoUrl', 'publisherVerified',
+          'sourceId', 'sourceType', 'externalArticleId', 'canonicalUrl', 'canonicalUrlHash',
+          'originalUrl', 'title', 'description', 'thumbnailUrl', 'imageRightsStatus',
+          'author', 'categoryId', 'categoryLabel', 'localityIds', 'localitySnapshots',
+          'originalPublishedAt', 'importedAt', 'publishedAt', 'updatedAt',
+          'contentFingerprint', 'validationStatus', 'validationErrors', 'publishingStatus',
+          'reviewRequired', 'rejectionReason', 'isWithdrawn', 'duplicateOfArticleId', 'revisionCount'
+        ]) &&
+        data.id == articleId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.publisherId, 2, 120) &&
+        isValidString(data.publisherName, 1, 140) &&
+        isValidNullableUrl(data.publisherLogoUrl) &&
+        data.publisherVerified is bool &&
+        isValidNullableString(data.sourceId, 2, 120) &&
+        data.sourceType in ['rss', 'atom', 'api', 'sitemap', 'manual_url', 'podcast_rss', 'manual'] &&
+        isValidString(data.externalArticleId, 1, 300) &&
+        isValidUrl(data.canonicalUrl) &&
+        isValidString(data.canonicalUrlHash, 16, 128) &&
+        isValidUrl(data.originalUrl) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.description, 0, 500) &&
+        isValidNullableUrl(data.thumbnailUrl) &&
+        data.imageRightsStatus in ['source_link_only', 'publisher_permitted', 'rehost_authorized', 'restricted'] &&
+        isValidNullableString(data.author, 1, 140) &&
+        data.categoryId in [
+          'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
+          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+        ] &&
+        isValidString(data.categoryLabel, 1, 80) &&
+        isValidStringList10(data.localityIds, 1, 10, 2, 120) &&
+        (!('localitySnapshots' in data) || (data.localitySnapshots is list && data.localitySnapshots.size() <= 10)) &&
+        isValidMillis(data.originalPublishedAt) &&
+        isValidMillis(data.importedAt) &&
+        isValidNullableMillis(data.publishedAt) &&
+        isValidMillis(data.updatedAt) &&
+        isValidString(data.contentFingerprint, 16, 128) &&
+        data.validationStatus in ['valid', 'warning', 'failed', 'duplicate'] &&
+        data.validationErrors is list && data.validationErrors.size() <= 20 &&
+        data.publishingStatus in ['queued', 'imported_draft', 'published', 'unpublished', 'archived', 'rejected', 'withdrawn', 'duplicate'] &&
+        data.reviewRequired is bool &&
+        isValidNullableString(data.rejectionReason, 0, 500) &&
+        data.isWithdrawn is bool &&
+        (!('duplicateOfArticleId' in data) || isValidNullableString(data.duplicateOfArticleId, 2, 128)) &&
+        (!('revisionCount' in data) || isNonNegativeInt(data.revisionCount));
+    }
+
+    function isValidNewsImportJob(data, jobId) {
+      return data.keys().hasAll([
+          'id', 'publisherId', 'sourceId', 'triggerType', 'triggeredBy', 'status',
+          'startedAt', 'completedAt', 'articlesDiscovered', 'articlesImported',
+          'articlesPublished', 'articlesQueuedForReview', 'duplicatesSkipped', 'errorCount'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'publisherId', 'sourceId', 'triggerType', 'triggeredBy', 'status',
+          'startedAt', 'completedAt', 'articlesDiscovered', 'articlesImported',
+          'articlesPublished', 'articlesQueuedForReview', 'duplicatesSkipped', 'errorCount'
+        ]) &&
+        data.id == jobId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.publisherId, 2, 120) &&
+        isValidNullableString(data.sourceId, 2, 120) &&
+        data.triggerType in ['cron', 'manual_source', 'manual_url', 'bulk_sync'] &&
+        isValidString(data.triggeredBy, 2, 128) &&
+        data.status in ['running', 'success', 'partial', 'failed', 'paused'] &&
+        isValidMillis(data.startedAt) &&
+        isValidNullableMillis(data.completedAt) &&
+        isNonNegativeInt(data.articlesDiscovered) &&
+        isNonNegativeInt(data.articlesImported) &&
+        isNonNegativeInt(data.articlesPublished) &&
+        isNonNegativeInt(data.articlesQueuedForReview) &&
+        isNonNegativeInt(data.duplicatesSkipped) &&
+        isNonNegativeInt(data.errorCount);
+    }
+
+    function isValidNewsImportLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'jobId', 'executionId', 'publisherId', 'sourceId', 'startedAt',
+          'completedAt', 'articlesDiscovered', 'articlesImported', 'articlesPublished',
+          'articlesQueuedForReview', 'duplicatesSkipped', 'errors', 'executionStatus'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'jobId', 'executionId', 'publisherId', 'publisherName',
+          'sourceId', 'sourceUrl', 'startedAt', 'completedAt',
+          'articlesDiscovered', 'articlesImported', 'articlesPublished',
+          'articlesQueuedForReview', 'duplicatesSkipped', 'errors', 'executionStatus'
+        ]) &&
+        data.id == logId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.jobId, 3, 120) &&
+        isValidString(data.executionId, 3, 120) &&
+        isValidString(data.publisherId, 2, 120) &&
+        (!('publisherName' in data) || isValidString(data.publisherName, 1, 140)) &&
+        isValidNullableString(data.sourceId, 2, 120) &&
+        (!('sourceUrl' in data) || isValidUrl(data.sourceUrl)) &&
+        isValidMillis(data.startedAt) &&
+        isValidNullableMillis(data.completedAt) &&
+        isNonNegativeInt(data.articlesDiscovered) &&
+        isNonNegativeInt(data.articlesImported) &&
+        isNonNegativeInt(data.articlesPublished) &&
+        isNonNegativeInt(data.articlesQueuedForReview) &&
+        isNonNegativeInt(data.duplicatesSkipped) &&
+        data.errors is list && data.errors.size() <= 50 &&
+        data.executionStatus in ['running', 'success', 'partial', 'failed', 'paused'];
+    }
+
+    function isValidNewsCategoryConfig(data, categoryId) {
+      return data.keys().hasAll([
+          'id', 'slug', 'label', 'mappedFeedCategory', 'isDefault',
+          'isActive', 'sortOrder', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'slug', 'label', 'mappedFeedCategory', 'isDefault',
+          'isActive', 'sortOrder', 'updatedAt'
+        ]) &&
+        data.id == categoryId &&
+        isValidString(data.id, 2, 80) &&
+        isValidString(data.slug, 2, 80) &&
+        isValidString(data.label, 2, 80) &&
+        data.mappedFeedCategory in [
+          'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
+          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+        ] &&
+        data.isDefault is bool &&
+        data.isActive is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidTrustThresholds(t) {
+      return t is map &&
+        t.keys().hasAll([
+          'minTrustScoreForAutoPublish', 'maxInvalidArticlePct', 'maxDuplicateArticlePct',
+          'maxBrokenUrlPct', 'maxMalformedArticlePct', 'maxConsecutiveFailures'
+        ]) &&
+        t.keys().hasOnly([
+          'minTrustScoreForAutoPublish', 'maxInvalidArticlePct', 'maxDuplicateArticlePct',
+          'maxBrokenUrlPct', 'maxMalformedArticlePct', 'maxConsecutiveFailures'
+        ]) &&
+        t.minTrustScoreForAutoPublish is number && t.minTrustScoreForAutoPublish >= 0 && t.minTrustScoreForAutoPublish <= 100 &&
+        t.maxInvalidArticlePct is number && t.maxInvalidArticlePct >= 0 && t.maxInvalidArticlePct <= 100 &&
+        t.maxDuplicateArticlePct is number && t.maxDuplicateArticlePct >= 0 && t.maxDuplicateArticlePct <= 100 &&
+        t.maxBrokenUrlPct is number && t.maxBrokenUrlPct >= 0 && t.maxBrokenUrlPct <= 100 &&
+        t.maxMalformedArticlePct is number && t.maxMalformedArticlePct >= 0 && t.maxMalformedArticlePct <= 100 &&
+        t.maxConsecutiveFailures is int && t.maxConsecutiveFailures >= 1 && t.maxConsecutiveFailures <= 50;
+    }
+
+    function isValidNewsPublishingSettings(data, docId) {
+      return data.keys().hasAll([
+          'id', 'pauseAllAutoPublishing', 'scheduledSyncEnabled',
+          'defaultSyncFrequencyMinutes', 'defaultMaxArticlesPerSync',
+          'respectRobotsTxt', 'trustThresholds', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'pauseAllAutoPublishing', 'scheduledSyncEnabled',
+          'defaultSyncFrequencyMinutes', 'defaultMaxArticlesPerSync',
+          'respectRobotsTxt', 'trustThresholds',
+          'pausedBy', 'pausedAt', 'pauseReason', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.id == docId &&
+        docId == 'global' &&
+        data.pauseAllAutoPublishing is bool &&
+        data.scheduledSyncEnabled is bool &&
+        data.defaultSyncFrequencyMinutes is int && data.defaultSyncFrequencyMinutes >= 5 && data.defaultSyncFrequencyMinutes <= 1440 &&
+        data.defaultMaxArticlesPerSync is int && data.defaultMaxArticlesPerSync >= 1 && data.defaultMaxArticlesPerSync <= 100 &&
+        data.respectRobotsTxt is bool &&
+        isValidTrustThresholds(data.trustThresholds) &&
+        (!('pausedBy' in data) || isValidNullableString(data.pausedBy, 2, 128)) &&
+        (!('pausedAt' in data) || isValidNullableMillis(data.pausedAt)) &&
+        (!('pauseReason' in data) || isValidNullableString(data.pauseReason, 0, 500)) &&
+        (!('updatedBy' in data) || isValidNullableString(data.updatedBy, 2, 128)) &&
+        ((data.updatedAt is int && data.updatedAt >= 0) || data.updatedAt is timestamp);
+    }
+
+    function isValidPublisherAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'actorId', 'actorRole', 'action', 'targetType',
+          'targetId', 'publisherId', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actorId', 'actorRole', 'action', 'targetType',
+          'targetId', 'publisherId', 'details', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.actorId, 2, 128) &&
+        data.actorRole in ['user', 'moderator', 'admin', 'system_cron'] &&
+        isValidString(data.action, 2, 100) &&
+        data.targetType in ['publisher', 'source', 'article', 'settings', 'category'] &&
+        isValidString(data.targetId, 1, 140) &&
+        isValidNullableString(data.publisherId, 2, 120) &&
+        isValidString(data.details, 0, 500) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidPublisherNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'type', 'severity', 'publisherId', 'sourceId',
+          'title', 'message', 'isRead', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'severity', 'publisherId', 'publisherName', 'sourceId',
+          'title', 'message', 'isRead', 'createdAt'
+        ]) &&
+        data.id == notificationId &&
+        isValidString(data.id, 3, 120) &&
+        data.type in [
+          'connection_failure', 'rss_parse_failure', 'repeated_failures',
+          'duplicate_spike', 'invalid_articles', 'trust_deterioration',
+          'auto_publish_paused', 'review_needed'
+        ] &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        isValidNullableString(data.publisherId, 2, 120) &&
+        (!('publisherName' in data) || isValidNullableString(data.publisherName, 1, 140)) &&
+        isValidNullableString(data.sourceId, 2, 120) &&
+        isValidString(data.title, 1, 180) &&
+        isValidString(data.message, 0, 600) &&
+        data.isRead is bool &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidCitizenReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'reporterId', 'reporterDisplay', 'title', 'description',
+          'category', 'media', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'incidentCoords', 'incidentAt', 'status', 'disclaimerAccepted',
+          'subscriberCount', 'commentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'reporterId', 'reporterDisplay', 'title', 'description',
+          'category', 'media', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'incidentCoords', 'incidentAt', 'status', 'disclaimerAccepted',
+          'subscriberCount', 'commentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.reporterId, 2, 128) &&
+        data.reporterDisplay is map &&
+        data.reporterDisplay.keys().hasAll(['displayName', 'avatarUrl', 'isVerifiedResident']) &&
+        data.reporterDisplay.keys().hasOnly(['displayName', 'avatarUrl', 'isVerifiedResident']) &&
+        isValidString(data.reporterDisplay.displayName, 2, 60) &&
+        isValidNullableUrl(data.reporterDisplay.avatarUrl) &&
+        data.reporterDisplay.isVerifiedResident is bool &&
+        isValidString(data.title, 5, 140) &&
+        isValidString(data.description, 10, 2500) &&
+        data.category in [
+          'road_damage', 'water_supply', 'electricity', 'garbage',
+          'streetlight', 'traffic', 'infrastructure', 'environment', 'public_safety'
+        ] &&
+        isValidMediaAttachmentList(data.media, 5) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        (data.incidentCoords == null ||
+          (data.incidentCoords is map &&
+           data.incidentCoords.keys().hasAll(['lat', 'lng']) &&
+           data.incidentCoords.keys().hasOnly(['lat', 'lng']) &&
+           data.incidentCoords.lat is number && data.incidentCoords.lat >= -90 && data.incidentCoords.lat <= 90 &&
+           data.incidentCoords.lng is number && data.incidentCoords.lng >= -180 && data.incidentCoords.lng <= 180)) &&
+        isValidMillis(data.incidentAt) &&
+        data.status in ['submitted', 'under_review', 'verified', 'forwarded_to_authority', 'action_taken', 'resolved', 'rejected'] &&
+        data.disclaimerAccepted is bool &&
+        isNonNegativeInt(data.subscriberCount) &&
+        isNonNegativeInt(data.commentCount) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidCitizenReportTransition(prevStatus, nextStatus) {
+      return nextStatus == prevStatus ||
+        (prevStatus == 'submitted' && nextStatus in ['under_review', 'verified', 'rejected']) ||
+        (prevStatus == 'under_review' && nextStatus in ['verified', 'forwarded_to_authority', 'rejected']) ||
+        (prevStatus == 'verified' && nextStatus in ['forwarded_to_authority', 'action_taken', 'resolved', 'rejected']) ||
+        (prevStatus == 'forwarded_to_authority' && nextStatus in ['action_taken', 'resolved', 'rejected']) ||
+        (prevStatus == 'action_taken' && nextStatus in ['resolved', 'rejected']) ||
+        (prevStatus == 'rejected' && nextStatus == 'under_review');
+    }
+
+    function isValidCitizenReportStatusEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id', 'fromStatus', 'toStatus', 'note', 'actorId', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fromStatus', 'toStatus', 'note', 'actorId', 'actorRole', 'createdAt'
+        ]) &&
+        data.id == eventId &&
+        isValidString(data.id, 3, 120) &&
+        (data.fromStatus == null ||
+          data.fromStatus in ['submitted', 'under_review', 'verified', 'forwarded_to_authority', 'action_taken', 'resolved', 'rejected']) &&
+        data.toStatus in ['submitted', 'under_review', 'verified', 'forwarded_to_authority', 'action_taken', 'resolved', 'rejected'] &&
+        isValidString(data.note, 3, 500) &&
+        isValidString(data.actorId, 2, 128) &&
+        data.actorRole in ['user', 'moderator', 'admin'] &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidReportSubscriber(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'createdAt']) &&
+        data.userId == userId &&
+        isValidString(data.userId, 2, 128) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidContentReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'reporterId', 'targetType', 'targetId', 'targetPath',
+          'reason', 'details', 'status', 'reviewedBy', 'resolutionNote',
+          'createdAt', 'resolvedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'reporterId', 'targetType', 'targetId', 'targetPath',
+          'reason', 'details', 'status', 'reviewedBy', 'resolutionNote',
+          'createdAt', 'resolvedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.reporterId, 2, 128) &&
+        data.targetType in ['post', 'comment', 'news', 'citizenReport', 'group', 'user', 'business'] &&
+        isValidString(data.targetId, 2, 120) &&
+        isValidString(data.targetPath, 14, 300) &&
+        data.targetPath.matches('^nextdoor/data/(posts|news|citizenReports|groups|users|businesses)/.*') &&
+        data.reason in [
+          'spam', 'harassment', 'misinformation', 'hate_speech',
+          'privacy_violation', 'inappropriate_media', 'scam_or_fraud', 'other'
+        ] &&
+        isValidString(data.details, 0, 1000) &&
+        data.status in ['pending', 'reviewing', 'action_taken', 'dismissed'] &&
+        isValidNullableString(data.reviewedBy, 2, 128) &&
+        isValidNullableString(data.resolutionNote, 0, 500) &&
+        isValidMillis(data.createdAt) &&
+        isValidNullableMillis(data.resolvedAt);
+    }
+
+    function isValidProofObjectKey(key, ownerUid) {
+      return key is string &&
+        key.size() >= 10 &&
+        key.size() <= 300 &&
+        key.matches('^private/verifications/' + ownerUid + '/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$');
+    }
+
+    function isValidProofObjectKeys(keys, ownerUid) {
+      return keys is list &&
+        keys.size() >= 1 &&
+        keys.size() <= 4 &&
+        isValidProofObjectKey(keys[0], ownerUid) &&
+        (keys.size() < 2 || isValidProofObjectKey(keys[1], ownerUid)) &&
+        (keys.size() < 3 || isValidProofObjectKey(keys[2], ownerUid)) &&
+        (keys.size() < 4 || isValidProofObjectKey(keys[3], ownerUid));
+    }
+
+    function isValidVerificationRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'type', 'localityId', 'proofObjectKeys', 'notes',
+          'status', 'reviewedBy', 'rejectionReason', 'createdAt', 'reviewedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'type', 'localityId', 'proofObjectKeys', 'proofMediaIds',
+          'notes', 'status', 'reviewedBy', 'rejectionReason', 'createdAt', 'reviewedAt'
+        ]) &&
+        data.id == requestId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.userId, 2, 128) &&
+        data.type in ['resident', 'publisher', 'business'] &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidProofObjectKeys(data.proofObjectKeys, data.userId) &&
+        (!('proofMediaIds' in data) || isValidStringList6(data.proofMediaIds, 1, 4, 3, 128)) &&
+        isValidString(data.notes, 0, 500) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidNullableString(data.reviewedBy, 2, 128) &&
+        isValidNullableString(data.rejectionReason, 0, 500) &&
+        isValidMillis(data.createdAt) &&
+        isValidNullableMillis(data.reviewedAt);
+    }
+
+    function isValidLocalityAlert(data, alertId) {
+      return data.keys().hasAll([
+          'id', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'title', 'body', 'severity', 'active', 'expiresAt', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'localityId', 'localityAncestors', 'localitySnapshot',
+          'title', 'body', 'severity', 'active', 'expiresAt', 'createdBy', 'createdAt'
+        ]) &&
+        data.id == alertId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidString(data.title, 5, 140) &&
+        isValidString(data.body, 10, 1000) &&
+        data.severity in ['advisory', 'warning', 'emergency'] &&
+        data.active is bool &&
+        isValidNullableMillis(data.expiresAt) &&
+        isValidString(data.createdBy, 2, 128) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidModerationLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'actorId', 'actorRole', 'action', 'targetType', 'targetId', 'note', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actorId', 'actorRole', 'action', 'targetType', 'targetId', 'note', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.actorId, 2, 128) &&
+        data.actorRole in ['moderator', 'admin'] &&
+        isValidString(data.action, 2, 100) &&
+        isValidString(data.targetType, 2, 60) &&
+        isValidString(data.targetId, 1, 140) &&
+        isValidString(data.note, 0, 500) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidAnalyticsDaily(data, dateId) {
+      return data.keys().hasAll([
+          'dateId', 'totalUsers', 'dau', 'postsCreated', 'newsPublished',
+          'citizenReportsSubmitted', 'pendingContentReports', 'pendingVerifications',
+          'topLocalities', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dateId', 'totalUsers', 'dau', 'postsCreated', 'newsPublished',
+          'citizenReportsSubmitted', 'pendingContentReports', 'pendingVerifications',
+          'topLocalities', 'updatedAt'
+        ]) &&
+        data.dateId == dateId &&
+        isValidString(data.dateId, 6, 30) &&
+        isNonNegativeInt(data.totalUsers) &&
+        isNonNegativeInt(data.dau) &&
+        isNonNegativeInt(data.postsCreated) &&
+        isNonNegativeInt(data.newsPublished) &&
+        isNonNegativeInt(data.citizenReportsSubmitted) &&
+        isNonNegativeInt(data.pendingContentReports) &&
+        isNonNegativeInt(data.pendingVerifications) &&
+        data.topLocalities is list && data.topLocalities.size() <= 20 &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidGuestAccessConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'guestAccessEnabled', 'allowGuestLocalitySelection', 'allowGuestFollowLocalities',
+          'allowGuestContentReports', 'allowGuestPostCreate', 'allowGuestMediaUpload',
+          'allowGuestComment', 'allowGuestLike', 'allowGuestBookmark',
+          'allowGuestFollowUsers', 'allowGuestJoinNeighbourhood',
+          'allowGuestCreateCitizenReport', 'allowGuestEventsAndGroups',
+          'allowGuestMarketplace', 'maxGuestReportsPerHour', 'maxGuestFollowedLocalities'
+        ]) &&
+        cfg.keys().hasOnly([
+          'guestAccessEnabled', 'allowGuestLocalitySelection', 'allowGuestFollowLocalities',
+          'allowGuestContentReports', 'allowGuestPostCreate', 'allowGuestMediaUpload',
+          'allowGuestComment', 'allowGuestLike', 'allowGuestBookmark',
+          'allowGuestFollowUsers', 'allowGuestJoinNeighbourhood',
+          'allowGuestCreateCitizenReport', 'allowGuestEventsAndGroups',
+          'allowGuestMarketplace', 'maxGuestReportsPerHour', 'maxGuestFollowedLocalities'
+        ]) &&
+        cfg.guestAccessEnabled is bool &&
+        cfg.allowGuestLocalitySelection is bool &&
+        cfg.allowGuestFollowLocalities is bool &&
+        cfg.allowGuestContentReports is bool &&
+        cfg.allowGuestPostCreate is bool &&
+        cfg.allowGuestMediaUpload is bool &&
+        cfg.allowGuestComment is bool &&
+        cfg.allowGuestLike is bool &&
+        cfg.allowGuestBookmark is bool &&
+        cfg.allowGuestFollowUsers is bool &&
+        cfg.allowGuestJoinNeighbourhood is bool &&
+        cfg.allowGuestCreateCitizenReport is bool &&
+        cfg.allowGuestEventsAndGroups is bool &&
+        cfg.allowGuestMarketplace is bool &&
+        cfg.maxGuestReportsPerHour is int && cfg.maxGuestReportsPerHour >= 1 && cfg.maxGuestReportsPerHour <= 100 &&
+        cfg.maxGuestFollowedLocalities is int && cfg.maxGuestFollowedLocalities >= 1 && cfg.maxGuestFollowedLocalities <= 15;
+    }
+
+    function isValidAppSettings(data, docId) {
+      return data.keys().hasAll(['id', 'appDisplayName', 'featureFlags', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'appDisplayName', 'featureFlags', 'guestAccess', 'updatedAt']) &&
+        data.id == docId &&
+        docId == 'global' &&
+        isValidString(data.appDisplayName, 2, 80) &&
+        data.featureFlags is map &&
+        data.featureFlags.keys().hasAll([
+          'marketplaceEnabled', 'groupsEnabled', 'eventsEnabled', 'businessesEnabled'
+        ]) &&
+        data.featureFlags.keys().hasOnly([
+          'marketplaceEnabled', 'groupsEnabled', 'eventsEnabled', 'businessesEnabled'
+        ]) &&
+        data.featureFlags.marketplaceEnabled is bool &&
+        data.featureFlags.groupsEnabled is bool &&
+        data.featureFlags.eventsEnabled is bool &&
+        data.featureFlags.businessesEnabled is bool &&
+        (!('guestAccess' in data) || isValidGuestAccessConfig(data.guestAccess)) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    // Phase 2 Entity Validators
+    function isValidGroup(data, groupId) {
+      return data.keys().hasAll([
+          'id', 'name', 'description', 'coverUrl', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'visibility', 'category', 'memberCount',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'description', 'coverUrl', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'visibility', 'category', 'memberCount',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == groupId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.name, 2, 100) &&
+        isValidString(data.description, 0, 1000) &&
+        isValidNullableUrl(data.coverUrl) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        data.visibility in ['public', 'private'] &&
+        isValidString(data.category, 1, 60) &&
+        isNonNegativeInt(data.memberCount) &&
+        data.status in ['active', 'archived', 'removed'] &&
+        isValidString(data.createdBy, 2, 128) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidGroupMember(data, userId) {
+      return data.keys().hasAll(['userId', 'role', 'status', 'joinedAt']) &&
+        data.keys().hasOnly(['userId', 'role', 'status', 'joinedAt']) &&
+        data.userId == userId &&
+        isValidString(data.userId, 2, 128) &&
+        data.role in ['member', 'group_admin'] &&
+        data.status in ['active', 'pending', 'banned'] &&
+        isValidMillis(data.joinedAt);
+    }
+
+    function isValidEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'category', 'startAt', 'endAt', 'venue',
+          'localityId', 'localityAncestors', 'localitySnapshot', 'coverUrl',
+          'organizerId', 'organizerName', 'groupId', 'status', 'rsvpCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'category', 'startAt', 'endAt', 'venue',
+          'localityId', 'localityAncestors', 'localitySnapshot', 'coverUrl',
+          'organizerId', 'organizerName', 'groupId', 'status', 'rsvpCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == eventId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.title, 3, 140) &&
+        isValidString(data.description, 5, 2500) &&
+        data.category in [
+          'festivals', 'cultural', 'sports', 'workshops',
+          'music', 'community_meetings', 'religious_social', 'educational'
+        ] &&
+        isValidMillis(data.startAt) &&
+        isValidNullableMillis(data.endAt) &&
+        isValidString(data.venue, 2, 200) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidNullableUrl(data.coverUrl) &&
+        isValidString(data.organizerId, 2, 128) &&
+        isValidString(data.organizerName, 2, 80) &&
+        isValidNullableString(data.groupId, 2, 120) &&
+        data.status in ['upcoming', 'ongoing', 'cancelled', 'completed'] &&
+        isNonNegativeInt(data.rsvpCount) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidEventRsvp(data, userId) {
+      return data.keys().hasAll(['userId', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'status', 'createdAt']) &&
+        data.userId == userId &&
+        isValidString(data.userId, 2, 128) &&
+        data.status in ['going', 'interested'] &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidBusinessProfile(data, businessId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'logoUrl', 'coverUrl', 'description',
+          'category', 'serviceAreaText', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'contactPhone', 'websiteUrl', 'openingHours',
+          'isVerified', 'recommendationCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'logoUrl', 'coverUrl', 'description',
+          'category', 'serviceAreaText', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'contactPhone', 'websiteUrl', 'openingHours',
+          'isVerified', 'recommendationCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == businessId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.ownerId, 2, 128) &&
+        isValidString(data.name, 2, 120) &&
+        isValidNullableUrl(data.logoUrl) &&
+        isValidNullableUrl(data.coverUrl) &&
+        isValidString(data.description, 0, 1500) &&
+        data.category in [
+          'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
+          'mechanics', 'healthcare', 'travel_operators', 'local_professionals', 'home_services'
+        ] &&
+        isValidString(data.serviceAreaText, 1, 200) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidNullableString(data.contactPhone, 3, 30) &&
+        isValidNullableUrl(data.websiteUrl) &&
+        isValidNullableString(data.openingHours, 1, 120) &&
+        data.isVerified is bool &&
+        isNonNegativeInt(data.recommendationCount) &&
+        data.status in ['pending', 'active', 'suspended'] &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidMarketplaceListing(data, listingId) {
+      return data.keys().hasAll([
+          'id', 'sellerId', 'sellerSnapshot', 'title', 'description', 'category',
+          'priceInr', 'isFree', 'media', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sellerId', 'sellerSnapshot', 'title', 'description', 'category',
+          'priceInr', 'isFree', 'media', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == listingId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.sellerId, 2, 128) &&
+        isValidAuthorSnapshot(data.sellerSnapshot) &&
+        isValidString(data.title, 3, 140) &&
+        isValidString(data.description, 5, 2000) &&
+        data.category in [
+          'furniture', 'electronics', 'vehicles', 'home_appliances',
+          'household', 'gardening', 'sports_equipment', 'free_items'
+        ] &&
+        data.priceInr is number && data.priceInr >= 0 && data.priceInr <= 100000000 &&
+        data.isFree is bool &&
+        (!data.isFree || data.priceInr == 0) &&
+        isValidMediaAttachmentList(data.media, 10) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        data.status in ['active', 'reserved', 'sold', 'removed'] &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Group Membership & Engagement Counter Verification Helpers
+    // ===============================================================
+
+    function isGroupMember(groupId) {
+      return isRegisteredUser() &&
+        exists(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isGroupAdmin(groupId) {
+      return isGroupMember(groupId) &&
+        get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)/members/$(request.auth.uid)).data.role == 'group_admin';
+    }
+
+    function isValidPostLikeCounterUpdate(postId) {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['likeCount']) &&
+        math.abs(nextEng.likeCount - prevEng.likeCount) == 1 &&
+        (
+          (nextEng.likeCount > prevEng.likeCount &&
+            (
+              (!exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) &&
+               existsAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid))) ||
+              (!exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/likes/$(request.auth.uid)) &&
+               existsAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/likes/$(request.auth.uid)))
+            )) ||
+          (nextEng.likeCount < prevEng.likeCount &&
+            (
+              (exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid)) &&
+               !existsAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/reactions/$(request.auth.uid))) ||
+              (exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/likes/$(request.auth.uid)) &&
+               !existsAfter(/databases/$(database)/documents/nextdoor/data/posts/$(postId)/likes/$(request.auth.uid)))
+            ))
+        );
+    }
+
+    function isValidPostBookmarkCounterUpdate(postId) {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      let bmPath = /databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$('post_' + postId);
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['bookmarkCount']) &&
+        math.abs(nextEng.bookmarkCount - prevEng.bookmarkCount) == 1 &&
+        (
+          (nextEng.bookmarkCount > prevEng.bookmarkCount && !exists(bmPath) && existsAfter(bmPath)) ||
+          (nextEng.bookmarkCount < prevEng.bookmarkCount && exists(bmPath) && !existsAfter(bmPath))
+        );
+    }
+
+    function isValidPostCommentCounterUpdate() {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['commentCount']) &&
+        math.abs(nextEng.commentCount - prevEng.commentCount) == 1;
+    }
+
+    function isValidNewsLikeCounterUpdate(newsId) {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['likeCount']) &&
+        math.abs(nextEng.likeCount - prevEng.likeCount) == 1 &&
+        (
+          (nextEng.likeCount > prevEng.likeCount &&
+            (
+              (!exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) &&
+               existsAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid))) ||
+              (!exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/likes/$(request.auth.uid)) &&
+               existsAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/likes/$(request.auth.uid)))
+            )) ||
+          (nextEng.likeCount < prevEng.likeCount &&
+            (
+              (exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid)) &&
+               !existsAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/reactions/$(request.auth.uid))) ||
+              (exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/likes/$(request.auth.uid)) &&
+               !existsAfter(/databases/$(database)/documents/nextdoor/data/news/$(newsId)/likes/$(request.auth.uid)))
+            ))
+        );
+    }
+
+    function isValidNewsBookmarkCounterUpdate(newsId) {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      let bmPath = /databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/bookmarks/$('news_' + newsId);
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['bookmarkCount']) &&
+        math.abs(nextEng.bookmarkCount - prevEng.bookmarkCount) == 1 &&
+        (
+          (nextEng.bookmarkCount > prevEng.bookmarkCount && !exists(bmPath) && existsAfter(bmPath)) ||
+          (nextEng.bookmarkCount < prevEng.bookmarkCount && exists(bmPath) && !existsAfter(bmPath))
+        );
+    }
+
+    function isValidNewsCommentCounterUpdate() {
+      let prevEng = resource.data.engagement;
+      let nextEng = request.resource.data.engagement;
+      return nextEng.diff(prevEng).affectedKeys().hasOnly(['commentCount']) &&
+        math.abs(nextEng.commentCount - prevEng.commentCount) == 1;
+    }
+
+    // ===============================================================
+    // Goa Connect Namespace Rules: /nextdoor/data/...
+    // ===============================================================
+
+    match /nextdoor/data {
+      // Namespace container document itself is never directly readable/writable
+      allow read, write: if false;
+
+      // -------------------------------------------------------------
+      // 1. Users (Public zero-PII profile + Private PII isolation)
+      // -------------------------------------------------------------
+      match /users/{userId} {
+        allow read: if isActiveAccount();
+
+        allow create: if isValidUserPublic(request.resource.data, userId) && (
+          (isActiveAccount() &&
+            isOwner(userId) &&
+            request.resource.data.role == 'user' &&
+            badgesAreZero(request.resource.data.badges) &&
+            request.resource.data.accountStatus == 'active' &&
+            request.resource.data.followerCount == 0 &&
+            request.resource.data.followingCount == 0 &&
+            request.resource.data.postCount == 0 &&
+            (!('isGuest' in request.resource.data) || request.resource.data.isGuest == isAnonymousGuest()) &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt)) ||
+          isAdmin()
+        );
+
+        allow update: if isValidUserPublic(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            // Owner profile edits & guest -> registered upgrade
+            (isActiveAccount() &&
+              isOwner(userId) &&
+              areImmutableFieldsUnchanged([
+                'role', 'badges', 'accountStatus',
+                'followerCount', 'followingCount', 'postCount'
+              ]) &&
+              (
+                !('isGuest' in request.resource.data.diff(resource.data).affectedKeys()) ||
+                (resource.data.get('isGuest', false) == true &&
+                  request.resource.data.isGuest == false &&
+                  isRegisteredUser())
+              ) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            // Atomic cross-user follow counter (+1/-1 verified via follow edges)
+            (isRegisteredUser() &&
+              request.auth.uid != userId &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followerCount']) &&
+              math.abs(request.resource.data.followerCount - resource.data.followerCount) == 1 &&
+              (
+                (request.resource.data.followerCount > resource.data.followerCount &&
+                  !exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                  existsAfter(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                  !exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/following/$(userId)) &&
+                  existsAfter(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/following/$(userId))) ||
+                (request.resource.data.followerCount < resource.data.followerCount &&
+                  exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                  !existsAfter(/databases/$(database)/documents/nextdoor/data/users/$(userId)/followers/$(request.auth.uid)) &&
+                  exists(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/following/$(userId)) &&
+                  !existsAfter(/databases/$(database)/documents/nextdoor/data/users/$(request.auth.uid)/following/$(userId)))
+              )) ||
+            // Admin user governance
+            isAdmin()
+          );
+
+        allow delete: if isAdmin();
+
+        // Private PII document (email, phone, preferences, verificationStatus)
+        match /private/{docId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create: if docId == 'profile' &&
+            existsAfter(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isValidUserPrivate(request.resource.data) && (
+              (isActiveAccount() &&
+                isOwner(userId) &&
+                request.resource.data.verificationStatus == 'unverified' &&
+                (!('accountState' in request.resource.data) ||
+                  request.resource.data.accountState in ['GUEST', 'EMAIL_UNVERIFIED', 'REGISTERED']) &&
+                isRecentTime(request.resource.data.updatedAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow update: if docId == 'profile' &&
+            isValidUserPrivate(request.resource.data) && (
+              (isActiveAccount() &&
+                isOwner(userId) &&
+                areImmutableFieldsUnchanged(['verificationStatus']) &&
+                (!('accountLinkedAt' in resource.data) ||
+                  resource.data.accountLinkedAt == null ||
+                  areImmutableFieldsUnchanged(['accountLinkedAt'])) &&
+                (!('accountState' in request.resource.data) ||
+                  (isAnonymousGuest() && request.resource.data.accountState == 'GUEST') ||
+                  (isRegisteredUser() &&
+                    (request.resource.data.accountState in ['EMAIL_UNVERIFIED', 'REGISTERED'] ||
+                      (request.resource.data.accountState == 'VERIFIED_MEMBER' &&
+                        request.auth.token.get('verifiedResident', false) == true)))) &&
+                isRecentTime(request.resource.data.updatedAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow delete: if isAdmin();
+        }
+
+        // Followed locality preferences (guests permitted per config)
+        match /followedLocalities/{localityId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create, update: if exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isOwner(userId) &&
+            isValidFollowedLocality(request.resource.data, localityId) && (
+              isRegisteredUser() ||
+              (isAnonymousGuest() &&
+                guestConfigAllows('guestAccessEnabled', true) &&
+                guestConfigAllows('allowGuestFollowLocalities', true))
+            );
+
+          allow delete: if isActiveAccount() && isOwner(userId);
+        }
+
+        // User bookmarks (strictly registered unless admin guest config allows)
+        match /bookmarks/{bmId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create: if exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isOwner(userId) &&
+            isValidBookmark(request.resource.data, bmId) && (
+              isRegisteredUser() ||
+              (isAnonymousGuest() &&
+                guestConfigAllows('guestAccessEnabled', true) &&
+                guestConfigAllows('allowGuestBookmark', false))
+            );
+
+          allow update: if isOwner(userId) &&
+            areImmutableFieldsUnchanged(['id', 'targetType', 'targetId', 'createdAt']) &&
+            isValidBookmark(request.resource.data, bmId) && (
+              isRegisteredUser() ||
+              (isAnonymousGuest() &&
+                guestConfigAllows('guestAccessEnabled', true) &&
+                guestConfigAllows('allowGuestBookmark', false))
+            );
+
+          allow delete: if isOwner(userId) && (
+            isRegisteredUser() ||
+            (isAnonymousGuest() &&
+              guestConfigAllows('guestAccessEnabled', true) &&
+              guestConfigAllows('allowGuestBookmark', false))
+          );
+        }
+
+        // Follow edges (strictly registered users)
+        match /following/{targetUserId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create, update: if isRegisteredUser() &&
+            isOwner(userId) &&
+            userId != targetUserId &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(targetUserId)) &&
+            isValidFollowEdge(request.resource.data, targetUserId);
+
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isAdmin();
+        }
+
+        match /followers/{followerUserId} {
+          allow read: if (isActiveAccount() && (isOwner(userId) || isOwner(followerUserId))) ||
+            isModeratorOrAdmin();
+
+          allow create, update: if isRegisteredUser() &&
+            request.auth.uid == followerUserId &&
+            userId != followerUserId &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isValidFollowEdge(request.resource.data, followerUserId);
+
+          allow delete: if (isRegisteredUser() && (request.auth.uid == followerUserId || isOwner(userId))) ||
+            isAdmin();
+        }
+
+        // Followed news publishers (strictly registered users)
+        match /followedPublishers/{publisherId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create, update: if isRegisteredUser() &&
+            isOwner(userId) &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isValidFollowedPublisher(request.resource.data, publisherId);
+
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isAdmin();
+        }
+
+        // User notification inbox
+        match /notifications/{notificationId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create: if exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isValidNotification(request.resource.data, notificationId) && (
+              (isRegisteredUser() &&
+                request.resource.data.actorId == request.auth.uid &&
+                request.resource.data.type in ['post_like', 'post_comment', 'comment_reply', 'new_follower'] &&
+                request.resource.data.readAt == null &&
+                isRecentTime(request.resource.data.createdAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow update: if isValidNotification(request.resource.data, notificationId) &&
+            areImmutableFieldsUnchanged([
+              'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+              'targetType', 'targetId', 'deepLink', 'title', 'body', 'createdAt'
+            ]) && (
+              (isActiveAccount() &&
+                isOwner(userId) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
+                isValidMillis(request.resource.data.readAt)) ||
+              isAdmin()
+            );
+
+          allow delete: if (isActiveAccount() && isOwner(userId)) || isAdmin();
+        }
+
+        // Registered FCM device tokens
+        match /devices/{deviceId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isAdmin();
+
+          allow create, update: if isActiveAccount() &&
+            isOwner(userId) &&
+            exists(/databases/$(database)/documents/nextdoor/data/users/$(userId)) &&
+            isValidDeviceToken(request.resource.data) &&
+            isRecentTime(request.resource.data.updatedAt);
+
+          allow delete: if (isActiveAccount() && isOwner(userId)) || isAdmin();
+        }
+      }
+
+      // -------------------------------------------------------------
+      // 2. Goa Localities Hierarchy
+      // -------------------------------------------------------------
+      match /localities/{localityId} {
+        allow read: if isActiveAccount() &&
+          (resource.data.isActive == true || isModeratorOrAdmin());
+
+        allow create, update: if isAdmin() &&
+          isValidLocality(request.resource.data, localityId);
+
+        allow delete: if isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 3. Community Posts & Subcollections (Comments, Reactions, Likes)
+      // -------------------------------------------------------------
+      match /posts/{postId} {
+        allow read: if isActiveAccount() && (
+          (resource.data.moderationStatus == 'active' &&
+            (resource.data.visibility in ['public', 'locality'] ||
+              resource.data.groupVisibility == null ||
+              resource.data.groupVisibility == 'public' ||
+              (resource.data.visibility == 'group' &&
+                resource.data.groupId != null &&
+                isGroupMember(resource.data.groupId)))) ||
+          resource.data.authorId == request.auth.uid ||
+          isModeratorOrAdmin()
+        );
+
+        allow create: if isRegisteredUser() &&
+          isValidPost(request.resource.data, postId) &&
+          request.resource.data.authorId == request.auth.uid &&
+          request.resource.data.moderationStatus == 'active' &&
+          request.resource.data.isEdited == false &&
+          request.resource.data.editedAt == null &&
+          engagementIsZero(request.resource.data.engagement) &&
+          authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidPost(request.resource.data, postId) &&
+          areImmutableFieldsUnchanged(['id', 'authorId', 'createdAt']) && (
+            // Author edits (cannot change moderationStatus or engagement or spoof badges)
+            (isRegisteredUser() &&
+              resource.data.authorId == request.auth.uid &&
+              resource.data.moderationStatus in ['active', 'under_review'] &&
+              areImmutableFieldsUnchanged(['moderationStatus', 'engagement']) &&
+              authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            // Atomic verified engagement counter updates by registered users on active posts
+            (isRegisteredUser() &&
+              resource.data.moderationStatus == 'active' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['engagement']) &&
+              (isValidPostLikeCounterUpdate(postId) ||
+                isValidPostBookmarkCounterUpdate(postId) ||
+                isValidPostCommentCounterUpdate())) ||
+            // Moderator / Admin moderation decisions
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if (isRegisteredUser() && resource.data.authorId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        match /comments/{commentId} {
+          allow read: if isActiveAccount() && (
+            resource.data.moderationStatus == 'active' ||
+            resource.data.authorId == request.auth.uid ||
+            isModeratorOrAdmin()
+          );
+
+          allow create: if isRegisteredUser() &&
+            exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/posts/$(postId)).data.moderationStatus == 'active' &&
+            isValidComment(request.resource.data, commentId) &&
+            request.resource.data.authorId == request.auth.uid &&
+            request.resource.data.moderationStatus == 'active' &&
+            request.resource.data.replyCount == 0 &&
+            authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt);
+
+          allow update: if isValidComment(request.resource.data, commentId) &&
+            areImmutableFieldsUnchanged(['id', 'authorId', 'createdAt']) && (
+              (isRegisteredUser() &&
+                resource.data.authorId == request.auth.uid &&
+                resource.data.moderationStatus == 'active' &&
+                areImmutableFieldsUnchanged(['parentCommentId', 'replyCount', 'moderationStatus']) &&
+                authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+                isRecentTime(request.resource.data.updatedAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow delete: if (isRegisteredUser() && resource.data.authorId == request.auth.uid) ||
+            isModeratorOrAdmin();
+        }
+
+        match /reactions/{reactionId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            request.auth.uid == reactionId &&
+            exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/posts/$(postId)).data.moderationStatus == 'active' &&
+            isValidReaction(request.resource.data, reactionId) &&
+            isRecentTime(request.resource.data.createdAt);
+
+          allow update: if false;
+
+          allow delete: if (isRegisteredUser() && request.auth.uid == reactionId) ||
+            isModeratorOrAdmin();
+        }
+
+        match /likes/{likeId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            request.auth.uid == likeId &&
+            exists(/databases/$(database)/documents/nextdoor/data/posts/$(postId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/posts/$(postId)).data.moderationStatus == 'active' &&
+            isValidReaction(request.resource.data, likeId) &&
+            isRecentTime(request.resource.data.createdAt);
+
+          allow update: if false;
+
+          allow delete: if (isRegisteredUser() && request.auth.uid == likeId) ||
+            isModeratorOrAdmin();
+        }
+      }
+
+      // -------------------------------------------------------------
+      // 4. R2 Media Metadata (Owner & Staff only — never expose private keys)
+      // -------------------------------------------------------------
+      match /media/{mediaId} {
+        allow read: if (isRegisteredUser() && resource.data.ownerId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        allow create: if isRegisteredUser() &&
+          isValidMediaAsset(request.resource.data, mediaId) &&
+          request.resource.data.ownerId == request.auth.uid &&
+          request.resource.data.uploadStatus in ['pending', 'uploaded', 'failed'] &&
+          isAllowedMediaObjectKey(request.resource.data.objectKey, request.auth.uid) &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isValidMediaAsset(request.resource.data, mediaId) &&
+          areImmutableFieldsUnchanged(['mediaId', 'ownerId', 'objectKey', 'mediaType', 'createdAt']) && (
+            (isRegisteredUser() && resource.data.ownerId == request.auth.uid) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if (isRegisteredUser() && resource.data.ownerId == request.auth.uid) ||
+          isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 5. News Feed & Publisher Governance System
+      // -------------------------------------------------------------
+      match /publishers/{pubId} {
+        allow read: if isActiveAccount() &&
+          ((resource.data.status == 'active' && resource.data.get('isActive', true) == true) ||
+            isModeratorOrAdmin());
+
+        allow create: if isAdmin() &&
+          isValidPublisher(request.resource.data, pubId);
+
+        allow update: if isValidPublisher(request.resource.data, pubId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isAdmin() ||
+            (isModeratorOrAdmin() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qualityMetrics', 'updatedAt']))
+          );
+
+        allow delete: if isAdmin();
+      }
+
+      match /publisherSources/{sourceId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isAdmin() &&
+          isValidPublisherSource(request.resource.data, sourceId);
+        allow delete: if isAdmin();
+      }
+
+      match /news/{newsId} {
+        allow read: if isActiveAccount() &&
+          (resource.data.status in ['published', 'corrected'] || isModeratorOrAdmin());
+
+        allow create: if isModeratorOrAdmin() &&
+          isValidNewsItem(request.resource.data, newsId);
+
+        allow update: if isValidNewsItem(request.resource.data, newsId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isModeratorOrAdmin() ||
+            (isRegisteredUser() &&
+              resource.data.status in ['published', 'corrected'] &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['engagement']) &&
+              (isValidNewsLikeCounterUpdate(newsId) ||
+                isValidNewsBookmarkCounterUpdate(newsId) ||
+                isValidNewsCommentCounterUpdate()))
+          );
+
+        allow delete: if isAdmin();
+
+        match /corrections/{correctionId} {
+          allow read: if isActiveAccount();
+          allow create, update: if isModeratorOrAdmin() &&
+            isValidNewsCorrection(request.resource.data, correctionId);
+          allow delete: if isAdmin();
+        }
+
+        match /comments/{commentId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/news/$(newsId)).data.status in ['published', 'corrected'] &&
+            isValidComment(request.resource.data, commentId) &&
+            request.resource.data.authorId == request.auth.uid &&
+            request.resource.data.moderationStatus == 'active' &&
+            request.resource.data.replyCount == 0 &&
+            authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt);
+
+          allow update: if isValidComment(request.resource.data, commentId) &&
+            areImmutableFieldsUnchanged(['id', 'authorId', 'createdAt']) && (
+              (isRegisteredUser() &&
+                resource.data.authorId == request.auth.uid &&
+                resource.data.moderationStatus == 'active' &&
+                areImmutableFieldsUnchanged(['parentCommentId', 'replyCount', 'moderationStatus']) &&
+                authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+                isRecentTime(request.resource.data.updatedAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow delete: if (isRegisteredUser() && resource.data.authorId == request.auth.uid) ||
+            isModeratorOrAdmin();
+        }
+
+        match /reactions/{reactionId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            request.auth.uid == reactionId &&
+            exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+            isValidReaction(request.resource.data, reactionId) &&
+            isRecentTime(request.resource.data.createdAt);
+
+          allow update: if false;
+
+          allow delete: if (isRegisteredUser() && request.auth.uid == reactionId) ||
+            isModeratorOrAdmin();
+        }
+
+        match /likes/{likeId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            request.auth.uid == likeId &&
+            exists(/databases/$(database)/documents/nextdoor/data/news/$(newsId)) &&
+            isValidReaction(request.resource.data, likeId) &&
+            isRecentTime(request.resource.data.createdAt);
+
+          allow update: if false;
+
+          allow delete: if (isRegisteredUser() && request.auth.uid == likeId) ||
+            isModeratorOrAdmin();
+        }
+      }
+
+      match /newsArticles/{articleId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isModeratorOrAdmin() &&
+          isValidNewsArticle(request.resource.data, articleId);
+        allow delete: if isAdmin();
+      }
+
+      match /newsImportJobs/{jobId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update, delete: if isAdmin() &&
+          isValidNewsImportJob(request.resource.data, jobId);
+      }
+
+      match /newsImportLogs/{logId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isAdmin() &&
+          isValidNewsImportLog(request.resource.data, logId);
+        allow delete: if isAdmin();
+      }
+
+      match /newsCategories/{categoryId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isAdmin() &&
+          isValidNewsCategoryConfig(request.resource.data, categoryId);
+        allow delete: if isAdmin();
+      }
+
+      match /newsPublishingSettings/{docId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isAdmin() &&
+          isValidNewsPublishingSettings(request.resource.data, docId);
+        allow delete: if false;
+      }
+
+      match /publisherAuditLogs/{logId} {
+        allow read: if isModeratorOrAdmin();
+        allow create: if isModeratorOrAdmin() &&
+          request.resource.data.actorId == request.auth.uid &&
+          request.resource.data.actorRole == request.auth.token.get('role', 'user') &&
+          isValidPublisherAuditLog(request.resource.data, logId);
+        allow update, delete: if false;
+      }
+
+      match /publisherNotifications/{notificationId} {
+        allow read: if isModeratorOrAdmin();
+        allow create: if isAdmin() &&
+          isValidPublisherNotification(request.resource.data, notificationId);
+        allow update: if isValidPublisherNotification(request.resource.data, notificationId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'type', 'severity', 'publisherId', 'publisherName',
+            'sourceId', 'title', 'message', 'createdAt'
+          ]) && (
+            isAdmin() ||
+            (isModeratorOrAdmin() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+              request.resource.data.isRead == true)
+          );
+        allow delete: if isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 6. Civic Citizen Reports & Locality Alerts
+      // -------------------------------------------------------------
+      match /citizenReports/{reportId} {
+        allow read: if isActiveAccount();
+
+        allow create: if isRegisteredUser() &&
+          isValidCitizenReport(request.resource.data, reportId) &&
+          request.resource.data.reporterId == request.auth.uid &&
+          request.resource.data.status == 'submitted' &&
+          request.resource.data.disclaimerAccepted == true &&
+          request.resource.data.subscriberCount == 1 &&
+          request.resource.data.commentCount == 0 &&
+          (request.resource.data.reporterDisplay.isVerifiedResident == false ||
+            request.auth.token.get('verifiedResident', false) == true) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidCitizenReport(request.resource.data, reportId) &&
+          areImmutableFieldsUnchanged(['id', 'reporterId', 'createdAt']) && (
+            // Moderator / Admin lifecycle transition
+            (isModeratorOrAdmin() &&
+              isValidCitizenReportTransition(resource.data.status, request.resource.data.status)) ||
+            // Atomic verified subscriberCount (+/-1)
+            (isRegisteredUser() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subscriberCount']) &&
+              math.abs(request.resource.data.subscriberCount - resource.data.subscriberCount) == 1 &&
+              (
+                (request.resource.data.subscriberCount > resource.data.subscriberCount &&
+                  !exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) &&
+                  existsAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid))) ||
+                (request.resource.data.subscriberCount < resource.data.subscriberCount &&
+                  exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)) &&
+                  !existsAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)/subscribers/$(request.auth.uid)))
+              )) ||
+            // Atomic commentCount (+/-1)
+            (isRegisteredUser() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount', 'updatedAt']) &&
+              math.abs(request.resource.data.commentCount - resource.data.commentCount) == 1 &&
+              isRecentTime(request.resource.data.updatedAt))
+          );
+
+        allow delete: if isAdmin();
+
+        match /statusHistory/{eventId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isValidCitizenReportStatusEvent(request.resource.data, eventId) && (
+            (isRegisteredUser() &&
+              existsAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+              request.resource.data.actorId == request.auth.uid &&
+              request.resource.data.actorRole == 'user' &&
+              request.resource.data.fromStatus == null &&
+              request.resource.data.toStatus == 'submitted' &&
+              isRecentTime(request.resource.data.createdAt)) ||
+            (isModeratorOrAdmin() &&
+              request.resource.data.actorId == request.auth.uid &&
+              request.resource.data.actorRole == request.auth.token.get('role', 'user'))
+          );
+
+          allow update, delete: if false;
+        }
+
+        match /comments/{commentId} {
+          allow read: if isActiveAccount();
+
+          allow create: if isRegisteredUser() &&
+            exists(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+            isValidComment(request.resource.data, commentId) &&
+            request.resource.data.authorId == request.auth.uid &&
+            request.resource.data.moderationStatus == 'active' &&
+            request.resource.data.replyCount == 0 &&
+            authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt);
+
+          allow update: if isValidComment(request.resource.data, commentId) &&
+            areImmutableFieldsUnchanged(['id', 'authorId', 'createdAt']) && (
+              (isRegisteredUser() &&
+                resource.data.authorId == request.auth.uid &&
+                resource.data.moderationStatus == 'active' &&
+                areImmutableFieldsUnchanged(['parentCommentId', 'replyCount', 'moderationStatus']) &&
+                authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
+                isRecentTime(request.resource.data.updatedAt)) ||
+              isModeratorOrAdmin()
+            );
+
+          allow delete: if (isRegisteredUser() && resource.data.authorId == request.auth.uid) ||
+            isModeratorOrAdmin();
+        }
+
+        match /subscribers/{userId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+
+          allow create: if isRegisteredUser() &&
+            isOwner(userId) &&
+            existsAfter(/databases/$(database)/documents/nextdoor/data/citizenReports/$(reportId)) &&
+            isValidReportSubscriber(request.resource.data, userId);
+
+          allow update: if false;
+
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isAdmin();
+        }
+      }
+
+      match /localityAlerts/{alertId} {
+        allow read: if isActiveAccount() &&
+          (resource.data.active == true || isModeratorOrAdmin());
+
+        allow create, update: if isModeratorOrAdmin() &&
+          isValidLocalityAlert(request.resource.data, alertId);
+
+        allow delete: if isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 7. Safety Content Reporting & Identity Verification Queue
+      // -------------------------------------------------------------
+      match /contentReports/{reportId} {
+        allow read: if (isActiveAccount() && resource.data.reporterId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        allow create: if isValidContentReport(request.resource.data, reportId) &&
+          request.resource.data.reporterId == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.reviewedBy == null &&
+          request.resource.data.resolutionNote == null &&
+          request.resource.data.resolvedAt == null &&
+          isRecentTime(request.resource.data.createdAt) && (
+            isRegisteredUser() ||
+            (isAnonymousGuest() &&
+              guestConfigAllows('guestAccessEnabled', true) &&
+              guestConfigAllows('allowGuestContentReports', true))
+          );
+
+        allow update: if isValidContentReport(request.resource.data, reportId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'reporterId', 'targetType', 'targetId', 'targetPath', 'createdAt'
+          ]) && (
+            // Reporter can only append details while report is still pending
+            (isActiveAccount() &&
+              resource.data.reporterId == request.auth.uid &&
+              resource.data.status == 'pending' &&
+              areImmutableFieldsUnchanged([
+                'reason', 'status', 'reviewedBy', 'resolutionNote', 'resolvedAt'
+              ])) ||
+            // Moderator / Admin review resolution
+            (isModeratorOrAdmin() &&
+              request.resource.data.status in ['reviewing', 'action_taken', 'dismissed'] &&
+              request.resource.data.reviewedBy == request.auth.uid)
+          );
+
+        allow delete: if isAdmin();
+      }
+
+      match /verificationRequests/{requestId} {
+        allow read: if (isRegisteredUser() && resource.data.userId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        // Strictly registered users only (anonymous guests CANNOT request verification)
+        allow create: if isRegisteredUser() &&
+          isValidVerificationRequest(request.resource.data, requestId) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.reviewedBy == null &&
+          request.resource.data.rejectionReason == null &&
+          request.resource.data.reviewedAt == null &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isValidVerificationRequest(request.resource.data, requestId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'userId', 'type', 'localityId', 'proofObjectKeys', 'proofMediaIds', 'createdAt'
+          ]) && (
+            // Owner may only update notes while still pending
+            (isRegisteredUser() &&
+              resource.data.userId == request.auth.uid &&
+              resource.data.status == 'pending' &&
+              areImmutableFieldsUnchanged(['status', 'reviewedBy', 'rejectionReason', 'reviewedAt'])) ||
+            // Moderator / Admin approval or rejection
+            (isModeratorOrAdmin() &&
+              resource.data.status == 'pending' &&
+              request.resource.data.status in ['approved', 'rejected'] &&
+              request.resource.data.reviewedBy == request.auth.uid &&
+              isValidMillis(request.resource.data.reviewedAt))
+          );
+
+        allow delete: if isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 8. Admin Configuration, Moderation Audit Logs & Analytics
+      // -------------------------------------------------------------
+      match /appSettings/{docId} {
+        allow read: if isActiveAccount();
+
+        allow create, update: if isAdmin() &&
+          isValidAppSettings(request.resource.data, docId);
+
+        allow delete: if false;
+      }
+
+      match /moderationLogs/{logId} {
+        allow read: if isModeratorOrAdmin();
+
+        allow create: if isModeratorOrAdmin() &&
+          request.resource.data.actorId == request.auth.uid &&
+          request.resource.data.actorRole == request.auth.token.get('role', 'user') &&
+          isValidModerationLog(request.resource.data, logId);
+
+        allow update, delete: if false;
+      }
+
+      match /analyticsDaily/{dateId} {
+        allow read: if isModeratorOrAdmin();
+        allow create, update: if isAdmin() &&
+          isValidAnalyticsDaily(request.resource.data, dateId);
+        allow delete: if isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // 9. Phase 2 Feature-Flagged Modules (Groups, Events, Businesses, Marketplace)
+      // -------------------------------------------------------------
+      match /groups/{groupId} {
+        allow read: if isActiveAccount() && (
+          (resource.data.status == 'active' &&
+            (resource.data.visibility == 'public' || isGroupMember(groupId))) ||
+          resource.data.createdBy == request.auth.uid ||
+          isModeratorOrAdmin()
+        );
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('groupsEnabled') &&
+          isValidGroup(request.resource.data, groupId) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.status == 'active' &&
+          request.resource.data.memberCount == 1 &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidGroup(request.resource.data, groupId) &&
+          areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt']) && (
+            (isRegisteredUser() &&
+              (resource.data.createdBy == request.auth.uid || isGroupAdmin(groupId)) &&
+              areImmutableFieldsUnchanged(['status', 'memberCount']) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if isAdmin();
+
+        match /members/{userId} {
+          allow read: if isActiveAccount() &&
+            (isOwner(userId) || isGroupMember(groupId) || isModeratorOrAdmin());
+
+          allow create: if isRegisteredUser() &&
+            isOwner(userId) &&
+            isFeatureEnabled('groupsEnabled') &&
+            exists(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)) &&
+            isValidGroupMember(request.resource.data, userId) &&
+            (request.resource.data.role == 'member' ||
+              get(/databases/$(database)/documents/nextdoor/data/groups/$(groupId)).data.createdBy == request.auth.uid);
+
+          allow update: if isValidGroupMember(request.resource.data, userId) &&
+            areImmutableFieldsUnchanged(['userId', 'joinedAt']) &&
+            (isGroupAdmin(groupId) || isModeratorOrAdmin());
+
+          allow delete: if (isRegisteredUser() && isOwner(userId)) ||
+            isGroupAdmin(groupId) ||
+            isModeratorOrAdmin();
+        }
+      }
+
+      match /events/{eventId} {
+        allow read: if isActiveAccount() && (
+          resource.data.status in ['upcoming', 'ongoing', 'completed'] ||
+          resource.data.organizerId == request.auth.uid ||
+          isModeratorOrAdmin()
+        );
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('eventsEnabled') &&
+          isValidEvent(request.resource.data, eventId) &&
+          request.resource.data.organizerId == request.auth.uid &&
+          request.resource.data.status == 'upcoming' &&
+          request.resource.data.rsvpCount == 0 &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidEvent(request.resource.data, eventId) &&
+          areImmutableFieldsUnchanged(['id', 'organizerId', 'createdAt']) && (
+            (isRegisteredUser() &&
+              resource.data.organizerId == request.auth.uid &&
+              areImmutableFieldsUnchanged(['rsvpCount']) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if (isRegisteredUser() && resource.data.organizerId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        match /rsvps/{userId} {
+          allow read: if isActiveAccount() && (isOwner(userId) || isModeratorOrAdmin());
+          allow create, update: if isRegisteredUser() &&
+            isOwner(userId) &&
+            isFeatureEnabled('eventsEnabled') &&
+            exists(/databases/$(database)/documents/nextdoor/data/events/$(eventId)) &&
+            isValidEventRsvp(request.resource.data, userId);
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isModeratorOrAdmin();
+        }
+      }
+
+      match /businesses/{businessId} {
+        allow read: if isActiveAccount() && (
+          resource.data.status == 'active' ||
+          resource.data.ownerId == request.auth.uid ||
+          isModeratorOrAdmin()
+        );
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('businessesEnabled') &&
+          isValidBusinessProfile(request.resource.data, businessId) &&
+          request.resource.data.ownerId == request.auth.uid &&
+          request.resource.data.isVerified == false &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.recommendationCount == 0 &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidBusinessProfile(request.resource.data, businessId) &&
+          areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']) && (
+            (isRegisteredUser() &&
+              resource.data.ownerId == request.auth.uid &&
+              areImmutableFieldsUnchanged(['isVerified', 'status', 'recommendationCount']) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if (isRegisteredUser() && resource.data.ownerId == request.auth.uid) ||
+          isAdmin();
+      }
+
+      match /marketplaceListings/{listingId} {
+        allow read: if isActiveAccount() && (
+          resource.data.status in ['active', 'reserved', 'sold'] ||
+          resource.data.sellerId == request.auth.uid ||
+          isModeratorOrAdmin()
+        );
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('marketplaceEnabled') &&
+          isValidMarketplaceListing(request.resource.data, listingId) &&
+          request.resource.data.sellerId == request.auth.uid &&
+          request.resource.data.status == 'active' &&
+          authorBadgesMatchToken(request.resource.data.sellerSnapshot.badges) &&
+          isRecentTime(request.resource.data.createdAt) &&
+          isRecentTime(request.resource.data.updatedAt);
+
+        allow update: if isValidMarketplaceListing(request.resource.data, listingId) &&
+          areImmutableFieldsUnchanged(['id', 'sellerId', 'createdAt']) && (
+            (isRegisteredUser() &&
+              resource.data.sellerId == request.auth.uid &&
+              authorBadgesMatchToken(request.resource.data.sellerSnapshot.badges) &&
+              isRecentTime(request.resource.data.updatedAt)) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if (isRegisteredUser() && resource.data.sellerId == request.auth.uid) ||
+          isModeratorOrAdmin();
+      }
+    }
+  }
+}
