@@ -286,6 +286,8 @@ export function useLocalNewsCarouselQuery() {
     queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 6),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
+    retry: 2,
+    placeholderData: (prev) => prev,
   });
 }
 
