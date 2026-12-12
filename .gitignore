@@ -42,3 +42,4 @@ worker/dist/
 *.tsbuildinfo
 *.log
 config.bat
+mobile/.env
