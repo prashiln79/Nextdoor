@@ -7,7 +7,7 @@
   "scripts": {
     "ts:check": "tsc --noEmit",
     "test": "tsx tests/worker.test.ts && tsx tests/newsPublisher.test.ts",
-    "dev": "npx wrangler dev",
+    "dev": "node init && npx wrangler dev",
     "deploy": "npx wrangler deploy"
   }
 }
