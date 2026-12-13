@@ -27,7 +27,7 @@ console.log('--- RUNNING STEP 5 HOME FEED & SOCIAL POSTS TESTS ---');
 const byId = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 const panaji = byId.get('loc_in_ga_ng_tiswadi_panaji')!;
 const margao = byId.get('loc_in_ga_sg_salcete_margao')!;
-const pon = byId.get('loc_in_ga_ng_ponda_ponda_town')!;
+const pon = byId.get('loc_in_ga_sg_ponda_ponda_town')!;
 const altinho = byId.get('loc_in_ga_ng_tiswadi_panaji_altinho')!;
 const goa = byId.get('loc_in_ga')!;
 

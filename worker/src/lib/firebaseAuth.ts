@@ -1,4 +1,13 @@
 export type UserRole = 'user' | 'moderator' | 'admin';
+export type CmsRole =
+  | 'super_admin'
+  | 'admin'
+  | 'editor_in_chief'
+  | 'news_editor'
+  | 'content_editor'
+  | 'moderator'
+  | 'source_manager'
+  | 'analyst';
 export type AccountStatus = 'active' | 'suspended' | 'deleted';
 
 export interface VerifiedFirebaseUser {
@@ -6,6 +15,7 @@ export interface VerifiedFirebaseUser {
   email: string | null;
   phoneNumber: string | null;
   role: UserRole;
+  cmsRole?: CmsRole | null;
   accountStatus: AccountStatus;
   verifiedResident: boolean;
   verifiedLocalityId: string | null;
@@ -101,6 +111,7 @@ export interface JwtClaimsPayload {
   phone_number?: unknown;
   firebase?: unknown;
   role?: unknown;
+  cmsRole?: unknown;
   accountStatus?: unknown;
   verifiedResident?: unknown;
   verifiedLocalityId?: unknown;
@@ -153,11 +164,30 @@ export function extractVerifiedUserFromClaims(
       : null;
   const isAnonymous = signInProvider === 'anonymous';
 
+  const validCmsRoles: readonly CmsRole[] = [
+    'super_admin',
+    'admin',
+    'editor_in_chief',
+    'news_editor',
+    'content_editor',
+    'moderator',
+    'source_manager',
+    'analyst',
+  ];
+  const rawCmsRole =
+    typeof claims.cmsRole === 'string' && validCmsRoles.includes(claims.cmsRole as CmsRole)
+      ? (claims.cmsRole as CmsRole)
+      : null;
+  const effectiveCmsRole: CmsRole | null = isAnonymous
+    ? null
+    : rawCmsRole ?? (role === 'admin' ? 'admin' : role === 'moderator' ? 'moderator' : null);
+
   return {
     uid,
     email: typeof claims.email === 'string' ? claims.email : null,
     phoneNumber: typeof claims.phone_number === 'string' ? claims.phone_number : null,
-    role,
+    role: isAnonymous ? 'user' : role,
+    cmsRole: effectiveCmsRole,
     accountStatus,
     verifiedResident: !isAnonymous && claims.verifiedResident === true,
     verifiedLocalityId:

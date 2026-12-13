@@ -104,6 +104,34 @@ export const appRoutes: Routes = [
             (m) => m.LocalitiesSettingsComponent
           ),
       },
+      {
+        path: 'cms/settings',
+        loadComponent: () =>
+          import('./features/cms/cms-settings-page.component').then(
+            (m) => m.CmsSettingsPageComponent
+          ),
+      },
+      {
+        path: 'cms/content',
+        loadComponent: () =>
+          import('./features/cms/cms-content-list-page.component').then(
+            (m) => m.CmsContentListPageComponent
+          ),
+      },
+      {
+        path: 'cms/studio',
+        loadComponent: () =>
+          import('./features/cms/cms-content-studio-page.component').then(
+            (m) => m.CmsContentStudioPageComponent
+          ),
+      },
+      {
+        path: 'cms/studio/:id',
+        loadComponent: () =>
+          import('./features/cms/cms-content-studio-page.component').then(
+            (m) => m.CmsContentStudioPageComponent
+          ),
+      },
       { path: '', redirectTo: 'overview', pathMatch: 'full' },
     ],
   },

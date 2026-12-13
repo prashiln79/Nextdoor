@@ -1,6 +1,105 @@
 export const USER_ROLES = ['user', 'moderator', 'admin'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
+export const CMS_ROLES = [
+  'super_admin',
+  'admin',
+  'editor_in_chief',
+  'news_editor',
+  'content_editor',
+  'moderator',
+  'source_manager',
+  'analyst',
+] as const;
+export type CmsRole = (typeof CMS_ROLES)[number];
+
+export const CMS_PERMISSIONS = [
+  'view_dashboard',
+  'view_analytics',
+  'manage_sources',
+  'trigger_ingestion',
+  'create_editorial_content',
+  'edit_content',
+  'approve_news_content',
+  'publish_official_notice',
+  'publish_public_alert',
+  'moderate_community',
+  'escalate_sensitive',
+  'manage_events',
+  'manage_localities',
+  'manage_distribution',
+  'manage_roles',
+  'manage_system_settings',
+  'view_audit_logs',
+] as const;
+export type CmsPermission = (typeof CMS_PERMISSIONS)[number];
+
+export const LOCATION_ENTITY_TYPES = [
+  'country',
+  'state',
+  'district',
+  'taluka',
+  'revenue_village',
+  'panchayat',
+  'municipality',
+  'town',
+  'ward',
+  'neighbourhood',
+  'landmark',
+] as const;
+export type LocationEntityType = (typeof LOCATION_ENTITY_TYPES)[number];
+
+export const CMS_CONTENT_TYPES = [
+  'official_notice',
+  'publisher_news',
+  'editorial_original',
+  'community_update',
+  'public_alert',
+  'event',
+  'guide',
+  'sponsored',
+] as const;
+export type CmsContentType = (typeof CMS_CONTENT_TYPES)[number];
+
+export const CMS_WORKFLOW_STATES = [
+  'new',
+  'processing',
+  'needs_verification',
+  'draft',
+  'pending_approval',
+  'approved',
+  'scheduled',
+  'published',
+  'rejected',
+  'archived',
+  'expired',
+] as const;
+export type CmsWorkflowState = (typeof CMS_WORKFLOW_STATES)[number];
+
+export const CMS_SOURCE_REGISTRY_TYPES = [
+  'news_publisher',
+  'government_department',
+  'district_administration',
+  'police',
+  'weather_department',
+  'electricity_department',
+  'tourism_department',
+  'event_organizer',
+  'community_organization',
+  'manual_source',
+] as const;
+export type CmsSourceRegistryType = (typeof CMS_SOURCE_REGISTRY_TYPES)[number];
+
+export const CMS_COPYRIGHT_POLICIES = [
+  'public_domain_govt',
+  'link_and_excerpt_only',
+  'licensed_syndication',
+  'creative_commons',
+  'community_consent',
+  'restricted',
+] as const;
+export type CmsCopyrightPolicy = (typeof CMS_COPYRIGHT_POLICIES)[number];
+
 export const ACCOUNT_STATUSES = ['active', 'suspended', 'deleted'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
