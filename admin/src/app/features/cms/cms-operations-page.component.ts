@@ -138,6 +138,21 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
           </mat-card>
         </div>
       </mat-tab>
+
+      <mat-tab label="Cloudflare Operations">
+        <div class="tab-body stack">
+          <mat-card class="panel stack">
+            <h2>Workers Free Tier</h2>
+            <span class="pill">USAGE: DASHBOARD REQUIRED</span>
+            <p>Cloudflare does not expose reliable account-wide request or CPU totals to this application. Use Workers Analytics for authoritative usage.</p>
+            <div>Daily requests: warning at 70,000 · critical at 85,000</div>
+            <div>CPU per invocation: warning at 7 ms · critical at 9 ms</div>
+            <div>Cron schedule: every 15 minutes · maximum 2 sources and 10 articles per execution by default</div>
+            <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages/overview" target="_blank" rel="noopener noreferrer">Open Cloudflare Workers Analytics</a>
+            <p class="muted">This panel does not infer account usage. Check Workers, Workers KV and R2 allowances in their respective Cloudflare analytics pages.</p>
+          </mat-card>
+        </div>
+      </mat-tab>
     </mat-tab-group>
   `,
   styles: [

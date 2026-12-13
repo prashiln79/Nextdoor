@@ -24,6 +24,7 @@ import {
   detectDuplicateArticle,
   evaluateArticleValidationAndDecision,
   evaluatePublisherReliability,
+  clampCronWork,
   matchConservativeGoaLocality,
   type NewsArticleRecord,
   type PublisherRecord,
@@ -150,6 +151,13 @@ function makeSource(overrides: Partial<PublisherSourceRecord> = {}): PublisherSo
 
 async function runTests(): Promise<void> {
   console.log('--- RUNNING @goa-connect/worker NEWS PUBLISHER TESTS ---');
+
+  {
+    assert.deepEqual(clampCronWork(2, 10), { maxSources: 2, maxArticlesPerSource: 10 });
+    assert.deepEqual(clampCronWork(100, 500), { maxSources: 10, maxArticlesPerSource: 25 });
+    assert.deepEqual(clampCronWork(0, -1), { maxSources: 1, maxArticlesPerSource: 1 });
+    console.log('PASS: Cron source and article work limits are clamped');
+  }
 
   // 1. SSRF blocking & URL canonicalization
   {

@@ -249,6 +249,25 @@ export function canUserDeleteKeyDirectly(
 }
 
 const MEMORY_RATE_WINDOWS = new Map<string, number[]>();
+const AUTH_REQUEST_WINDOWS = new Map<string, number[]>();
+
+export function checkAuthenticatedRequestLimit(
+  uid: string,
+  nowMs = Date.now(),
+  maxRequests = 120,
+  windowMs = 60_000
+): { allowed: boolean; remaining: number; resetAtMs: number } {
+  const cutoff = nowMs - windowMs;
+  const timestamps = (AUTH_REQUEST_WINDOWS.get(uid) ?? []).filter((t) => t > cutoff);
+  if (timestamps.length >= maxRequests) {
+    AUTH_REQUEST_WINDOWS.set(uid, timestamps);
+    return { allowed: false, remaining: 0, resetAtMs: (timestamps[0] ?? nowMs) + windowMs };
+  }
+  timestamps.push(nowMs);
+  if (AUTH_REQUEST_WINDOWS.size > 2_000) AUTH_REQUEST_WINDOWS.clear();
+  AUTH_REQUEST_WINDOWS.set(uid, timestamps);
+  return { allowed: true, remaining: maxRequests - timestamps.length, resetAtMs: nowMs + windowMs };
+}
 
 export async function checkUploadRateLimit(
   uid: string,

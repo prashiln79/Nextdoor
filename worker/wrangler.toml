@@ -10,6 +10,15 @@ R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
 R2_PUBLIC_BASE_URL = "https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev"
 ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
 NEWS_BOT_USER_AGENT = "GoaConnectNewsBot/1.0 (+https://prashiln79.github.io/Nextdoor/)"
+DAILY_REQUEST_WARNING = "70000"
+DAILY_REQUEST_CRITICAL = "85000"
+CPU_MS_WARNING = "7"
+CPU_MS_CRITICAL = "9"
+CRON_MAX_SOURCES = "2"
+CRON_MAX_ARTICLES_PER_SOURCE = "10"
+
+[limits]
+cpu_ms = 10
 
 [triggers]
 crons = ["*/15 * * * *"]
@@ -18,7 +27,7 @@ crons = ["*/15 * * * *"]
 enabled = true
 
 [observability.traces]
-enabled = true
+enabled = false
 
 [observability.logs]
 invocation_logs = true
