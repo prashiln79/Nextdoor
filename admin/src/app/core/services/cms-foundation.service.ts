@@ -215,4 +215,64 @@ export class CmsFoundationService {
     );
     return res.items;
   }
+
+  // ── Phase 3-6: Clusters, Events, Contributors, Moderation, Analytics & AI ──
+
+  async fetchClusters(): Promise<Record<string, unknown>[]> {
+    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
+      '/v1/admin/cms/clusters',
+      undefined,
+      'GET'
+    );
+    return res.items;
+  }
+
+  async rebuildClusters(): Promise<{ count: number }> {
+    return this.fb.callWorker('/v1/admin/cms/clusters/rebuild', {}, 'POST');
+  }
+
+  async fetchEvents(): Promise<{
+    series: Record<string, unknown>[];
+    occurrences: Record<string, unknown>[];
+  }> {
+    return this.fb.callWorker('/v1/admin/cms/events', undefined, 'GET');
+  }
+
+  async seedGoaFestivals(): Promise<{ seeded: number }> {
+    return this.fb.callWorker('/v1/admin/cms/events/seed-goa', {}, 'POST');
+  }
+
+  async saveEvent(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.fb.callWorker('/v1/admin/cms/events', payload, 'POST');
+  }
+
+  async fetchContributors(): Promise<Record<string, unknown>[]> {
+    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
+      '/v1/admin/cms/contributors',
+      undefined,
+      'GET'
+    );
+    return res.items;
+  }
+
+  async saveContributor(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.fb.callWorker('/v1/admin/cms/contributors', payload, 'POST');
+  }
+
+  async fetchModerationCases(): Promise<Record<string, unknown>[]> {
+    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
+      '/v1/admin/cms/moderation-cases',
+      undefined,
+      'GET'
+    );
+    return res.items;
+  }
+
+  async fetchAnalytics(): Promise<Record<string, number>> {
+    return this.fb.callWorker('/v1/admin/cms/analytics', undefined, 'GET');
+  }
+
+  async suggestAiDraft(payload: { title: string; body: string }): Promise<Record<string, unknown>> {
+    return this.fb.callWorker('/v1/admin/cms/ai/suggest', payload, 'POST');
+  }
 }
