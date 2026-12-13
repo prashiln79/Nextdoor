@@ -1085,7 +1085,7 @@ export async function handleCmsFoundationRoutes(params: {
     }>(request);
     const existingId = communityPostMatch[1] ? decodeURIComponent(communityPostMatch[1]) : (body.postId ?? null);
     const existing = existingId ? await firestoreGetDoc<CommunityPostRecord>(saJson, 'posts', existingId) : null;
-    if (existingId && !existing) throw new PolicyError(404, 'Community post not found.');
+    if (communityPostMatch[1] && !existing) throw new PolicyError(404, 'Community post not found.');
     if (existing && !existing.publisherIdentity) throw new PolicyError(403, 'This post was not created through Community Management.');
     if (existing && request.method === 'POST' && !communityPostMatch[1]) return respond(200, { post: existing });
     const workflowState = body.workflowState ?? existing?.workflowState ?? 'draft';
