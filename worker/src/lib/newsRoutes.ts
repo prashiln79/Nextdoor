@@ -1,6 +1,7 @@
 import {
   buildUserTokenFirestoreAuth,
   firestoreGetDoc,
+  firestoreBatchSetDocs,
   firestoreListCollection,
   firestorePatchDoc,
   firestoreQueryByField,
@@ -177,24 +178,61 @@ async function applySingleArticleDecision(params: {
     rejectionReason,
     duplicateOfArticleId: duplicateOf,
     validationStatus,
+    ...(['correct', 'edit_metadata'].includes(params.action)
+      ? { revisionCount: (existing.revisionCount ?? 0) + 1 }
+      : {}),
     updatedAt: now,
   };
+
+  // Editorial edits are the common slow path. Commit the article, public projection,
+  // correction record, and audit entry together to avoid several sequential REST calls.
+  if (params.action === 'correct' || params.action === 'edit_metadata') {
+    const docs: Array<{ collectionPath: string; docId: string; data: object }> = [
+      { collectionPath: 'newsArticles', docId: updated.id, data: updated },
+    ];
+    if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
+      const publicNews = buildPublicNewsItemFromArticle(updated);
+      if (params.action === 'correct') publicNews.status = 'corrected';
+      docs.push({ collectionPath: 'news', docId: updated.id, data: publicNews });
+    }
+    if (params.action === 'correct') {
+      const corrId = `corr_${now}`;
+      docs.push({
+        collectionPath: `news/${updated.id}/corrections`,
+        docId: corrId,
+        data: {
+          id: corrId,
+          summary: params.note?.trim() || 'Editorial metadata correction',
+          ...(updated.title !== existing.title ? { previousHeadline: existing.title } : {}),
+          correctedBy: params.user.uid,
+          correctedAt: now,
+        },
+      });
+    }
+    const auditId = `paud_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    docs.push({
+      collectionPath: 'publisherAuditLogs',
+      docId: auditId,
+      data: {
+        id: auditId,
+        actorId: params.user.uid,
+        actorRole: params.user.role === 'admin' ? 'admin' : 'moderator',
+        action: `article_${params.action}`,
+        targetType: 'article',
+        targetId: updated.id,
+        publisherId: updated.publisherId,
+        details: (params.note?.trim() || `${params.action}: ${updated.title}`).slice(0, 500),
+        createdAt: now,
+      },
+    });
+    await firestoreBatchSetDocs(params.saJson, docs);
+    return updated;
+  }
 
   await firestoreSetDoc(params.saJson, 'newsArticles', updated.id, updated);
 
   if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
     const publicNews = buildPublicNewsItemFromArticle(updated);
-    if (params.action === 'correct') {
-      publicNews.status = 'corrected';
-      const corrId = `corr_${now}`;
-      await firestoreSetDoc(params.saJson, `news/${updated.id}/corrections`, corrId, {
-        id: corrId,
-        summary: params.note?.trim() || 'Editorial metadata correction',
-        ...(updated.title !== existing.title ? { previousHeadline: existing.title } : {}),
-        correctedBy: params.user.uid,
-        correctedAt: now,
-      });
-    }
     await firestoreSetDoc(params.saJson, 'news', updated.id, publicNews);
   } else if (
     params.action === 'unpublish' ||

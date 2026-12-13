@@ -516,7 +516,7 @@ export class PublishedNewsPageComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const catOpt = this.categoryOptions.find((c) => c.value === this.editDraft.categoryId);
-      await this.newsService.decideArticle(art.id, {
+      const updated = await this.newsService.decideArticle(art.id, {
         action,
         ...(includeEdits
           ? {
@@ -529,9 +529,10 @@ export class PublishedNewsPageComponent implements OnInit {
             }
           : {}),
       });
+      this.articles = this.articles.map((item) => (item.id === updated.id ? updated : item));
+      this.applyFilter();
       this.editingId = null;
       this.snack.open(`Story updated (${action}).`, 'OK', { duration: 3000 });
-      await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Operation failed', 'Close', {
         duration: 4000,
