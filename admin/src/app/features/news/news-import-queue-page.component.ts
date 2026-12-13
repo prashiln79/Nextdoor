@@ -573,10 +573,13 @@ export class NewsImportQueuePageComponent implements OnInit {
         action,
         this.bulkNote.trim() || undefined
       );
+      const updatedById = new Map(res.articles.map((article) => [article.id, article]));
+      this.articles = this.articles.map((article) => updatedById.get(article.id) ?? article);
+      this.selectedMap = {};
+      this.applyFilter();
       this.pendingBulkAction = null;
       this.bulkNote = '';
       this.snack.open(`Updated ${res.count} article(s).`, 'OK', { duration: 3500 });
-      await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Bulk action failed', 'Close', {
         duration: 4000,
@@ -621,7 +624,7 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const catOpt = this.categoryOptions.find((c) => c.value === this.editDraft.categoryId);
-      await this.newsService.decideArticle(art.id, {
+      const updated = await this.newsService.decideArticle(art.id, {
         action,
         ...(includeEdits
           ? {
@@ -634,9 +637,13 @@ export class NewsImportQueuePageComponent implements OnInit {
             }
           : {}),
       });
+      this.articles = this.articles.map((article) =>
+        article.id === updated.id ? updated : article
+      );
+      this.selectedMap[updated.id] = false;
+      this.applyFilter();
       this.editingId = null;
       this.snack.open(`Article action "${action}" applied.`, 'OK', { duration: 3000 });
-      await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Action failed', 'Close', {
         duration: 4000,
