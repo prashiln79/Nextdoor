@@ -4,6 +4,7 @@ import {
   canUserDeleteKeyDirectly,
   canUserReadPrivateObject,
   checkUploadRateLimit,
+  checkAuthenticatedRequestLimit,
   validateAndPlanUpload,
 } from '../src/lib/mediaPolicy';
 import {
@@ -303,6 +304,10 @@ async function runTests(): Promise<void> {
 
   // 5. Rate limiting & Worker HTTP endpoints (presign-upload, presign-read, unauth rejection)
   {
+    for (let i = 0; i < 120; i += 1) {
+      assert.equal(checkAuthenticatedRequestLimit('bounded_api_user', 1_000, 120, 60_000).allowed, true);
+    }
+    assert.equal(checkAuthenticatedRequestLimit('bounded_api_user', 1_000, 120, 60_000).allowed, false);
     const now = Date.now();
     for (let i = 0; i < 3; i += 1) {
       const r = await checkUploadRateLimit('rl_user', undefined, 3, 60_000, now);
@@ -355,6 +360,17 @@ async function runTests(): Promise<void> {
       async () => NORMAL_USER
     );
     assert.equal(forbiddenReadRes.status, 403);
+
+    const oversizedRes = await handleWorkerRequest(
+      new Request('https://worker.test/v1/media/presign-read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objectKey: 'x'.repeat(65 * 1024) }),
+      }),
+      TEST_ENV,
+      async () => ({ ...NORMAL_USER, uid: 'oversized_body_user' })
+    );
+    assert.equal(oversizedRes.status, 413);
     console.log('PASS 5: Upload rate limit & Worker HTTP endpoints verified');
   }
 

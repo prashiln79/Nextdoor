@@ -17,6 +17,7 @@ import {
   canUserDeleteKeyDirectly,
   canUserReadPrivateObject,
   checkUploadRateLimit,
+  checkAuthenticatedRequestLimit,
   validateAndPlanUpload,
   type PresignUploadRequest,
 } from './lib/mediaPolicy';
@@ -69,8 +70,15 @@ function jsonResponse(
 
 async function parseJsonBody<T>(request: Request): Promise<T> {
   try {
-    return (await request.json()) as T;
-  } catch {
+    const declaredLength = Number(request.headers.get('Content-Length') ?? 0);
+    if (declaredLength > 64 * 1024) throw new PolicyError(413, 'Request body exceeds 64 KB.');
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 64 * 1024) {
+      throw new PolicyError(413, 'Request body exceeds 64 KB.');
+    }
+    return JSON.parse(raw) as T;
+  } catch (err) {
+    if (err instanceof PolicyError) throw err;
     throw new PolicyError(400, 'Invalid JSON request body.');
   }
 }
@@ -93,21 +101,25 @@ function buildPublicCdnUrl(baseUrl: string, objectKey: string): string {
 async function deletePrefixFromR2(
   bucket: R2BucketBinding | undefined,
   prefix: string
-): Promise<number> {
-  if (!bucket) return 0;
+): Promise<{ deleted: number; complete: boolean }> {
+  if (!bucket) return { deleted: 0, complete: true };
   let cursor: string | undefined;
   let deleted = 0;
+  let complete = true;
 
+  let pages = 0;
   do {
-    const listed = await bucket.list({ prefix, limit: 500, cursor });
+    const listed = await bucket.list({ prefix, limit: 100, cursor });
     if (listed.objects.length > 0) {
       await bucket.delete(listed.objects.map((o) => o.key));
       deleted += listed.objects.length;
     }
-    cursor = listed.truncated ? listed.cursor : undefined;
+    pages += 1;
+    if (listed.truncated && pages >= 5) complete = false;
+    cursor = listed.truncated && pages < 5 ? listed.cursor : undefined;
   } while (cursor);
 
-  return deleted;
+  return { deleted, complete };
 }
 
 async function deleteKeysFromR2(
@@ -337,8 +349,8 @@ async function handleCleanupMedia(
     }
 
     if (user.role === 'admin' || user.role === 'moderator') {
-      const deletedCount = await deletePrefixFromR2(env.R2_PUBLIC, `posts/${postId}/`);
-      return jsonResponse(200, { deletedCount, scope: 'post', postId }, corsHeaders);
+      const cleanup = await deletePrefixFromR2(env.R2_PUBLIC, `posts/${postId}/`);
+      return jsonResponse(200, { deletedCount: cleanup.deleted, cleanupComplete: cleanup.complete, scope: 'post', postId }, corsHeaders);
     }
 
     throw new PolicyError(
@@ -357,11 +369,16 @@ async function handleCleanupMedia(
     }
 
     let deletedCount = 0;
-    deletedCount += await deletePrefixFromR2(env.R2_PUBLIC, `users/${targetUid}/avatar/`);
-    deletedCount += await deletePrefixFromR2(
+    let cleanupComplete = true;
+    const avatarCleanup = await deletePrefixFromR2(env.R2_PUBLIC, `users/${targetUid}/avatar/`);
+    deletedCount += avatarCleanup.deleted;
+    cleanupComplete &&= avatarCleanup.complete;
+    const verificationCleanup = await deletePrefixFromR2(
       env.R2_PRIVATE,
       `private/verifications/${targetUid}/`
     );
+    deletedCount += verificationCleanup.deleted;
+    cleanupComplete &&= verificationCleanup.complete;
 
     if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
       const records = await listMediaRecordsByField(
@@ -380,7 +397,7 @@ async function handleCleanupMedia(
       );
     }
 
-    return jsonResponse(200, { deletedCount, scope: 'account', targetUid }, corsHeaders);
+    return jsonResponse(200, { deletedCount, cleanupComplete, scope: 'account', targetUid }, corsHeaders);
   }
 
   throw new PolicyError(400, 'Unsupported cleanup scope. Use "post" or "account".');
@@ -481,6 +498,13 @@ export async function handleWorkerRequest(
       ? await authResolver(request, env)
       : await verifyFirebaseIdToken(extractBearerToken(request), env.FIREBASE_PROJECT_ID);
 
+    const requestRate = checkAuthenticatedRequestLimit(user.uid);
+    if (!requestRate.allowed) {
+      return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
+        'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
+      });
+    }
+
     if (normalizedPathname.startsWith('/v1/admin/cms/')) {
       const handled = await handleCmsFoundationRoutes({
         request,
@@ -580,6 +604,8 @@ export default {
       triggeredBy: `cron:${controller.cron}`,
       triggerType: 'cron',
       userAgent: env.NEWS_BOT_USER_AGENT,
+      maxSources: boundedConfig(env.CRON_MAX_SOURCES, 2, 1, 10),
+      maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 25),
     })
       .then((res) => {
         console.log(
@@ -592,6 +618,7 @@ export default {
         );
       })
       .catch((err) => {
+        controller.noRetry();
         console.error(
           JSON.stringify({
             event: 'news_cron_failed',
@@ -603,3 +630,8 @@ export default {
     ctx.waitUntil(work);
   },
 };
+
+function boundedConfig(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, Math.floor(parsed))) : fallback;
+}

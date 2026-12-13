@@ -809,6 +809,7 @@ export async function syncPublisherSource(params: {
   triggerType: 'cron' | 'manual_source' | 'bulk_sync';
   triggeredBy: string;
   userAgent?: string;
+  maxArticlesOverride?: number;
 }): Promise<{
   logId: string;
   discovered: number;
@@ -828,6 +829,9 @@ export async function syncPublisherSource(params: {
       params.publisher.maxArticlesPerSync ?? params.settings.defaultMaxArticlesPerSync
     )
   );
+  const boundedMaxPerSync = params.maxArticlesOverride === undefined
+    ? maxPerSync
+    : Math.max(1, Math.min(maxPerSync, Math.floor(params.maxArticlesOverride)));
 
   let discovered = 0;
   let imported = 0;
@@ -866,7 +870,7 @@ export async function syncPublisherSource(params: {
         150
       );
 
-      const batchSamples = tested.samples.slice(0, maxPerSync);
+      const batchSamples = tested.samples.slice(0, boundedMaxPerSync);
       discovered = batchSamples.length;
 
       for (const sample of batchSamples) {
@@ -1163,6 +1167,8 @@ export async function runScheduledNewsSyncCycle(params: {
   triggeredBy: string;
   triggerType: 'cron' | 'bulk_sync';
   userAgent?: string;
+  maxSources?: number;
+  maxArticlesPerSource?: number;
 }): Promise<{
   skippedReason?: string;
   sourcesChecked: number;
@@ -1189,10 +1195,13 @@ export async function runScheduledNewsSyncCycle(params: {
   const pubById = new Map(publishers.map((p) => [p.id, p]));
   const now = Date.now();
   let sourcesSynced = 0;
+  const cronWork = clampCronWork(params.maxSources ?? 2, params.maxArticlesPerSource ?? 10);
+  const maxSources = cronWork.maxSources;
   let totalPublished = 0;
   let totalQueued = 0;
 
   for (const source of sources) {
+    if (sourcesSynced >= maxSources) break;
     if (!source.isActive || !source.autoSyncEnabled) continue;
     if (source.contentClassification === 'podcast_audio') continue;
     if (params.triggerType === 'cron') {
@@ -1213,6 +1222,7 @@ export async function runScheduledNewsSyncCycle(params: {
       triggerType: params.triggerType,
       triggeredBy: params.triggeredBy,
       userAgent: params.userAgent,
+      maxArticlesOverride: params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
     });
     sourcesSynced += 1;
     totalPublished += res.published;
@@ -1224,5 +1234,17 @@ export async function runScheduledNewsSyncCycle(params: {
     sourcesSynced,
     totalPublished,
     totalQueued,
+  };
+}
+
+export function clampCronWork(maxSources: number, maxArticlesPerSource: number): {
+  maxSources: number;
+  maxArticlesPerSource: number;
+} {
+  return {
+    maxSources: Number.isFinite(maxSources) ? Math.max(1, Math.min(10, Math.floor(maxSources))) : 2,
+    maxArticlesPerSource: Number.isFinite(maxArticlesPerSource)
+      ? Math.max(1, Math.min(25, Math.floor(maxArticlesPerSource)))
+      : 10,
   };
 }

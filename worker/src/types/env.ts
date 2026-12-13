@@ -39,6 +39,12 @@ export interface WorkerEnv {
   R2_PUBLIC_BASE_URL: string;
   ALLOWED_ORIGINS?: string;
   NEWS_BOT_USER_AGENT?: string;
+  DAILY_REQUEST_WARNING?: string;
+  DAILY_REQUEST_CRITICAL?: string;
+  CPU_MS_WARNING?: string;
+  CPU_MS_CRITICAL?: string;
+  CRON_MAX_SOURCES?: string;
+  CRON_MAX_ARTICLES_PER_SOURCE?: string;
 
   // R2 S3 API credentials stored exclusively in Cloudflare Worker Secrets
   R2_ACCOUNT_ID: string;
