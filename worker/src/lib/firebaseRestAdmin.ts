@@ -339,6 +339,45 @@ function encodeFieldsObject(data: Record<string, unknown>): Record<string, Fires
   return fields;
 }
 
+export interface FirestoreBatchSetDocument {
+  collectionPath: string;
+  docId: string;
+  data: object;
+}
+
+/** Commits a small set of full-document writes atomically in one Firestore request. */
+export async function firestoreBatchSetDocs(
+  serviceAccountJson: string,
+  documents: readonly FirestoreBatchSetDocument[]
+): Promise<void> {
+  if (documents.length === 0) return;
+  if (documents.length > 20) throw new Error('Firestore batch is limited to 20 documents.');
+
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
+  const writes = documents.map(({ collectionPath, docId, data }) => {
+    const resourcePath = `nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
+    return {
+      update: {
+        name: `projects/${projectId}/databases/(default)/documents/${resourcePath}`,
+        fields: encodeFieldsObject(data as Record<string, unknown>),
+      },
+    };
+  });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ writes }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore batch write failed (${res.status}): ${errText}`);
+  }
+}
+
 export async function firestoreGetDoc<T>(
   serviceAccountJson: string,
   collectionPath: string,
