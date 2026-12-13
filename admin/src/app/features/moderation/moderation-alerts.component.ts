@@ -55,6 +55,20 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
                   @if (rep.details) {
                     <p>{{ rep.details }}</p>
                   }
+              <div class="action-row">
+                <button mat-stroked-button type="button" [disabled]="loadingReportId === rep.id" (click)="viewReportedContent(rep)">
+                  {{ loadingReportId === rep.id ? 'Loading content…' : 'View reported content' }}
+                </button>
+              </div>
+              @if (viewedContent[rep.id]; as content) {
+                <mat-card class="reported-preview">
+                  <strong>{{ previewTitle(rep, content) }}</strong>
+                  <p>{{ previewBody(rep, content) || 'No text content is available for this record.' }}</p>
+                  @if (content['createdAt']) {
+                    <div class="muted">Content created {{ formatTime(asTimestamp(content['createdAt'])) }}</div>
+                  }
+                </mat-card>
+              }
                 </div>
               </div>
 
@@ -267,6 +281,12 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
         flex: 1;
         min-width: 220px;
       }
+      .reported-preview {
+        margin-top: 10px;
+        padding: 12px;
+        background: #f8faf8;
+        overflow-wrap: anywhere;
+      }
       .pill {
         display: inline-block;
         padding: 2px 8px;
@@ -299,6 +319,8 @@ export class ModerationAlertsComponent implements OnInit {
   alerts: LocalityAlert[] = [];
   logs: ModerationLog[] = [];
   resolutionNotes: Record<string, string> = {};
+  viewedContent: Record<string, Record<string, unknown> | null> = {};
+  loadingReportId: string | null = null;
 
   alertLocalityId = 'loc_in_ga';
   alertSeverity: AlertSeverity = 'warning';
@@ -360,6 +382,49 @@ export class ModerationAlertsComponent implements OnInit {
     });
     this.snack.open(`Report marked ${status}`, 'OK', { duration: 2500 });
     await this.load();
+  }
+
+  async viewReportedContent(report: ContentReport): Promise<void> {
+    if (Object.prototype.hasOwnProperty.call(this.viewedContent, report.id)) {
+      if (!this.viewedContent[report.id]) {
+        this.snack.open('The reported content no longer exists.', 'Dismiss', { duration: 4000 });
+      }
+      return;
+    }
+    this.loadingReportId = report.id;
+    try {
+      const content = await this.adminData.fetchReportedContent(report);
+      this.viewedContent = { ...this.viewedContent, [report.id]: content };
+      if (!content) {
+        this.snack.open('The reported content no longer exists.', 'Dismiss', { duration: 4000 });
+      }
+    } catch (error) {
+      this.snack.open(error instanceof Error ? error.message : 'Could not load reported content.', 'Dismiss', {
+        duration: 6000,
+      });
+    } finally {
+      this.loadingReportId = null;
+      this.cdr.detectChanges();
+    }
+  }
+
+  previewTitle(report: ContentReport, content: Record<string, unknown>): string {
+    const value = content['headline'] ?? content['title'] ?? content['name'] ?? content['displayName'];
+    return typeof value === 'string' && value.trim() ? value : `${report.targetType} · ${report.targetId}`;
+  }
+
+  previewBody(report: ContentReport, content: Record<string, unknown>): string {
+    const value = content['body'] ?? content['excerpt'] ?? content['description'] ?? content['text'];
+    if (typeof value === 'string') return value;
+    return report.targetType === 'user' ? 'User profile reported.' : '';
+  }
+
+  asTimestamp(value: unknown): number {
+    if (typeof value === 'number') return value;
+    if (value && typeof value === 'object' && 'toMillis' in value && typeof value.toMillis === 'function') {
+      return value.toMillis();
+    }
+    return Date.now();
   }
 
   async broadcastAlert(): Promise<void> {

@@ -545,6 +545,39 @@ export class AdminDataService {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
+  async fetchReportedContent(report: ContentReport): Promise<Record<string, unknown> | null> {
+    const normalizedPath = report.targetPath.trim().replace(/^\/+|\/+$/g, '');
+    const pathParts = normalizedPath.split('/');
+    if (pathParts[0] !== 'nextdoor' || pathParts[1] !== 'data') {
+      throw new Error('The report contains an invalid Firestore target path.');
+    }
+    const documentParts = pathParts.slice(2);
+    const allowedCollections: Record<ContentReport['targetType'], string[]> = {
+      post: ['posts'],
+      comment: ['posts', 'news'],
+      news: ['news'],
+      citizenReport: ['citizenReports'],
+      group: ['groups'],
+      user: ['users'],
+      business: ['businesses'],
+    };
+    if (
+      documentParts.length < 2 ||
+      documentParts.length % 2 !== 0 ||
+      !allowedCollections[report.targetType].includes(documentParts[0]!) ||
+      documentParts.at(-1) !== report.targetId ||
+      documentParts.some((part) => !part || part === '.' || part === '..')
+    ) {
+      throw new Error('The report target does not match a supported content record.');
+    }
+
+    const [collectionName, documentId, ...nestedSegments] = documentParts;
+    const snapshot = await getDoc(
+      adminDoc(this.fb.db, collectionName!, documentId!, ...nestedSegments)
+    );
+    return snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : null;
+  }
+
   async resolveContentReport(params: {
     report: ContentReport;
     status: ContentReportStatus;
