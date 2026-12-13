@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View, type StyleProp } from 'react-native'
 import { Image, type ImageContentFit, type ImageStyle } from 'expo-image';
 import { Play } from 'lucide-react-native';
 import { useTheme } from '../ThemeContext';
+import { CategoryImage } from './CategoryImage';
 
 const DEFAULT_BLURHASH_PLACEHOLDER = 'L8R{+M~q00t7~qIUWBofIUxuj[t7';
 
@@ -100,6 +101,7 @@ export function CachedImage({
 
 export interface CachedVideoPosterProps {
   thumbnailUri?: string | null;
+  category?: string | null;
   durationSec?: number;
   aspectRatio?: number;
   recyclingKey?: string;
@@ -121,6 +123,7 @@ function formatDuration(seconds?: number): string {
  */
 export function CachedVideoPoster({
   thumbnailUri,
+  category,
   durationSec,
   aspectRatio = 16 / 9,
   recyclingKey,
@@ -136,8 +139,9 @@ export function CachedVideoPoster({
       accessibilityLabel="Play video"
       style={[styles.videoWrap, { aspectRatio, borderRadius: radii.md }]}
     >
-      <CachedImage
+      <CategoryImage
         uri={thumbnailUri}
+        category={category}
         accessibilityLabel="Video thumbnail"
         recyclingKey={recyclingKey}
         aspectRatio={aspectRatio}

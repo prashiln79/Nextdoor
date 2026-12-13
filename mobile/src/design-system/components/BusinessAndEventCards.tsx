@@ -9,6 +9,7 @@ import {
 import { useTheme } from '../ThemeContext';
 import { AppButton } from './AppButton';
 import { CachedImage } from './CachedImage';
+import { CategoryImage } from './CategoryImage';
 import { CategoryChip } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -129,13 +130,13 @@ export function EventCard({
         },
       ]}
     >
-      {event.coverUrl ? (
-        <CachedImage
-          uri={event.coverUrl}
-          recyclingKey={event.id}
-          style={[styles.eventCover, { backgroundColor: colors.surfaceMuted }]}
-        />
-      ) : null}
+      <CategoryImage
+        uri={event.coverUrl}
+        category={event.category}
+        recyclingKey={event.id}
+        accessibilityLabel={event.title}
+        style={styles.eventCover}
+      />
 
       <View style={{ padding: spacing.lg }}>
         <View style={styles.row}>

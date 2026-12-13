@@ -33,7 +33,7 @@ import {
 } from "../../../shared";
 import {
   AppButton,
-  CachedImage,
+  CategoryImage,
   CachedVideoPoster,
   ConfirmDialog,
   ErrorState,
@@ -547,15 +547,16 @@ export function PostDetailScreen(): React.JSX.Element {
                   <CachedVideoPoster
                     key={item.mediaId || item.objectKey || idx}
                     thumbnailUri={item.thumbUrl ?? item.url}
+                    category={post.categoryTag ?? 'image'}
                     durationSec={item.durationSec}
                     aspectRatio={computeClampedAspectRatio(item.width, item.height, 16 / 9)}
                     onPressPlay={() => setGalleryIndex(idx)}
                   />
                 ) : (
                   <Pressable key={item.mediaId || item.objectKey || idx} onPress={() => setGalleryIndex(idx)}>
-                    <CachedImage
+                    <CategoryImage
                       uri={item.url}
-                      thumbnailUri={item.thumbUrl}
+                      category={post.categoryTag ?? 'image'}
                       recyclingKey={item.mediaId || item.objectKey}
                       aspectRatio={computeClampedAspectRatio(item.width, item.height, 16 / 10)}
                       style={[
@@ -845,6 +846,7 @@ export function PostDetailScreen(): React.JSX.Element {
       <MediaGalleryViewer
         visible={galleryIndex !== null}
         media={post.media}
+        category={post.categoryTag ?? 'image'}
         initialIndex={galleryIndex ?? 0}
         onClose={() => setGalleryIndex(null)}
       />

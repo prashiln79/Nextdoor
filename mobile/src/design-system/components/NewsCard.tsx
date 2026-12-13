@@ -10,7 +10,7 @@ import {
 import { formatRelativeTime, type NewsItem, type NewsLabel } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
-import { CachedImage } from './CachedImage';
+import { CategoryImage } from './CategoryImage';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -105,14 +105,13 @@ export function NewsCard({
       </View>
 
       {/* Edge-to-edge Thumbnail */}
-      {article.thumbnailUrl ? (
-        <CachedImage
-          uri={article.thumbnailUrl}
-          accessibilityLabel={article.headline}
-          recyclingKey={article.id}
-          style={[styles.thumbnail, { backgroundColor: colors.surfaceMuted }]}
-        />
-      ) : null}
+      <CategoryImage
+        uri={article.thumbnailUrl}
+        category={article.category}
+        accessibilityLabel={article.headline}
+        recyclingKey={article.id}
+        style={styles.thumbnail}
+      />
 
       {/* Excerpt & Attribution Footer */}
       <View style={{ padding: spacing.md }}>
