@@ -97,6 +97,9 @@ import { NEWS_CATEGORY_OPTIONS, formatTimestampSafe } from './news-ui-helpers';
             <mat-slide-toggle [(ngModel)]="settings.scheduledSyncEnabled">
               Enable Cloudflare Workers Scheduled Cron Sync
             </mat-slide-toggle>
+            <mat-slide-toggle [(ngModel)]="settings.communityPostSchedulingEnabled">
+              Allow scheduled community posts
+            </mat-slide-toggle>
             <mat-slide-toggle [(ngModel)]="settings.respectRobotsTxt">
               Enforce publisher robots.txt rules
             </mat-slide-toggle>
@@ -124,6 +127,10 @@ import { NEWS_CATEGORY_OPTIONS, formatTimestampSafe } from './news-ui-helpers';
           <p class="muted small-note">
             Trust levels and publishing modes remain strictly independent: automated trust metrics
             may downgrade/pause a publisher to REVIEW_REQUIRED, never promote one to AUTO_PUBLISH.
+          </p>
+          <p class="muted small-note">
+            Community post scheduling is disabled by default. When enabled, due posts are checked
+            alongside the daily Worker run, so publication may be delayed by up to one day.
           </p>
         </mat-card>
 
@@ -357,6 +364,7 @@ export class NewsSettingsPageComponent implements OnInit {
       this.settings = await this.newsService.savePublishingSettings({
         pauseAllAutoPublishing: this.settings.pauseAllAutoPublishing,
         scheduledSyncEnabled: this.settings.scheduledSyncEnabled,
+        communityPostSchedulingEnabled: this.settings.communityPostSchedulingEnabled,
         defaultSyncFrequencyMinutes: this.settings.defaultSyncFrequencyMinutes,
         defaultMaxArticlesPerSync: this.settings.defaultMaxArticlesPerSync,
         respectRobotsTxt: this.settings.respectRobotsTxt,

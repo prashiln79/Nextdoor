@@ -461,6 +461,7 @@ export interface NewsPublishingSettings {
   id: string;
   pauseAllAutoPublishing: boolean;
   scheduledSyncEnabled: boolean;
+  communityPostSchedulingEnabled: boolean;
   defaultSyncFrequencyMinutes: number;
   defaultMaxArticlesPerSync: number;
   respectRobotsTxt: boolean;

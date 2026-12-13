@@ -45,6 +45,7 @@ import {
   type StoryClusterSummary,
 } from './cmsPhase3to6';
 import type { WorkerEnv } from '../types/env';
+import { getPublishingSettings } from './newsEngine';
 
 type JsonResponder = (
   status: number,
@@ -1047,7 +1048,11 @@ export async function handleCmsFoundationRoutes(params: {
         verified: true,
       });
     }
-    return respond(200, { identities });
+    const publishingSettings = await getPublishingSettings(saJson);
+    return respond(200, {
+      identities,
+      communityPostSchedulingEnabled: publishingSettings.communityPostSchedulingEnabled === true,
+    });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/cms/community-posts') {
@@ -1075,6 +1080,12 @@ export async function handleCmsFoundationRoutes(params: {
     const allowedStates: CommunityWorkflowState[] = ['draft', 'pending_approval', 'scheduled', 'published', 'hidden', 'archived'];
     if (!allowedStates.includes(workflowState)) throw new PolicyError(400, 'Invalid community post status.');
     if (['published', 'scheduled'].includes(workflowState)) assertCmsPermission(user, 'publish_community_post');
+    if (workflowState === 'scheduled') {
+      const publishingSettings = await getPublishingSettings(saJson);
+      if (publishingSettings.communityPostSchedulingEnabled !== true) {
+        throw new PolicyError(403, 'Scheduled community posts are disabled in Publishing Settings.');
+      }
+    }
 
     const identityId = body.publisherIdentityId ?? existing?.publisherIdentity.id ?? 'goa_connect_official';
     let identity: CommunityPostRecord['publisherIdentity'];
@@ -1273,6 +1284,10 @@ export async function runScheduledCommunityPostPublication(
   executionId: string,
   now = Date.now()
 ): Promise<{ executionId: string; processed: number; failures: number }> {
+  const publishingSettings = await getPublishingSettings(serviceAccountJson);
+  if (publishingSettings.communityPostSchedulingEnabled !== true) {
+    return { executionId, processed: 0, failures: 0 };
+  }
   const due = await firestoreQueryScheduledPosts<CommunityPostRecord>(serviceAccountJson, now, 10);
   let processed = 0;
   let failures = 0;

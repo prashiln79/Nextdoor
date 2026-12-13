@@ -614,7 +614,6 @@ export default {
         controller.noRetry();
         console.error(JSON.stringify({ event: 'news_cron_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
       }));
-    } else if (controller.cron === '0 * * * *') {
       tasks.push(runScheduledCommunityPostPublication(
         env.FIREBASE_SERVICE_ACCOUNT_JSON,
         `cron:${controller.cron}:${controller.scheduledTime}`

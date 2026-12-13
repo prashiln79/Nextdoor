@@ -18,7 +18,7 @@ CRON_MAX_SOURCES = "2"
 CRON_MAX_ARTICLES_PER_SOURCE = "10"
 
 [triggers]
-crons = ["0 0 * * *", "0 * * * *"]
+crons = ["0 0 * * *"]
 
 [observability]
 enabled = true

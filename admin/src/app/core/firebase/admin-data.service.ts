@@ -522,11 +522,11 @@ export class AdminDataService {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  async fetchCommunityPostIdentities(): Promise<CommunityIdentityOption[]> {
-    const res = await this.fb.callWorker<{ identities: CommunityIdentityOption[] }>(
+  async fetchCommunityPostIdentities(): Promise<{ identities: CommunityIdentityOption[]; communityPostSchedulingEnabled: boolean }> {
+    const res = await this.fb.callWorker<{ identities: CommunityIdentityOption[]; communityPostSchedulingEnabled: boolean }>(
       '/v1/admin/cms/community-identities', undefined, 'GET'
     );
-    return res.identities;
+    return res;
   }
 
   async fetchAdminCommunityPosts(): Promise<Post[]> {

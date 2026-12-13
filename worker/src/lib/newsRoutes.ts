@@ -1496,6 +1496,9 @@ export async function handleNewsAdminRoutes(params: {
       ...(typeof body.scheduledSyncEnabled === 'boolean'
         ? { scheduledSyncEnabled: body.scheduledSyncEnabled }
         : {}),
+      ...(typeof body.communityPostSchedulingEnabled === 'boolean'
+        ? { communityPostSchedulingEnabled: body.communityPostSchedulingEnabled }
+        : {}),
       ...(typeof body.defaultSyncFrequencyMinutes === 'number'
         ? { defaultSyncFrequencyMinutes: Math.min(1440, Math.max(5, body.defaultSyncFrequencyMinutes)) }
         : {}),

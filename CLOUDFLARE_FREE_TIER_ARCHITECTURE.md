@@ -7,7 +7,7 @@ Updated: 2026-12-13
 - One Cloudflare Worker (`worker/src/index.ts`) handles authenticated R2 upload/read/delete authorization, Firebase REST admin operations, news administration and CMS APIs.
 - Firebase Authentication ID tokens are verified with Firebase public signing keys. Worker admin operations use a service account secret to call Google OAuth and Firestore REST APIs. Firestore remains the primary application database.
 - Media remains in separate public and private R2 buckets. The Worker signs short-lived S3-compatible presigned upload/download URLs; media bytes travel directly between the client and R2.
-- The daily Cron runs RSS/news ingestion at 00:00 UTC (05:30 Goa time), capped at two sources per invocation and ten articles per source by default. A separate hourly Cron publishes due community posts in batches of at most ten. The two schedules use two of the maximum five account Cron Triggers.
+- The daily Cron runs RSS/news ingestion at 00:00 UTC (05:30 Goa time), capped at two sources per invocation and ten articles per source by default. Community post scheduling is disabled by default; if enabled in Publishing Settings, due posts share that daily invocation in batches of at most ten, avoiding a separate Cron Trigger.
 - No D1, Durable Objects, Queues, Workers AI, Images, Stream, Browser Rendering or Hyperdrive is required or configured.
 
 ## Free plan limits and safeguards
@@ -20,7 +20,7 @@ Bodies parsed by Worker JSON handlers are capped at 64 KB. Scheduled ingestion u
 
 ## Cron strategy
 
-Two triggers are configured: `0 0 * * *` runs bounded news ingestion once a day, and `0 * * * *` publishes due community posts hourly. The news dispatcher inspects a bounded publisher/source listing, filters active/due sources and processes no more than `CRON_MAX_SOURCES` (default 2) per invocation. Each source imports no more than `CRON_MAX_ARTICLES_PER_SOURCE` (default 10), capped to 25. Remaining sources wait for later daily executions. The community publisher processes at most ten due posts per hour and uses expiring Firestore claims to prevent duplicate publication by overlapping invocations. Both workloads stop on errors without unbounded retries and resume on their next scheduled run.
+One trigger is configured: `0 0 * * *` runs bounded news ingestion once a day. The news dispatcher inspects a bounded publisher/source listing, filters active/due sources and processes no more than `CRON_MAX_SOURCES` (default 2) per invocation. Each source imports no more than `CRON_MAX_ARTICLES_PER_SOURCE` (default 10), capped to 25. Remaining sources wait for later daily executions. If community post scheduling is enabled in Publishing Settings, at most ten due posts share the daily run and use expiring Firestore claims to prevent duplicate publication. Both workloads stop on errors without unbounded retries and resume on their next scheduled run.
 
 Firestore REST listing currently returns only its first page; cursor support for every admin collection route remains a limitation. Do not raise collection caps to simulate pagination. For larger datasets, implement route-level cursor pagination and the matching Firestore indexes before increasing reads.
 
