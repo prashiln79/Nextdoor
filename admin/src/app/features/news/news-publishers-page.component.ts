@@ -663,6 +663,15 @@ import {
                       >
                         Disconnect
                       </button>
+                      <button
+                        mat-stroked-button
+                        color="warn"
+                        type="button"
+                        (click)="deletePublisher(pub)"
+                        [disabled]="deletingPublisherId === pub.id"
+                      >
+                        {{ deletingPublisherId === pub.id ? 'Deleting...' : 'Delete' }}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -836,6 +845,7 @@ export class NewsPublishersPageComponent implements OnInit {
 
   loading = false;
   globalPaused = false;
+  deletingPublisherId: string | null = null;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
   filteredPublishers: Publisher[] = [];
@@ -1172,6 +1182,33 @@ export class NewsPublishersPageComponent implements OnInit {
       this.snack.open(err instanceof Error ? err.message : 'Disconnect failed', 'Close', {
         duration: 4000,
       });
+    }
+  }
+
+  async deletePublisher(pub: Publisher): Promise<void> {
+    const confirmed = window.confirm(
+      `Permanently delete ${pub.name}? Its publisher record and feed sources will be removed. Imported articles and audit history will be preserved.`
+    );
+    if (!confirmed) return;
+
+    this.deletingPublisherId = pub.id;
+    this.cdr.detectChanges();
+    try {
+      await this.newsService.deletePublisher(pub.id);
+      this.publishers = this.publishers.filter((item) => item.id !== pub.id);
+      this.sources = this.sources.filter((source) => source.publisherId !== pub.id);
+      if (this.selectedPublisher?.id === pub.id) this.selectedPublisher = null;
+      this.applyFilters();
+      this.snack.open(`Deleted ${pub.name}. Imported articles were preserved.`, 'OK', {
+        duration: 3500,
+      });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Publisher deletion failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.deletingPublisherId = null;
+      this.cdr.detectChanges();
     }
   }
 
