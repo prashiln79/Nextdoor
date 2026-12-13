@@ -12,7 +12,7 @@ Updated: 2026-12-13
 
 ## Free plan limits and safeguards
 
-Current published Workers Free limits are 100,000 inbound requests/day and 10 ms CPU per invocation. Wrangler sets `limits.cpu_ms = 10` as a hard ceiling. Runtime safety thresholds are configured in `wrangler.toml`: request warning 70,000/day, critical 85,000/day; CPU warning 7 ms, critical 9 ms. A Worker cannot reliably read account-wide usage/CPU totals, so these values are policy thresholds for monitoring, not live application measurements. Use Cloudflare Analytics and account alerts.
+Current published Workers Free limits are 100,000 inbound requests/day and 10 ms CPU per invocation. Cloudflare enforces the Free plan's CPU ceiling; Wrangler does not accept a custom CPU limit on Free, so no `limits.cpu_ms` override is configured. Runtime safety thresholds are configured in `wrangler.toml`: request warning 70,000/day, critical 85,000/day; CPU warning 7 ms, critical 9 ms. A Worker cannot reliably read account-wide request/CPU totals, so these are policy thresholds for monitoring, not live application measurements. Use Cloudflare Analytics and account alerts.
 
 The request limiter applies a 120 requests/minute per authenticated user best-effort limit in isolate memory. Cloudflare may distribute requests across isolates/locations, and isolates can restart; this is abuse protection rather than a global billing meter. Upload and guest-report routes retain their KV-backed counters. KV has a materially smaller free write allowance than Workers requests, so check its Dashboard usage and avoid treating it as an account-wide rate limiter.
 
