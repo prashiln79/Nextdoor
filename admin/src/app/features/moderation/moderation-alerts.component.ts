@@ -118,9 +118,10 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
               <p class="muted">Paste a JSON array of up to 10 text posts. Choose one publishing account and status for the batch. Each item needs a body; category and location can be set per post.</p>
               <div class="form-grid">
                 <mat-form-field appearance="outline">
-                  <mat-label>Publish as</mat-label>
+                  <mat-label>Publish as (required)</mat-label>
                   <mat-select [(ngModel)]="communityBulkIdentityId" (ngModelChange)="resetCommunityBulkPreview()">
                     @for (identity of communityIdentities; track identity.id) { <mat-option [value]="identity.id">{{ identity.label }}</mat-option> }
+                    @empty { <mat-option disabled>{{ communityBulkLoadingIdentities ? 'Loading accounts…' : 'No authorized accounts available' }}</mat-option> }
                   </mat-select>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
@@ -132,6 +133,8 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                   </mat-select>
                 </mat-form-field>
               </div>
+              @if (communityBulkLoadingIdentities) { <p class="muted">Loading authorized publishing accounts…</p> }
+              @if (!communityBulkLoadingIdentities && !communityIdentities.length) { <p class="muted">No authorized publishing account is available for your admin account. Ask an administrator to grant publishing permission or authorize a publisher identity.</p> }
               <mat-form-field appearance="outline">
                 <mat-label>Posts JSON</mat-label>
                 <textarea matInput rows="12" [(ngModel)]="communityBulkJson" (ngModelChange)="resetCommunityBulkPreview()" placeholder='[{"body":"Welcome to Goa Connect!","categoryTag":"community_announcements","locationId":"loc_in_ga"}]'></textarea>
@@ -476,6 +479,7 @@ export class ModerationAlertsComponent implements OnInit {
   editingCommunityPost: Post | null = null;
   communityDraftPostId = '';
   communityBulkOpen = false;
+  communityBulkLoadingIdentities = false;
   savingCommunityBulk = false;
   communityBulkJson = '';
   communityBulkIdentityId = '';
@@ -562,6 +566,7 @@ export class ModerationAlertsComponent implements OnInit {
 
   openCommunityBulkComposer(): void {
     this.communityBulkOpen = true;
+    this.communityBulkLoadingIdentities = true;
     this.communityBulkRows = [];
     this.communityBulkValidationMessage = '';
     this.communityBulkResults = [];
@@ -572,7 +577,11 @@ export class ModerationAlertsComponent implements OnInit {
         this.communityBulkIdentityId = result.identities[0]?.id ?? '';
       }
       this.cdr.detectChanges();
-    }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }));
+    }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }))
+      .finally(() => {
+        this.communityBulkLoadingIdentities = false;
+        this.cdr.detectChanges();
+      });
   }
 
   resetCommunityBulkPreview(): void {
@@ -588,6 +597,9 @@ export class ModerationAlertsComponent implements OnInit {
   async validateCommunityBulkJson(): Promise<void> {
     this.resetCommunityBulkPreview();
     try {
+      if (!this.communityBulkIdentityId || !this.communityIdentities.some((identity) => identity.id === this.communityBulkIdentityId)) {
+        throw new Error(this.communityIdentities.length ? 'Select an authorized publishing account before validating.' : 'No authorized publishing account is available for your admin account.');
+      }
       if (this.communityBulkJson.length > 100_000) throw new Error('JSON must be 100 KB or smaller.');
       const parsed: unknown = JSON.parse(this.communityBulkJson);
       if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 10) {
