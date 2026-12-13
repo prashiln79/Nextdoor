@@ -107,14 +107,9 @@ import {
           <mat-form-field appearance="outline">
             <mat-label>Primary Content Type</mat-label>
             <mat-select [(ngModel)]="newContentType">
-              <mat-option value="news">News</mat-option>
-              <mat-option value="government_notice">Government Notice</mat-option>
-              <mat-option value="public_alert">Public Alert</mat-option>
-              <mat-option value="event">Event</mat-option>
-              <mat-option value="community_update">Community Update</mat-option>
-              <mat-option value="video">Video</mat-option>
-              <mat-option value="podcast">Podcast / Audio</mat-option>
-              <mat-option value="guide">Article / Guide</mat-option>
+              @for (type of contentTypes; track type.id) {
+                <mat-option [value]="type.id">{{ type.label }}</mat-option>
+              }
             </mat-select>
           </mat-form-field>
 
@@ -341,6 +336,7 @@ export class NewsSourcesPageComponent implements OnInit {
 
   readonly categories = NEWS_CATEGORY_OPTIONS;
   readonly localityOptions = GOA_ASSIGNABLE_LOCALITIES;
+  contentTypes: { id: string; label: string; isActive: boolean; isSystem: boolean }[] = [];
 
   loading = false;
   syncingAll = false;
@@ -372,12 +368,14 @@ export class NewsSourcesPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [pubs, srcs] = await Promise.all([
+      const [pubs, srcs, contentTypes] = await Promise.all([
         this.newsService.fetchPublishers(),
         this.newsService.fetchSources(),
+        this.newsService.fetchContentTypes(),
       ]);
       this.publishers = pubs;
       this.sources = srcs;
+      this.contentTypes = contentTypes;
       if (!this.newPublisherId && pubs[0]) this.newPublisherId = pubs[0].id;
       if (!this.manualPubId && pubs[0]) this.manualPubId = pubs[0].id;
     } catch (err) {
