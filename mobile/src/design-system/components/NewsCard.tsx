@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Bookmark,
@@ -14,6 +14,7 @@ import { CategoryImage } from './CategoryImage';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
+import { getCategoryFallbackIcon } from '../categoryImageFallback';
 
 const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
   verified_news: { text: 'Verified News', tone: 'success' },
@@ -51,6 +52,11 @@ export function NewsCard({
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const labelMeta = LABEL_CONFIG[article.label];
   const isCarousel = variant === 'carousel';
+  const imageUri = getHttpImageUri(article.thumbnailUrl);
+  const imageKey = `${article.id}:${imageUri ?? ''}`;
+  const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
+  const hasImage = Boolean(imageUri) && failedImageKey !== imageKey;
+  const CategoryIcon = getCategoryFallbackIcon(article.category);
 
   return (
     <Pressable
@@ -86,9 +92,15 @@ export function NewsCard({
                 <VerificationBadge kind="publisher" compact />
               ) : null}
             </View>
-            <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-              {article.categoryLabel || article.category.replace(/_/g, ' ')} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
-            </Text>
+            <View style={styles.metadataRow}>
+              {!hasImage ? <CategoryIcon size={12} color={colors.primary} strokeWidth={1.8} /> : null}
+              <Text
+                style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                {article.categoryLabel || article.category.replace(/_/g, ' ')} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+              </Text>
+            </View>
           </View>
           <StatusPill label={labelMeta.text} tone={labelMeta.tone} />
         </View>
@@ -105,17 +117,20 @@ export function NewsCard({
       </View>
 
       {/* Edge-to-edge Thumbnail */}
-      <CategoryImage
-        uri={article.thumbnailUrl}
-        category={article.category}
-        accessibilityLabel={article.headline}
-        recyclingKey={article.id}
-        style={styles.thumbnail}
-      />
+      {hasImage ? (
+        <CategoryImage
+          uri={imageUri}
+          category={article.category}
+          accessibilityLabel={article.headline}
+          recyclingKey={article.id}
+          style={styles.thumbnail}
+          onError={() => setFailedImageKey(imageKey)}
+        />
+      ) : null}
 
       {/* Excerpt & Attribution Footer */}
       <View style={{ padding: spacing.md }}>
-        {!isCarousel ? (
+        {!isCarousel || !hasImage ? (
           <Text
             style={[typography.bodySmall, { color: colors.textSecondary, marginBottom: spacing.sm }]}
             numberOfLines={3}
@@ -226,6 +241,17 @@ export function NewsCard({
   );
 }
 
+function getHttpImageUri(uri?: string | null): string | null {
+  const value = uri?.trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
@@ -238,6 +264,11 @@ const styles = StyleSheet.create({
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  metadataRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   thumbnail: {
     width: '100%',
