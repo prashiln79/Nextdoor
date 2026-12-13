@@ -134,6 +134,7 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                 </mat-form-field>
               </div>
               @if (communityBulkLoadingIdentities) { <p class="muted">Loading authorized publishing accounts…</p> }
+              @if (communityBulkIdentityWarning) { <p class="muted">{{ communityBulkIdentityWarning }}</p> }
               @if (!communityBulkLoadingIdentities && !communityIdentities.length) { <p class="muted">No authorized publishing account is available for your admin account. Ask an administrator to grant publishing permission or authorize a publisher identity.</p> }
               <mat-form-field appearance="outline">
                 <mat-label>Posts JSON</mat-label>
@@ -480,6 +481,7 @@ export class ModerationAlertsComponent implements OnInit {
   communityDraftPostId = '';
   communityBulkOpen = false;
   communityBulkLoadingIdentities = false;
+  communityBulkIdentityWarning = '';
   savingCommunityBulk = false;
   communityBulkJson = '';
   communityBulkIdentityId = '';
@@ -567,17 +569,22 @@ export class ModerationAlertsComponent implements OnInit {
   openCommunityBulkComposer(): void {
     this.communityBulkOpen = true;
     this.communityBulkLoadingIdentities = true;
+    this.communityBulkIdentityWarning = '';
     this.communityBulkRows = [];
     this.communityBulkValidationMessage = '';
     this.communityBulkResults = [];
     void this.adminData.fetchCommunityPostIdentities().then((result) => {
       this.communityIdentities = result.identities;
       this.communityPostSchedulingEnabled = result.communityPostSchedulingEnabled;
+      this.communityBulkIdentityWarning = result.warnings?.join(' ') ?? '';
       if (!result.identities.some((identity) => identity.id === this.communityBulkIdentityId)) {
         this.communityBulkIdentityId = result.identities[0]?.id ?? '';
       }
       this.cdr.detectChanges();
-    }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }))
+    }).catch((err) => {
+      this.communityBulkIdentityWarning = err instanceof Error ? err.message : 'Could not load authorized publishing accounts.';
+      this.snack.open(this.communityBulkIdentityWarning, 'Close', { duration: 4500 });
+    })
       .finally(() => {
         this.communityBulkLoadingIdentities = false;
         this.cdr.detectChanges();
