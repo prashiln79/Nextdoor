@@ -1014,13 +1014,18 @@ export async function handleCmsFoundationRoutes(params: {
   if (request.method === 'GET' && pathname === '/v1/admin/cms/community-identities') {
     const role = assertCmsPermission(user, 'moderate_community');
     const identities: Array<Record<string, unknown>> = [];
+    const warnings: string[] = [];
     if (hasCmsPermission(role, 'publish_community_post')) {
       identities.push({ id: 'goa_connect_official', kind: 'goa_connect_official', label: 'Goa Connect Official', avatarUrl: null, verified: true });
     }
-    const [publishers, contributors] = await Promise.all([
+    const [publisherResult, contributorResult] = await Promise.allSettled([
       firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 200),
       firestoreListCollection<Record<string, unknown>>(saJson, 'cmsContributors', 150),
     ]);
+    const publishers = publisherResult.status === 'fulfilled' ? publisherResult.value : [];
+    const contributors = contributorResult.status === 'fulfilled' ? contributorResult.value : [];
+    if (publisherResult.status === 'rejected') warnings.push('Verified publisher identities could not be loaded.');
+    if (contributorResult.status === 'rejected') warnings.push('Authorized community accounts could not be loaded.');
     for (const publisher of publishers) {
       const tracks = (publisher['verificationTracks'] ?? {}) as Record<string, unknown>;
       const owners = Array.isArray(publisher['ownerUserIds']) ? publisher['ownerUserIds'] : [];
@@ -1048,10 +1053,17 @@ export async function handleCmsFoundationRoutes(params: {
         verified: true,
       });
     }
-    const publishingSettings = await getPublishingSettings(saJson);
+    let communityPostSchedulingEnabled = false;
+    try {
+      const publishingSettings = await getPublishingSettings(saJson);
+      communityPostSchedulingEnabled = publishingSettings.communityPostSchedulingEnabled === true;
+    } catch {
+      warnings.push('Publishing settings could not be loaded; scheduling is treated as disabled.');
+    }
     return respond(200, {
       identities,
-      communityPostSchedulingEnabled: publishingSettings.communityPostSchedulingEnabled === true,
+      communityPostSchedulingEnabled,
+      warnings,
     });
   }
 
