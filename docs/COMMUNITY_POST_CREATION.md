@@ -8,6 +8,8 @@ Admin community posts are stored in the existing `nextdoor/data/posts` collectio
 
 In **Community & Civic → Moderation & Alerts → Community Posts**, authorized staff can create, edit, publish, schedule, hide, restore, or archive admin managed posts. Categories and Goa locality targeting are stored in the existing `categoryTag`, `localityId`, `localityAncestors`, and `localitySnapshot` fields. Goa-wide posts use the Goa state locality and public visibility; narrower targets use locality visibility and feed ancestor matching.
 
+**Bulk Create from JSON** accepts up to 10 text posts per import using the same existing post API. Each JSON item accepts `body`, optional `categoryTag`, optional `locationId`, and optional `externalLinks`; the admin selects one publisher and workflow status for the batch. Stable content-derived IDs make retries idempotent, and per-post results report partial failures without repeating completed creates.
+
 | Admin state | Feed moderation state | Feed visibility |
 | --- | --- | --- |
 | Draft | `under_review` | Hidden |
