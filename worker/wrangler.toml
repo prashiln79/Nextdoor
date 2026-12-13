@@ -17,9 +17,6 @@ CPU_MS_CRITICAL = "9"
 CRON_MAX_SOURCES = "2"
 CRON_MAX_ARTICLES_PER_SOURCE = "10"
 
-[limits]
-cpu_ms = 10
-
 [triggers]
 crons = ["*/15 * * * *"]
 
