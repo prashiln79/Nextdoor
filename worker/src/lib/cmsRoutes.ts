@@ -31,6 +31,13 @@ import {
   type CmsContentVersionDocument,
   type CmsWorkflowState,
 } from './cmsContentEngine';
+import {
+  GOA_ANNUAL_FESTIVALS_SEED,
+  buildAiEditorialSuggestion,
+  buildStoryClusters,
+  requiresSensitiveEscalation,
+  type StoryClusterSummary,
+} from './cmsPhase3to6';
 import type { WorkerEnv } from '../types/env';
 
 type JsonResponder = (
@@ -690,7 +697,310 @@ export async function handleCmsFoundationRoutes(params: {
     return respond(200, { items });
   }
 
-  // 8. CMS Audit Logs
+  // 8. Phase 3: Story Clustering & Source Health
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/clusters') {
+    assertCmsPermission(user, 'view_dashboard');
+    const items = await firestoreListCollection<StoryClusterSummary>(
+      saJson,
+      'cmsStoryClusters',
+      100
+    );
+    items.sort((a, b) => (b.sourceCount ?? 1) - (a.sourceCount ?? 1));
+    return respond(200, { items });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/clusters/rebuild') {
+    const actorRole = assertCmsPermission(user, 'approve_news_content');
+    const articles = await firestoreListCollection<Record<string, unknown>>(
+      saJson,
+      'newsArticles',
+      200
+    );
+    const candidates = articles
+      .filter((a) => typeof a['id'] === 'string' && typeof a['title'] === 'string')
+      .map((a) => ({
+        id: String(a['id']),
+        title: String(a['title']),
+        localityIds: Array.isArray(a['localityIds']) ? (a['localityIds'] as string[]) : ['loc_in_ga'],
+        publishedAt: Number(a['originalPublishedAt'] ?? a['importedAt'] ?? Date.now()),
+        sourceName: String(a['publisherName'] ?? ''),
+      }));
+    const clusters = buildStoryClusters(candidates);
+    for (const c of clusters.slice(0, 60)) {
+      await firestoreSetDoc(saJson, 'cmsStoryClusters', c.id, c);
+    }
+    await writeCmsAuditLog({
+      saJson,
+      actorUid: user.uid,
+      actorCmsRole: actorRole,
+      action: 'cms_clusters_rebuilt',
+      targetCollection: 'cmsStoryClusters',
+      targetId: 'batch',
+      summary: `Built ${clusters.length} story clusters from ${candidates.length} articles`,
+    });
+    return respond(200, { count: clusters.length, items: clusters });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/sources/health') {
+    assertCmsPermission(user, 'view_dashboard');
+    const [cmsSources, newsSources] = await Promise.all([
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsSources', 150),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publisherSources', 150),
+    ]);
+    return respond(200, {
+      cmsSourcesCount: cmsSources.length,
+      publisherSourcesCount: newsSources.length,
+      failingSources: newsSources.filter((s) => Number(s['consecutiveFailures'] ?? 0) > 0),
+    });
+  }
+
+  // 9. Phase 4: Goa Annual Events & Festivals
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/events') {
+    assertCmsPermission(user, 'view_dashboard');
+    const [series, occurrences] = await Promise.all([
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsEvents', 150),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsEventOccurrences', 200),
+    ]);
+    return respond(200, { series, occurrences });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/events/seed-goa') {
+    const actorRole = assertCmsPermission(user, 'manage_events');
+    const now = Date.now();
+    const year = new Date(now).getUTCFullYear();
+    for (const evt of GOA_ANNUAL_FESTIVALS_SEED) {
+      await firestoreSetDoc(saJson, 'cmsEvents', evt.id, {
+        ...evt,
+        createdBy: user.uid,
+        updatedAt: now,
+      });
+      const occId = `${evt.id}_${year}`;
+      const existingOcc = await firestoreGetDoc<Record<string, unknown>>(
+        saJson,
+        'cmsEventOccurrences',
+        occId
+      ).catch(() => null);
+      if (!existingOcc) {
+        await firestoreSetDoc(saJson, 'cmsEventOccurrences', occId, {
+          id: occId,
+          eventId: evt.id,
+          eventName: evt.name,
+          year,
+          month: evt.typicalMonth,
+          localityIds: evt.localityIds,
+          confirmationStatus: evt.defaultConfirmationStatus,
+          startDateIso: `${year}-${String(evt.typicalMonth).padStart(2, '0')}-01`,
+          updatedAt: now,
+        });
+      }
+    }
+    await writeCmsAuditLog({
+      saJson,
+      actorUid: user.uid,
+      actorCmsRole: actorRole,
+      action: 'cms_goa_festivals_seeded',
+      targetCollection: 'cmsEvents',
+      targetId: String(year),
+      summary: `Seeded ${GOA_ANNUAL_FESTIVALS_SEED.length} recurring Goa festival series`,
+    });
+    return respond(200, { seeded: GOA_ANNUAL_FESTIVALS_SEED.length });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/events') {
+    const actorRole = assertCmsPermission(user, 'manage_events');
+    const body = await parseJson<{
+      id?: string;
+      name?: string;
+      category?: string;
+      recurrencePattern?: string;
+      typicalMonth?: number;
+      localityIds?: string[];
+      description?: string;
+    }>(request);
+    const name = body.name?.trim();
+    if (!name) throw new PolicyError(400, 'Event name is required.');
+    const now = Date.now();
+    const id = body.id?.trim() || `evt_${now.toString(36)}_${crypto.randomUUID().slice(0, 5)}`;
+    const record = {
+      id,
+      name,
+      category: body.category ?? 'cultural',
+      recurrencePattern: body.recurrencePattern ?? 'one_time',
+      typicalMonth: Number(body.typicalMonth ?? new Date(now).getUTCMonth() + 1),
+      localityIds: Array.isArray(body.localityIds) && body.localityIds.length > 0
+        ? body.localityIds
+        : ['loc_in_ga_sg_ponda'],
+      description: body.description?.trim() ?? '',
+      createdBy: user.uid,
+      updatedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'cmsEvents', id, record);
+    await writeCmsAuditLog({
+      saJson,
+      actorUid: user.uid,
+      actorCmsRole: actorRole,
+      action: 'cms_event_saved',
+      targetCollection: 'cmsEvents',
+      targetId: id,
+      summary: record.name,
+    });
+    return respond(200, { event: record });
+  }
+
+  const occMatch = /^\/v1\/admin\/cms\/events\/([^/]+)\/occurrences$/.exec(pathname);
+  if (request.method === 'POST' && occMatch) {
+    assertCmsPermission(user, 'manage_events');
+    const eventId = decodeURIComponent(occMatch[1]!);
+    const body = await parseJson<{
+      year?: number;
+      month?: number;
+      startDateIso?: string;
+      confirmationStatus?: 'confirmed' | 'tentative' | 'organizer_confirmed';
+      localityIds?: string[];
+    }>(request);
+    const year = Number(body.year ?? new Date().getUTCFullYear());
+    const id = `${eventId}_${year}`;
+    const record = {
+      id,
+      eventId,
+      year,
+      month: Number(body.month ?? 1),
+      startDateIso: body.startDateIso ?? `${year}-01-01`,
+      confirmationStatus: body.confirmationStatus ?? 'tentative',
+      localityIds: Array.isArray(body.localityIds) ? body.localityIds : ['loc_in_ga_sg_ponda'],
+      updatedBy: user.uid,
+      updatedAt: Date.now(),
+    };
+    await firestoreSetDoc(saJson, 'cmsEventOccurrences', id, record);
+    return respond(200, { occurrence: record });
+  }
+
+  // 10. Phase 5: Community Contributors & Sensitive Moderation Escalation
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/contributors') {
+    assertCmsPermission(user, 'moderate_community');
+    const items = await firestoreListCollection<Record<string, unknown>>(saJson, 'cmsContributors', 150);
+    return respond(200, { items });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/contributors') {
+    const actorRole = assertCmsPermission(user, 'moderate_community');
+    const body = await parseJson<{
+      uid?: string;
+      displayName?: string;
+      localityId?: string;
+      roleTag?: 'field_reporter' | 'community_contributor' | 'ambassador';
+      trustScore?: number;
+    }>(request);
+    const uid = body.uid?.trim();
+    if (!uid) throw new PolicyError(400, 'Contributor uid is required.');
+    const now = Date.now();
+    const record = {
+      uid,
+      displayName: body.displayName?.trim() || 'Goa Contributor',
+      localityId: body.localityId?.trim() || 'loc_in_ga_sg_ponda',
+      roleTag: body.roleTag ?? 'field_reporter',
+      trustScore: Math.max(0, Math.min(100, Number(body.trustScore ?? 60))),
+      updatedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'cmsContributors', uid, record);
+    await writeCmsAuditLog({
+      saJson,
+      actorUid: user.uid,
+      actorCmsRole: actorRole,
+      action: 'cms_contributor_saved',
+      targetCollection: 'cmsContributors',
+      targetId: uid,
+      summary: `${record.displayName} (${record.roleTag})`,
+    });
+    return respond(200, { contributor: record });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/moderation-cases') {
+    assertCmsPermission(user, 'moderate_community');
+    const items = await firestoreListCollection<Record<string, unknown>>(saJson, 'cmsModerationCases', 150);
+    return respond(200, { items });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/moderation-cases') {
+    const actorRole = assertCmsPermission(user, 'moderate_community');
+    const body = await parseJson<{
+      targetId?: string;
+      title?: string;
+      summary?: string;
+      localityId?: string;
+    }>(request);
+    const title = body.title?.trim() || 'Community Submission';
+    const esc = requiresSensitiveEscalation(`${title} ${body.summary ?? ''}`);
+    const now = Date.now();
+    const id = `modcase_${now.toString(36)}_${crypto.randomUUID().slice(0, 5)}`;
+    const record = {
+      id,
+      targetId: body.targetId ?? id,
+      title,
+      summary: body.summary?.trim() ?? '',
+      localityId: body.localityId ?? 'loc_in_ga_sg_ponda',
+      status: esc.escalate ? 'escalated_to_editorial' : 'pending_review',
+      matchedSensitiveKeywords: esc.matchedKeywords,
+      createdBy: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'cmsModerationCases', id, record);
+    await writeCmsAuditLog({
+      saJson,
+      actorUid: user.uid,
+      actorCmsRole: actorRole,
+      action: 'cms_moderation_case_created',
+      targetCollection: 'cmsModerationCases',
+      targetId: id,
+      summary: `${record.status}: ${title}`,
+    });
+    return respond(201, { moderationCase: record });
+  }
+
+  // 11. Phase 6: Editorial Analytics & AI-Assisted Triage
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/analytics') {
+    assertCmsPermission(user, 'view_analytics');
+    const [content, cases, events, sources] = await Promise.all([
+      firestoreListCollection<CmsContentDocument>(saJson, 'cmsContent', 300),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsModerationCases', 150),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsEvents', 150),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsSources', 150),
+    ]);
+    const published = content.filter((c) => c.workflowState === 'published');
+    const pondaCoverage = published.filter(
+      (c) =>
+        c.primaryLocalityId.includes('ponda') ||
+        c.localityIds.some((l) => l.includes('ponda'))
+    ).length;
+
+    return respond(200, {
+      totalContent: content.length,
+      publishedCount: published.length,
+      pendingApprovalCount: content.filter((c) => c.workflowState === 'pending_approval').length,
+      pondaPilotPublishedCount: pondaCoverage,
+      moderationQueueCount: cases.filter((c) => c['status'] !== 'resolved').length,
+      eventsCount: events.length,
+      activeSourcesCount: sources.filter((s) => s['isActive'] !== false).length,
+    });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/ai/suggest') {
+    assertCmsPermission(user, 'create_editorial_content');
+    const body = await parseJson<{ title?: string; body?: string }>(request);
+    if (!body.title?.trim() && !body.body?.trim()) {
+      throw new PolicyError(400, 'Provide title or body for AI draft suggestion.');
+    }
+    return respond(
+      200,
+      buildAiEditorialSuggestion({
+        title: body.title ?? '',
+        body: body.body ?? '',
+      })
+    );
+  }
+
+  // 12. CMS Audit Logs
   if (request.method === 'GET' && pathname === '/v1/admin/cms/audit-logs') {
     assertCmsPermission(user, 'view_audit_logs');
     const items = await firestoreListCollection<Record<string, unknown>>(saJson, 'cmsAuditLogs', 150);

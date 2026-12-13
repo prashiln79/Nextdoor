@@ -132,6 +132,20 @@ export const appRoutes: Routes = [
             (m) => m.CmsContentStudioPageComponent
           ),
       },
+      {
+        path: 'cms/events',
+        loadComponent: () =>
+          import('./features/cms/cms-events-page.component').then(
+            (m) => m.CmsEventsPageComponent
+          ),
+      },
+      {
+        path: 'cms/operations',
+        loadComponent: () =>
+          import('./features/cms/cms-operations-page.component').then(
+            (m) => m.CmsOperationsPageComponent
+          ),
+      },
       { path: '', redirectTo: 'overview', pathMatch: 'full' },
     ],
   },
