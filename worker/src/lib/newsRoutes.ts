@@ -20,6 +20,7 @@ import {
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   createPublisherAdminAlert,
+  DEFAULT_PUBLISHER_CONTENT_TYPES,
   DEFAULT_PUBLISHER_TYPES,
   DEFAULT_PUBLISHING_SETTINGS,
   detectDuplicateArticle,
@@ -79,6 +80,51 @@ async function parseJson<T>(request: Request): Promise<T> {
     return (await request.json()) as T;
   } catch {
     throw new PolicyError(400, 'Invalid JSON body.');
+  }
+}
+
+async function syncPublisherDimensionDocs(
+  saJson: string,
+  publisherId: string,
+  collectionPath: 'publisherCategories' | 'publisherLocations',
+  fieldName: 'categoryId' | 'localityId',
+  values: string[]
+): Promise<void> {
+  const selected = Array.from(new Set(values.map((value) => value.trim()).filter(Boolean))).slice(0, 50);
+  const existing = await firestoreQueryByField<Record<string, unknown>>(
+    saJson,
+    collectionPath,
+    'publisherId',
+    publisherId,
+    100
+  );
+  const wantedIds = new Set(selected.map((value) => `${publisherId}_${value}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140)));
+  const stale = existing.filter((doc) => typeof doc['id'] === 'string' && !wantedIds.has(String(doc['id'])));
+  for (let offset = 0; offset < stale.length; offset += 20) {
+    await firestoreBatchDeleteDocs(
+      saJson,
+      stale.slice(offset, offset + 20).map((doc) => ({ collectionPath, docId: String(doc['id']) }))
+    );
+  }
+  const existingIds = new Set(existing.map((doc) => String(doc['id'] ?? '')));
+  const now = Date.now();
+  const missing = selected
+    .map((value) => ({
+      id: `${publisherId}_${value}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140),
+      publisherId,
+      [fieldName]: value,
+      updatedAt: now,
+    }))
+    .filter((doc) => !existingIds.has(doc.id));
+  for (let offset = 0; offset < missing.length; offset += 20) {
+    await firestoreBatchSetDocs(
+      saJson,
+      missing.slice(offset, offset + 20).map((doc) => ({
+        collectionPath,
+        docId: doc.id,
+        data: doc,
+      }))
+    );
   }
 }
 
@@ -351,6 +397,7 @@ export async function handleNewsAdminRoutes(params: {
   const isAdminOnlyRoute =
     (request.method === 'POST' && pathname === '/v1/admin/news/publishers') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/publisher-types') ||
+    (request.method === 'POST' && pathname === '/v1/admin/news/content-types') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/sources') ||
     (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/categories') ||
@@ -405,6 +452,33 @@ export async function handleNewsAdminRoutes(params: {
       targetId: id,
       publisherId: null,
       details: `Created publisher type "${label}"`,
+    });
+    return respond(201, { type });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/content-types') {
+    requireStaff(user);
+    const configured = await firestoreListCollection<PublisherTypeRecord>(saJson, 'contentTypes', 200);
+    const byId = new Map(DEFAULT_PUBLISHER_CONTENT_TYPES.map((type) => [type.id, type]));
+    for (const type of configured) byId.set(type.id, type);
+    return respond(200, { types: [...byId.values()].filter((type) => type.isActive !== false) });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/content-types') {
+    requireAdmin(user);
+    const body = await parseJson<{ label?: string; id?: string }>(request);
+    const label = body.label?.trim().replace(/\s+/g, ' ').slice(0, 80) ?? '';
+    if (label.length < 2) throw new PolicyError(400, 'Content type label must be at least 2 characters.');
+    const id = (body.id?.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')).slice(0, 60);
+    if (!id) throw new PolicyError(400, 'A valid content type id could not be generated.');
+    const existing = await firestoreGetDoc<PublisherTypeRecord>(saJson, 'contentTypes', id);
+    if (existing?.isActive !== false) throw new PolicyError(409, 'That content type already exists.');
+    const now = Date.now();
+    const type: PublisherTypeRecord = { id, label, isActive: true, isSystem: false, createdAt: existing?.createdAt ?? now, updatedAt: now };
+    await firestoreSetDoc(saJson, 'contentTypes', id, type);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid, actorRole: 'admin', action: 'content_type_created', targetType: 'settings',
+      targetId: id, publisherId: null, details: `Created content type "${label}"`,
     });
     return respond(201, { type });
   }
@@ -519,6 +593,8 @@ export async function handleNewsAdminRoutes(params: {
     };
 
     await firestoreSetDoc(saJson, 'publishers', id, created);
+    await syncPublisherDimensionDocs(saJson, id, 'publisherCategories', 'categoryId', created.allowedCategories ?? []);
+    await syncPublisherDimensionDocs(saJson, id, 'publisherLocations', 'localityId', created.allowedLocalities ?? []);
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -764,6 +840,20 @@ export async function handleNewsAdminRoutes(params: {
     };
 
     await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await syncPublisherDimensionDocs(
+      saJson,
+      pubId,
+      'publisherCategories',
+      'categoryId',
+      body.allowedCategories ?? pub.allowedCategories ?? ['goa_news']
+    );
+    await syncPublisherDimensionDocs(
+      saJson,
+      pubId,
+      'publisherLocations',
+      'localityId',
+      body.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga']
+    );
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -851,6 +941,20 @@ export async function handleNewsAdminRoutes(params: {
     };
 
     await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await syncPublisherDimensionDocs(
+      saJson,
+      pubId,
+      'publisherCategories',
+      'categoryId',
+      body.allowedCategories ?? pub.allowedCategories ?? ['goa_news']
+    );
+    await syncPublisherDimensionDocs(
+      saJson,
+      pubId,
+      'publisherLocations',
+      'localityId',
+      body.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga']
+    );
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',

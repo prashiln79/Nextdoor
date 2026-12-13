@@ -80,6 +80,24 @@ export const DEFAULT_PUBLISHER_TYPES: readonly PublisherTypeRecord[] = [
   updatedAt: 0,
 }));
 
+export const DEFAULT_PUBLISHER_CONTENT_TYPES: readonly PublisherTypeRecord[] = [
+  ['news', 'News'],
+  ['government_notice', 'Government Notices'],
+  ['public_alert', 'Public Alerts'],
+  ['event', 'Events'],
+  ['community_update', 'Community Updates'],
+  ['video', 'Videos'],
+  ['podcast', 'Podcasts'],
+  ['guide', 'Articles & Guides'],
+].map(([id, label]) => ({
+  id: id as string,
+  label: label as string,
+  isActive: true,
+  isSystem: true,
+  createdAt: 0,
+  updatedAt: 0,
+}));
+
 export interface PublisherRecord {
   id: string;
   name: string;

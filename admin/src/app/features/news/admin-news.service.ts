@@ -166,6 +166,28 @@ export class AdminNewsService {
     return res.type;
   }
 
+  async fetchContentTypes(): Promise<PublisherTypeOption[]> {
+    try {
+      const res = await this.fb.callWorker<{ types: PublisherTypeOption[] }>(
+        '/v1/admin/news/content-types', undefined, 'GET'
+      );
+      return res.types;
+    } catch {
+      return [
+        ['news', 'News'], ['government_notice', 'Government Notices'], ['public_alert', 'Public Alerts'],
+        ['event', 'Events'], ['community_update', 'Community Updates'], ['video', 'Videos'],
+        ['podcast', 'Podcasts'], ['guide', 'Articles & Guides'],
+      ].map(([id, label]) => ({ id, label, isActive: true, isSystem: true }));
+    }
+  }
+
+  async createContentType(label: string): Promise<PublisherTypeOption> {
+    const res = await this.fb.callWorker<{ type: PublisherTypeOption }>(
+      '/v1/admin/news/content-types', { label }, 'POST'
+    );
+    return res.type;
+  }
+
   async updatePublisher(
     publisherId: string,
     patch: {

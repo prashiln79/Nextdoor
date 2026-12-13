@@ -113,6 +113,21 @@ import {
             <span class="pill">{{ type.label }}</span>
           }
         </div>
+        <h3>Configurable Content Types</h3>
+        <div class="form-grid">
+          <mat-form-field appearance="outline">
+            <mat-label>New content type</mat-label>
+            <input matInput [(ngModel)]="newContentTypeLabel" placeholder="e.g. Public consultation" />
+          </mat-form-field>
+          <button mat-stroked-button type="button" [disabled]="savingContentType || !newContentTypeLabel.trim()" (click)="addContentType()">
+            {{ savingContentType ? 'Saving…' : 'Add Content Type' }}
+          </button>
+        </div>
+        <div class="chip-grid">
+          @for (type of publisherContentTypes; track type.id) {
+            <span class="pill">{{ type.label }}</span>
+          }
+        </div>
       </mat-card>
     }
 
@@ -1061,16 +1076,7 @@ export class NewsPublishersPageComponent implements OnInit {
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
-  readonly publisherContentTypes = [
-    { id: 'news', label: 'News' },
-    { id: 'government_notice', label: 'Government Notices' },
-    { id: 'public_alert', label: 'Public Alerts' },
-    { id: 'event', label: 'Events' },
-    { id: 'community_update', label: 'Community Updates' },
-    { id: 'video', label: 'Videos' },
-    { id: 'podcast', label: 'Podcasts' },
-    { id: 'guide', label: 'Articles & Guides' },
-  ];
+  publisherContentTypes: PublisherTypeOption[] = [];
   readonly publisherContentFormats = [
     { id: 'articles', label: 'Articles / Text' },
     { id: 'image', label: 'Images' },
@@ -1099,6 +1105,8 @@ export class NewsPublishersPageComponent implements OnInit {
   publisherTypeManagerOpen = false;
   savingPublisherType = false;
   newPublisherTypeLabel = '';
+  savingContentType = false;
+  newContentTypeLabel = '';
   deletingPublisherId: string | null = null;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
@@ -1208,16 +1216,18 @@ export class NewsPublishersPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [pubs, srcs, settings, types] = await Promise.all([
+      const [pubs, srcs, settings, types, contentTypes] = await Promise.all([
         this.newsService.fetchPublishers(),
         this.newsService.fetchSources(),
         this.newsService.fetchPublishingSettings(),
         this.newsService.fetchPublisherTypes(),
+        this.newsService.fetchContentTypes(),
       ]);
       this.publishers = pubs;
       this.sources = srcs;
       this.globalPaused = settings.pauseAllAutoPublishing;
       this.publisherTypes = types;
+      this.publisherContentTypes = contentTypes;
       if (!this.publisherTypes.some((type) => type.id === this.wizType)) {
         this.wizType = this.publisherTypes[0]?.id ?? 'other';
       }
@@ -1280,6 +1290,23 @@ export class NewsPublishersPageComponent implements OnInit {
       this.snack.open(error instanceof Error ? error.message : 'Could not add publisher type', 'Close', { duration: 4000 });
     } finally {
       this.savingPublisherType = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async addContentType(): Promise<void> {
+    const label = this.newContentTypeLabel.trim();
+    if (!label || this.savingContentType) return;
+    this.savingContentType = true;
+    try {
+      const created = await this.newsService.createContentType(label);
+      this.publisherContentTypes = [...this.publisherContentTypes.filter((type) => type.id !== created.id), created];
+      this.newContentTypeLabel = '';
+      this.snack.open(`Added content type: ${created.label}`, 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not add content type', 'Close', { duration: 4000 });
+    } finally {
+      this.savingContentType = false;
       this.cdr.detectChanges();
     }
   }
