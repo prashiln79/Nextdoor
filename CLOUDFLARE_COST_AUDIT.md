@@ -6,7 +6,7 @@ Audit date: 2026-12-13
 
 | Service | Current use | Free status and quota | Billing risk / action |
 |---|---|---|---|
-| Workers | `worker/src/index.ts` serves media authorization, news and CMS admin APIs and a scheduled RSS sync. `worker/wrangler.toml` defines one 15-minute Cron. | Workers Free currently includes 100,000 inbound requests/day and 10 ms CPU per invocation. | Requests are account-wide. Use Dashboard usage analytics. No plan setting is represented in this repository; verify the account remains Free and disable any automatic upgrade/billing arrangement in the account. |
+| Workers | `worker/src/index.ts` serves media authorization, news and CMS admin APIs and a scheduled RSS sync. `worker/wrangler.toml` defines one daily Cron at 00:00 UTC (05:30 Goa time). | Workers Free currently includes 100,000 inbound requests/day and 10 ms CPU per invocation. | Requests are account-wide. Use Dashboard usage analytics. No plan setting is represented in this repository; verify the account remains Free and disable any automatic upgrade/billing arrangement in the account. |
 | Workers KV | `RATE_LIMIT_KV` binding used for upload and guest-report limits. | Free currently includes 100,000 reads/day, 1,000 writes/day and 1 GB storage. | Per-request writes may exhaust the daily write allowance. The current get-then-put counter is not atomic under concurrency. Keep usage under the free limits and monitor KV analytics. |
 | R2 Standard | Public and private media buckets via bindings and S3-compatible presigned URLs. | Standard free tier currently includes 10 GB-month, 1M Class A ops/month, 10M Class B ops/month and internet egress free. | Storage/operations beyond allowance, Infrequent Access storage, and other R2 features can cost money. Public `r2.dev` URL is configured; check bucket exposure, usage and domain settings in Dashboard. |
 | Cloudflare CDN/cache | Public media uses the R2 `r2.dev` URL with immutable cache headers. No Worker cache configuration found. | No paid cache feature is configured in this repository. | Do not enable paid image transformations or other add-ons without approval. Confirm account-level product settings. |
@@ -15,7 +15,7 @@ No D1, Durable Objects, Queues, Workers AI, Images, Stream, Browser Rendering, H
 
 ## Current usage assumptions and findings
 
-- Exactly one configured Cron expression exists: `*/15 * * * *` (96 executions/day). It calls the full scheduled news cycle.
+- Exactly one configured Cron expression exists: `0 0 * * *` (one execution/day). It calls the bounded scheduled news cycle. At the configured cap of two sources per execution, larger due queues can take multiple days to drain.
 - The cycle loads up to 200 publishers and 300 sources, then can sequentially process every due, active source. There is no per-execution source cap, article cap below each publisher's configured value (capped at 100), global invocation budget, cursor/resume mechanism, or stop-before-budget control.
 - A source sync fetches external content, may perform robots/feed discovery requests, queries up to 150 publisher articles, hashes/parses samples, then writes articles, public projection, source/publisher stats, job/log records and possibly alerts. Some feeds are capped in parser output, but the total Cron workload remains source-count-dependent.
 - Ingestion currently performs an unconditional GET. No ETag or Last-Modified conditional request is passed by the sync path.
