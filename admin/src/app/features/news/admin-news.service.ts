@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { getDoc, getDocs, limit, query } from 'firebase/firestore';
+import { PUBLISHER_TYPES } from '../../shared';
 import type {
   NewsArticle,
   NewsCategory,
@@ -67,6 +68,13 @@ export interface SourceTestResponse {
   samples: FeedSampleArticleDto[];
 }
 
+export interface PublisherTypeOption {
+  id: string;
+  label: string;
+  isActive: boolean;
+  isSystem: boolean;
+}
+
 export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = {
   id: 'global',
   pauseAllAutoPublishing: false,
@@ -118,6 +126,10 @@ export class AdminNewsService {
     type: PublisherType;
     allowedCategories: string[];
     allowedLocalities: string[];
+    languages?: string[];
+    supportedContentTypes?: string[];
+    supportedContentFormats?: string[];
+    verificationEvidenceUrls?: string[];
   }): Promise<Publisher> {
     const res = await this.fb.callWorker<{ publisher: Publisher }>(
       '/v1/admin/news/publishers',
@@ -125,6 +137,33 @@ export class AdminNewsService {
       'POST'
     );
     return res.publisher;
+  }
+
+  async fetchPublisherTypes(): Promise<PublisherTypeOption[]> {
+    try {
+      const res = await this.fb.callWorker<{ types: PublisherTypeOption[] }>(
+        '/v1/admin/news/publisher-types',
+        undefined,
+        'GET'
+      );
+      return res.types;
+    } catch {
+      return PUBLISHER_TYPES.map((id) => ({
+        id,
+        label: id.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+        isActive: true,
+        isSystem: true,
+      }));
+    }
+  }
+
+  async createPublisherType(label: string): Promise<PublisherTypeOption> {
+    const res = await this.fb.callWorker<{ type: PublisherTypeOption }>(
+      '/v1/admin/news/publisher-types',
+      { label },
+      'POST'
+    );
+    return res.type;
   }
 
   async updatePublisher(
@@ -143,6 +182,10 @@ export class AdminNewsService {
       isActive?: boolean;
       allowedCategories?: string[];
       allowedLocalities?: string[];
+      languages?: string[];
+      supportedContentTypes?: string[];
+      supportedContentFormats?: string[];
+      verificationEvidenceUrls?: string[];
     }
   ): Promise<Publisher> {
     const res = await this.fb.callWorker<{ publisher: Publisher }>(
@@ -159,6 +202,7 @@ export class AdminNewsService {
       verificationStatus: PublisherVerificationStatus;
       trustLevel: PublisherTrustLevel;
       reason: string;
+      evidenceUrl?: string;
     }
   ): Promise<Publisher> {
     const res = await this.fb.callWorker<{ publisher: Publisher }>(
@@ -167,6 +211,42 @@ export class AdminNewsService {
       'POST'
     );
     return res.publisher;
+  }
+
+  async fetchPublisherVerifications(publisherId: string): Promise<Record<string, unknown>[]> {
+    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
+      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/verifications`,
+      undefined,
+      'GET'
+    );
+    return res.items;
+  }
+
+  async fetchPublisherContent(publisherId: string): Promise<NewsArticle[]> {
+    const res = await this.fb.callWorker<{ items: NewsArticle[] }>(
+      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/content`,
+      undefined,
+      'GET'
+    );
+    return res.items;
+  }
+
+  async addPublisherVerification(
+    publisherId: string,
+    payload: {
+      verificationType: 'publisher_identity' | 'publisher_authorization' | 'source_authenticity' | 'content_authenticity';
+      verificationStatus: PublisherVerificationStatus;
+      targetId?: string;
+      evidenceUrl?: string;
+      note?: string;
+    }
+  ): Promise<Record<string, unknown>> {
+    const res = await this.fb.callWorker<{ verification: Record<string, unknown> }>(
+      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/verifications`,
+      payload,
+      'POST'
+    );
+    return res.verification;
   }
 
   async updatePublishingConfig(
@@ -249,6 +329,7 @@ export class AdminNewsService {
     feedUrl: string;
     sourceType: PublisherSourceType;
     contentClassification: SourceContentClassification;
+    contentTypes?: string[];
     title: string;
     description: string;
     syncFrequencyMinutes: number;

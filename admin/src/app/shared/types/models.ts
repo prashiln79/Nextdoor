@@ -293,6 +293,10 @@ export interface Publisher {
   maxArticlesPerSync?: number;
   allowedCategories?: string[];
   allowedLocalities?: string[];
+  languages?: string[];
+  supportedContentTypes?: string[];
+  supportedContentFormats?: string[];
+  verificationEvidenceUrls?: string[];
   connectedSourcesCount?: number;
   importedArticleCount?: number;
   publishedArticleCount?: number;
@@ -328,6 +332,9 @@ export interface PublisherSource {
   feedUrl: string;
   sourceType: PublisherSourceType;
   contentClassification: SourceContentClassification;
+  contentTypes?: string[];
+  verificationStatus?: PublisherVerificationStatus;
+  verificationEvidenceUrl?: string | null;
   title: string;
   description: string;
   discoveryStatus: SourceDiscoveryStatus;

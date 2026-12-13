@@ -20,10 +20,12 @@ import {
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   createPublisherAdminAlert,
+  DEFAULT_PUBLISHER_TYPES,
   DEFAULT_PUBLISHING_SETTINGS,
   detectDuplicateArticle,
   evaluateArticleValidationAndDecision,
   getPublishingSettings,
+  isNewsOnlyPublisherSource,
   mapRawCategoryToFeedCategory,
   matchConservativeGoaLocality,
   recordPublisherAuditLog,
@@ -33,6 +35,7 @@ import {
   type NewsFeedCategory,
   type PublisherRecord,
   type PublisherSourceRecord,
+  type PublisherTypeRecord,
   type PublisherTrustLevel,
   type PublisherVerificationStatus,
   type PublishingMode,
@@ -347,12 +350,14 @@ export async function handleNewsAdminRoutes(params: {
   // Enforce Admin-only routes before inspecting Service Account secret
   const isAdminOnlyRoute =
     (request.method === 'POST' && pathname === '/v1/admin/news/publishers') ||
+    (request.method === 'POST' && pathname === '/v1/admin/news/publisher-types') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/sources') ||
     (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/categories') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') ||
     (request.method === 'DELETE' && /^\/v1\/admin\/news\/publishers\/[^/]+\/permanent$/.test(pathname)) ||
     /^\/v1\/admin\/news\/publishers\/[^/]+(\/(verify|publishing-config))?$/.test(pathname) ||
+    /^\/v1\/admin\/news\/publishers\/[^/]+\/verifications$/.test(pathname) ||
     /^\/v1\/admin\/news\/sources\/[^/]+(\/sync)?$/.test(pathname);
   if (isAdminOnlyRoute && request.method !== 'GET') {
     requireAdmin(user);
@@ -362,6 +367,48 @@ export async function handleNewsAdminRoutes(params: {
   const saJson = resolveFirestoreCredential(env, request);
 
   // ── Publishers Collection ─────────────────────────────────────────────────
+  if (request.method === 'GET' && pathname === '/v1/admin/news/publisher-types') {
+    requireStaff(user);
+    const configured = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
+    const byId = new Map(DEFAULT_PUBLISHER_TYPES.map((type) => [type.id, type]));
+    for (const type of configured) byId.set(type.id, type);
+    return respond(200, {
+      types: [...byId.values()].filter((type) => type.isActive !== false),
+    });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/publisher-types') {
+    requireAdmin(user);
+    const body = await parseJson<{ label?: string; id?: string }>(request);
+    const label = body.label?.trim().replace(/\s+/g, ' ').slice(0, 80) ?? '';
+    if (label.length < 2) throw new PolicyError(400, 'Publisher type label must be at least 2 characters.');
+    const id = (body.id?.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''))
+      .slice(0, 60);
+    if (!id) throw new PolicyError(400, 'A valid publisher type id could not be generated.');
+    const existing = await firestoreGetDoc<PublisherTypeRecord>(saJson, 'publisherTypes', id);
+    if (existing?.isActive !== false) throw new PolicyError(409, 'That publisher type already exists.');
+    const now = Date.now();
+    const type: PublisherTypeRecord = {
+      id,
+      label,
+      isActive: true,
+      isSystem: false,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'publisherTypes', id, type);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_type_created',
+      targetType: 'settings',
+      targetId: id,
+      publisherId: null,
+      details: `Created publisher type "${label}"`,
+    });
+    return respond(201, { type });
+  }
+
   if (request.method === 'GET' && pathname === '/v1/admin/news/publishers') {
     requireStaff(user);
     const publishers = await firestoreListCollection<PublisherRecord>(saJson, 'publishers', 200);
@@ -381,9 +428,13 @@ export async function handleNewsAdminRoutes(params: {
       districtIds?: string[];
       contactEmail?: string | null;
       contactPhone?: string | null;
-      type?: PublisherRecord['type'];
+      type?: string;
       allowedCategories?: string[];
       allowedLocalities?: string[];
+      languages?: string[];
+      supportedContentTypes?: string[];
+      supportedContentFormats?: string[];
+      verificationEvidenceUrls?: string[];
     }>(request);
 
     const name = body.name?.trim() ?? '';
@@ -392,6 +443,14 @@ export async function handleNewsAdminRoutes(params: {
     }
     const websiteUrl = assertSafeExternalUrl(body.websiteUrl ?? '').toString();
     const logoUrl = body.logoUrl?.trim() ? assertSafeExternalUrl(body.logoUrl).toString() : null;
+    const publisherType = body.type?.trim() || 'news_agency';
+    const configuredTypes = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
+    if (![...DEFAULT_PUBLISHER_TYPES, ...configuredTypes].some((type) => type.id === publisherType && type.isActive !== false)) {
+      throw new PolicyError(400, 'Select an active publisher type.');
+    }
+    const verificationEvidenceUrls = (body.verificationEvidenceUrls ?? [])
+      .slice(0, 10)
+      .map((url) => assertSafeExternalUrl(url).toString());
     const now = Date.now();
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
     const id = `pub_${slug || 'news'}_${now}`;
@@ -400,7 +459,7 @@ export async function handleNewsAdminRoutes(params: {
     const created: PublisherRecord = {
       id,
       name,
-      type: body.type ?? 'news_agency',
+      type: publisherType,
       logoUrl,
       bio: (body.description ?? '').trim().slice(0, 500),
       description: (body.description ?? '').trim().slice(0, 1000),
@@ -433,6 +492,10 @@ export async function handleNewsAdminRoutes(params: {
         Array.isArray(body.allowedLocalities) && body.allowedLocalities.length > 0
           ? body.allowedLocalities
           : ['loc_in_ga'],
+      languages: Array.from(new Set((body.languages ?? ['en']).map((value) => value.trim()).filter(Boolean))).slice(0, 10),
+      supportedContentTypes: Array.from(new Set((body.supportedContentTypes ?? ['news']).map((value) => value.trim()).filter(Boolean))).slice(0, 20),
+      supportedContentFormats: Array.from(new Set((body.supportedContentFormats ?? ['articles']).map((value) => value.trim()).filter(Boolean))).slice(0, 20),
+      verificationEvidenceUrls,
       connectedSourcesCount: 0,
       importedArticleCount: 0,
       publishedArticleCount: 0,
@@ -468,6 +531,105 @@ export async function handleNewsAdminRoutes(params: {
     return respond(201, { publisher: created });
   }
 
+  const publisherContentMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/content$/.exec(pathname);
+  if (publisherContentMatch && request.method === 'GET') {
+    requireStaff(user);
+    const publisherId = decodeURIComponent(publisherContentMatch[1]!);
+    const items = await firestoreQueryByField<NewsArticleRecord>(saJson, 'newsArticles', 'publisherId', publisherId, 100);
+    items.sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+    return respond(200, { items });
+  }
+
+  const publisherVerificationsMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/verifications$/.exec(pathname);
+  if (publisherVerificationsMatch && request.method === 'GET') {
+    requireAdmin(user);
+    const publisherId = decodeURIComponent(publisherVerificationsMatch[1]!);
+    const items = await firestoreQueryByField<Record<string, unknown>>(
+      saJson,
+      'publisherVerifications',
+      'publisherId',
+      publisherId,
+      100
+    );
+    items.sort((a, b) => Number(b['reviewedAt'] ?? 0) - Number(a['reviewedAt'] ?? 0));
+    return respond(200, { items });
+  }
+
+  if (publisherVerificationsMatch && request.method === 'POST') {
+    requireAdmin(user);
+    const publisherId = decodeURIComponent(publisherVerificationsMatch[1]!);
+    const publisher = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
+    if (!publisher?.id) throw new PolicyError(404, 'Publisher not found.');
+    const body = await parseJson<{
+      verificationType?: 'publisher_identity' | 'publisher_authorization' | 'source_authenticity' | 'content_authenticity';
+      verificationStatus?: PublisherVerificationStatus;
+      targetId?: string;
+      evidenceUrl?: string;
+      note?: string;
+    }>(request);
+    const verificationTypes = ['publisher_identity', 'publisher_authorization', 'source_authenticity', 'content_authenticity'];
+    const statuses: PublisherVerificationStatus[] = ['unverified', 'pending', 'in_progress', 'verified', 'rejected', 'suspended'];
+    if (!body.verificationType || !verificationTypes.includes(body.verificationType)) {
+      throw new PolicyError(400, 'Select a supported verification track.');
+    }
+    const verificationStatus = body.verificationStatus ?? 'pending';
+    if (!statuses.includes(verificationStatus)) throw new PolicyError(400, 'Invalid verification status.');
+    const needsTarget = body.verificationType === 'source_authenticity' || body.verificationType === 'content_authenticity';
+    const targetId = body.targetId?.trim() || '';
+    if (needsTarget && !targetId) throw new PolicyError(400, 'Source or article ID is required for this verification track.');
+    const evidenceUrl = body.evidenceUrl?.trim()
+      ? assertSafeExternalUrl(body.evidenceUrl.trim()).toString()
+      : null;
+    if (body.verificationType === 'source_authenticity') {
+      const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', targetId);
+      if (!source || source.publisherId !== publisherId) throw new PolicyError(404, 'Publisher source not found.');
+      await firestorePatchDoc(saJson, 'publisherSources', source.id, {
+        verificationStatus,
+        verificationEvidenceUrl: evidenceUrl,
+        updatedAt: Date.now(),
+      });
+    }
+    if (body.verificationType === 'content_authenticity') {
+      const article = await firestoreGetDoc<NewsArticleRecord>(saJson, 'newsArticles', targetId);
+      if (!article || article.publisherId !== publisherId) throw new PolicyError(404, 'Publisher article not found.');
+    }
+    const now = Date.now();
+    const id = `pver_${now}_${crypto.randomUUID().slice(0, 6)}`;
+    const verification = {
+      id,
+      publisherId,
+      verificationType: body.verificationType,
+      verificationStatus,
+      ...(targetId ? { targetId } : {}),
+      evidenceUrl,
+      note: body.note?.trim().slice(0, 500) ?? '',
+      reviewerUid: user.uid,
+      reviewerEmail: user.email,
+      reviewedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'publisherVerifications', id, verification);
+    await firestorePatchDoc(saJson, 'publishers', publisherId, {
+      verificationTracks: {
+        ...(publisher.verificationTracks ?? {}),
+        [body.verificationType]: verificationStatus,
+      },
+      ...(body.verificationType === 'publisher_identity' && evidenceUrl
+        ? { verificationEvidenceUrls: Array.from(new Set([...(publisher.verificationEvidenceUrls ?? []), evidenceUrl])) }
+        : {}),
+      updatedAt: now,
+    });
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_verification_recorded',
+      targetType: body.verificationType === 'source_authenticity' ? 'source' : 'publisher',
+      targetId: targetId || publisherId,
+      publisherId,
+      details: `${body.verificationType}=${verificationStatus}. ${verification.note}`.trim(),
+    });
+    return respond(201, { verification });
+  }
+
   const pubVerifyMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/verify$/.exec(pathname);
   if (request.method === 'POST' && pubVerifyMatch) {
     requireAdmin(user);
@@ -479,6 +641,7 @@ export async function handleNewsAdminRoutes(params: {
       verificationStatus?: PublisherVerificationStatus;
       trustLevel?: PublisherTrustLevel;
       reason?: string;
+      evidenceUrl?: string;
     }>(request);
 
     const verificationStatus: PublisherVerificationStatus =
@@ -487,7 +650,10 @@ export async function handleNewsAdminRoutes(params: {
       body.trustLevel ?? pub.trustLevel ?? 'UNVERIFIED';
     const now = Date.now();
     const isVerified = verificationStatus === 'verified';
-    const isSuspended = trustLevel === 'SUSPENDED' || verificationStatus === 'rejected';
+    const isSuspended = trustLevel === 'SUSPENDED' || verificationStatus === 'suspended';
+    const evidenceUrl = body.evidenceUrl?.trim()
+      ? assertSafeExternalUrl(body.evidenceUrl.trim()).toString()
+      : null;
 
     const patch: Record<string, unknown> = {
       verificationStatus,
@@ -498,6 +664,9 @@ export async function handleNewsAdminRoutes(params: {
       approvedAt: isVerified ? now : pub.approvedAt ?? null,
       lastReviewedAt: now,
       updatedAt: now,
+      ...(evidenceUrl
+        ? { verificationEvidenceUrls: Array.from(new Set([...(pub.verificationEvidenceUrls ?? []), evidenceUrl])) }
+        : {}),
     };
 
     // Downgrading / suspending immediately revokes auto-publish privilege
@@ -517,6 +686,18 @@ export async function handleNewsAdminRoutes(params: {
       targetId: pubId,
       publisherId: pubId,
       details: `verification=${verificationStatus}, trust=${trustLevel}. ${body.reason ?? ''}`.trim(),
+    });
+    const verificationId = `pver_${now}_${crypto.randomUUID().slice(0, 6)}`;
+    await firestoreSetDoc(saJson, 'publisherVerifications', verificationId, {
+      id: verificationId,
+      publisherId: pubId,
+      verificationType: 'publisher_identity',
+      verificationStatus,
+      evidenceUrl,
+      note: body.reason?.trim().slice(0, 500) ?? '',
+      reviewerUid: user.uid,
+      reviewerEmail: user.email,
+      reviewedAt: now,
     });
     const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
     return respond(200, { publisher: updated });
@@ -617,7 +798,18 @@ export async function handleNewsAdminRoutes(params: {
       isActive?: boolean;
       allowedCategories?: string[];
       allowedLocalities?: string[];
+      languages?: string[];
+      supportedContentTypes?: string[];
+      supportedContentFormats?: string[];
+      verificationEvidenceUrls?: string[];
     }>(request);
+
+    if (body.type) {
+      const configuredTypes = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
+      if (![...DEFAULT_PUBLISHER_TYPES, ...configuredTypes].some((type) => type.id === body.type && type.isActive !== false)) {
+        throw new PolicyError(400, 'Select an active publisher type.');
+      }
+    }
 
     const now = Date.now();
     const patch: Record<string, unknown> = {
@@ -639,6 +831,16 @@ export async function handleNewsAdminRoutes(params: {
       ...(Array.isArray(body.allowedCategories) ? { allowedCategories: body.allowedCategories } : {}),
       ...(Array.isArray(body.allowedLocalities)
         ? { allowedLocalities: body.allowedLocalities, approvedLocalityIds: body.allowedLocalities }
+        : {}),
+      ...(Array.isArray(body.languages) ? { languages: body.languages.slice(0, 10) } : {}),
+      ...(Array.isArray(body.supportedContentTypes)
+        ? { supportedContentTypes: body.supportedContentTypes.slice(0, 20) }
+        : {}),
+      ...(Array.isArray(body.supportedContentFormats)
+        ? { supportedContentFormats: body.supportedContentFormats.slice(0, 20) }
+        : {}),
+      ...(Array.isArray(body.verificationEvidenceUrls)
+        ? { verificationEvidenceUrls: body.verificationEvidenceUrls.slice(0, 10).map((url) => assertSafeExternalUrl(url).toString()) }
         : {}),
       ...(typeof body.isActive === 'boolean'
         ? {
@@ -769,6 +971,7 @@ export async function handleNewsAdminRoutes(params: {
       feedUrl?: string;
       sourceType?: WorkerSourceType;
       contentClassification?: PublisherSourceRecord['contentClassification'];
+      contentTypes?: string[];
       title?: string;
       description?: string;
       syncFrequencyMinutes?: number;
@@ -786,6 +989,19 @@ export async function handleNewsAdminRoutes(params: {
     const sourceUrl = body.sourceUrl ? assertSafeExternalUrl(body.sourceUrl).toString() : feedUrl;
     const isPodcast =
       body.sourceType === 'podcast_rss' || body.contentClassification === 'podcast_audio';
+    const contentTypes = Array.from(
+      new Set(
+        (body.contentTypes ?? [
+          isPodcast ? 'podcast' : body.contentClassification === 'video' ? 'video' : 'news',
+        ])
+          .map((value) => value.trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
+    const newsOnlySource = isNewsOnlyPublisherSource({
+      contentTypes,
+      contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
+    });
 
     const now = Date.now();
     const hash = await sha256Hex(`${publisherId}::${feedUrl}`);
@@ -799,11 +1015,14 @@ export async function handleNewsAdminRoutes(params: {
       feedUrl,
       sourceType: body.sourceType ?? 'rss',
       contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
+      contentTypes,
+      verificationStatus: 'pending',
+      verificationEvidenceUrl: null,
       title: (body.title ?? feedUrl).trim().slice(0, 160),
       description: (body.description ?? '').trim().slice(0, 500),
       discoveryStatus: body.discoveryStatus ?? 'confirmed',
-      isActive: isPodcast ? false : Boolean(body.isActive ?? true),
-      autoSyncEnabled: isPodcast ? false : Boolean(body.autoSyncEnabled ?? true),
+      isActive: Boolean(body.isActive ?? true),
+      autoSyncEnabled: newsOnlySource && Boolean(body.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(body.syncFrequencyMinutes ?? 30))),
       robotsAllowed: true,
       ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
@@ -841,7 +1060,7 @@ export async function handleNewsAdminRoutes(params: {
       targetType: 'source',
       targetId: id,
       publisherId,
-      details: `Connected ${doc.sourceType} (${doc.contentClassification}): ${doc.feedUrl}`,
+      details: `Connected ${doc.sourceType} (${contentTypes.join(', ')} / ${doc.contentClassification}): ${doc.feedUrl}`,
     });
 
     return respond(201, { source: doc });
@@ -853,6 +1072,9 @@ export async function handleNewsAdminRoutes(params: {
     const sourceId = decodeURIComponent(sourceSyncMatch[1]!);
     const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
     if (!source || !source.id) throw new PolicyError(404, 'Publisher source not found.');
+    if (!isNewsOnlyPublisherSource(source)) {
+      throw new PolicyError(400, 'This source is registered for non-news content and cannot be imported into the news feed.');
+    }
     const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Parent publisher not found.');
 
@@ -884,10 +1106,11 @@ export async function handleNewsAdminRoutes(params: {
       adapterConfig?: SourceAdapterConfigInput;
     }>(request);
 
-    if (source.contentClassification === 'podcast_audio' && body.autoSyncEnabled === true) {
+    const newsOnlySource = isNewsOnlyPublisherSource(source);
+    if (!newsOnlySource && body.autoSyncEnabled === true) {
       throw new PolicyError(
         400,
-        'Podcast RSS audio feeds are isolated from automated written news publishing.'
+        'Only news-only sources can be enabled for automated news publishing.'
       );
     }
 
@@ -929,6 +1152,9 @@ export async function handleNewsAdminRoutes(params: {
     const publisherId = body.publisherId?.trim() ?? '';
     const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
+    if (pub.supportedContentTypes && !pub.supportedContentTypes.includes('news')) {
+      throw new PolicyError(400, 'This publisher is not configured to submit news content.');
+    }
 
     const settings = await getPublishingSettings(saJson);
     const tested = await testExternalNewsSource({

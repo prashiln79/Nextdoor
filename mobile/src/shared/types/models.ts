@@ -293,6 +293,10 @@ export interface Publisher {
   maxArticlesPerSync?: number;
   allowedCategories?: string[];
   allowedLocalities?: string[];
+  languages?: string[];
+  supportedContentTypes?: string[];
+  supportedContentFormats?: string[];
+  verificationEvidenceUrls?: string[];
   connectedSourcesCount?: number;
   importedArticleCount?: number;
   publishedArticleCount?: number;

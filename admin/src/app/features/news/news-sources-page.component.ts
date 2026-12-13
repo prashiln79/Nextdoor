@@ -45,7 +45,7 @@ import {
   template: `
     <div class="page-head">
       <div>
-        <h1>News Sources & Feeds</h1>
+        <h1>Publisher Source Integrations</h1>
         <p class="muted">
           Manage RSS, Atom, Sitemap, JSON API adapters, and manual article URL imports. Podcast
           audio sources are automatically classified and isolated from written news feeds.
@@ -95,12 +95,26 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Source Type</mat-label>
-            <mat-select [(ngModel)]="newSourceType" (ngModelChange)="newTestPreview = null">
+            <mat-select [(ngModel)]="newSourceType" (ngModelChange)="onSourceTypeChange($event)">
               <mat-option value="rss">RSS 2.0</mat-option>
               <mat-option value="atom">Atom 1.0</mat-option>
               <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
               <mat-option value="api">JSON API Adapter</mat-option>
               <mat-option value="podcast_rss">Podcast RSS (Isolated Audio)</mat-option>
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Primary Content Type</mat-label>
+            <mat-select [(ngModel)]="newContentType">
+              <mat-option value="news">News</mat-option>
+              <mat-option value="government_notice">Government Notice</mat-option>
+              <mat-option value="public_alert">Public Alert</mat-option>
+              <mat-option value="event">Event</mat-option>
+              <mat-option value="community_update">Community Update</mat-option>
+              <mat-option value="video">Video</mat-option>
+              <mat-option value="podcast">Podcast / Audio</mat-option>
+              <mat-option value="guide">Article / Guide</mat-option>
             </mat-select>
           </mat-form-field>
 
@@ -241,6 +255,8 @@ import {
             <div class="row-between">
               <div class="flex-1">
                 <span class="pill">{{ src.sourceType }}</span>
+                <span class="pill">{{ (src.contentTypes ?? ['news']).join(', ') }}</span>
+                <span class="pill">Verification: {{ src.verificationStatus ?? 'pending' }}</span>
                 <span
                   class="pill"
                   [class.warn]="src.contentClassification === 'podcast_audio'"
@@ -273,7 +289,7 @@ import {
                 <button
                   mat-stroked-button
                   type="button"
-                  [disabled]="src.contentClassification === 'podcast_audio'"
+                  [disabled]="!isNewsOnlySource(src)"
                   (click)="toggleAutoSync(src)"
                 >
                   {{ src.autoSyncEnabled ? 'Disable Cron' : 'Enable Cron' }}
@@ -334,6 +350,7 @@ export class NewsSourcesPageComponent implements OnInit {
 
   newPublisherId = '';
   newSourceType: PublisherSourceType = 'rss';
+  newContentType = 'news';
   newFeedUrl = '';
   newSyncMinutes = 30;
   apiItemsPath = '';
@@ -371,6 +388,17 @@ export class NewsSourcesPageComponent implements OnInit {
       this.loading = false;
       this.cdr.detectChanges();
     }
+  }
+
+  onSourceTypeChange(sourceType: PublisherSourceType): void {
+    this.newTestPreview = null;
+    if (sourceType === 'podcast_rss') this.newContentType = 'podcast';
+    else if (this.newContentType === 'podcast') this.newContentType = 'news';
+  }
+
+  isNewsOnlySource(source: PublisherSource): boolean {
+    return source.contentClassification === 'news_article' &&
+      (!source.contentTypes || (source.contentTypes.length === 1 && source.contentTypes[0] === 'news'));
   }
 
   private buildAdapterConfig(): PublisherSourceAdapterConfig | undefined {
@@ -416,15 +444,17 @@ export class NewsSourcesPageComponent implements OnInit {
         feedUrl: tested.feedUrl || this.newFeedUrl.trim(),
         sourceType: tested.sourceType,
         contentClassification: tested.contentClassification,
+        contentTypes: [this.newContentType],
         title: tested.feedTitle || this.newFeedUrl.trim(),
         description: tested.feedDescription,
         syncFrequencyMinutes: this.newSyncMinutes,
-        autoSyncEnabled: tested.contentClassification !== 'podcast_audio',
-        isActive: tested.contentClassification !== 'podcast_audio',
+        autoSyncEnabled: this.newContentType === 'news' && tested.contentClassification === 'news_article',
+        isActive: true,
         discoveryStatus: 'confirmed',
         adapterConfig: this.buildAdapterConfig(),
       });
       this.newFeedUrl = '';
+      this.newContentType = 'news';
       this.newTestPreview = null;
       this.snack.open('News source connected!', 'OK', { duration: 2500 });
       await this.loadAll();

@@ -15,8 +15,8 @@ import { MatStepperModule } from '@angular/material/stepper';
 import {
   GOA_LOCALITIES_SEED,
   PUBLISHER_TRUST_LEVELS,
-  PUBLISHER_TYPES,
   PUBLISHING_MODES,
+  type NewsArticle,
   type LocalityLevel,
   type Publisher,
   type PublisherSource,
@@ -29,6 +29,7 @@ import {
 import {
   AdminNewsService,
   type DiscoveredSourceDto,
+  type PublisherTypeOption,
   type SourceTestResponse,
 } from './admin-news.service';
 import {
@@ -61,16 +62,18 @@ import {
   template: `
     <div class="page-head">
       <div>
-        <h1>News Publishers & Onboarding</h1>
+        <h1>Publishers & Sources</h1>
         <p class="muted">
-          Connect Goa & regional news agencies with explicit verification, independent trust
-          governance, and podcast-vs-news feed isolation.
+          Manage organizations and individuals that publish news, notices, events, audio, video, and local information.
         </p>
       </div>
       <div class="btn-row">
         <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
           <mat-icon>refresh</mat-icon>
           Refresh
+        </button>
+        <button mat-stroked-button type="button" (click)="publisherTypeManagerOpen = !publisherTypeManagerOpen">
+          Publisher Types
         </button>
         <button
           mat-stroked-button
@@ -91,6 +94,27 @@ import {
         </button>
       </div>
     </div>
+
+    @if (publisherTypeManagerOpen) {
+      <mat-card class="panel stack" style="margin-bottom: 16px;">
+        <h2>Configurable Publisher Types</h2>
+        <p class="muted">Add future publisher categories without changing application code. Existing legacy types remain available.</p>
+        <div class="form-grid">
+          <mat-form-field appearance="outline">
+            <mat-label>New publisher type</mat-label>
+            <input matInput [(ngModel)]="newPublisherTypeLabel" placeholder="e.g. Cultural Trust" />
+          </mat-form-field>
+          <button mat-flat-button color="primary" type="button" [disabled]="savingPublisherType || !newPublisherTypeLabel.trim()" (click)="addPublisherType()">
+            {{ savingPublisherType ? 'Saving…' : 'Add Type' }}
+          </button>
+        </div>
+        <div class="chip-grid">
+          @for (type of publisherTypes; track type.id) {
+            <span class="pill">{{ type.label }}</span>
+          }
+        </div>
+      </mat-card>
+    }
 
     <!-- Searchable Goa News Publishers Directory (always onboarded as unverified + REVIEW_REQUIRED) -->
     @if (directoryOpen) {
@@ -169,7 +193,7 @@ import {
     <!-- 5-Step Add Publisher Workflow -->
     @if (wizardOpen) {
       <mat-card class="panel wizard-card">
-        <h2>Add News Publisher (5-Step Onboarding)</h2>
+        <h2>Add Publisher (5-Step Onboarding)</h2>
         <mat-stepper linear #stepper>
           <!-- Step 1: Publisher Information -->
           <mat-step label="Publisher Info" [completed]="step1Complete()">
@@ -189,8 +213,8 @@ import {
               <mat-form-field appearance="outline">
                 <mat-label>Publisher Type</mat-label>
                 <mat-select [(ngModel)]="wizType">
-                  @for (t of publisherTypes; track t) {
-                    <mat-option [value]="t">{{ t }}</mat-option>
+                @for (t of publisherTypes; track t.id) {
+                    <mat-option [value]="t.id">{{ t.label }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -227,7 +251,7 @@ import {
                 <mat-select [(ngModel)]="wizVerificationStatus">
                   <mat-option value="unverified">unverified (default)</mat-option>
                   <mat-option value="pending">pending admin verification</mat-option>
-                  <mat-option value="verified">verified (explicit admin approval)</mat-option>
+                  <mat-option value="in_progress">verification in progress</mat-option>
                 </mat-select>
               </mat-form-field>
               <mat-form-field appearance="outline" class="span-2">
@@ -491,6 +515,39 @@ import {
               }
             </div>
 
+            <h3>Supported Content Types</h3>
+            <div class="chip-grid">
+              @for (contentType of publisherContentTypes; track contentType.id) {
+                <mat-checkbox [checked]="wizContentTypes.includes(contentType.id)" (change)="toggleArrayValue(wizContentTypes, contentType.id, $event.checked)">
+                  {{ contentType.label }}
+                </mat-checkbox>
+              }
+            </div>
+
+            <h3>Supported Formats & Languages</h3>
+            <div class="form-grid">
+              <mat-form-field appearance="outline">
+                <mat-label>Formats</mat-label>
+                <mat-select multiple [(ngModel)]="wizContentFormats">
+                  @for (format of publisherContentFormats; track format.id) {
+                    <mat-option [value]="format.id">{{ format.label }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Languages</mat-label>
+                <mat-select multiple [(ngModel)]="wizLanguages">
+                  @for (language of languageOptions; track language.id) {
+                    <mat-option [value]="language.id">{{ language.label }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Verification evidence URL (optional)</mat-label>
+                <input matInput [(ngModel)]="wizVerificationEvidenceUrl" placeholder="https://..." />
+              </mat-form-field>
+            </div>
+
             <h3>Allowed Goa Localities (India &gt; State &gt; District &gt; Taluka &gt; Village &gt; Ward)</h3>
             <div class="form-grid">
               <mat-form-field appearance="outline">
@@ -540,13 +597,45 @@ import {
         </mat-form-field>
 
         <mat-form-field appearance="outline">
+          <mat-label>Publisher Type</mat-label>
+          <mat-select [(ngModel)]="filterType" (ngModelChange)="applyFilters()">
+            <mat-option value="all">All Types</mat-option>
+            @for (type of publisherTypes; track type.id) {
+              <mat-option [value]="type.id">{{ type.label }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Coverage Location</mat-label>
+          <mat-select [(ngModel)]="filterLocality" (ngModelChange)="applyFilters()">
+            <mat-option value="all">All Locations</mat-option>
+            @for (locality of assignableLocalities; track locality.id) {
+              <mat-option [value]="locality.id">{{ locality.name }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Content Format</mat-label>
+          <mat-select [(ngModel)]="filterFormat" (ngModelChange)="applyFilters()">
+            <mat-option value="all">All Formats</mat-option>
+            @for (format of publisherContentFormats; track format.id) {
+              <mat-option [value]="format.id">{{ format.label }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
           <mat-label>Verification</mat-label>
           <mat-select [(ngModel)]="filterVerification" (ngModelChange)="applyFilters()">
             <mat-option value="all">All</mat-option>
             <mat-option value="verified">verified</mat-option>
             <mat-option value="pending">pending</mat-option>
+            <mat-option value="in_progress">in progress</mat-option>
             <mat-option value="unverified">unverified</mat-option>
             <mat-option value="rejected">rejected</mat-option>
+            <mat-option value="suspended">suspended</mat-option>
           </mat-select>
         </mat-form-field>
 
@@ -603,6 +692,10 @@ import {
                       }
                       <div>
                         <strong>{{ pub.name }}</strong>
+                        <div class="muted">
+                          <span class="pill">{{ publisherTypeLabel(pub.type) }}</span>
+                          {{ (pub.supportedContentTypes ?? ['news']).join(', ') }}
+                        </div>
                         <div class="muted">
                           <a [href]="pub.websiteUrl" target="_blank" rel="noopener">{{ pub.websiteUrl }}</a>
                         </div>
@@ -718,13 +811,67 @@ import {
             <input matInput [(ngModel)]="editLogoUrl" />
           </mat-form-field>
           <mat-form-field appearance="outline">
+            <mat-label>Publisher Type</mat-label>
+            <mat-select [(ngModel)]="editType">
+              @for (type of publisherTypes; track type.id) {
+                <mat-option [value]="type.id">{{ type.label }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Languages</mat-label>
+            <mat-select multiple [(ngModel)]="editLanguages">
+              @for (language of languageOptions; track language.id) {
+                <mat-option [value]="language.id">{{ language.label }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Supported Content Types</mat-label>
+            <mat-select multiple [(ngModel)]="editContentTypes">
+              @for (contentType of publisherContentTypes; track contentType.id) {
+                <mat-option [value]="contentType.id">{{ contentType.label }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Supported Formats</mat-label>
+            <mat-select multiple [(ngModel)]="editContentFormats">
+              @for (format of publisherContentFormats; track format.id) {
+                <mat-option [value]="format.id">{{ format.label }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Supported Categories</mat-label>
+            <mat-select multiple [(ngModel)]="editCategories">
+              @for (category of categoryOptions; track category.value) {
+                <mat-option [value]="category.value">{{ category.label }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Coverage Localities</mat-label>
+            <mat-select multiple [(ngModel)]="editLocalities">
+              @for (locality of assignableLocalities; track locality.id) {
+                <mat-option [value]="locality.id">{{ locality.name }} ({{ locality.level }})</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
             <mat-label>Verification Status</mat-label>
             <mat-select [(ngModel)]="editVerificationStatus">
               <mat-option value="unverified">unverified</mat-option>
               <mat-option value="pending">pending</mat-option>
+              <mat-option value="in_progress">in progress</mat-option>
               <mat-option value="verified">verified</mat-option>
               <mat-option value="rejected">rejected</mat-option>
+              <mat-option value="suspended">suspended</mat-option>
             </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>Verification Evidence URL</mat-label>
+            <input matInput [(ngModel)]="editVerificationEvidenceUrl" placeholder="https://..." />
           </mat-form-field>
           <mat-form-field appearance="outline">
             <mat-label>Trust Level (Independent of Mode)</mat-label>
@@ -773,6 +920,84 @@ import {
             <div class="metric-box"><strong>Allowed Localities</strong><div>{{ formatAllowedLocs(sp.allowedLocalities) }}</div></div>
           </div>
         }
+
+        <mat-card class="sub-card stack">
+          <h3>Connected Sources ({{ sourcesFor(sp.id).length }})</h3>
+          @for (source of sourcesFor(sp.id); track source.id) {
+            <div class="row-item">
+              <strong>{{ source.title }}</strong>
+              <span class="pill">{{ (source.contentTypes ?? ['news']).join(', ') }}</span>
+              <span class="pill">{{ source.verificationStatus ?? 'pending' }}</span>
+              <div class="muted"><a [href]="source.feedUrl" target="_blank" rel="noopener noreferrer">{{ source.feedUrl }}</a> · {{ source.isActive ? 'Active' : 'Inactive' }}</div>
+            </div>
+          } @empty {
+            <p class="muted">No sources connected yet. Manage integrations in Sources & Feeds.</p>
+          }
+        </mat-card>
+
+        <mat-card class="sub-card stack">
+          <h3>Independent Verification Records</h3>
+          <p class="muted">Publisher identity, ownership authorization, source authenticity, and article authenticity are tracked separately. Article records do not publish or approve content.</p>
+          <div class="form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Verification Track</mat-label>
+              <mat-select [(ngModel)]="verificationForm.verificationType">
+                <mat-option value="publisher_identity">Publisher identity</mat-option>
+                <mat-option value="publisher_authorization">Ownership / authorization</mat-option>
+                <mat-option value="source_authenticity">Source authenticity</mat-option>
+                <mat-option value="content_authenticity">Content authenticity</mat-option>
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Verification Status</mat-label>
+              <mat-select [(ngModel)]="verificationForm.verificationStatus">
+                <mat-option value="pending">Pending</mat-option>
+                <mat-option value="in_progress">In progress</mat-option>
+                <mat-option value="verified">Verified</mat-option>
+                <mat-option value="rejected">Rejected</mat-option>
+                <mat-option value="suspended">Suspended</mat-option>
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Source or article ID (for those tracks)</mat-label>
+              <input matInput [(ngModel)]="verificationForm.targetId" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Evidence URL</mat-label>
+              <input matInput [(ngModel)]="verificationForm.evidenceUrl" placeholder="https://..." />
+            </mat-form-field>
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Reviewer note</mat-label>
+              <input matInput [(ngModel)]="verificationForm.note" />
+            </mat-form-field>
+          </div>
+          <button mat-stroked-button color="primary" type="button" [disabled]="savingVerificationRecord" (click)="addVerificationRecord(sp)">
+            {{ savingVerificationRecord ? 'Saving…' : 'Record Verification Review' }}
+          </button>
+          @for (record of verificationHistory; track record['id']) {
+            <div class="row-item">
+              <strong>{{ record['verificationType'] }}</strong>
+              <span class="pill">{{ record['verificationStatus'] }}</span>
+              <div class="muted">Reviewer: {{ record['reviewerEmail'] || record['reviewerUid'] }} · {{ formatTime($any(record['reviewedAt'])) }} · {{ record['note'] }}</div>
+              @if (record['evidenceUrl']) { <a [href]="$any(record['evidenceUrl'])" target="_blank" rel="noopener noreferrer">Evidence</a> }
+            </div>
+          } @empty {
+            <p class="muted">No verification history recorded.</p>
+          }
+        </mat-card>
+
+        <mat-card class="sub-card stack">
+          <h3>Content History ({{ publisherContentHistory.length }})</h3>
+          @for (article of publisherContentHistory; track article.id) {
+            <div class="row-item">
+              <strong>{{ article.title }}</strong>
+              <span class="pill">{{ article.publishingStatus }}</span>
+              <div class="muted">{{ article.categoryLabel }} · {{ formatTime(article.importedAt) }}</div>
+            </div>
+          } @empty {
+            <p class="muted">No imported news history found for this publisher.</p>
+          }
+        </mat-card>
 
         <div class="step-actions">
           <button mat-stroked-button type="button" (click)="savePublisherVerification(sp)">
@@ -836,7 +1061,33 @@ export class NewsPublishersPageComponent implements OnInit {
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
-  readonly publisherTypes = PUBLISHER_TYPES;
+  readonly publisherContentTypes = [
+    { id: 'news', label: 'News' },
+    { id: 'government_notice', label: 'Government Notices' },
+    { id: 'public_alert', label: 'Public Alerts' },
+    { id: 'event', label: 'Events' },
+    { id: 'community_update', label: 'Community Updates' },
+    { id: 'video', label: 'Videos' },
+    { id: 'podcast', label: 'Podcasts' },
+    { id: 'guide', label: 'Articles & Guides' },
+  ];
+  readonly publisherContentFormats = [
+    { id: 'articles', label: 'Articles / Text' },
+    { id: 'image', label: 'Images' },
+    { id: 'video', label: 'Video' },
+    { id: 'audio', label: 'Audio / Podcasts' },
+    { id: 'pdf', label: 'PDF / Documents' },
+    { id: 'live_stream', label: 'Live Stream' },
+  ];
+  readonly languageOptions = [
+    { id: 'en', label: 'English' },
+    { id: 'kok', label: 'Konkani' },
+    { id: 'mr', label: 'Marathi' },
+    { id: 'hi', label: 'Hindi' },
+    { id: 'pt', label: 'Portuguese' },
+  ];
+  readonly assignableLocalities = GOA_ASSIGNABLE_LOCALITIES;
+  publisherTypes: PublisherTypeOption[] = [];
   readonly trustLevels = PUBLISHER_TRUST_LEVELS;
   readonly publishingModes = PUBLISHING_MODES;
   readonly categoryOptions = NEWS_ONBOARDING_CATEGORIES;
@@ -845,6 +1096,9 @@ export class NewsPublishersPageComponent implements OnInit {
 
   loading = false;
   globalPaused = false;
+  publisherTypeManagerOpen = false;
+  savingPublisherType = false;
+  newPublisherTypeLabel = '';
   deletingPublisherId: string | null = null;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
@@ -853,6 +1107,9 @@ export class NewsPublishersPageComponent implements OnInit {
 
   searchQuery = '';
   filterVerification = 'all';
+  filterType = 'all';
+  filterLocality = 'all';
+  filterFormat = 'all';
   filterMode = 'all';
   filterTrust = 'all';
   pageIndex = 0;
@@ -882,6 +1139,10 @@ export class NewsPublishersPageComponent implements OnInit {
   wizPhone = '';
   wizVerificationStatus: PublisherVerificationStatus = 'unverified';
   wizDescription = '';
+  wizLanguages = ['en'];
+  wizContentTypes = ['news'];
+  wizContentFormats = ['articles'];
+  wizVerificationEvidenceUrl = '';
 
   discoveredSources: DiscoveredSourceDto[] = [];
   selectedCandidateUrl = '';
@@ -901,15 +1162,38 @@ export class NewsPublishersPageComponent implements OnInit {
 
   // Selected Inspector / Editor
   selectedPublisher: Publisher | null = null;
+  verificationHistory: Record<string, unknown>[] = [];
+  publisherContentHistory: NewsArticle[] = [];
+  savingVerificationRecord = false;
   editName = '';
   editWebsite = '';
   editLogoUrl = '';
+  editType: PublisherType = 'news_agency';
+  editLanguages: string[] = ['en'];
+  editContentTypes: string[] = ['news'];
+  editContentFormats: string[] = ['articles'];
+  editCategories: string[] = [];
+  editLocalities: string[] = [];
+  editVerificationEvidenceUrl = '';
   editVerificationStatus: PublisherVerificationStatus = 'unverified';
   editTrustLevel: PublisherTrustLevel = 'UNVERIFIED';
   editPublishingMode: PublishingMode = 'REVIEW_REQUIRED';
   editAutoPublishEnabled = false;
   editMaxPerSync = 20;
   editNote = '';
+  verificationForm: {
+    verificationType: 'publisher_identity' | 'publisher_authorization' | 'source_authenticity' | 'content_authenticity';
+    verificationStatus: PublisherVerificationStatus;
+    targetId: string;
+    evidenceUrl: string;
+    note: string;
+  } = {
+    verificationType: 'publisher_identity',
+    verificationStatus: 'pending',
+    targetId: '',
+    evidenceUrl: '',
+    note: '',
+  };
 
   get filteredGeoLocalities() {
     if (this.geoLevelFilter === 'all') return GOA_ASSIGNABLE_LOCALITIES;
@@ -924,14 +1208,19 @@ export class NewsPublishersPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [pubs, srcs, settings] = await Promise.all([
+      const [pubs, srcs, settings, types] = await Promise.all([
         this.newsService.fetchPublishers(),
         this.newsService.fetchSources(),
         this.newsService.fetchPublishingSettings(),
+        this.newsService.fetchPublisherTypes(),
       ]);
       this.publishers = pubs;
       this.sources = srcs;
       this.globalPaused = settings.pauseAllAutoPublishing;
+      this.publisherTypes = types;
+      if (!this.publisherTypes.some((type) => type.id === this.wizType)) {
+        this.wizType = this.publisherTypes[0]?.id ?? 'other';
+      }
       this.applyFilters();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed loading publishers', 'Close', {
@@ -949,8 +1238,14 @@ export class NewsPublishersPageComponent implements OnInit {
       if (q && !p.name.toLowerCase().includes(q) && !p.websiteUrl.toLowerCase().includes(q)) {
         return false;
       }
-      const ver = p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
+      const ver = p.status === 'suspended' || p.isActive === false
+        ? 'suspended'
+        : p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
       if (this.filterVerification !== 'all' && ver !== this.filterVerification) return false;
+      if (this.filterType !== 'all' && p.type !== this.filterType) return false;
+      if (this.filterLocality !== 'all' &&
+        !(p.allowedLocalities ?? p.approvedLocalityIds ?? []).includes(this.filterLocality)) return false;
+      if (this.filterFormat !== 'all' && !(p.supportedContentFormats ?? []).includes(this.filterFormat)) return false;
       if (this.filterMode !== 'all' && (p.publishingMode ?? 'REVIEW_REQUIRED') !== this.filterMode) {
         return false;
       }
@@ -961,6 +1256,32 @@ export class NewsPublishersPageComponent implements OnInit {
     });
     this.pageIndex = 0;
     this.slicePage();
+  }
+
+  publisherTypeLabel(typeId: string): string {
+    return this.publisherTypes.find((type) => type.id === typeId)?.label ?? typeId.replace(/_/g, ' ');
+  }
+
+  toggleArrayValue(values: string[], value: string, checked: boolean): void {
+    const next = checked ? Array.from(new Set([...values, value])) : values.filter((item) => item !== value);
+    values.splice(0, values.length, ...next);
+  }
+
+  async addPublisherType(): Promise<void> {
+    const label = this.newPublisherTypeLabel.trim();
+    if (!label) return;
+    this.savingPublisherType = true;
+    try {
+      const created = await this.newsService.createPublisherType(label);
+      this.publisherTypes = [...this.publisherTypes.filter((type) => type.id !== created.id), created];
+      this.newPublisherTypeLabel = '';
+      this.snack.open(`Added publisher type: ${created.label}`, 'OK', { duration: 3000 });
+    } catch (error) {
+      this.snack.open(error instanceof Error ? error.message : 'Could not add publisher type', 'Close', { duration: 4000 });
+    } finally {
+      this.savingPublisherType = false;
+      this.cdr.detectChanges();
+    }
   }
 
   onPageChange(evt: PageEvent): void {
@@ -977,6 +1298,10 @@ export class NewsPublishersPageComponent implements OnInit {
   sourceCountFor(pubId: string, fallback?: number): number {
     const counted = this.sources.filter((s) => s.publisherId === pubId).length;
     return counted || fallback || 0;
+  }
+
+  sourcesFor(pubId: string): PublisherSource[] {
+    return this.sources.filter((source) => source.publisherId === pubId);
   }
 
   step1Complete(): boolean {
@@ -1025,8 +1350,7 @@ export class NewsPublishersPageComponent implements OnInit {
         sourceType: this.manualFeedType,
       });
       this.wizSourceConfirmed =
-        this.testResult.validStructure &&
-        this.testResult.contentClassification !== 'podcast_audio';
+        this.testResult.validStructure;
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Source connection test failed', 'Close', {
         duration: 4500,
@@ -1060,6 +1384,12 @@ export class NewsPublishersPageComponent implements OnInit {
         type: this.wizType,
         allowedCategories: this.wizCategories.length > 0 ? this.wizCategories : ['goa_news'],
         allowedLocalities: this.wizLocalities.length > 0 ? this.wizLocalities : ['loc_in_ga'],
+        languages: this.wizLanguages,
+        supportedContentTypes: this.wizContentTypes,
+        supportedContentFormats: this.wizContentFormats,
+        verificationEvidenceUrls: this.wizVerificationEvidenceUrl.trim()
+          ? [this.wizVerificationEvidenceUrl.trim()]
+          : [],
       });
 
       if (this.wizVerificationStatus !== 'unverified' || this.wizTrustLevel !== 'UNVERIFIED') {
@@ -1088,11 +1418,17 @@ export class NewsPublishersPageComponent implements OnInit {
           feedUrl: sourceUrlToSave,
           sourceType: this.testResult?.sourceType ?? this.manualFeedType,
           contentClassification: this.testResult?.contentClassification ?? 'news_article',
+          contentTypes:
+            this.testResult?.contentClassification === 'podcast_audio'
+              ? ['podcast']
+              : this.testResult?.contentClassification === 'video'
+                ? ['video']
+                : ['news'],
           title: this.testResult?.feedTitle || `${created.name} Feed`,
           description: this.testResult?.feedDescription || '',
           syncFrequencyMinutes: this.wizSyncMinutes,
           autoSyncEnabled: true,
-          isActive: this.testResult?.contentClassification !== 'podcast_audio',
+          isActive: true,
           discoveryStatus: 'confirmed',
         });
       }
@@ -1121,23 +1457,48 @@ export class NewsPublishersPageComponent implements OnInit {
     this.manualFeedUrl = '';
     this.testResult = null;
     this.wizSourceConfirmed = false;
+    this.wizLanguages = ['en'];
+    this.wizContentTypes = ['news'];
+    this.wizContentFormats = ['articles'];
+    this.wizVerificationEvidenceUrl = '';
     this.wizPublishingMode = 'REVIEW_REQUIRED';
     this.wizTrustLevel = 'UNVERIFIED';
     this.wizAutoPublishAuthorized = false;
   }
 
-  openInspector(pub: Publisher): void {
+  async openInspector(pub: Publisher): Promise<void> {
     this.selectedPublisher = pub;
     this.editName = pub.name;
     this.editWebsite = pub.websiteUrl;
     this.editLogoUrl = pub.logoUrl ?? '';
+    this.editType = pub.type;
+    this.editLanguages = [...(pub.languages ?? ['en'])];
+    this.editContentTypes = [...(pub.supportedContentTypes ?? ['news'])];
+    this.editContentFormats = [...(pub.supportedContentFormats ?? ['articles'])];
+    this.editCategories = [...(pub.allowedCategories ?? ['goa_news', 'local_news'])];
+    this.editLocalities = [...(pub.allowedLocalities ?? pub.approvedLocalityIds ?? ['loc_in_ga'])];
     this.editVerificationStatus =
       pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified');
+    this.editVerificationEvidenceUrl = pub.verificationEvidenceUrls?.[0] ?? '';
     this.editTrustLevel = pub.trustLevel ?? 'UNVERIFIED';
     this.editPublishingMode = pub.publishingMode ?? 'REVIEW_REQUIRED';
     this.editAutoPublishEnabled = Boolean(pub.autoPublishEnabled);
     this.editMaxPerSync = pub.maxArticlesPerSync ?? 20;
     this.editNote = '';
+    this.verificationForm = {
+      verificationType: 'publisher_identity',
+      verificationStatus: 'pending',
+      targetId: '',
+      evidenceUrl: '',
+      note: '',
+    };
+    const [verificationHistory, contentHistory] = await Promise.all([
+      this.newsService.fetchPublisherVerifications(pub.id).catch(() => []),
+      this.newsService.fetchPublisherContent(pub.id).catch(() => []),
+    ]);
+    this.verificationHistory = verificationHistory;
+    this.publisherContentHistory = contentHistory;
+    this.cdr.detectChanges();
   }
 
   async quickVerify(pub: Publisher): Promise<void> {
@@ -1218,13 +1579,45 @@ export class NewsPublishersPageComponent implements OnInit {
         verificationStatus: this.editVerificationStatus,
         trustLevel: this.editTrustLevel,
         reason: this.editNote || 'Updated verification/trust governance',
+        evidenceUrl: this.editVerificationEvidenceUrl.trim() || undefined,
       });
       this.snack.open('Verification & trust updated', 'OK', { duration: 2500 });
       await this.loadAll();
+      this.verificationHistory = await this.newsService.fetchPublisherVerifications(pub.id).catch(() => this.verificationHistory);
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Trust update failed', 'Close', {
         duration: 4000,
       });
+    }
+  }
+
+  async addVerificationRecord(pub: Publisher): Promise<void> {
+    const targetNeeded =
+      this.verificationForm.verificationType === 'source_authenticity' ||
+      this.verificationForm.verificationType === 'content_authenticity';
+    if (targetNeeded && !this.verificationForm.targetId.trim()) {
+      this.snack.open('Enter the source or article ID for this verification track.', 'Close', { duration: 3500 });
+      return;
+    }
+    this.savingVerificationRecord = true;
+    try {
+      const record = await this.newsService.addPublisherVerification(pub.id, {
+        verificationType: this.verificationForm.verificationType,
+        verificationStatus: this.verificationForm.verificationStatus,
+        targetId: this.verificationForm.targetId.trim() || undefined,
+        evidenceUrl: this.verificationForm.evidenceUrl.trim() || undefined,
+        note: this.verificationForm.note.trim() || undefined,
+      });
+      this.verificationHistory = [record, ...this.verificationHistory];
+      this.verificationForm.targetId = '';
+      this.verificationForm.evidenceUrl = '';
+      this.verificationForm.note = '';
+      this.snack.open('Verification review recorded.', 'OK', { duration: 3000 });
+    } catch (error) {
+      this.snack.open(error instanceof Error ? error.message : 'Could not record verification', 'Close', { duration: 4000 });
+    } finally {
+      this.savingVerificationRecord = false;
+      this.cdr.detectChanges();
     }
   }
 
@@ -1234,14 +1627,20 @@ export class NewsPublishersPageComponent implements OnInit {
         name: this.editName,
         websiteUrl: this.editWebsite,
         logoUrl: this.editLogoUrl.trim() || null,
+        type: this.editType,
+        languages: this.editLanguages,
+        supportedContentTypes: this.editContentTypes,
+        supportedContentFormats: this.editContentFormats,
+        allowedCategories: this.editCategories.length ? this.editCategories : ['goa_news'],
+        allowedLocalities: this.editLocalities.length ? this.editLocalities : ['loc_in_ga'],
       });
       await this.newsService.updatePublishingConfig(pub.id, {
         publishingMode: this.editPublishingMode,
         autoPublishEnabled:
           this.editPublishingMode === 'AUTO_PUBLISH' && this.editAutoPublishEnabled,
         maxArticlesPerSync: this.editMaxPerSync,
-        allowedCategories: pub.allowedCategories ?? ['goa_news'],
-        allowedLocalities: pub.allowedLocalities ?? ['loc_in_ga'],
+        allowedCategories: this.editCategories.length ? this.editCategories : ['goa_news'],
+        allowedLocalities: this.editLocalities.length ? this.editLocalities : ['loc_in_ga'],
         note: this.editNote,
       });
       this.snack.open('Publisher metadata & publishing permissions saved', 'OK', { duration: 2500 });

@@ -14,7 +14,6 @@ import {
   POST_VISIBILITIES,
   PUBLISHER_SOURCE_TYPES,
   PUBLISHER_TRUST_LEVELS,
-  PUBLISHER_TYPES,
   PUBLISHER_VERIFICATION_STATUSES,
   PUBLISHING_MODES,
   SUPPORTED_LANGUAGES,
@@ -193,7 +192,7 @@ export const createPublisherSchema = z.object({
   districtIds: z.array(z.string().min(2).max(120)).max(20).default([]),
   contactEmail: z.string().trim().email().nullable().default(null),
   contactPhone: z.string().trim().max(30).nullable().default(null),
-  type: z.enum(PUBLISHER_TYPES).default('news_agency'),
+  type: z.string().trim().min(1).max(80).default('news_agency'),
   allowedCategories: z.array(z.string().min(1).max(60)).max(30).default(['goa_news', 'local_news']),
   allowedLocalities: z.array(z.string().min(2).max(120)).max(50).default(['loc_in_ga']),
 });
