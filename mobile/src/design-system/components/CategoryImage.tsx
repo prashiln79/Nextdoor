@@ -20,6 +20,7 @@ export interface CategoryImageProps {
   style?: StyleProp<ViewStyle | ImageStyle>;
   iconSize?: number;
   onLoadDurationMs?: (durationMs: number) => void;
+  onError?: () => void;
 }
 
 /** Image frame with a theme-aware loading skeleton and category-specific empty/error state. */
@@ -33,6 +34,7 @@ export function CategoryImage({
   style,
   iconSize = 34,
   onLoadDurationMs,
+  onError,
 }: CategoryImageProps): React.JSX.Element {
   const { colors, radii } = useTheme();
   const hasUri = Boolean(uri?.trim());
@@ -75,6 +77,7 @@ export function CategoryImage({
             onError={() => {
               setLoading(false);
               setFailed(true);
+              onError?.();
             }}
             style={styles.image}
           />
