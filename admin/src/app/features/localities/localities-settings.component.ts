@@ -55,8 +55,8 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
                   Revenue Villages, Panchayats, Municipalities, Wards & Landmarks ({{ seedCount }} seeded nodes).
                 </p>
               </div>
-              <button mat-flat-button color="primary" type="button" (click)="syncSeed()">
-                Sync 3-District Goa Seed
+              <button mat-flat-button color="primary" type="button" [disabled]="seedBusy" (click)="syncSeed()">
+                {{ seedBusy ? 'Syncing Goa Seed…' : 'Sync 3-District Goa Seed' }}
               </button>
             </div>
 
@@ -377,6 +377,7 @@ export class LocalitiesSettingsComponent implements OnInit {
   aliases: LocationAliasRecord[] = [];
   settings: AppSettings | null = null;
   localityQuery = '';
+  seedBusy = false;
 
   newName = '';
   newLevel: LocalityLevel = 'ward';
@@ -435,9 +436,19 @@ export class LocalitiesSettingsComponent implements OnInit {
   }
 
   async syncSeed(): Promise<void> {
-    const synced = await this.adminData.syncSeedLocalitiesToFirestore();
-    this.snack.open(`Synced ${synced} Goa localities into Firestore.`, 'OK', { duration: 3500 });
-    await this.load();
+    if (this.seedBusy) return;
+    this.seedBusy = true;
+    try {
+      const synced = await this.adminData.syncSeedLocalitiesToFirestore();
+      this.snack.open(`Synced ${synced} Goa localities into Firestore.`, 'OK', { duration: 3500 });
+      await this.load();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed syncing Goa localities.';
+      this.snack.open(message, 'Dismiss', { duration: 8000 });
+    } finally {
+      this.seedBusy = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async addLocality(): Promise<void> {
