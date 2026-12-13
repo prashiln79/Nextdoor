@@ -454,13 +454,6 @@ export class ModerationAlertsComponent implements OnInit {
       ]);
       this.contentReports = cr;
       this.posts = rp;
-      try {
-        const managedPosts = await this.adminData.fetchAdminCommunityPosts();
-        const managedById = new Map(managedPosts.map((post) => [post.id, post]));
-        this.posts = [...managedById.values(), ...rp.filter((post) => !managedById.has(post.id))];
-      } catch {
-        // The existing moderation list remains usable if community authoring is unavailable.
-      }
       this.alerts = al;
       this.logs = overview.recentLogs;
     } catch (err) {
@@ -486,13 +479,18 @@ export class ModerationAlertsComponent implements OnInit {
     this.communityDraftPostId = `post_admin_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
     this.communityComposerOpen = true;
     this.communityIdentityId = this.communityIdentities[0]?.id ?? '';
-    if (!this.communityIdentities.length) {
-      void this.adminData.fetchCommunityPostIdentities().then((identities) => {
+    void Promise.all([
+      this.adminData.fetchCommunityPostIdentities(),
+      this.adminData.fetchAdminCommunityPosts(),
+    ]).then(([identities, managedPosts]) => {
         this.communityIdentities = identities;
-        this.communityIdentityId = identities[0]?.id ?? '';
+        if (!identities.some((identity) => identity.id === this.communityIdentityId)) {
+          this.communityIdentityId = identities[0]?.id ?? '';
+        }
+        const managedById = new Map(managedPosts.map((post) => [post.id, post]));
+        this.posts = [...managedById.values(), ...this.posts.filter((post) => !managedById.has(post.id))];
         this.cdr.detectChanges();
-      }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'No authorized publishing account is available.', 'Close', { duration: 4500 }));
-    }
+      }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }));
   }
 
   editCommunityPost(post: Post): void {
