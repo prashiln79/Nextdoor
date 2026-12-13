@@ -33,12 +33,57 @@ export type NewsFeedCategory =
 
 export type PublisherTrustLevel = 'UNVERIFIED' | 'VERIFIED' | 'TRUSTED' | 'SUSPENDED';
 export type PublishingMode = 'AUTO_PUBLISH' | 'REVIEW_REQUIRED' | 'IMPORT_ONLY';
-export type PublisherVerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+export type PublisherVerificationStatus =
+  | 'unverified'
+  | 'pending'
+  | 'in_progress'
+  | 'verified'
+  | 'rejected'
+  | 'suspended';
+
+export interface PublisherTypeRecord {
+  id: string;
+  label: string;
+  isActive: boolean;
+  isSystem: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const DEFAULT_PUBLISHER_TYPES: readonly PublisherTypeRecord[] = [
+  ['news_media', 'News Media'],
+  ['newspaper', 'Newspaper'],
+  ['digital_news_portal', 'Digital News Portal'],
+  ['news_agency', 'News Agency'],
+  ['tv_broadcaster', 'TV Broadcaster'],
+  ['radio_broadcaster', 'Radio Broadcaster'],
+  ['government_department', 'Government Department'],
+  ['local_authority', 'Local Authority'],
+  ['educational_institution', 'Educational Institution'],
+  ['ngo_association', 'NGO / Association'],
+  ['business', 'Business'],
+  ['event_organizer', 'Event Organizer'],
+  ['journalist_contributor', 'Journalist / Individual Contributor'],
+  ['podcast_media_creator', 'Podcast / Media Creator'],
+  ['other', 'Other'],
+  // Keep stored legacy publisher types selectable during migration.
+  ['organization', 'Organization (legacy)'],
+  ['journalist', 'Journalist (legacy)'],
+  ['official', 'Official (legacy)'],
+  ['community_media', 'Community Media (legacy)'],
+].map(([id, label]) => ({
+  id: id as string,
+  label: label as string,
+  isActive: true,
+  isSystem: true,
+  createdAt: 0,
+  updatedAt: 0,
+}));
 
 export interface PublisherRecord {
   id: string;
   name: string;
-  type: 'organization' | 'journalist' | 'official' | 'news_agency' | 'community_media';
+  type: string;
   logoUrl: string | null;
   bio: string;
   description?: string;
@@ -62,6 +107,11 @@ export interface PublisherRecord {
   maxArticlesPerSync?: number;
   allowedCategories?: string[];
   allowedLocalities?: string[];
+  languages?: string[];
+  supportedContentTypes?: string[];
+  supportedContentFormats?: string[];
+  verificationEvidenceUrls?: string[];
+  verificationTracks?: Record<string, PublisherVerificationStatus>;
   connectedSourcesCount?: number;
   importedArticleCount?: number;
   publishedArticleCount?: number;
@@ -92,6 +142,9 @@ export interface PublisherSourceRecord {
   feedUrl: string;
   sourceType: WorkerSourceType;
   contentClassification: WorkerContentClassification;
+  contentTypes?: string[];
+  verificationStatus?: PublisherVerificationStatus;
+  verificationEvidenceUrl?: string | null;
   title: string;
   description: string;
   discoveryStatus: 'detected' | 'tested' | 'confirmed' | 'error';
@@ -110,6 +163,17 @@ export interface PublisherSourceRecord {
   articleSampleCount: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Legacy sources without contentTypes are treated as news only when the parser classified them as articles. */
+export function isNewsOnlyPublisherSource(
+  source: Pick<PublisherSourceRecord, 'contentClassification' | 'contentTypes'>
+): boolean {
+  return (
+    source.contentClassification === 'news_article' &&
+    (!source.contentTypes ||
+      (source.contentTypes.length === 1 && source.contentTypes[0] === 'news'))
+  );
 }
 
 export interface GoaLocalityHint {
@@ -1203,7 +1267,7 @@ export async function runScheduledNewsSyncCycle(params: {
   for (const source of sources) {
     if (sourcesSynced >= maxSources) break;
     if (!source.isActive || !source.autoSyncEnabled) continue;
-    if (source.contentClassification === 'podcast_audio') continue;
+    if (!isNewsOnlyPublisherSource(source)) continue;
     if (params.triggerType === 'cron') {
       if (source.backoffUntil && now < source.backoffUntil) continue;
       if (source.nextSyncAt && now < source.nextSyncAt) continue;

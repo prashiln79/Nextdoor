@@ -79,7 +79,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           </div>
           <a mat-list-item routerLink="news/publishers" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified</mat-icon>
-            <span matListItemTitle>Publishers</span>
+            <span matListItemTitle>Publishers & Sources</span>
           </a>
           <a mat-list-item routerLink="news/sources" routerLinkActive="active-link">
             <mat-icon matListItemIcon>rss_feed</mat-icon>

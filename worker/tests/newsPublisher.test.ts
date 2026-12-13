@@ -25,6 +25,7 @@ import {
   evaluateArticleValidationAndDecision,
   evaluatePublisherReliability,
   clampCronWork,
+  isNewsOnlyPublisherSource,
   matchConservativeGoaLocality,
   type NewsArticleRecord,
   type PublisherRecord,
@@ -156,6 +157,11 @@ async function runTests(): Promise<void> {
     assert.deepEqual(clampCronWork(2, 10), { maxSources: 2, maxArticlesPerSource: 10 });
     assert.deepEqual(clampCronWork(100, 500), { maxSources: 10, maxArticlesPerSource: 25 });
     assert.deepEqual(clampCronWork(0, -1), { maxSources: 1, maxArticlesPerSource: 1 });
+    assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'news_article', contentTypes: ['news'] }), true);
+    assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'news_article' }), true);
+    assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'news_article', contentTypes: ['news', 'event'] }), false);
+    assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'video', contentTypes: ['video'] }), false);
+    assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'podcast_audio', contentTypes: ['podcast'] }), false);
     console.log('PASS: Cron source and article work limits are clamped');
   }
 

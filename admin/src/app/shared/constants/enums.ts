@@ -201,19 +201,36 @@ export const NEWS_SOURCE_TYPES = [
 export type NewsSourceType = (typeof NEWS_SOURCE_TYPES)[number];
 
 export const PUBLISHER_TYPES = [
+  'news_media',
+  'newspaper',
+  'digital_news_portal',
+  'tv_broadcaster',
+  'radio_broadcaster',
+  'government_department',
+  'local_authority',
+  'educational_institution',
+  'ngo_association',
+  'business',
+  'event_organizer',
+  'journalist_contributor',
+  'podcast_media_creator',
+  'other',
+  // Legacy values remain valid for existing publisher records.
   'organization',
   'journalist',
   'official',
   'news_agency',
   'community_media',
 ] as const;
-export type PublisherType = (typeof PUBLISHER_TYPES)[number];
+export type PublisherType = string;
 
 export const PUBLISHER_VERIFICATION_STATUSES = [
   'unverified',
   'pending',
+  'in_progress',
   'verified',
   'rejected',
+  'suspended',
 ] as const;
 export type PublisherVerificationStatus = (typeof PUBLISHER_VERIFICATION_STATUSES)[number];
 
