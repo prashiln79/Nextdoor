@@ -1,5 +1,6 @@
 import {
   buildUserTokenFirestoreAuth,
+  firestoreBatchDeleteDocs,
   firestoreGetDoc,
   firestoreBatchSetDocs,
   firestoreListCollection,
@@ -350,6 +351,7 @@ export async function handleNewsAdminRoutes(params: {
     (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/categories') ||
     (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') ||
+    (request.method === 'DELETE' && /^\/v1\/admin\/news\/publishers\/[^/]+\/permanent$/.test(pathname)) ||
     /^\/v1\/admin\/news\/publishers\/[^/]+(\/(verify|publishing-config))?$/.test(pathname) ||
     /^\/v1\/admin\/news\/sources\/[^/]+(\/sync)?$/.test(pathname);
   if (isAdminOnlyRoute && request.method !== 'GET') {
@@ -658,6 +660,49 @@ export async function handleNewsAdminRoutes(params: {
     });
     const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
     return respond(200, { publisher: updated });
+  }
+
+  const permanentPubDeleteMatch = /^\/v1\/admin\/news\/publishers\/([^/]+)\/permanent$/.exec(pathname);
+  if (permanentPubDeleteMatch && request.method === 'DELETE') {
+    requireAdmin(user);
+    const pubId = decodeURIComponent(permanentPubDeleteMatch[1]!);
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    if (!pub?.id) throw new PolicyError(404, 'Publisher not found.');
+
+    const sources = await firestoreQueryByField<PublisherSourceRecord>(
+      saJson,
+      'publisherSources',
+      'publisherId',
+      pubId,
+      300
+    );
+    if (sources.length >= 300) {
+      throw new PolicyError(
+        409,
+        'Publisher has a large source history. Disconnect it first and ask an administrator to review source cleanup.'
+      );
+    }
+
+    for (let offset = 0; offset < sources.length; offset += 20) {
+      await firestoreBatchDeleteDocs(
+        saJson,
+        sources.slice(offset, offset + 20).map((source) => ({
+          collectionPath: 'publisherSources',
+          docId: source.id,
+        }))
+      );
+    }
+    await firestoreBatchDeleteDocs(saJson, [{ collectionPath: 'publishers', docId: pubId }]);
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'publisher_deleted',
+      targetType: 'publisher',
+      targetId: pubId,
+      publisherId: pubId,
+      details: `Permanently deleted publisher "${pub.name}" and ${sources.length} source(s); imported article history was preserved.`,
+    });
+    return respond(200, { ok: true, publisherId: pubId, deletedSources: sources.length });
   }
 
   if (pubIdMatch && request.method === 'DELETE') {

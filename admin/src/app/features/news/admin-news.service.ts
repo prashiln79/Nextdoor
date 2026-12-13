@@ -197,6 +197,14 @@ export class AdminNewsService {
     );
   }
 
+  async deletePublisher(publisherId: string): Promise<void> {
+    await this.fb.callWorker(
+      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/permanent`,
+      {},
+      'DELETE'
+    );
+  }
+
   // ── Source Discovery, Testing & Management ────────────────────────────────
 
   async discoverSources(
