@@ -423,6 +423,36 @@ export async function firestoreGetDoc<T>(
   return fromFirestoreFields<T>(doc.fields);
 }
 
+export async function firestoreBatchGetDocs<T>(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docIds: string[]
+): Promise<Array<T | null>> {
+  if (!docIds.length) return [];
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:batchGet`;
+  const names = docIds.slice(0, 10).map((id) =>
+    `projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(id)}`
+  );
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documents: names }),
+  });
+  if (!res.ok) {
+    const error = await res.text();
+    throw new Error(`Firestore batch get ${collectionPath} failed (${res.status}): ${error}`);
+  }
+  const results = (await res.json()) as Array<{ found?: { name?: string; fields?: Record<string, FirestoreRestValue> } }>;
+  const byId = new Map<string, T>();
+  for (const result of results) {
+    if (!result.found?.name || !result.found.fields) continue;
+    const foundId = decodeURIComponent(result.found.name.split('/').at(-1) ?? '');
+    byId.set(foundId, fromFirestoreFields<T>(result.found.fields));
+  }
+  return docIds.slice(0, 10).map((id) => byId.get(id) ?? null);
+}
+
 export async function firestoreSetDoc(
   serviceAccountJson: string,
   collectionPath: string,
@@ -444,6 +474,39 @@ export async function firestoreSetDoc(
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore SET ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
+  }
+}
+
+export async function firestoreCreateDocIfAbsent(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docId: string,
+  data: object
+): Promise<boolean> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?documentId=${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: encodeFieldsObject(data as Record<string, unknown>) }),
+  });
+  if (res.ok) return true;
+  const error = await res.text();
+  if (res.status === 409 || error.includes('ALREADY_EXISTS')) return false;
+  throw new Error(`Firestore conditional create ${collectionPath}/${docId} failed (${res.status}): ${error}`);
+}
+
+export async function firestoreDeleteDoc(
+  serviceAccountJson: string,
+  collectionPath: string,
+  docId: string
+): Promise<void> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok && res.status !== 404) {
+    const error = await res.text();
+    throw new Error(`Firestore DELETE ${collectionPath}/${docId} failed (${res.status}): ${error}`);
   }
 }
 
@@ -537,4 +600,37 @@ export async function firestoreQueryByField<T>(
   return rows
     .filter((r) => Boolean(r.document?.fields))
     .map((r) => fromFirestoreFields<T>(r.document!.fields));
+}
+
+export async function firestoreQueryScheduledPosts<T>(
+  serviceAccountJson: string,
+  dueAt: number,
+  limitCount = 10
+): Promise<T[]> {
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'posts' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'scheduledAt' },
+            op: 'LESS_THAN_OR_EQUAL',
+            value: toFirestoreValue(dueAt),
+          },
+        },
+        orderBy: [{ field: { fieldPath: 'scheduledAt' }, direction: 'ASCENDING' }],
+        limit: Math.min(Math.max(1, limitCount), 10),
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore scheduled post query failed (${res.status}): ${errText}`);
+  }
+  const rows = (await res.json()) as Array<{ document?: { fields?: Record<string, FirestoreRestValue> } }>;
+  return rows.filter((row) => row.document?.fields).map((row) => fromFirestoreFields<T>(row.document!.fields));
 }

@@ -18,8 +18,9 @@ import {
   type ModerationLog,
   type ModerationStatus,
   type Post,
+  type MediaAttachment,
 } from '../../shared';
-import { AdminDataService } from '../../core/firebase/admin-data.service';
+import { AdminDataService, type CommunityIdentityOption } from '../../core/firebase/admin-data.service';
 
 @Component({
   selector: 'app-moderation-alerts',
@@ -104,6 +105,68 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 
       <mat-tab label="Community Posts ({{ posts.length }})">
         <div class="tab-body stack">
+          <div class="row-between">
+            <h2>Community Management</h2>
+            <button mat-flat-button color="primary" type="button" (click)="openCommunityComposer()">Create Community Post</button>
+          </div>
+          @if (communityComposerOpen) {
+            <mat-card class="panel stack">
+              <h3>{{ editingCommunityPost ? 'Edit Community Post' : 'Create Community Post' }}</h3>
+              <p class="muted">Posts display the selected publishing account. Organization and government accounts require verified authorization.</p>
+              <div class="form-grid">
+                <mat-form-field appearance="outline">
+                  <mat-label>Publish as</mat-label>
+                  <mat-select [(ngModel)]="communityIdentityId">
+                    @for (identity of communityIdentities; track identity.id) { <mat-option [value]="identity.id">{{ identity.label }}</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Category</mat-label>
+                  <mat-select [(ngModel)]="communityCategory">
+                    @for (category of communityCategories; track category.id) { <mat-option [value]="category.id">{{ category.label }}</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Location audience</mat-label>
+                  <mat-select [(ngModel)]="communityLocationId" (ngModelChange)="communityVisibility = $event === 'loc_in_ga' ? 'public' : 'locality'">
+                    @for (loc of communityLocations; track loc.id) { <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level.replace('_', ' ') }})</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Publishing status</mat-label>
+                  <mat-select [(ngModel)]="communityWorkflowState">
+                    <mat-option value="draft">Draft</mat-option>
+                    <mat-option value="pending_approval">Pending Approval</mat-option>
+                    <mat-option value="published">Publish Now</mat-option>
+                    <mat-option value="scheduled">Scheduled</mat-option>
+                  </mat-select>
+                </mat-form-field>
+                @if (communityWorkflowState === 'scheduled') {
+                  <mat-form-field appearance="outline"><mat-label>Publish date and time</mat-label><input matInput type="datetime-local" [(ngModel)]="communityScheduledAtInput" /></mat-form-field>
+                  <p class="muted">Scheduled posts are checked hourly, so publication may occur within about one hour after this time.</p>
+                }
+              </div>
+              <mat-form-field appearance="outline">
+                <mat-label>Post text</mat-label>
+                <textarea matInput rows="5" maxlength="3000" [(ngModel)]="communityBody"></textarea>
+                <mat-hint align="end">{{ communityBody.length }}/3000</mat-hint>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>External links (optional, one per line)</mat-label>
+                <textarea matInput rows="2" [(ngModel)]="communityLinksText"></textarea>
+              </mat-form-field>
+              <label class="file-picker">Images (up to 10, max 10 MB each)
+                <input type="file" accept="image/jpeg,image/png,image/webp" multiple (change)="onCommunityImageFiles($event)" />
+              </label>
+              @if (selectedCommunityImages.length || communityMedia.length) { <p class="muted">{{ communityMedia.length }} attached · {{ selectedCommunityImages.length }} new image(s) selected</p> }
+              <div class="action-row">
+                <button mat-flat-button color="primary" type="button" [disabled]="savingCommunityPost || !communityBody.trim() || !communityIdentityId" (click)="saveCommunityPost()">
+                  {{ savingCommunityPost ? 'Saving…' : communityWorkflowState === 'published' ? 'Publish Post' : communityWorkflowState === 'scheduled' ? 'Schedule Post' : 'Save Post' }}
+                </button>
+                <button mat-stroked-button type="button" (click)="closeCommunityComposer()">Cancel</button>
+              </div>
+            </mat-card>
+          }
           @for (post of posts; track post.id) {
             <mat-card class="panel">
               <div class="row-between">
@@ -112,15 +175,28 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
                   <span class="pill">{{ post.type }}</span>
                   <span class="pill">{{ post.visibility }}</span>
                   <span class="pill">{{ post.localitySnapshot.name }}</span>
+                  @if (post.workflowState) { <span class="pill">{{ post.workflowState.replace('_', ' ') }}</span> }
                   <div class="muted">
                     By <strong>{{ post.authorSnapshot.displayName }}</strong> ·
                     {{ formatTime(post.createdAt) }} · Likes {{ post.engagement.likeCount }} ·
                     Comments {{ post.engagement.commentCount }} · Photos {{ post.media.length }}
                   </div>
                   <p>{{ post.body }}</p>
+                  @if (post.publisherIdentity) { <div class="muted">Published as {{ post.publisherIdentity.label }}</div> }
                 </div>
                 <div class="action-row" style="border-top: 0; margin-top: 0; padding-top: 0;">
-                  @if (post.moderationStatus === 'active') {
+                  @if (post.publisherIdentity && post.workflowState !== 'archived') {
+                    <button mat-stroked-button type="button" (click)="editCommunityPost(post)">Edit</button>
+                    @if (post.workflowState !== 'published') { <button mat-stroked-button color="primary" type="button" (click)="transitionCommunityPost(post, 'published')">Publish now</button> }
+                    <button mat-stroked-button type="button" (click)="transitionCommunityPost(post, 'archived')">Archive</button>
+                  }
+                  @if (post.publisherIdentity) {
+                    @if (post.workflowState === 'published') {
+                      <button mat-stroked-button color="warn" type="button" (click)="setPostStatus(post, 'hidden')">Hide Post</button>
+                    } @else if (post.workflowState === 'hidden') {
+                      <button mat-stroked-button color="primary" type="button" (click)="transitionCommunityPost(post, 'published')">Restore Published</button>
+                    }
+                  } @else if (post.moderationStatus === 'active') {
                     <button
                       mat-stroked-button
                       color="warn"
@@ -281,6 +357,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
         flex: 1;
         min-width: 220px;
       }
+      .file-picker { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--gc-text-secondary); }
       .reported-preview {
         margin-top: 10px;
         padding: 12px;
@@ -311,8 +388,37 @@ export class ModerationAlertsComponent implements OnInit {
 
   readonly severities = ALERT_SEVERITIES;
   readonly localityOptions = GOA_LOCALITIES_SEED.filter(
-    (l) => l.level === 'state' || l.level === 'district' || l.level === 'taluka' || l.level === 'city_village'
+    (l) => l.isActive && ['state', 'district', 'taluka', 'city_village', 'ward'].includes(l.level)
   );
+  readonly communityLocations = this.localityOptions;
+  readonly communityCategories = [
+    { id: 'local_updates', label: 'Local Updates' },
+    { id: 'community_announcements', label: 'Community Announcements' },
+    { id: 'public_information', label: 'Public Information' },
+    { id: 'lost_found', label: 'Lost & Found' },
+    { id: 'events', label: 'Events' },
+    { id: 'infrastructure_issues', label: 'Infrastructure Issues' },
+    { id: 'water_electricity', label: 'Water & Electricity' },
+    { id: 'traffic_transport', label: 'Traffic & Transport' },
+    { id: 'public_safety', label: 'Public Safety' },
+    { id: 'general_community', label: 'General Community' },
+  ];
+
+  communityComposerOpen = false;
+  savingCommunityPost = false;
+  communityIdentities: CommunityIdentityOption[] = [];
+  communityIdentityId = '';
+  communityCategory = 'general_community';
+  communityLocationId = 'loc_in_ga';
+  communityVisibility: 'public' | 'locality' = 'public';
+  communityWorkflowState: NonNullable<Post['workflowState']> = 'draft';
+  communityScheduledAtInput = '';
+  communityBody = '';
+  communityLinksText = '';
+  selectedCommunityImages: File[] = [];
+  communityMedia: MediaAttachment[] = [];
+  editingCommunityPost: Post | null = null;
+  communityDraftPostId = '';
 
   contentReports: ContentReport[] = [];
   posts: Post[] = [];
@@ -348,6 +454,13 @@ export class ModerationAlertsComponent implements OnInit {
       ]);
       this.contentReports = cr;
       this.posts = rp;
+      try {
+        const managedPosts = await this.adminData.fetchAdminCommunityPosts();
+        const managedById = new Map(managedPosts.map((post) => [post.id, post]));
+        this.posts = [...managedById.values(), ...rp.filter((post) => !managedById.has(post.id))];
+      } catch {
+        // The existing moderation list remains usable if community authoring is unavailable.
+      }
       this.alerts = al;
       this.logs = overview.recentLogs;
     } catch (err) {
@@ -356,6 +469,119 @@ export class ModerationAlertsComponent implements OnInit {
       });
     } finally {
       this.cdr.detectChanges();
+    }
+  }
+
+  openCommunityComposer(): void {
+    this.editingCommunityPost = null;
+    this.communityBody = '';
+    this.communityLinksText = '';
+    this.communityCategory = 'general_community';
+    this.communityLocationId = 'loc_in_ga';
+    this.communityVisibility = 'public';
+    this.communityWorkflowState = 'draft';
+    this.communityScheduledAtInput = '';
+    this.selectedCommunityImages = [];
+    this.communityMedia = [];
+    this.communityDraftPostId = `post_admin_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    this.communityComposerOpen = true;
+    this.communityIdentityId = this.communityIdentities[0]?.id ?? '';
+    if (!this.communityIdentities.length) {
+      void this.adminData.fetchCommunityPostIdentities().then((identities) => {
+        this.communityIdentities = identities;
+        this.communityIdentityId = identities[0]?.id ?? '';
+        this.cdr.detectChanges();
+      }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'No authorized publishing account is available.', 'Close', { duration: 4500 }));
+    }
+  }
+
+  editCommunityPost(post: Post): void {
+    if (!post.publisherIdentity) return;
+    this.editingCommunityPost = post;
+    this.communityDraftPostId = post.id;
+    this.communityIdentityId = post.publisherIdentity.id;
+    this.communityBody = post.body;
+    this.communityCategory = post.categoryTag ?? 'general_community';
+    this.communityLocationId = post.localityId;
+    this.communityVisibility = post.visibility === 'public' ? 'public' : 'locality';
+    this.communityWorkflowState = post.workflowState ?? (post.moderationStatus === 'active' ? 'published' : 'draft');
+    this.communityScheduledAtInput = post.scheduledAt
+      ? new Date(post.scheduledAt - new Date(post.scheduledAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+      : '';
+    this.communityLinksText = (post.externalLinks ?? []).join('\n');
+    this.communityMedia = post.media;
+    this.selectedCommunityImages = [];
+    this.communityComposerOpen = true;
+  }
+
+  onCommunityImageFiles(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.selectedCommunityImages = Array.from(input.files ?? []).slice(0, Math.max(0, 10 - this.communityMedia.length));
+    if ((input.files?.length ?? 0) > this.selectedCommunityImages.length) {
+      this.snack.open('A post can include up to 10 images.', 'OK', { duration: 3000 });
+    }
+  }
+
+  closeCommunityComposer(): void {
+    this.communityComposerOpen = false;
+    this.editingCommunityPost = null;
+    this.selectedCommunityImages = [];
+    this.communityDraftPostId = '';
+  }
+
+  async saveCommunityPost(): Promise<void> {
+    if (this.savingCommunityPost) return;
+    const editing = this.editingCommunityPost;
+    const postId = editing?.id ?? (this.communityDraftPostId || `post_admin_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`);
+    const scheduleAt = this.communityWorkflowState === 'scheduled' && this.communityScheduledAtInput
+      ? new Date(this.communityScheduledAtInput).getTime()
+      : null;
+    if (this.communityWorkflowState === 'scheduled' && (!scheduleAt || !Number.isFinite(scheduleAt))) {
+      this.snack.open('Choose a valid scheduled date and time.', 'Close', { duration: 3500 });
+      return;
+    }
+    if (this.communityMedia.length + this.selectedCommunityImages.length > 10) {
+      this.snack.open('A post can include up to 10 images.', 'Close', { duration: 3500 });
+      return;
+    }
+    this.savingCommunityPost = true;
+    try {
+      while (this.selectedCommunityImages.length) {
+        const file = this.selectedCommunityImages[0]!;
+        this.communityMedia.push(await this.adminData.uploadAdminPostImage(postId, file));
+        this.selectedCommunityImages = this.selectedCommunityImages.slice(1);
+      }
+      const post = await this.adminData.saveAdminCommunityPost({
+        postId,
+        body: this.communityBody,
+        locationId: this.communityLocationId,
+        categoryTag: this.communityCategory,
+        externalLinks: this.communityLinksText.split('\n').map((link) => link.trim()).filter(Boolean),
+        media: this.communityMedia,
+        visibility: this.communityVisibility,
+        workflowState: this.communityWorkflowState,
+        scheduledAt: scheduleAt,
+        publisherIdentityId: this.communityIdentityId,
+      }, editing?.id);
+      this.snack.open(this.communityWorkflowState === 'published' ? 'Community post published.' : this.communityWorkflowState === 'scheduled' ? 'Community post scheduled.' : 'Community post saved.', 'OK', { duration: 3000 });
+      this.closeCommunityComposer();
+      await this.load();
+      if (!this.posts.some((item) => item.id === post.id)) this.posts = [post, ...this.posts];
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not save community post.', 'Close', { duration: 5000 });
+    } finally {
+      this.savingCommunityPost = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async transitionCommunityPost(post: Post, state: NonNullable<Post['workflowState']>): Promise<void> {
+    try {
+      await this.adminData.transitionAdminCommunityPost(post.id, state);
+      this.snack.open(state === 'published' ? 'Community post published.' : 'Community post archived.', 'OK', { duration: 2500 });
+      await this.load();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not update community post.', 'Close', { duration: 4000 });
     }
   }
 

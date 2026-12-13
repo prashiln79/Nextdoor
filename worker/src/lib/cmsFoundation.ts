@@ -13,6 +13,7 @@ export type CmsPermission =
   | 'publish_official_notice'
   | 'publish_public_alert'
   | 'moderate_community'
+  | 'publish_community_post'
   | 'escalate_sensitive'
   | 'manage_events'
   | 'manage_localities'
@@ -55,6 +56,7 @@ export const CMS_ROLE_PERMISSIONS: Record<CmsRole, readonly CmsPermission[]> = {
     'publish_official_notice',
     'publish_public_alert',
     'moderate_community',
+    'publish_community_post',
     'escalate_sensitive',
     'manage_events',
     'manage_localities',
@@ -74,6 +76,7 @@ export const CMS_ROLE_PERMISSIONS: Record<CmsRole, readonly CmsPermission[]> = {
     'publish_official_notice',
     'publish_public_alert',
     'moderate_community',
+    'publish_community_post',
     'escalate_sensitive',
     'manage_events',
     'manage_localities',
@@ -93,6 +96,7 @@ export const CMS_ROLE_PERMISSIONS: Record<CmsRole, readonly CmsPermission[]> = {
     'publish_official_notice',
     'publish_public_alert',
     'moderate_community',
+    'publish_community_post',
     'escalate_sensitive',
     'manage_events',
     'manage_distribution',

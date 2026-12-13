@@ -174,7 +174,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     async (post: Post) => {
       setActionPost(post);
       setFollowingActionAuthor(false);
-      if (myUid && post.authorId !== myUid) {
+      if (myUid && post.authorId !== myUid && !post.publisherIdentity) {
         try {
           const following = await isFollowingUser(myUid, post.authorId);
           setFollowingActionAuthor(following);
@@ -188,7 +188,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
 
   const handleToggleFollowAuthor = useCallback(
     async (post: Post) => {
-      if (!guardAction('follow_user', 'HomeFeed')) return;
+      if (!guardAction('follow_user', 'HomeFeed') || post.publisherIdentity) return;
       if (!profile || post.authorId === profile.id) return;
       try {
         const target = await fetchUserPublicProfile(post.authorId);

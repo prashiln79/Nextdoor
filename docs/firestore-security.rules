@@ -668,13 +668,15 @@ service cloud.firestore {
           'id', 'authorId', 'authorSnapshot', 'type', 'body', 'media',
           'localityId', 'localityAncestors', 'localitySnapshot', 'visibility',
           'groupId', 'groupVisibility', 'categoryTag', 'moderationStatus',
-          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt',
+          'externalLinks', 'workflowState', 'scheduledAt', 'publisherIdentity'
         ]) &&
         data.keys().hasOnly([
           'id', 'authorId', 'authorSnapshot', 'type', 'body', 'media',
           'localityId', 'localityAncestors', 'localitySnapshot', 'visibility',
           'groupId', 'groupVisibility', 'categoryTag', 'moderationStatus',
-          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+          'engagement', 'isEdited', 'editedAt', 'createdAt', 'updatedAt',
+          'externalLinks', 'workflowState', 'scheduledAt', 'publisherIdentity'
         ]) &&
         data.id == postId &&
         isValidString(data.id, 2, 128) &&
@@ -693,6 +695,18 @@ service cloud.firestore {
         ) &&
         isValidNullableString(data.categoryTag, 1, 40) &&
         data.moderationStatus in ['active', 'under_review', 'hidden', 'removed'] &&
+        (!('externalLinks' in data) || (data.externalLinks is list && data.externalLinks.size() <= 5)) &&
+        (!('workflowState' in data) || data.workflowState in ['draft', 'pending_approval', 'scheduled', 'published', 'hidden', 'archived']) &&
+        (!('scheduledAt' in data) || isValidNullableMillis(data.scheduledAt)) &&
+        (!('publisherIdentity' in data) || (
+          data.publisherIdentity is map &&
+          data.publisherIdentity.keys().hasAll(['id', 'kind', 'label', 'avatarUrl', 'verified']) &&
+          data.publisherIdentity.kind in ['goa_connect_official', 'verified_organization', 'government_institution', 'authorized_community_account'] &&
+          isValidString(data.publisherIdentity.id, 2, 128) &&
+          isValidString(data.publisherIdentity.label, 2, 100) &&
+          isValidNullableUrl(data.publisherIdentity.avatarUrl) &&
+          data.publisherIdentity.verified is bool
+        )) &&
         isValidEngagementCounters(data.engagement) &&
         data.isEdited is bool &&
         isValidNullableMillis(data.editedAt) &&
@@ -2013,6 +2027,10 @@ service cloud.firestore {
           isValidPost(request.resource.data, postId) &&
           request.resource.data.authorId == request.auth.uid &&
           request.resource.data.moderationStatus == 'active' &&
+          !('publisherIdentity' in request.resource.data) &&
+          !('workflowState' in request.resource.data) &&
+          !('scheduledAt' in request.resource.data) &&
+          !('externalLinks' in request.resource.data) &&
           request.resource.data.isEdited == false &&
           request.resource.data.editedAt == null &&
           engagementIsZero(request.resource.data.engagement) &&
@@ -2027,6 +2045,7 @@ service cloud.firestore {
               resource.data.authorId == request.auth.uid &&
               resource.data.moderationStatus in ['active', 'under_review'] &&
               areImmutableFieldsUnchanged(['moderationStatus', 'engagement']) &&
+              areImmutableFieldsUnchanged(['publisherIdentity', 'workflowState', 'scheduledAt', 'externalLinks']) &&
               authorBadgesMatchToken(request.resource.data.authorSnapshot.badges) &&
               isRecentTime(request.resource.data.updatedAt)) ||
             // Atomic verified engagement counter updates by registered users on active posts

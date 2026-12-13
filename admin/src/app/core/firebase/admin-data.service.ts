@@ -32,6 +32,7 @@ import {
   type NewsLabel,
   type NewsSourceType,
   type Post,
+  type MediaAttachment,
   type Publisher,
   type UserPublic,
   type UserRole,
@@ -50,6 +51,14 @@ export interface OverviewStats {
   pendingVerificationsCount: number;
   activeAlertsCount: number;
   recentLogs: ModerationLog[];
+}
+
+export interface CommunityIdentityOption {
+  id: string;
+  kind: NonNullable<Post['publisherIdentity']>['kind'];
+  label: string;
+  avatarUrl: string | null;
+  verified: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -513,15 +522,129 @@ export class AdminDataService {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
+  async fetchCommunityPostIdentities(): Promise<CommunityIdentityOption[]> {
+    const res = await this.fb.callWorker<{ identities: CommunityIdentityOption[] }>(
+      '/v1/admin/cms/community-identities', undefined, 'GET'
+    );
+    return res.identities;
+  }
+
+  async fetchAdminCommunityPosts(): Promise<Post[]> {
+    const res = await this.fb.callWorker<{ items: Post[] }>(
+      '/v1/admin/cms/community-posts', undefined, 'GET'
+    );
+    return res.items;
+  }
+
+  async saveAdminCommunityPost(payload: {
+    postId: string;
+    body: string;
+    locationId: string;
+    categoryTag: string;
+    externalLinks: string[];
+    media: MediaAttachment[];
+    visibility: 'public' | 'locality';
+    workflowState: NonNullable<Post['workflowState']>;
+    scheduledAt: number | null;
+    publisherIdentityId: string;
+  }, postId?: string): Promise<Post> {
+    const res = await this.fb.callWorker<{ post: Post }>(
+      postId
+        ? `/v1/admin/cms/community-posts/${encodeURIComponent(postId)}`
+        : '/v1/admin/cms/community-posts',
+      payload,
+      postId ? 'PATCH' : 'POST'
+    );
+    return res.post;
+  }
+
+  async transitionAdminCommunityPost(
+    postId: string,
+    workflowState: NonNullable<Post['workflowState']>,
+    scheduledAt: number | null = null
+  ): Promise<Post> {
+    const res = await this.fb.callWorker<{ post: Post }>(
+      `/v1/admin/cms/community-posts/${encodeURIComponent(postId)}`,
+      { workflowState, scheduledAt },
+      'PATCH'
+    );
+    return res.post;
+  }
+
+  async uploadAdminPostImage(postId: string, file: File): Promise<MediaAttachment> {
+    if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) {
+      throw new Error('Choose an image no larger than 10 MB.');
+    }
+    const source = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(source.width, source.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(source.width * scale));
+    canvas.height = Math.max(1, Math.round(source.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image compression is not supported in this browser.');
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    source.close();
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('Could not compress image.')), 'image/jpeg', 0.82));
+    if (blob.size > 10 * 1024 * 1024) throw new Error('Compressed image exceeds the 10 MB upload limit.');
+
+    const presign = await this.fb.callWorker<{
+      mediaId: string; objectKey: string; uploadUrl: string; publicUrl: string;
+      requiredHeaders: Record<string, string>; thumbnailUrl: string | null; thumbnailObjectKey: string | null;
+    }>('/v1/media/presign-upload', {
+      scope: 'post_image', entityId: postId, mimeType: 'image/jpeg', fileSize: blob.size,
+      width: canvas.width, height: canvas.height, includeThumbnail: false,
+    }, 'POST');
+    const upload = await fetch(presign.uploadUrl, { method: 'PUT', headers: presign.requiredHeaders, body: blob });
+    if (!upload.ok) throw new Error(`Image upload failed (${upload.status}).`);
+    const now = Date.now();
+    const asset = {
+      mediaId: presign.mediaId,
+      ownerId: this.fb.auth.currentUser?.uid ?? '',
+      postId,
+      objectKey: presign.objectKey,
+      publicUrl: presign.publicUrl,
+      mediaType: 'image' as const,
+      mimeType: 'image/jpeg',
+      fileSize: blob.size,
+      width: canvas.width,
+      height: canvas.height,
+      thumbnailUrl: presign.thumbnailUrl,
+      thumbnailObjectKey: presign.thumbnailObjectKey,
+      createdAt: now,
+      uploadStatus: 'uploaded' as const,
+    };
+    await setDoc(adminDoc(this.fb.db, 'media', presign.mediaId), asset);
+    return {
+      mediaId: presign.mediaId,
+      objectKey: presign.objectKey,
+      url: presign.publicUrl,
+      ...(presign.thumbnailUrl ? { thumbUrl: presign.thumbnailUrl } : {}),
+      ...(presign.thumbnailObjectKey ? { thumbnailObjectKey: presign.thumbnailObjectKey } : {}),
+      type: 'image', mimeType: 'image/jpeg', fileSize: blob.size,
+      width: canvas.width, height: canvas.height,
+    };
+  }
+
   async updatePostModerationStatus(params: {
     post: Post;
     moderationStatus: ModerationStatus;
     note: string;
   }): Promise<void> {
-    await updateDoc(adminDoc(this.fb.db, 'posts', params.post.id), {
+    const patch: Record<string, unknown> = {
       moderationStatus: params.moderationStatus,
       updatedAt: Date.now(),
-    });
+    };
+    if (params.post.publisherIdentity) {
+      patch['workflowState'] = params.moderationStatus === 'active'
+        ? 'published'
+        : params.moderationStatus === 'hidden'
+          ? 'hidden'
+          : params.moderationStatus === 'removed'
+            ? 'archived'
+            : 'pending_approval';
+      if (params.moderationStatus !== 'active') patch['scheduledAt'] = null;
+    }
+    await updateDoc(adminDoc(this.fb.db, 'posts', params.post.id), patch);
     await this.writeAuditLog(
       `post_${params.moderationStatus}`,
       'post',

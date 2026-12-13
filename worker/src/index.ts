@@ -5,7 +5,7 @@ import {
   type CmsRole,
   type VerifiedFirebaseUser,
 } from './lib/firebaseAuth';
-import { handleCmsFoundationRoutes } from './lib/cmsRoutes';
+import { handleCmsFoundationRoutes, runScheduledCommunityPostPublication } from './lib/cmsRoutes';
 import {
   fetchMediaMetadataRecord,
   listMediaRecordsByField,
@@ -599,35 +599,33 @@ export default {
       );
       return;
     }
-    const work = runScheduledNewsSyncCycle({
-      saJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
-      triggeredBy: `cron:${controller.cron}`,
-      triggerType: 'cron',
-      userAgent: env.NEWS_BOT_USER_AGENT,
-      maxSources: boundedConfig(env.CRON_MAX_SOURCES, 2, 1, 10),
-      maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 25),
-    })
-      .then((res) => {
-        console.log(
-          JSON.stringify({
-            event: 'news_cron_completed',
-            cron: controller.cron,
-            scheduledTime: controller.scheduledTime,
-            ...res,
-          })
-        );
-      })
-      .catch((err) => {
+    const tasks: Promise<void>[] = [];
+    if (controller.cron === '0 0 * * *') {
+      tasks.push(runScheduledNewsSyncCycle({
+        saJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        triggeredBy: `cron:${controller.cron}`,
+        triggerType: 'cron',
+        userAgent: env.NEWS_BOT_USER_AGENT,
+        maxSources: boundedConfig(env.CRON_MAX_SOURCES, 2, 1, 10),
+        maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 25),
+      }).then((res) => {
+        console.log(JSON.stringify({ event: 'news_cron_completed', cron: controller.cron, scheduledTime: controller.scheduledTime, ...res }));
+      }).catch((err) => {
         controller.noRetry();
-        console.error(
-          JSON.stringify({
-            event: 'news_cron_failed',
-            cron: controller.cron,
-            error: err instanceof Error ? err.message : String(err),
-          })
-        );
-      });
-    ctx.waitUntil(work);
+        console.error(JSON.stringify({ event: 'news_cron_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
+      }));
+    } else if (controller.cron === '0 * * * *') {
+      tasks.push(runScheduledCommunityPostPublication(
+        env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        `cron:${controller.cron}:${controller.scheduledTime}`
+      ).then((result) => {
+        console.log(JSON.stringify({ event: 'community_post_schedule_completed', cron: controller.cron, ...result }));
+      }).catch((err) => {
+        controller.noRetry();
+        console.error(JSON.stringify({ event: 'community_post_schedule_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
+      }));
+    }
+    ctx.waitUntil(Promise.all(tasks));
   },
 };
 
