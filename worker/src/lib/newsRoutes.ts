@@ -650,7 +650,8 @@ export async function handleNewsAdminRoutes(params: {
     }
     const verificationStatus = body.verificationStatus ?? 'pending';
     if (!statuses.includes(verificationStatus)) throw new PolicyError(400, 'Invalid verification status.');
-    const needsTarget = body.verificationType === 'source_authenticity' || body.verificationType === 'content_authenticity';
+    const needsTarget = body.verificationType === 'source_authenticity' || body.verificationType === 'content_authenticity' ||
+      (body.verificationType === 'publisher_authorization' && verificationStatus === 'verified');
     const targetId = body.targetId?.trim() || '';
     if (needsTarget && !targetId) throw new PolicyError(400, 'Source or article ID is required for this verification track.');
     const evidenceUrl = body.evidenceUrl?.trim()
@@ -668,6 +669,22 @@ export async function handleNewsAdminRoutes(params: {
     if (body.verificationType === 'content_authenticity') {
       const article = await firestoreGetDoc<NewsArticleRecord>(saJson, 'newsArticles', targetId);
       if (!article || article.publisherId !== publisherId) throw new PolicyError(404, 'Publisher article not found.');
+    }
+    let authorizedOwnerUserIds = publisher.ownerUserIds ?? [];
+    if (body.verificationType === 'publisher_authorization' && targetId) {
+      if (targetId === user.uid && verificationStatus === 'verified') {
+        throw new PolicyError(400, 'A reviewer cannot self-authorize a publisher account.');
+      }
+      const targetUser = await firestoreGetDoc<Record<string, unknown>>(saJson, 'users', targetId);
+      if (!targetUser?.id || targetUser['accountStatus'] === 'suspended' || targetUser['accountStatus'] === 'deleted') {
+        throw new PolicyError(404, 'Authorized Firebase user was not found or is inactive.');
+      }
+      if (verificationStatus === 'verified') {
+        if (!evidenceUrl) throw new PolicyError(400, 'Authorization evidence URL is required before approval.');
+        authorizedOwnerUserIds = Array.from(new Set([...authorizedOwnerUserIds, targetId]));
+      } else if (verificationStatus === 'rejected' || verificationStatus === 'suspended') {
+        authorizedOwnerUserIds = authorizedOwnerUserIds.filter((uid) => uid !== targetId);
+      }
     }
     const now = Date.now();
     const id = `pver_${now}_${crypto.randomUUID().slice(0, 6)}`;
@@ -689,6 +706,9 @@ export async function handleNewsAdminRoutes(params: {
         ...(publisher.verificationTracks ?? {}),
         [body.verificationType]: verificationStatus,
       },
+      ...(body.verificationType === 'publisher_authorization' && targetId
+        ? { ownerUserIds: authorizedOwnerUserIds }
+        : {}),
       ...(body.verificationType === 'publisher_identity' && evidenceUrl
         ? { verificationEvidenceUrls: Array.from(new Set([...(publisher.verificationEvidenceUrls ?? []), evidenceUrl])) }
         : {}),

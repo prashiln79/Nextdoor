@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Bookmark,
   Heart,
@@ -82,6 +82,7 @@ export function SocialPostCard({
       <View style={styles.header}>
         <Pressable
           onPress={onPressAuthor}
+          disabled={Boolean(post.publisherIdentity)}
           style={styles.authorArea}
           accessibilityRole="button"
           accessibilityLabel={`View profile of ${post.authorSnapshot.displayName}`}
@@ -100,6 +101,12 @@ export function SocialPostCard({
                 {post.authorSnapshot.displayName}
               </Text>
               {showVerifiedResident ? <VerificationBadge kind="resident" compact /> : null}
+              {post.publisherIdentity ? (
+                <StatusPill
+                  label={post.publisherIdentity.kind === 'goa_connect_official' ? 'Official' : post.publisherIdentity.kind === 'government_institution' ? 'Authorized government' : post.publisherIdentity.kind === 'verified_organization' ? 'Verified organization' : 'Authorized community account'}
+                  tone="success"
+                />
+              ) : null}
             </View>
             <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
               {post.localitySnapshot.name} · {formatRelativeTime(post.createdAt)}
@@ -137,7 +144,7 @@ export function SocialPostCard({
             <StatusPill label="Recommendation" tone="brand" />
           ) : null}
           {post.categoryTag ? (
-            <StatusPill label={post.categoryTag} tone="neutral" />
+            <StatusPill label={post.categoryTag.replace(/_/g, ' ')} tone="neutral" />
           ) : null}
         </View>
       ) : null}
@@ -188,6 +195,18 @@ export function SocialPostCard({
           </Text>
         ) : null}
       </Text>
+
+      {post.externalLinks?.map((link) => (
+        <Pressable
+          key={link}
+          accessibilityRole="link"
+          accessibilityLabel={`Open link ${link}`}
+          onPress={(event) => { event.stopPropagation(); void Linking.openURL(link); }}
+          style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}
+        >
+          <Text style={[typography.caption, { color: colors.primary }]} numberOfLines={1}>{link}</Text>
+        </Pressable>
+      ))}
 
       {/* Media Preview (thumbnail-first via expo-image; video loads poster only in feed) */}
       {post.media.length === 1 && post.media[0] ? (

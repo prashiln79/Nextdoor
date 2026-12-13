@@ -1,7 +1,12 @@
 import {
   buildUserTokenFirestoreAuth,
+  firestoreBatchGetDocs,
   firestoreGetDoc,
+  firestoreCreateDocIfAbsent,
+  firestoreDeleteDoc,
   firestoreListCollection,
+  firestorePatchDoc,
+  firestoreQueryScheduledPosts,
   firestoreSetDoc,
   setFirebaseCustomClaimsViaRest,
 } from './firebaseRestAdmin';
@@ -13,6 +18,7 @@ import {
   SUPPORTED_CMS_LANGUAGES,
   VERIFIED_GOA_SOURCE_SEED_LIST,
   assertCmsPermission,
+  hasCmsPermission,
   buildDefaultCmsCategories,
   canAssignCmsRole,
   mapCmsRoleToLegacyUserRole,
@@ -85,6 +91,51 @@ async function writeCmsAuditLog(params: {
     summary: params.summary.slice(0, 500),
     createdAt: now,
   }).catch(() => undefined);
+}
+
+type CommunityWorkflowState = 'draft' | 'pending_approval' | 'scheduled' | 'published' | 'hidden' | 'archived';
+type CommunityIdentityKind = 'goa_connect_official' | 'verified_organization' | 'government_institution' | 'authorized_community_account';
+
+interface CommunityPostRecord {
+  id: string;
+  authorId: string;
+  authorSnapshot: { displayName: string; avatarUrl: string | null; badges: { verifiedResident: boolean; verifiedLocalityId: string | null; verifiedPublisher: boolean; verifiedBusiness: boolean } };
+  publisherIdentity: { id: string; kind: CommunityIdentityKind; label: string; avatarUrl: string | null; verified: boolean };
+  type: 'text' | 'photo' | 'multi_photo' | 'announcement' | 'recommendation';
+  body: string;
+  media: Array<Record<string, unknown>>;
+  externalLinks: string[];
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: Record<string, unknown>;
+  visibility: 'public' | 'locality';
+  groupId: null;
+  groupVisibility: null;
+  categoryTag: string;
+  moderationStatus: 'active' | 'under_review' | 'hidden' | 'removed';
+  workflowState: CommunityWorkflowState;
+  scheduledAt: number | null;
+  engagement: { likeCount: number; commentCount: number; shareCount: number; bookmarkCount: number };
+  isEdited: boolean;
+  editedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function workflowToModerationStatus(state: CommunityWorkflowState): CommunityPostRecord['moderationStatus'] {
+  if (state === 'published') return 'active';
+  if (state === 'hidden') return 'hidden';
+  if (state === 'archived') return 'removed';
+  return 'under_review';
+}
+
+function safeCommunityLinks(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const cleaned = values.slice(0, 5).map((value) => {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    return assertSafeExternalUrl(value.trim()).toString();
+  }).filter(Boolean) as string[];
+  return Array.from(new Set(cleaned));
 }
 
 export async function handleCmsFoundationRoutes(params: {
@@ -958,6 +1009,212 @@ export async function handleCmsFoundationRoutes(params: {
     return respond(201, { moderationCase: record });
   }
 
+  // Community posts use the same `posts` collection consumed by the mobile feed.
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/community-identities') {
+    const role = assertCmsPermission(user, 'moderate_community');
+    const identities: Array<Record<string, unknown>> = [];
+    if (hasCmsPermission(role, 'publish_community_post')) {
+      identities.push({ id: 'goa_connect_official', kind: 'goa_connect_official', label: 'Goa Connect Official', avatarUrl: null, verified: true });
+    }
+    const [publishers, contributors] = await Promise.all([
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 200),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'cmsContributors', 150),
+    ]);
+    for (const publisher of publishers) {
+      const tracks = (publisher['verificationTracks'] ?? {}) as Record<string, unknown>;
+      const owners = Array.isArray(publisher['ownerUserIds']) ? publisher['ownerUserIds'] : [];
+      if (publisher['status'] !== 'active' || publisher['verificationStatus'] !== 'verified' ||
+          tracks['publisher_identity'] !== 'verified' || tracks['publisher_authorization'] !== 'verified' ||
+          !owners.includes(user.uid)) continue;
+      const type = String(publisher['type'] ?? '');
+      const isGovernment = ['government_department', 'local_authority'].includes(type);
+      identities.push({
+        id: publisher['id'],
+        kind: isGovernment ? 'government_institution' : 'verified_organization',
+        label: publisher['name'],
+        avatarUrl: publisher['logoUrl'] ?? null,
+        verified: true,
+      });
+    }
+    for (const contributor of contributors) {
+      const authorizedAdmins = Array.isArray(contributor['authorizedAdminUids']) ? contributor['authorizedAdminUids'] : [];
+      if (contributor['isActive'] === false || (!authorizedAdmins.includes(user.uid) && contributor['uid'] !== user.uid && contributor['id'] !== user.uid)) continue;
+      identities.push({
+        id: contributor['uid'] ?? contributor['id'],
+        kind: 'authorized_community_account',
+        label: contributor['displayName'],
+        avatarUrl: contributor['avatarUrl'] ?? null,
+        verified: true,
+      });
+    }
+    return respond(200, { identities });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/community-posts') {
+    assertCmsPermission(user, 'moderate_community');
+    const posts = await firestoreListCollection<CommunityPostRecord>(saJson, 'posts', 300);
+    posts.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    return respond(200, { items: posts.filter((post) => Boolean(post.publisherIdentity)).slice(0, 150) });
+  }
+
+  const communityPostMatch = /^\/v1\/admin\/cms\/community-posts(?:\/([^/]+))?$/.exec(pathname);
+  if (communityPostMatch && (request.method === 'POST' || request.method === 'PATCH')) {
+    const role = assertCmsPermission(user, 'moderate_community');
+    const body = await parseJson<{
+      body?: string; locationId?: string; categoryTag?: string; externalLinks?: unknown;
+      media?: Array<Record<string, unknown>>; visibility?: 'public' | 'locality';
+      workflowState?: CommunityWorkflowState; scheduledAt?: number | null;
+      publisherIdentityId?: string; postType?: CommunityPostRecord['type']; postId?: string;
+    }>(request);
+    const existingId = communityPostMatch[1] ? decodeURIComponent(communityPostMatch[1]) : (body.postId ?? null);
+    const existing = existingId ? await firestoreGetDoc<CommunityPostRecord>(saJson, 'posts', existingId) : null;
+    if (existingId && !existing) throw new PolicyError(404, 'Community post not found.');
+    if (existing && !existing.publisherIdentity) throw new PolicyError(403, 'This post was not created through Community Management.');
+    if (existing && request.method === 'POST' && !communityPostMatch[1]) return respond(200, { post: existing });
+    const workflowState = body.workflowState ?? existing?.workflowState ?? 'draft';
+    const allowedStates: CommunityWorkflowState[] = ['draft', 'pending_approval', 'scheduled', 'published', 'hidden', 'archived'];
+    if (!allowedStates.includes(workflowState)) throw new PolicyError(400, 'Invalid community post status.');
+    if (['published', 'scheduled'].includes(workflowState)) assertCmsPermission(user, 'publish_community_post');
+
+    const identityId = body.publisherIdentityId ?? existing?.publisherIdentity.id ?? 'goa_connect_official';
+    let identity: CommunityPostRecord['publisherIdentity'];
+    if (identityId === 'goa_connect_official') {
+      assertCmsPermission(user, 'publish_community_post');
+      identity = { id: identityId, kind: 'goa_connect_official', label: 'Goa Connect Official', avatarUrl: null, verified: true };
+    } else {
+      const [publishers, contributors] = await Promise.all([
+        firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 200),
+        firestoreListCollection<Record<string, unknown>>(saJson, 'cmsContributors', 150),
+      ]);
+      const publisher = publishers.find((item) => item['id'] === identityId);
+      if (publisher) {
+        const tracks = (publisher['verificationTracks'] ?? {}) as Record<string, unknown>;
+        const owners = Array.isArray(publisher['ownerUserIds']) ? publisher['ownerUserIds'] : [];
+        const type = String(publisher['type'] ?? '');
+        const gov = ['government_department', 'local_authority'].includes(type);
+        if (publisher['status'] !== 'active' || publisher['verificationStatus'] !== 'verified' ||
+            tracks['publisher_identity'] !== 'verified' || tracks['publisher_authorization'] !== 'verified' ||
+            !owners.includes(user.uid)) throw new PolicyError(403, 'You are not authorized to publish for that verified organization.');
+        identity = {
+          id: String(publisher['id']), kind: gov ? 'government_institution' : 'verified_organization',
+          label: String(publisher['name']).slice(0, 100), avatarUrl: typeof publisher['logoUrl'] === 'string' ? publisher['logoUrl'] : null, verified: true,
+        };
+      } else {
+        const contributor = contributors.find((item) => (item['uid'] ?? item['id']) === identityId);
+        const admins = contributor && Array.isArray(contributor['authorizedAdminUids']) ? contributor['authorizedAdminUids'] : [];
+        if (!contributor || contributor['isActive'] === false || (!admins.includes(user.uid) && contributor['uid'] !== user.uid && contributor['id'] !== user.uid)) {
+          throw new PolicyError(403, 'This account has not authorized you to publish on its behalf.');
+        }
+        const contributorName = typeof contributor['displayName'] === 'string' ? contributor['displayName'].trim() : '';
+        if (contributorName.length < 2) throw new PolicyError(400, 'The authorized community account needs a display name.');
+        identity = { id: String(identityId), kind: 'authorized_community_account', label: contributorName.slice(0, 100), avatarUrl: typeof contributor['avatarUrl'] === 'string' ? contributor['avatarUrl'] : null, verified: true };
+      }
+    }
+
+    const bodyText = (body.body ?? existing?.body ?? '').trim().slice(0, 3000);
+    if (!bodyText) throw new PolicyError(400, 'Post text is required.');
+    const categories = ['local_updates', 'community_announcements', 'public_information', 'lost_found', 'events', 'infrastructure_issues', 'water_electricity', 'traffic_transport', 'public_safety', 'general_community'];
+    const categoryTag = body.categoryTag ?? existing?.categoryTag ?? 'general_community';
+    if (!categories.includes(categoryTag)) throw new PolicyError(400, 'Choose a supported community category.');
+    const localityId = body.locationId ?? existing?.localityId;
+    if (!localityId) throw new PolicyError(400, 'Choose a Goa location.');
+    const locality = await firestoreGetDoc<Record<string, unknown>>(saJson, 'localities', localityId);
+    if (!locality || locality['isActive'] === false) throw new PolicyError(400, 'The selected location is not available.');
+    const ancestors = Array.isArray(locality['ancestors']) ? locality['ancestors'].filter((value): value is string => typeof value === 'string').slice(0, 6) : [];
+    if (!ancestors.includes('loc_in_ga') && localityId !== 'loc_in_ga') throw new PolicyError(400, 'Community posts must target a Goa location.');
+    const now = Date.now();
+    const id = existing?.id ?? body.postId ?? `post_admin_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    if (!/^[a-zA-Z0-9_-]{3,120}$/.test(id)) throw new PolicyError(400, 'Invalid post ID.');
+    const media = body.media ?? existing?.media ?? [];
+    if (!Array.isArray(media) || media.length > 10 || media.some((item) =>
+      typeof item['mediaId'] !== 'string' || typeof item['objectKey'] !== 'string' ||
+      !item['objectKey'].startsWith(`posts/${id}/images/`) ||
+      typeof item['url'] !== 'string' || typeof item['type'] !== 'string' || item['type'] !== 'image' ||
+      !Number.isInteger(item['fileSize']) || Number(item['fileSize']) <= 0 || Number(item['fileSize']) > 10 * 1024 * 1024
+    )) throw new PolicyError(400, 'Post images must be valid R2 image attachments (up to 10).');
+    if (new Set(media.map((item) => item['mediaId'])).size !== media.length) {
+      throw new PolicyError(400, 'An image attachment can only appear once in a post.');
+    }
+    const r2Origin = new URL(env.R2_PUBLIC_BASE_URL).origin;
+    for (const item of media) {
+      const mediaUrl = assertSafeExternalUrl(String(item['url']));
+      if (mediaUrl.origin !== r2Origin) throw new PolicyError(400, 'Post images must use Goa Connect public R2 media.');
+    }
+    const mediaRecords = await firestoreBatchGetDocs<Record<string, unknown>>(
+      saJson, 'media', media.map((item) => String(item['mediaId']))
+    );
+    for (let index = 0; index < media.length; index += 1) {
+      const attachment = media[index]!;
+      const asset = mediaRecords[index];
+      const wasAlreadyAttached = Boolean(existing?.media.some((item) => item['mediaId'] === attachment['mediaId']));
+      if (!asset || asset['uploadStatus'] !== 'uploaded' || asset['postId'] !== id ||
+          asset['objectKey'] !== attachment['objectKey'] || asset['publicUrl'] !== attachment['url'] ||
+          (!wasAlreadyAttached && asset['ownerId'] !== user.uid)) {
+        throw new PolicyError(400, 'An image is missing an authorized completed upload record. Upload it again.');
+      }
+    }
+    const externalLinks = body.externalLinks === undefined && existing ? existing.externalLinks : safeCommunityLinks(body.externalLinks);
+    const scheduledAt = workflowState === 'scheduled' ? Number(body.scheduledAt ?? existing?.scheduledAt ?? 0) : null;
+    if (workflowState === 'scheduled' && (!Number.isFinite(scheduledAt) || scheduledAt! < now + 60_000 || scheduledAt! > now + 365 * 24 * 60 * 60_000)) {
+      throw new PolicyError(400, 'Choose a schedule time at least one minute from now and within one year.');
+    }
+    const post: CommunityPostRecord = {
+      ...(existing ?? {} as CommunityPostRecord),
+      id,
+      authorId: existing?.authorId ?? user.uid,
+      authorSnapshot: existing ? {
+        ...existing.authorSnapshot,
+        displayName: identity.label.slice(0, 50),
+        avatarUrl: identity.avatarUrl,
+      } : {
+        displayName: identity.label.slice(0, 50), avatarUrl: identity.avatarUrl,
+        badges: { verifiedResident: false, verifiedLocalityId: null, verifiedPublisher: false, verifiedBusiness: false },
+      },
+      publisherIdentity: identity,
+      type: body.postType ?? (media.length > 1 ? 'multi_photo' : media.length === 1 ? 'photo' : 'text'),
+      body: bodyText,
+      media,
+      externalLinks,
+      localityId,
+      localityAncestors: ancestors.length ? ancestors : [localityId],
+      localitySnapshot: { id: localityId, name: String(locality['name'] ?? localityId), level: String(locality['level'] ?? 'city_village') },
+      visibility: localityId === 'loc_in_ga' ? 'public' : 'locality',
+      groupId: null,
+      groupVisibility: null,
+      categoryTag,
+      moderationStatus: workflowToModerationStatus(workflowState),
+      workflowState,
+      scheduledAt,
+      engagement: existing?.engagement ?? { likeCount: 0, commentCount: 0, shareCount: 0, bookmarkCount: 0 },
+      isEdited: Boolean(existing),
+      editedAt: existing ? now : null,
+      createdAt: existing && workflowState === 'published' && existing.workflowState !== 'published'
+        ? now
+        : existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    await firestoreSetDoc(saJson, 'posts', id, post);
+    const historyId = `posthist_${id}_${now}`;
+    await firestoreSetDoc(saJson, 'communityPostHistory', historyId, {
+      id: historyId,
+      postId: id,
+      action: existing
+        ? workflowState === 'published' && existing.workflowState !== 'published' ? 'published' : 'edited'
+        : workflowState === 'published' ? 'published' : 'created',
+      fromWorkflowState: existing?.workflowState ?? null,
+      workflowState,
+      actorUid: user.uid, actorRole: role, createdAt: now,
+    });
+    await writeCmsAuditLog({
+      saJson, actorUid: user.uid, actorCmsRole: role,
+      action: existing
+        ? workflowState === 'published' && existing.workflowState !== 'published' ? 'community_post_published' : 'community_post_updated'
+        : `community_post_${workflowState}`,
+      targetCollection: 'posts', targetId: id, summary: `${workflowState}: ${identity.label} — ${bodyText.slice(0, 160)}`,
+    });
+    return respond(existing ? 200 : 201, { post });
+  }
+
   // 11. Phase 6: Editorial Analytics & AI-Assisted Triage
   if (request.method === 'GET' && pathname === '/v1/admin/cms/analytics') {
     assertCmsPermission(user, 'view_analytics');
@@ -1009,4 +1266,65 @@ export async function handleCmsFoundationRoutes(params: {
   }
 
   return null;
+}
+
+export async function runScheduledCommunityPostPublication(
+  serviceAccountJson: string,
+  executionId: string,
+  now = Date.now()
+): Promise<{ executionId: string; processed: number; failures: number }> {
+  const due = await firestoreQueryScheduledPosts<CommunityPostRecord>(serviceAccountJson, now, 10);
+  let processed = 0;
+  let failures = 0;
+  for (const post of due) {
+    if (!post.id || post.workflowState !== 'scheduled' || !post.scheduledAt || post.scheduledAt > now) continue;
+    const lockId = `community_post_${post.id}`;
+    let claimed = false;
+    try {
+      const priorLock = await firestoreGetDoc<{ expiresAt?: number }>(serviceAccountJson, 'communityPostPublicationLocks', lockId);
+      if (priorLock && Number(priorLock.expiresAt ?? 0) > now) continue;
+      if (priorLock) await firestoreDeleteDoc(serviceAccountJson, 'communityPostPublicationLocks', lockId);
+      claimed = await firestoreCreateDocIfAbsent(serviceAccountJson, 'communityPostPublicationLocks', lockId, {
+        id: lockId, postId: post.id, executionId, expiresAt: now + 55 * 60_000, createdAt: now,
+      });
+      if (!claimed) continue;
+      const current = await firestoreGetDoc<CommunityPostRecord>(serviceAccountJson, 'posts', post.id);
+      if (!current || current.workflowState !== 'scheduled' || !current.scheduledAt || current.scheduledAt > now) continue;
+      await firestorePatchDoc(serviceAccountJson, 'posts', post.id, {
+        workflowState: 'published',
+        scheduledAt: null,
+        moderationStatus: 'active',
+        createdAt: now,
+        updatedAt: now,
+      });
+      const historyId = `posthist_${post.id}_${now}_scheduled`;
+      await firestoreSetDoc(serviceAccountJson, 'communityPostHistory', historyId, {
+        id: historyId,
+        postId: post.id,
+        action: 'published_by_schedule',
+        workflowState: 'published',
+        executionId,
+        actorUid: 'system',
+        actorRole: 'system',
+        createdAt: now,
+      });
+      await writeCmsAuditLog({
+        saJson: serviceAccountJson,
+        actorUid: 'system',
+        actorCmsRole: 'system',
+        action: 'community_post_published_by_schedule',
+        targetCollection: 'posts',
+        targetId: post.id,
+        summary: `Scheduled post published by ${executionId}`,
+      });
+      processed += 1;
+    } catch {
+      failures += 1;
+    } finally {
+      if (claimed) {
+        await firestoreDeleteDoc(serviceAccountJson, 'communityPostPublicationLocks', lockId).catch(() => { failures += 1; });
+      }
+    }
+  }
+  return { executionId, processed, failures };
 }

@@ -974,7 +974,7 @@ import {
               </mat-select>
             </mat-form-field>
             <mat-form-field appearance="outline">
-              <mat-label>Source or article ID (for those tracks)</mat-label>
+              <mat-label>Target ID (publisher UID for verified authorization; source/article ID otherwise)</mat-label>
               <input matInput [(ngModel)]="verificationForm.targetId" />
             </mat-form-field>
             <mat-form-field appearance="outline">
@@ -1621,9 +1621,14 @@ export class NewsPublishersPageComponent implements OnInit {
   async addVerificationRecord(pub: Publisher): Promise<void> {
     const targetNeeded =
       this.verificationForm.verificationType === 'source_authenticity' ||
-      this.verificationForm.verificationType === 'content_authenticity';
+      this.verificationForm.verificationType === 'content_authenticity' ||
+      (this.verificationForm.verificationType === 'publisher_authorization' && this.verificationForm.verificationStatus === 'verified');
     if (targetNeeded && !this.verificationForm.targetId.trim()) {
-      this.snack.open('Enter the source or article ID for this verification track.', 'Close', { duration: 3500 });
+      this.snack.open('Enter the Firebase user UID or source/article ID required by this verification track.', 'Close', { duration: 3500 });
+      return;
+    }
+    if (this.verificationForm.verificationType === 'publisher_authorization' && this.verificationForm.verificationStatus === 'verified' && !this.verificationForm.evidenceUrl.trim()) {
+      this.snack.open('Add the authorization evidence URL before approving an account.', 'Close', { duration: 3500 });
       return;
     }
     this.savingVerificationRecord = true;

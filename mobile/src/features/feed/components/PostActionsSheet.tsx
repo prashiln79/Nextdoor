@@ -144,15 +144,12 @@ export function PostActionsSheet({
               </>
             ) : (
               <>
-                <SheetActionRow
+                {!post.publisherIdentity ? <SheetActionRow
                   icon={<UserRound size={19} color={colors.textPrimary} />}
                   label={`View ${post.authorSnapshot.displayName}'s profile`}
-                  onPress={() => {
-                    onClose();
-                    onPressViewAuthor(post);
-                  }}
-                />
-                {onPressToggleFollowAuthor ? (
+                  onPress={() => { onClose(); onPressViewAuthor(post); }}
+                /> : null}
+                {!post.publisherIdentity && onPressToggleFollowAuthor ? (
                   <SheetActionRow
                     icon={
                       isFollowingAuthor ? (

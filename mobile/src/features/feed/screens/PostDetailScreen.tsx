@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -150,12 +151,12 @@ export function PostDetailScreen(): React.JSX.Element {
     queryKey: queryKeys.profiles.followingState(myUid, post?.authorId ?? ''),
     staleTime: CACHE_POLICIES.profile.staleTime,
     queryFn: () => isFollowingUser(myUid!, post!.authorId),
-    enabled: Boolean(myUid && post && post.authorId !== myUid),
+    enabled: Boolean(myUid && post && post.authorId !== myUid && !post.publisherIdentity),
   });
 
   const followMutation = useMutation({
     mutationFn: async () => {
-      if (!profile || !post || post.authorId === profile.id) return false;
+      if (!profile || !post || post.authorId === profile.id || post.publisherIdentity) return false;
       const desiredFollowing = !followingAuthorQuery.data;
       const target = await fetchUserPublicProfile(post.authorId);
       if (!target) throw new Error('Neighbour profile unavailable.');
@@ -334,7 +335,7 @@ export function PostDetailScreen(): React.JSX.Element {
     );
   }
 
-  const isOwnPost = Boolean(myUid && post.authorId === myUid);
+  const isOwnPost = Boolean(myUid && post.authorId === myUid && !post.publisherIdentity);
   const isLiked = Boolean(likedQuery.data);
   const isBookmarked = bookmarkedPostIds.has(post.id);
   const totalCommentCount = Math.max(
@@ -476,6 +477,7 @@ export function PostDetailScreen(): React.JSX.Element {
           <View style={styles.postHeader}>
             <Pressable
               onPress={() => openAuthorProfile(post.authorId)}
+              disabled={Boolean(post.publisherIdentity)}
               style={styles.authorLeft}
             >
               <UserAvatar
@@ -491,6 +493,9 @@ export function PostDetailScreen(): React.JSX.Element {
                   {post.authorSnapshot.badges.verifiedResident ? (
                     <VerificationBadge kind="resident" compact />
                   ) : null}
+                  {post.publisherIdentity ? (
+                    <StatusPill label={post.publisherIdentity.kind === 'goa_connect_official' ? 'Official' : post.publisherIdentity.kind === 'government_institution' ? 'Authorized government' : post.publisherIdentity.kind === 'verified_organization' ? 'Verified organization' : 'Authorized community account'} tone="success" />
+                  ) : null}
                 </View>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
                   {post.localitySnapshot.name} · {formatIndianDateTime(post.createdAt)}
@@ -500,7 +505,7 @@ export function PostDetailScreen(): React.JSX.Element {
             </Pressable>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-              {!isOwnPost && myUid ? (
+              {!isOwnPost && myUid && !post.publisherIdentity ? (
                 <AppButton
                   title={followingAuthorQuery.data ? 'Following' : 'Follow'}
                   size="sm"
@@ -519,6 +524,12 @@ export function PostDetailScreen(): React.JSX.Element {
             </View>
           </View>
 
+          {post.externalLinks?.map((link) => (
+            <Pressable key={link} accessibilityRole="link" onPress={() => void Linking.openURL(link)} style={{ marginTop: spacing.xs }}>
+              <Text style={[typography.caption, { color: colors.primary }]}>{link}</Text>
+            </Pressable>
+          ))}
+
           {(post.categoryTag ||
             post.type === 'question' ||
             post.type === 'announcement' ||
@@ -528,7 +539,7 @@ export function PostDetailScreen(): React.JSX.Element {
               {post.type === 'question' ? <StatusPill label="Question" tone="brand" /> : null}
               {post.type === 'announcement' ? <StatusPill label="Announcement" tone="success" /> : null}
               {post.type === 'recommendation' ? <StatusPill label="Recommendation" tone="brand" /> : null}
-              {post.categoryTag ? <StatusPill label={post.categoryTag} tone="neutral" /> : null}
+              {post.categoryTag ? <StatusPill label={post.categoryTag.replace(/_/g, ' ')} tone="neutral" /> : null}
               {post.visibility === 'public' ? <StatusPill label="All Goa" tone="neutral" /> : null}
             </View>
           ) : null}

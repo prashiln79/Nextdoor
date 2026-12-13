@@ -206,6 +206,16 @@ export interface Post {
   groupId: string | null;
   groupVisibility: GroupVisibility | null;
   categoryTag: string | null;
+  externalLinks?: string[];
+  workflowState?: 'draft' | 'pending_approval' | 'scheduled' | 'published' | 'hidden' | 'archived';
+  scheduledAt?: TimestampMillis | null;
+  publisherIdentity?: {
+    id: string;
+    kind: 'goa_connect_official' | 'verified_organization' | 'government_institution' | 'authorized_community_account';
+    label: string;
+    avatarUrl: string | null;
+    verified: boolean;
+  };
   moderationStatus: ModerationStatus;
   engagement: EngagementCounters;
   isEdited: boolean;
