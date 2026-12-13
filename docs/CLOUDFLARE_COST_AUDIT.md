@@ -5,7 +5,7 @@
 | Service | Plan / Tier | Current Binding / Config | Free-Tier Allowance | Billing Risk |
 |---|---|---|---|---|
 | **Cloudflare Workers** | **Free ($0/mo)** | `goa-connect-media-worker` (`worker/wrangler.toml`) | 100,000 requests/day, 10 ms CPU/invocation, 128 MB RAM | **Medium** if unbounded cron/API polling or heavy XML parsing exceeds 10 ms CPU or 100k req/day. |
-| **Cloudflare Cron Triggers** | **Free ($0/mo)** | 1 trigger (`*/15 * * * *` = 96 invocations/day) | Max 5 Cron Triggers per account | **Low** (1 of 5 used), provided each run is strictly bounded. |
+| **Cloudflare Cron Triggers** | **Free ($0/mo)** | 2 triggers: daily RSS ingestion (`0 0 * * *`) and hourly scheduled post publication (`0 * * * *`) | Max 5 Cron Triggers per account | **Low** (2 of 5 used), provided each run is strictly bounded. |
 | **Cloudflare R2** | **Free Allowance** | `R2_PUBLIC` (`goa-connect-media-public`), `R2_PRIVATE` (`goa-connect-media-private`) | 10 GB/mo storage, 1M Class A ops, 10M Class B ops, $0 egress | **Low** with client-side compression, 480px thumbnails, and cleanup on delete. |
 | **Cloudflare Workers KV** | **Free Allowance** | `RATE_LIMIT_KV` (`4c150dfe877240809313618485c6b25d`) | 100,000 reads/day, 1,000 writes/day, 1,000 deletes/day, 1 GB | **High if misused**: KV free tier allows only **1,000 writes/day**; avoid writing KV on every read/GET request. |
 | **Paid Add-ons (Images, Stream, Queues, Durable Objects, D1, AI)** | **NOT ENABLED** | None | N/A | **Zero** — must remain disabled unless explicitly approved. |
