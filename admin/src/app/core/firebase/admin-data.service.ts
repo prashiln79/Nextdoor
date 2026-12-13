@@ -633,7 +633,8 @@ export class AdminDataService {
   // ── Localities & App Settings ───────────────────────────────────────────
 
   async fetchLocalities(): Promise<Locality[]> {
-    const snap = await getDocs(query(adminCollection(this.fb.db, 'localities'), limit(350)));
+    // The bundled 3-district seed contains 475 nodes; keep the full seed visible after sync.
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'localities'), limit(500)));
     return snap.docs
       .map((d) => d.data() as Locality)
       .sort((a, b) => a.name.localeCompare(b.name));
