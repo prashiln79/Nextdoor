@@ -16,7 +16,7 @@ console.log('--- RUNNING STEP 4 AUTH, LOCALITY & PROFILE TESTS ---');
   const districts = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'district' && n.parentId === 'loc_in_ga'
   );
-  assert.equal(districts.length, 2);
+  assert.equal(districts.length, 3);
 
   const northTalukas = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'taluka' && n.parentId === 'loc_in_ga_ng'
@@ -24,8 +24,13 @@ console.log('--- RUNNING STEP 4 AUTH, LOCALITY & PROFILE TESTS ---');
   const southTalukas = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'taluka' && n.parentId === 'loc_in_ga_sg'
   );
-  assert.equal(northTalukas.length, 6);
-  assert.equal(southTalukas.length, 6);
+  const kushavatiTalukas = GOA_LOCALITIES_SEED.filter(
+    (n) => n.level === 'taluka' && n.parentId === 'loc_in_ga_kv'
+  );
+  assert.equal(northTalukas.length, 5);
+  assert.equal(southTalukas.length, 3);
+  assert.equal(kushavatiTalukas.length, 4);
+  assert.ok(southTalukas.some((t) => t.id === 'loc_in_ga_sg_ponda' && t.name === 'Ponda'));
 
   const bardezTowns = GOA_LOCALITIES_SEED.filter(
     (n) => n.level === 'city_village' && n.parentId === 'loc_in_ga_ng_bardez'
@@ -36,7 +41,7 @@ console.log('--- RUNNING STEP 4 AUTH, LOCALITY & PROFILE TESTS ---');
   assert.ok(bardezTowns.some((t) => t.name === 'Candolim'));
   assert.ok(bardezTowns.some((t) => t.name === 'Saligao'));
 
-  for (const taluka of [...northTalukas, ...southTalukas]) {
+  for (const taluka of [...northTalukas, ...southTalukas, ...kushavatiTalukas]) {
     const places = GOA_LOCALITIES_SEED.filter(
       (n) => n.level === 'city_village' && n.parentId === taluka.id
     );
@@ -54,7 +59,7 @@ console.log('--- RUNNING STEP 4 AUTH, LOCALITY & PROFILE TESTS ---');
     (n) => n.level === 'ward' && n.parentId === 'loc_in_ga_sg_salcete_margao'
   );
   assert.ok(margaoWards.length >= 4);
-  console.log('PASS 1: Goa cascading locality tree verified (2 districts, 12 talukas, full villages, wards)');
+  console.log('PASS 1: Goa cascading locality tree verified (3 districts, 12 talukas, full villages, wards)');
 }
 
 // 2. Verify locality snapshot never exposes coordinates or street addresses

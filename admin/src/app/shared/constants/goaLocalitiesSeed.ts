@@ -1,12 +1,15 @@
-import type { LocalityLevel } from '../constants/enums';
+import type { LocalityLevel, LocationEntityType } from '../constants/enums';
 
 export interface LocalitySeedNode {
   id: string;
   name: string;
   slug: string;
   level: LocalityLevel;
+  entityType?: LocationEntityType;
   parentId: string | null;
   ancestors: string[];
+  legacyIds?: string[];
+  pilotPriority?: boolean;
   localizedNames?: {
     kok?: string;
     mr?: string;
@@ -98,18 +101,33 @@ const SOUTH_GOA: LocalitySeedNode = {
   name: 'South Goa',
   slug: 'south-goa',
   level: 'district',
+  entityType: 'district',
   parentId: GOA.id,
   ancestors: [...GOA.ancestors, 'loc_in_ga_sg'],
   localizedNames: { kok: 'दक्षिण गोंय', mr: 'दक्षिण गोवा', hi: 'दक्षिणी गोवा' },
+  pilotPriority: true,
   isActive: true,
 };
 
-// North Goa Talukas (6)
+const KUSHAVATI: LocalitySeedNode = {
+  id: 'loc_in_ga_kv',
+  name: 'Kushavati',
+  slug: 'kushavati',
+  level: 'district',
+  entityType: 'district',
+  parentId: GOA.id,
+  ancestors: [...GOA.ancestors, 'loc_in_ga_kv'],
+  localizedNames: { kok: 'कुशावती', mr: 'कुशावती', hi: 'कुशावती' },
+  isActive: true,
+};
+
+// North Goa Talukas (5) — HQ Panaji
 const TISWADI: LocalitySeedNode = {
   id: 'loc_in_ga_ng_tiswadi',
   name: 'Tiswadi',
   slug: 'tiswadi',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: NORTH_GOA.id,
   ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_tiswadi'],
   isActive: true,
@@ -120,6 +138,7 @@ const BARDEZ: LocalitySeedNode = {
   name: 'Bardez',
   slug: 'bardez',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: NORTH_GOA.id,
   ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_bardez'],
   isActive: true,
@@ -130,6 +149,7 @@ const PERNEM: LocalitySeedNode = {
   name: 'Pernem',
   slug: 'pernem',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: NORTH_GOA.id,
   ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_pernem'],
   isActive: true,
@@ -140,6 +160,7 @@ const BICHOLIM: LocalitySeedNode = {
   name: 'Bicholim',
   slug: 'bicholim',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: NORTH_GOA.id,
   ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_bicholim'],
   isActive: true,
@@ -150,27 +171,32 @@ const SATTARI: LocalitySeedNode = {
   name: 'Sattari',
   slug: 'sattari',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: NORTH_GOA.id,
   ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_sattari'],
   isActive: true,
 };
 
+// South Goa Talukas (3) — HQ Margao (Ponda shifted to South Goa in 2015)
 const PONDA: LocalitySeedNode = {
-  id: 'loc_in_ga_ng_ponda',
+  id: 'loc_in_ga_sg_ponda',
   name: 'Ponda',
   slug: 'ponda',
   level: 'taluka',
-  parentId: NORTH_GOA.id,
-  ancestors: [...NORTH_GOA.ancestors, 'loc_in_ga_ng_ponda'],
+  entityType: 'taluka',
+  parentId: SOUTH_GOA.id,
+  ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_ponda'],
+  legacyIds: ['loc_in_ga_ng_ponda'],
+  pilotPriority: true,
   isActive: true,
 };
 
-// South Goa Talukas (6)
 const SALCETE: LocalitySeedNode = {
   id: 'loc_in_ga_sg_salcete',
   name: 'Salcete',
   slug: 'salcete',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: SOUTH_GOA.id,
   ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_salcete'],
   isActive: true,
@@ -181,48 +207,59 @@ const MORMUGAO: LocalitySeedNode = {
   name: 'Mormugao',
   slug: 'mormugao',
   level: 'taluka',
+  entityType: 'taluka',
   parentId: SOUTH_GOA.id,
   ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_mormugao'],
   isActive: true,
 };
 
+// Kushavati Talukas (4) — HQ Quepem (District notified 31 Dec 2025)
 const QUEPEM: LocalitySeedNode = {
-  id: 'loc_in_ga_sg_quepem',
+  id: 'loc_in_ga_kv_quepem',
   name: 'Quepem',
   slug: 'quepem',
   level: 'taluka',
-  parentId: SOUTH_GOA.id,
-  ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_quepem'],
+  entityType: 'taluka',
+  parentId: KUSHAVATI.id,
+  ancestors: [...KUSHAVATI.ancestors, 'loc_in_ga_kv_quepem'],
+  legacyIds: ['loc_in_ga_sg_quepem'],
   isActive: true,
 };
 
 const SANGUEM: LocalitySeedNode = {
-  id: 'loc_in_ga_sg_sanguem',
+  id: 'loc_in_ga_kv_sanguem',
   name: 'Sanguem',
   slug: 'sanguem',
   level: 'taluka',
-  parentId: SOUTH_GOA.id,
-  ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_sanguem'],
+  entityType: 'taluka',
+  parentId: KUSHAVATI.id,
+  ancestors: [...KUSHAVATI.ancestors, 'loc_in_ga_kv_sanguem'],
+  legacyIds: ['loc_in_ga_sg_sanguem'],
   isActive: true,
 };
 
 const CANACONA: LocalitySeedNode = {
-  id: 'loc_in_ga_sg_canacona',
+  id: 'loc_in_ga_kv_canacona',
   name: 'Canacona',
   slug: 'canacona',
   level: 'taluka',
-  parentId: SOUTH_GOA.id,
-  ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_canacona'],
+  entityType: 'taluka',
+  parentId: KUSHAVATI.id,
+  ancestors: [...KUSHAVATI.ancestors, 'loc_in_ga_kv_canacona'],
+  legacyIds: ['loc_in_ga_sg_canacona'],
   isActive: true,
 };
 
 const DHARBANDORA: LocalitySeedNode = {
-  id: 'loc_in_ga_sg_dharbandora',
+  id: 'loc_in_ga_kv_dharbandora',
   name: 'Dharbandora',
   slug: 'dharbandora',
   level: 'taluka',
-  parentId: SOUTH_GOA.id,
-  ancestors: [...SOUTH_GOA.ancestors, 'loc_in_ga_sg_dharbandora'],
+  entityType: 'taluka',
+  parentId: KUSHAVATI.id,
+  ancestors: [...KUSHAVATI.ancestors, 'loc_in_ga_kv_dharbandora'],
+  legacyIds: ['loc_in_ga_sg_dharbandora'],
+  pilotPriority: true,
   isActive: true,
 };
 
@@ -731,13 +768,14 @@ const dharbandoraPlaces = createChildren(DHARBANDORA, 'city_village', [
 
 /**
  * Structured Goa geographical hierarchy using non-name database IDs:
- * India -> Goa -> North Goa & South Goa -> 12 Talukas -> Official Census/Panchayat/Electoral Villages, Towns & Wards.
+ * India -> Goa -> North Goa, South Goa (incl. Ponda) & Kushavati -> 12 Talukas -> Official Villages, Towns & Wards.
  */
 export const GOA_LOCALITIES_SEED: readonly LocalitySeedNode[] = [
   INDIA,
   GOA,
   NORTH_GOA,
   SOUTH_GOA,
+  KUSHAVATI,
   TISWADI,
   BARDEZ,
   PERNEM,
@@ -765,3 +803,39 @@ export const GOA_LOCALITIES_SEED: readonly LocalitySeedNode[] = [
   ...canaconaPlaces,
   ...dharbandoraPlaces,
 ];
+
+/**
+ * Legacy locality ID prefix aliases from before Ponda (South Goa) and Kushavati District realignment.
+ * Preserves backward compatibility with existing mobile profiles, saved localities, and feed documents.
+ */
+export const LEGACY_LOCALITY_ID_PREFIX_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['loc_in_ga_ng_ponda', 'loc_in_ga_sg_ponda'],
+  ['loc_in_ga_sg_quepem', 'loc_in_ga_kv_quepem'],
+  ['loc_in_ga_sg_sanguem', 'loc_in_ga_kv_sanguem'],
+  ['loc_in_ga_sg_canacona', 'loc_in_ga_kv_canacona'],
+  ['loc_in_ga_sg_dharbandora', 'loc_in_ga_kv_dharbandora'],
+];
+
+export function resolveCanonicalLocalityId(localityId: string): string {
+  for (const [legacyPrefix, canonicalPrefix] of LEGACY_LOCALITY_ID_PREFIX_ALIASES) {
+    if (localityId === legacyPrefix || localityId.startsWith(`${legacyPrefix}_`)) {
+      return `${canonicalPrefix}${localityId.slice(legacyPrefix.length)}`;
+    }
+  }
+  return localityId;
+}
+
+export function expandLocalityIdsWithLegacy(localityIds: readonly string[]): string[] {
+  const result = new Set<string>();
+  for (const rawId of localityIds) {
+    const canonical = resolveCanonicalLocalityId(rawId);
+    result.add(rawId);
+    result.add(canonical);
+    for (const [legacyPrefix, canonicalPrefix] of LEGACY_LOCALITY_ID_PREFIX_ALIASES) {
+      if (canonical === canonicalPrefix || canonical.startsWith(`${canonicalPrefix}_`)) {
+        result.add(`${legacyPrefix}${canonical.slice(canonicalPrefix.length)}`);
+      }
+    }
+  }
+  return [...result];
+}

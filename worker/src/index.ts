@@ -2,8 +2,10 @@ import {
   AuthError,
   extractBearerToken,
   verifyFirebaseIdToken,
+  type CmsRole,
   type VerifiedFirebaseUser,
 } from './lib/firebaseAuth';
+import { handleCmsFoundationRoutes } from './lib/cmsRoutes';
 import {
   fetchMediaMetadataRecord,
   listMediaRecordsByField,
@@ -403,6 +405,7 @@ async function handleAdminSetClaims(
   const body = await parseJsonBody<{
     targetUid?: string;
     role?: 'user' | 'moderator' | 'admin';
+    cmsRole?: CmsRole | null;
     accountStatus?: 'active' | 'suspended' | 'deleted';
     verifiedResident?: boolean;
     verifiedLocalityId?: string | null;
@@ -416,6 +419,7 @@ async function handleAdminSetClaims(
 
   const nextClaims: Record<string, unknown> = {
     role: body.role ?? 'user',
+    ...(body.cmsRole !== undefined ? { cmsRole: body.cmsRole } : {}),
     accountStatus: body.accountStatus ?? 'active',
     verifiedResident: Boolean(body.verifiedResident),
     verifiedLocalityId: body.verifiedLocalityId ?? null,
@@ -465,7 +469,8 @@ export async function handleWorkerRequest(
   const supportedMethod =
     request.method === 'POST' ||
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
-      normalizedPathname.startsWith('/v1/admin/news/'));
+      (normalizedPathname.startsWith('/v1/admin/news/') ||
+        normalizedPathname.startsWith('/v1/admin/cms/')));
 
   if (!supportedMethod) {
     return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
@@ -475,6 +480,18 @@ export async function handleWorkerRequest(
     const user = authResolver
       ? await authResolver(request, env)
       : await verifyFirebaseIdToken(extractBearerToken(request), env.FIREBASE_PROJECT_ID);
+
+    if (normalizedPathname.startsWith('/v1/admin/cms/')) {
+      const handled = await handleCmsFoundationRoutes({
+        request,
+        env,
+        user,
+        pathname: normalizedPathname,
+        respond: (status, body, extraHeaders) =>
+          jsonResponse(status, body, corsHeaders, extraHeaders),
+      });
+      if (handled) return handled;
+    }
 
     if (normalizedPathname.startsWith('/v1/admin/news/')) {
       const handled = await handleNewsAdminRoutes({

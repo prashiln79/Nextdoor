@@ -12,12 +12,17 @@ import { MatTabsModule } from '@angular/material/tabs';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
+  LOCATION_ENTITY_TYPES,
   normalizeGuestAccessConfig,
   type AppSettings,
   type Locality,
   type LocalityLevel,
+  type LocationAliasRecord,
+  type LocationEntityType,
+  type SupportedLanguage,
 } from '../../shared';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
+import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 
 @Component({
   selector: 'app-localities-settings',
@@ -43,28 +48,44 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
           <mat-card class="panel">
             <div class="row-between">
               <div>
-                <h2>Seed & Maintain Goa Geographical Boundaries</h2>
+                <h2>Goa 3-District Geography & Panchayat / Ward Registry</h2>
                 <p class="muted">
-                  Structured IDs (India → State → District → Taluka → Village/City → Ward). Sync the
-                  comprehensive Goa seed list ({{ seedCount }} nodes) or add a new ward/village.
+                  Official hierarchy: India → Goa → Districts (<strong>North Goa</strong>,
+                  <strong>South Goa [Ponda Pilot]</strong>, <strong>Kushavati</strong>) → 12 Talukas →
+                  Revenue Villages, Panchayats, Municipalities, Wards & Landmarks ({{ seedCount }} seeded nodes).
                 </p>
               </div>
               <button mat-flat-button color="primary" type="button" (click)="syncSeed()">
-                Sync Goa Seed to Firestore
+                Sync 3-District Goa Seed
               </button>
+            </div>
+
+            <div class="district-chips">
+              <span class="pill">North Goa (5 talukas · Panaji)</span>
+              <span class="pill pilot-pill">South Goa (3 talukas · Ponda Pilot + Margao + Mormugao)</span>
+              <span class="pill">Kushavati (4 talukas · Quepem, Sanguem, Canacona, Dharbandora)</span>
             </div>
 
             <div class="form-grid">
               <mat-form-field appearance="outline">
-                <mat-label>New Locality Name</mat-label>
-                <input matInput [(ngModel)]="newName" placeholder="e.g. Tonca Ward 4" />
+                <mat-label>New Location Name (English)</mat-label>
+                <input matInput [(ngModel)]="newName" placeholder="e.g. Tonca Ward 4 or Borim Panchayat" />
               </mat-form-field>
 
               <mat-form-field appearance="outline">
-                <mat-label>Level</mat-label>
+                <mat-label>Entity Type (Panchayat vs Revenue Village)</mat-label>
+                <mat-select [(ngModel)]="newEntityType">
+                  @for (et of entityTypeOptions; track et) {
+                    <mat-option [value]="et">{{ et }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Feed Level</mat-label>
                 <mat-select [(ngModel)]="newLevel">
-                  <mat-option value="city_village">City / Village</mat-option>
-                  <mat-option value="ward">Ward / Neighbourhood</mat-option>
+                  <mat-option value="city_village">Village / Panchayat / Town</mat-option>
+                  <mat-option value="ward">Ward / Neighbourhood / Landmark</mat-option>
                   <mat-option value="taluka">Taluka</mat-option>
                 </mat-select>
               </mat-form-field>
@@ -77,11 +98,65 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
                   }
                 </mat-select>
               </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Konkani Name (optional)</mat-label>
+                <input matInput [(ngModel)]="newKokName" placeholder="कोंकणी नांव" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Marathi Name (optional)</mat-label>
+                <input matInput [(ngModel)]="newMrName" placeholder="मराठी नाव" />
+              </mat-form-field>
             </div>
 
             <button mat-stroked-button color="primary" type="button" (click)="addLocality()">
-              Add Locality Node
+              Add Location Node
             </button>
+          </mat-card>
+
+          <mat-card class="panel stack">
+            <h2>Location Aliases & Konkani/Marathi Search Variants ({{ aliases.length }})</h2>
+            <p class="muted">
+              Map traditional village names, colony names, panchayat spans, or legacy boundary IDs without breaking historical content.
+            </p>
+            <div class="form-grid">
+              <mat-form-field appearance="outline">
+                <mat-label>Target Location</mat-label>
+                <mat-select [(ngModel)]="aliasForm.locationId">
+                  @for (p of parentOptions; track p.id) {
+                    <mat-option [value]="p.id">{{ p.name }} ({{ p.id }})</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Alias Name</mat-label>
+                <input matInput [(ngModel)]="aliasForm.alias" placeholder="e.g. Phonda / Madgaon" />
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Language</mat-label>
+                <mat-select [(ngModel)]="aliasForm.language">
+                  <mat-option value="en">English</mat-option>
+                  <mat-option value="kok">Konkani</mat-option>
+                  <mat-option value="mr">Marathi</mat-option>
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Alias Type</mat-label>
+                <mat-select [(ngModel)]="aliasForm.aliasType">
+                  <mat-option value="traditional_name">Traditional Name</mat-option>
+                  <mat-option value="panchayat">Panchayat Span</mat-option>
+                  <mat-option value="colony">Colony / Neighbourhood</mat-option>
+                  <mat-option value="spelling_variant">Spelling Variant</mat-option>
+                  <mat-option value="legacy_id">Legacy Boundary ID</mat-option>
+                </mat-select>
+              </mat-form-field>
+            </div>
+            <div>
+              <button mat-stroked-button color="primary" type="button" (click)="addAlias()">
+                Save Location Alias
+              </button>
+            </div>
           </mat-card>
 
           <mat-form-field appearance="outline" class="search-field">
@@ -262,6 +337,16 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
         background: #eef2ee;
         margin-left: 6px;
       }
+      .pilot-pill {
+        background: #e6f4eb;
+        color: #0d6538;
+      }
+      .district-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 10px 0 4px;
+      }
       .muted {
         font-size: 12px;
         color: var(--gc-text-secondary);
@@ -278,21 +363,39 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 })
 export class LocalitiesSettingsComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
+  private readonly cmsFoundation = inject(CmsFoundationService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly seedCount = GOA_LOCALITIES_SEED.length;
+  readonly entityTypeOptions = LOCATION_ENTITY_TYPES;
   readonly parentOptions = GOA_LOCALITIES_SEED.filter(
     (l) => l.level === 'taluka' || l.level === 'city_village' || l.level === 'district'
   );
 
   localities: Locality[] = [];
+  aliases: LocationAliasRecord[] = [];
   settings: AppSettings | null = null;
   localityQuery = '';
 
   newName = '';
   newLevel: LocalityLevel = 'ward';
-  newParentId = 'loc_in_ga_ng_tiswadi_panaji';
+  newEntityType: LocationEntityType = 'panchayat';
+  newParentId = 'loc_in_ga_sg_ponda';
+  newKokName = '';
+  newMrName = '';
+
+  aliasForm: {
+    locationId: string;
+    alias: string;
+    language: SupportedLanguage;
+    aliasType: LocationAliasRecord['aliasType'];
+  } = {
+    locationId: 'loc_in_ga_sg_ponda',
+    alias: '',
+    language: 'kok',
+    aliasType: 'traditional_name',
+  };
 
   async ngOnInit(): Promise<void> {
     await this.load();
@@ -300,11 +403,13 @@ export class LocalitiesSettingsComponent implements OnInit {
 
   async load(): Promise<void> {
     try {
-      const [locs, appSettings] = await Promise.all([
+      const [locs, appSettings, locAliases] = await Promise.all([
         this.adminData.fetchLocalities(),
         this.adminData.fetchAppSettings(),
+        this.cmsFoundation.fetchLocationAliases().catch(() => []),
       ]);
       this.localities = locs;
+      this.aliases = locAliases;
       this.settings = {
         ...appSettings,
         guestAccess: normalizeGuestAccessConfig(
@@ -340,13 +445,45 @@ export class LocalitiesSettingsComponent implements OnInit {
       this.snack.open('Enter a valid locality name.', 'Close', { duration: 3000 });
       return;
     }
-    await this.adminData.createLocalityNode({
+    const created = await this.adminData.createLocalityNode({
       name: this.newName,
       level: this.newLevel,
       parentId: this.newParentId,
     });
+    await this.cmsFoundation
+      .upsertLocationNode({
+        id: created.id,
+        name: created.name,
+        level: created.level,
+        parentId: created.parentId,
+        ancestors: created.ancestors,
+        entityType: this.newEntityType,
+        localizedNames: {
+          ...(this.newKokName.trim() ? { kok: this.newKokName.trim() } : {}),
+          ...(this.newMrName.trim() ? { mr: this.newMrName.trim() } : {}),
+        },
+        boundaryVersion: 1,
+      })
+      .catch(() => undefined);
     this.newName = '';
-    this.snack.open('Locality created.', 'OK', { duration: 3000 });
+    this.newKokName = '';
+    this.newMrName = '';
+    this.snack.open('Location node created.', 'OK', { duration: 3000 });
+    await this.load();
+  }
+
+  async addAlias(): Promise<void> {
+    if (this.aliasForm.alias.trim().length < 2) {
+      this.snack.open('Enter an alias name.', 'Close', { duration: 3000 });
+      return;
+    }
+    await this.cmsFoundation.addLocationAlias(this.aliasForm.locationId, {
+      alias: this.aliasForm.alias.trim(),
+      language: this.aliasForm.language,
+      aliasType: this.aliasForm.aliasType,
+    });
+    this.aliasForm.alias = '';
+    this.snack.open('Location alias saved.', 'OK', { duration: 3000 });
     await this.load();
   }
 

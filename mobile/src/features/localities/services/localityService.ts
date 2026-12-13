@@ -11,6 +11,7 @@ import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
+  resolveCanonicalLocalityId,
   type FollowedLocality,
   type Locality,
   type LocalityLevel,
@@ -38,7 +39,8 @@ function sortLocalitiesByName(items: Locality[]): Locality[] {
 }
 
 export function getSeedLocalityById(localityId: string): Locality | null {
-  const node = seedById.get(localityId);
+  const canonicalId = resolveCanonicalLocalityId(localityId);
+  const node = seedById.get(canonicalId) ?? seedById.get(localityId);
   return node ? mapSeedToLocality(node) : null;
 }
 
@@ -46,11 +48,12 @@ export function getSeedLocalityById(localityId: string): Locality | null {
  * Resolves ancestor IDs synchronously from the bundled Goa seed hierarchy.
  */
 export function getSeedLocalityAncestors(localityId: string): string[] {
-  const seeded = seedById.get(localityId);
+  const canonicalId = resolveCanonicalLocalityId(localityId);
+  const seeded = seedById.get(canonicalId) ?? seedById.get(localityId);
   if (seeded?.ancestors?.length) {
     return [...seeded.ancestors];
   }
-  return ['loc_in', 'loc_in_ga', localityId];
+  return ['loc_in', 'loc_in_ga', canonicalId];
 }
 
 /**

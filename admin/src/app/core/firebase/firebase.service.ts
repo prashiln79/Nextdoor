@@ -12,7 +12,11 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import type { UserRole } from '../../shared';
+import {
+  resolveEffectiveCmsRole,
+  type CmsRole,
+  type UserRole,
+} from '../../shared';
 import { environment } from '../../../environments/environment';
 
 @Injectable({ providedIn: 'root' })
@@ -54,6 +58,7 @@ export class FirebaseService {
     if (!user) return null;
     const token = await user.getIdTokenResult(forceRefresh);
     const role = token.claims['role'];
+    const cmsRole = token.claims['cmsRole'];
     const accountStatus = token.claims['accountStatus'];
     if (accountStatus === 'suspended' || accountStatus === 'deleted') {
       return null;
@@ -61,7 +66,28 @@ export class FirebaseService {
     if (role === 'admin' || role === 'moderator') {
       return role;
     }
+    if (typeof cmsRole === 'string' && cmsRole.length > 0) {
+      return cmsRole === 'super_admin' || cmsRole === 'admin' ? 'admin' : 'moderator';
+    }
     return null;
+  }
+
+  async getCurrentCmsRole(forceRefresh = false): Promise<CmsRole | null> {
+    const user = this.auth.currentUser ?? (await this.waitForAuthState());
+    if (!user) return null;
+    const token = await user.getIdTokenResult(forceRefresh);
+    const accountStatus = token.claims['accountStatus'];
+    if (accountStatus === 'suspended' || accountStatus === 'deleted') {
+      return null;
+    }
+    const rawRole = token.claims['role'];
+    const legacyRole: UserRole =
+      rawRole === 'admin' || rawRole === 'moderator' ? rawRole : 'user';
+    const rawCms = token.claims['cmsRole'];
+    return resolveEffectiveCmsRole(
+      legacyRole,
+      typeof rawCms === 'string' ? (rawCms as CmsRole) : null
+    );
   }
 
   async getCurrentUserRole(): Promise<UserRole> {

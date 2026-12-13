@@ -7,6 +7,12 @@ import type {
   BusinessCategory,
   CitizenReportCategory,
   CitizenReportStatus,
+  CmsContentType,
+  CmsCopyrightPolicy,
+  CmsPermission,
+  CmsRole,
+  CmsSourceRegistryType,
+  CmsWorkflowState,
   ContentReportReason,
   ContentReportStatus,
   ContentReportTargetType,
@@ -15,6 +21,7 @@ import type {
   ImageRightsStatus,
   ImportExecutionStatus,
   LocalityLevel,
+  LocationEntityType,
   MarketplaceCategory,
   ModerationStatus,
   NewsCategory,
@@ -123,8 +130,18 @@ export interface Locality {
   name: string;
   slug: string;
   level: LocalityLevel;
+  entityType?: LocationEntityType;
   parentId: string | null;
   ancestors: string[];
+  panchayatName?: string;
+  municipalityName?: string;
+  censusCode?: string;
+  pinCode?: string;
+  boundaryVersion?: number;
+  legacyIds?: string[];
+  coordinates?: { lat: number; lng: number } | null;
+  polygonGeoJson?: string | null;
+  pilotPriority?: boolean;
   localizedNames?: {
     kok?: string;
     mr?: string;
@@ -745,4 +762,120 @@ export interface AppSettings {
   };
   guestAccess?: GuestAccessConfig;
   updatedAt: TimestampMillis;
+}
+
+// ── Phase 1 Goa Connect CMS Normalized Foundation Models ───────────────────
+
+export interface CmsRoleDefinition {
+  id: CmsRole;
+  label: string;
+  description: string;
+  permissions: CmsPermission[];
+  legacyClaimRole: UserRole;
+  updatedAt: TimestampMillis;
+}
+
+export interface CmsAdminUserRecord {
+  uid: string;
+  email: string | null;
+  displayName: string;
+  cmsRole: CmsRole;
+  legacyRole: UserRole;
+  assignedLocalityIds: string[];
+  isActive: boolean;
+  assignedBy: string | null;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface LocationAliasRecord {
+  id: string;
+  locationId: string;
+  alias: string;
+  language: SupportedLanguage;
+  aliasType: 'traditional_name' | 'panchayat' | 'colony' | 'spelling_variant' | 'legacy_id';
+  createdBy: string;
+  createdAt: TimestampMillis;
+}
+
+export interface CmsCategoryRecord {
+  id: string;
+  slug: string;
+  name: string;
+  localizedNames?: {
+    kok?: string;
+    mr?: string;
+    hi?: string;
+  };
+  contentTypes: CmsContentType[];
+  mappedFeedCategory: NewsCategory;
+  requiresHumanVerification: boolean;
+  sortOrder: number;
+  isActive: boolean;
+  updatedAt: TimestampMillis;
+}
+
+export interface CmsSourceRegistryRecord {
+  id: string;
+  publisherId: string | null;
+  name: string;
+  sourceType: CmsSourceRegistryType;
+  websiteUrl: string;
+  feedUrl: string | null;
+  apiEndpoint: string | null;
+  logoUrl: string | null;
+  languages: SupportedLanguage[];
+  localityIds: string[];
+  categoryIds: string[];
+  ingestionMethod: 'rss' | 'atom' | 'api' | 'sitemap' | 'manual_monitor' | 'official_portal';
+  fetchFrequencyMinutes: number;
+  copyrightPolicy: CmsCopyrightPolicy;
+  attributionRequirement: string;
+  verificationStatus: PublisherVerificationStatus;
+  trustLevel: PublisherTrustLevel;
+  publishingMode: PublishingMode;
+  isActive: boolean;
+  lastSuccessfulFetchAt: TimestampMillis | null;
+  lastError: string | null;
+  itemsCollectedCount: number;
+  createdBy: string;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface CmsContentRecord {
+  id: string;
+  contentType: CmsContentType;
+  workflowState: CmsWorkflowState;
+  title: string;
+  summary: string;
+  body: string;
+  categoryId: string;
+  language: SupportedLanguage;
+  primaryLocalityId: string;
+  localityIds: string[];
+  sourceId: string | null;
+  sourceUrl: string | null;
+  sourceAttribution: string | null;
+  requiresHumanVerification: boolean;
+  verifiedBy: string | null;
+  verifiedAt: TimestampMillis | null;
+  scheduledAt: TimestampMillis | null;
+  publishedAt: TimestampMillis | null;
+  expiresAt: TimestampMillis | null;
+  currentVersion: number;
+  authorUid: string;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface CmsAuditLogRecord {
+  id: string;
+  actorUid: string;
+  actorCmsRole: CmsRole | 'system';
+  action: string;
+  targetCollection: string;
+  targetId: string;
+  summary: string;
+  createdAt: TimestampMillis;
 }

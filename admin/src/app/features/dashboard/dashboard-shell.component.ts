@@ -8,6 +8,7 @@ import { MatListModule } from '@angular/material/list';
 import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { signOut } from 'firebase/auth';
+import { CMS_ROLE_LABELS } from '../../shared';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 
 @Component({
@@ -37,16 +38,36 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         </div>
 
         <mat-nav-list class="nav-list">
+          <div style="padding: 8px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
+            Dashboard
+          </div>
           <a mat-list-item routerLink="overview" routerLinkActive="active-link">
             <mat-icon matListItemIcon>dashboard</mat-icon>
             <span matListItemTitle>Overview & KPIs</span>
           </a>
-          <a mat-list-item routerLink="users" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>verified_user</mat-icon>
-            <span matListItemTitle>Users & Verifications</span>
-          </a>
+
           <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            News Management
+            Content & News
+          </div>
+          <a mat-list-item routerLink="cms/content" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>inventory_2</mat-icon>
+            <span matListItemTitle>Content Management</span>
+          </a>
+          <a mat-list-item routerLink="cms/studio" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>edit_square</mat-icon>
+            <span matListItemTitle>Content Studio</span>
+          </a>
+          <a mat-list-item routerLink="news/published" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>newspaper</mat-icon>
+            <span matListItemTitle>Published News</span>
+          </a>
+          <a mat-list-item routerLink="news/queue" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>fact_check</mat-icon>
+            <span matListItemTitle>Editorial Queue</span>
+          </a>
+
+          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
+            News Sources
           </div>
           <a mat-list-item routerLink="news/publishers" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified</mat-icon>
@@ -54,35 +75,43 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           </a>
           <a mat-list-item routerLink="news/sources" routerLinkActive="active-link">
             <mat-icon matListItemIcon>rss_feed</mat-icon>
-            <span matListItemTitle>News Sources</span>
-          </a>
-          <a mat-list-item routerLink="news/queue" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>fact_check</mat-icon>
-            <span matListItemTitle>Import Queue</span>
-          </a>
-          <a mat-list-item routerLink="news/published" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>newspaper</mat-icon>
-            <span matListItemTitle>Published News</span>
-          </a>
-          <a mat-list-item routerLink="news/settings" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>tune</mat-icon>
-            <span matListItemTitle>Publishing Settings</span>
+            <span matListItemTitle>Sources & Feeds</span>
           </a>
           <a mat-list-item routerLink="news/logs" routerLinkActive="active-link">
             <mat-icon matListItemIcon>history</mat-icon>
-            <span matListItemTitle>Import Logs</span>
+            <span matListItemTitle>Fetch Logs</span>
+          </a>
+
+          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
+            Community & Civic
+          </div>
+          <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>gavel</mat-icon>
+            <span matListItemTitle>Moderation & Alerts</span>
           </a>
           <a mat-list-item routerLink="reports" routerLinkActive="active-link">
             <mat-icon matListItemIcon>report_problem</mat-icon>
             <span matListItemTitle>Citizen Reports</span>
           </a>
-          <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>gavel</mat-icon>
-            <span matListItemTitle>Moderation & Alerts</span>
+          <a mat-list-item routerLink="users" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>verified_user</mat-icon>
+            <span matListItemTitle>Users & Verifications</span>
           </a>
+
+          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
+            Locality & System
+          </div>
           <a mat-list-item routerLink="localities" routerLinkActive="active-link">
             <mat-icon matListItemIcon>map</mat-icon>
             <span matListItemTitle>Localities & Flags</span>
+          </a>
+          <a mat-list-item routerLink="news/settings" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>tune</mat-icon>
+            <span matListItemTitle>Publishing Settings</span>
+          </a>
+          <a mat-list-item routerLink="cms/settings" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
+            <span matListItemTitle>CMS Roles & Audit</span>
           </a>
         </mat-nav-list>
       </mat-sidenav>
@@ -214,8 +243,8 @@ export class DashboardShellComponent implements OnInit {
   async ngOnInit(): Promise<void> {
     const user = this.fb.auth.currentUser;
     this.staffEmail = user?.email ?? user?.uid ?? '';
-    const role = await this.fb.getCurrentStaffRole(false);
-    this.staffRoleLabel = (role ?? 'staff').toUpperCase();
+    const cmsRole = await this.fb.getCurrentCmsRole(false);
+    this.staffRoleLabel = cmsRole ? CMS_ROLE_LABELS[cmsRole].toUpperCase() : 'STAFF';
     this.cdr.detectChanges();
   }
 
