@@ -79,6 +79,7 @@ export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = {
   id: 'global',
   pauseAllAutoPublishing: false,
   scheduledSyncEnabled: true,
+  communityPostSchedulingEnabled: false,
   defaultSyncFrequencyMinutes: 30,
   defaultMaxArticlesPerSync: 20,
   respectRobotsTxt: true,

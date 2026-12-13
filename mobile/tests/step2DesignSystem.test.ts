@@ -14,18 +14,18 @@ import {
 } from '../src/design-system/tokens';
 import en from '../src/i18n/locales/en.json';
 import { APP_LINKING_CONFIG } from '../src/navigation/linking';
-import { getCategoryFallbackIcon } from '../src/design-system/categoryImageFallback';
+import { getCategoryFallbackIconName } from '../src/design-system/categoryImageFallbackMap';
 
 console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
 
 // Category-image icon lookup is centralized and unknown categories use the image fallback.
 {
   assert.equal(
-    getCategoryFallbackIcon('government-notice'),
-    getCategoryFallbackIcon('official_update')
+    getCategoryFallbackIconName('government-notice'),
+    getCategoryFallbackIconName('official_update')
   );
-  assert.equal(getCategoryFallbackIcon('unmapped_category'), getCategoryFallbackIcon('image'));
-  assert.notEqual(getCategoryFallbackIcon('roads'), getCategoryFallbackIcon('image'));
+  assert.equal(getCategoryFallbackIconName('unmapped_category'), getCategoryFallbackIconName('image'));
+  assert.notEqual(getCategoryFallbackIconName('roads'), getCategoryFallbackIconName('image'));
   console.log('PASS: Category image fallback mapping and unknown-category default verified');
 }
 

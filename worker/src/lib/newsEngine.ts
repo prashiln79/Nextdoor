@@ -385,6 +385,7 @@ export interface PublishingSettingsRecord {
   id: string;
   pauseAllAutoPublishing: boolean;
   scheduledSyncEnabled: boolean;
+  communityPostSchedulingEnabled: boolean;
   defaultSyncFrequencyMinutes: number;
   defaultMaxArticlesPerSync: number;
   respectRobotsTxt: boolean;
@@ -407,6 +408,7 @@ export const DEFAULT_PUBLISHING_SETTINGS: PublishingSettingsRecord = {
   id: 'global',
   pauseAllAutoPublishing: false,
   scheduledSyncEnabled: true,
+  communityPostSchedulingEnabled: false,
   defaultSyncFrequencyMinutes: 30,
   defaultMaxArticlesPerSync: 20,
   respectRobotsTxt: true,

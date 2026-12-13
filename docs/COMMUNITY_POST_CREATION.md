@@ -12,7 +12,6 @@ In **Community & Civic → Moderation & Alerts → Community Posts**, authorized
 | --- | --- | --- |
 | Draft | `under_review` | Hidden |
 | Pending Approval | `under_review` | Hidden |
-| Scheduled | `under_review` | Hidden until scheduled publication |
 | Published | `active` | Shown according to public/locality feed rules |
 | Hidden | `hidden` | Hidden |
 | Archived | `removed` | Hidden |
@@ -25,14 +24,14 @@ The UI accepts up to 10 images, 10 MB each. Images are resized and JPEG compress
 - Verified organization and government identities require an active verified publisher, verified identity and authorization tracks, and an authorized user UID. A reviewer records that UID and evidence URL in the publisher authorization verification flow; a reviewer cannot authorize their own account. Government identities must use government department or local authority publisher types.
 - A community contributor can publish as their own contributor identity or as an explicitly authorized account.
 - Admin managed posts keep the acting Firebase UID in `authorId` and show the verified publishing identity separately, so profile identity is not forged.
-- `moderate_community` is required to create/edit drafts and manage posts; `publish_community_post` is additionally required for immediate or scheduled publication.
+- `moderate_community` is required to create/edit drafts and manage posts; `publish_community_post` is additionally required for immediate publication. Scheduled publication is disabled by default and can be enabled in News Publishing Settings.
 
 Every save and transition records the actor and state in `communityPostHistory` and the CMS audit log. Existing moderation actions still operate on the same post document and synchronize admin managed workflow state.
 
 ## Scheduled publication
 
-The existing daily cron continues to run news ingestion once per day. A second cron, `0 * * * *`, processes at most 10 due community posts per invocation using a single-field `scheduledAt` query. Posts publish within about one hour of their selected time. A short-lived Firestore claim prevents overlapping cron invocations from publishing the same post twice; failed claims expire for the next hourly run. This uses two of Cloudflare's maximum five Cron Triggers.
+Scheduled community posts are disabled by default in **News Publishing Settings**. When disabled, the composer hides the Scheduled option and the Worker rejects scheduled post writes. If an administrator enables the setting, up to 10 due posts are processed alongside the existing daily Cron run; publication can be delayed by up to one day. This avoids a separate hourly Cron Trigger. A short-lived Firestore claim prevents duplicate publication.
 
 ## Deployment
 
-Deploy the Worker after the CMS API and hourly trigger are included, then deploy the admin application with the same Worker URL. Publish and refresh the Firestore security rules in `docs/firestore-security.rules` where those rules are maintained. Confirm the Worker has its existing Firebase service account secret and R2 bindings configured. No new Cloudflare product or paid plan is required.
+Deploy the Worker and admin application with the same Worker URL. Publish and refresh the Firestore security rules in `docs/firestore-security.rules` where those rules are maintained. Confirm the Worker has its existing Firebase service account secret and R2 bindings configured. No new Cloudflare product or paid plan is required.

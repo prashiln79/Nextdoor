@@ -138,12 +138,12 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                     <mat-option value="draft">Draft</mat-option>
                     <mat-option value="pending_approval">Pending Approval</mat-option>
                     <mat-option value="published">Publish Now</mat-option>
-                    <mat-option value="scheduled">Scheduled</mat-option>
+                    @if (communityPostSchedulingEnabled) { <mat-option value="scheduled">Scheduled</mat-option> }
                   </mat-select>
                 </mat-form-field>
-                @if (communityWorkflowState === 'scheduled') {
+                @if (communityPostSchedulingEnabled && communityWorkflowState === 'scheduled') {
                   <mat-form-field appearance="outline"><mat-label>Publish date and time</mat-label><input matInput type="datetime-local" [(ngModel)]="communityScheduledAtInput" /></mat-form-field>
-                  <p class="muted">Scheduled posts are checked hourly, so publication may occur within about one hour after this time.</p>
+                  <p class="muted">Scheduled posts are checked once per day, so publication may be delayed by up to one day.</p>
                 }
               </div>
               <mat-form-field appearance="outline">
@@ -412,6 +412,7 @@ export class ModerationAlertsComponent implements OnInit {
   communityLocationId = 'loc_in_ga';
   communityVisibility: 'public' | 'locality' = 'public';
   communityWorkflowState: NonNullable<Post['workflowState']> = 'draft';
+  communityPostSchedulingEnabled = false;
   communityScheduledAtInput = '';
   communityBody = '';
   communityLinksText = '';
@@ -482,10 +483,11 @@ export class ModerationAlertsComponent implements OnInit {
     void Promise.all([
       this.adminData.fetchCommunityPostIdentities(),
       this.adminData.fetchAdminCommunityPosts(),
-    ]).then(([identities, managedPosts]) => {
-        this.communityIdentities = identities;
-        if (!identities.some((identity) => identity.id === this.communityIdentityId)) {
-          this.communityIdentityId = identities[0]?.id ?? '';
+    ]).then(([identityResult, managedPosts]) => {
+        this.communityIdentities = identityResult.identities;
+        this.communityPostSchedulingEnabled = identityResult.communityPostSchedulingEnabled;
+        if (!identityResult.identities.some((identity) => identity.id === this.communityIdentityId)) {
+          this.communityIdentityId = identityResult.identities[0]?.id ?? '';
         }
         const managedById = new Map(managedPosts.map((post) => [post.id, post]));
         this.posts = [...managedById.values(), ...this.posts.filter((post) => !managedById.has(post.id))];
@@ -502,7 +504,9 @@ export class ModerationAlertsComponent implements OnInit {
     this.communityCategory = post.categoryTag ?? 'general_community';
     this.communityLocationId = post.localityId;
     this.communityVisibility = post.visibility === 'public' ? 'public' : 'locality';
-    this.communityWorkflowState = post.workflowState ?? (post.moderationStatus === 'active' ? 'published' : 'draft');
+    this.communityWorkflowState = post.workflowState === 'scheduled' && !this.communityPostSchedulingEnabled
+      ? 'draft'
+      : post.workflowState ?? (post.moderationStatus === 'active' ? 'published' : 'draft');
     this.communityScheduledAtInput = post.scheduledAt
       ? new Date(post.scheduledAt - new Date(post.scheduledAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
       : '';
