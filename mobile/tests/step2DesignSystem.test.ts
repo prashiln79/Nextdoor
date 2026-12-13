@@ -14,8 +14,20 @@ import {
 } from '../src/design-system/tokens';
 import en from '../src/i18n/locales/en.json';
 import { APP_LINKING_CONFIG } from '../src/navigation/linking';
+import { getCategoryFallbackIcon } from '../src/design-system/categoryImageFallback';
 
 console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
+
+// Category-image icon lookup is centralized and unknown categories use the image fallback.
+{
+  assert.equal(
+    getCategoryFallbackIcon('government-notice'),
+    getCategoryFallbackIcon('official_update')
+  );
+  assert.equal(getCategoryFallbackIcon('unmapped_category'), getCategoryFallbackIcon('image'));
+  assert.notEqual(getCategoryFallbackIcon('roads'), getCategoryFallbackIcon('image'));
+  console.log('PASS: Category image fallback mapping and unknown-category default verified');
+}
 
 // 1. Verify Nextdoor-inspired theme tokens & light/dark resolution
 {

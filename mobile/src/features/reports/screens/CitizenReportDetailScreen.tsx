@@ -31,7 +31,7 @@ import {
 } from '../../../shared';
 import {
   AppInput,
-  CachedImage,
+  CategoryImage,
   EmptyState,
   ErrorState,
   LoadingSkeleton,
@@ -279,8 +279,10 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
                     setGalleryOpen(true);
                   }}
                 >
-                  <CachedImage
+                  <CategoryImage
                     uri={m.thumbUrl || m.url}
+                    category={report.category}
+                    accessibilityLabel={report.title}
                     recyclingKey={m.mediaId}
                     style={[styles.mediaThumb, { borderRadius: radii.md, backgroundColor: colors.surfaceMuted }]}
                   />
@@ -565,6 +567,7 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
       <MediaGalleryViewer
         visible={galleryOpen}
         media={report.media}
+        category={report.category}
         initialIndex={galleryIndex}
         onClose={() => setGalleryOpen(false)}
       />

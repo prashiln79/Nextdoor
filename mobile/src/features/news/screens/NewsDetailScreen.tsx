@@ -31,7 +31,7 @@ import {
 import {
   AppButton,
   AppInput,
-  CachedImage,
+  CategoryImage,
   EmptyState,
   ErrorState,
   LoadingSkeleton,
@@ -261,13 +261,13 @@ export function NewsDetailScreen(): React.JSX.Element {
           {/* Headline & Permitted Excerpt */}
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
 
-          {article.thumbnailUrl ? (
-            <CachedImage
-              uri={article.thumbnailUrl}
-              recyclingKey={article.id}
-              style={[styles.heroImage, { borderRadius: radii.md, backgroundColor: colors.surfaceMuted }]}
-            />
-          ) : null}
+          <CategoryImage
+            uri={article.thumbnailUrl}
+            category={article.category}
+            accessibilityLabel={article.headline}
+            recyclingKey={article.id}
+            style={[styles.heroImage, { borderRadius: radii.md }]}
+          />
 
           <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24 }]}>
             {article.excerpt}

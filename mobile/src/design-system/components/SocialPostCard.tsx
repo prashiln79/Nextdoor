@@ -11,10 +11,10 @@ import { formatRelativeTime, type Post } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import {
-  CachedImage,
   CachedVideoPoster,
   computeClampedAspectRatio,
 } from './CachedImage';
+import { CategoryImage } from './CategoryImage';
 import { StatusPill } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -195,6 +195,7 @@ export function SocialPostCard({
           <View style={{ marginTop: spacing.md }}>
             <CachedVideoPoster
               thumbnailUri={post.media[0].thumbUrl ?? post.media[0].url}
+              category={post.categoryTag ?? 'image'}
               durationSec={post.media[0].durationSec}
               aspectRatio={computeClampedAspectRatio(
                 post.media[0].width,
@@ -211,8 +212,9 @@ export function SocialPostCard({
             accessibilityRole="button"
             accessibilityLabel="View attached photo"
           >
-            <CachedImage
+            <CategoryImage
               uri={post.media[0].thumbUrl ?? post.media[0].url}
+              category={post.categoryTag ?? 'image'}
               accessibilityLabel="Post attachment"
               recyclingKey={post.media[0].mediaId || post.id}
               aspectRatio={computeClampedAspectRatio(
@@ -241,8 +243,9 @@ export function SocialPostCard({
               accessibilityRole="button"
               accessibilityLabel={`View photo ${idx + 1} of ${post.media.length}`}
             >
-              <CachedImage
+              <CategoryImage
                 uri={item.thumbUrl ?? item.url}
+                category={post.categoryTag ?? 'image'}
                 accessibilityLabel={`Post image ${idx + 1}`}
                 recyclingKey={item.mediaId || item.objectKey || `${post.id}_${idx}`}
                 style={[

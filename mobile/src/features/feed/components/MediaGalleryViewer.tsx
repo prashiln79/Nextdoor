@@ -13,11 +13,12 @@ import {
 import { Play, X } from 'lucide-react-native';
 import type { MediaAttachment } from '../../../shared';
 import { performanceTracker } from '../../../cache/performanceMetrics';
-import { AppButton, CachedImage, useTheme } from '../../../design-system';
+import { AppButton, CachedImage, CategoryImage, useTheme } from '../../../design-system';
 
 export interface MediaGalleryViewerProps {
   visible: boolean;
   media: readonly MediaAttachment[];
+  category?: string | null;
   initialIndex?: number;
   onClose: () => void;
 }
@@ -25,6 +26,7 @@ export interface MediaGalleryViewerProps {
 export function MediaGalleryViewer({
   visible,
   media,
+  category = 'image',
   initialIndex = 0,
   onClose,
 }: MediaGalleryViewerProps): React.JSX.Element {
@@ -83,8 +85,9 @@ export function MediaGalleryViewer({
             >
               {item.type === 'video' ? (
                 <View style={styles.videoCard}>
-                  <CachedImage
+                  <CategoryImage
                     uri={item.thumbUrl ?? item.url}
+                    category={category}
                     contentFit="contain"
                     style={styles.videoPoster}
                     onLoadDurationMs={(ms) => performanceTracker.recordImageLoad(ms)}
@@ -99,9 +102,9 @@ export function MediaGalleryViewer({
                   </View>
                 </View>
               ) : (
-                <CachedImage
+                <CategoryImage
                   uri={item.url}
-                  thumbnailUri={item.thumbUrl}
+                  category={category}
                   contentFit="contain"
                   recyclingKey={item.mediaId || item.objectKey}
                   style={styles.fullImage}
