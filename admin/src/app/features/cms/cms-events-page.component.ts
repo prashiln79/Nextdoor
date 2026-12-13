@@ -165,6 +165,8 @@ export class CmsEventsPageComponent implements OnInit {
       const res = await this.cms.fetchEvents();
       this.series = res.series;
       this.occurrences = res.occurrences;
+    } catch (error) {
+      this.showWorkerError(error);
     } finally {
       this.busy = false;
       this.cdr.detectChanges();
@@ -177,10 +179,20 @@ export class CmsEventsPageComponent implements OnInit {
       const res = await this.cms.seedGoaFestivals();
       this.snack.open(`Seeded ${res.seeded} Goa festivals.`, 'OK', { duration: 3000 });
       await this.load();
+    } catch (error) {
+      this.showWorkerError(error);
     } finally {
       this.busy = false;
       this.cdr.detectChanges();
     }
+  }
+
+  private showWorkerError(error: unknown): void {
+    const message = error instanceof Error ? error.message : 'Request failed.';
+    const deploymentHint = /Method not allowed|Route not found/i.test(message)
+      ? ' The deployed Worker may be out of date; deploy the current worker code.'
+      : '';
+    this.snack.open(`${message}${deploymentHint}`, 'Dismiss', { duration: 8000 });
   }
 
   async addEvent(): Promise<void> {
