@@ -107,8 +107,63 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
         <div class="tab-body stack">
           <div class="row-between">
             <h2>Community Management</h2>
-            <button mat-flat-button color="primary" type="button" (click)="openCommunityComposer()">Create Community Post</button>
+            <div class="action-row">
+              <button mat-stroked-button type="button" (click)="openCommunityBulkComposer()">Bulk Create from JSON</button>
+              <button mat-flat-button color="primary" type="button" (click)="openCommunityComposer()">Create Community Post</button>
+            </div>
           </div>
+          @if (communityBulkOpen) {
+            <mat-card class="panel stack">
+              <h3>Bulk Create Community Posts</h3>
+              <p class="muted">Paste a JSON array of up to 10 text posts. Choose one publishing account and status for the batch. Each item needs a body; category and location can be set per post.</p>
+              <div class="form-grid">
+                <mat-form-field appearance="outline">
+                  <mat-label>Publish as</mat-label>
+                  <mat-select [(ngModel)]="communityBulkIdentityId" (ngModelChange)="resetCommunityBulkPreview()">
+                    @for (identity of communityIdentities; track identity.id) { <mat-option [value]="identity.id">{{ identity.label }}</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Publishing status for batch</mat-label>
+                  <mat-select [(ngModel)]="communityBulkWorkflowState" (ngModelChange)="resetCommunityBulkPreview()">
+                    <mat-option value="draft">Draft</mat-option>
+                    <mat-option value="pending_approval">Pending Approval</mat-option>
+                    <mat-option value="published">Publish Now</mat-option>
+                  </mat-select>
+                </mat-form-field>
+              </div>
+              <mat-form-field appearance="outline">
+                <mat-label>Posts JSON</mat-label>
+                <textarea matInput rows="12" [(ngModel)]="communityBulkJson" (ngModelChange)="resetCommunityBulkPreview()" placeholder='[{"body":"Welcome to Goa Connect!","categoryTag":"community_announcements","locationId":"loc_in_ga"}]'></textarea>
+              </mat-form-field>
+              <p class="muted">Allowed fields: <code>body</code> (required), <code>categoryTag</code>, <code>locationId</code>, <code>externalLinks</code> (array of up to 5 URLs). Missing category/location use the defaults below.</p>
+              <div class="form-grid">
+                <mat-form-field appearance="outline">
+                  <mat-label>Default category</mat-label>
+                  <mat-select [(ngModel)]="communityBulkDefaultCategory" (ngModelChange)="resetCommunityBulkPreview()">
+                    @for (category of communityCategories; track category.id) { <mat-option [value]="category.id">{{ category.label }}</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Default location</mat-label>
+                  <mat-select [(ngModel)]="communityBulkDefaultLocationId" (ngModelChange)="resetCommunityBulkPreview()">
+                    @for (loc of communityLocations; track loc.id) { <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level.replace('_', ' ') }})</mat-option> }
+                  </mat-select>
+                </mat-form-field>
+              </div>
+              @if (communityBulkValidationMessage) { <p class="muted">{{ communityBulkValidationMessage }}</p> }
+              @if (communityBulkResults.length) { <div class="stack"><strong>Import results</strong>@for (result of communityBulkResults; track $index) { <p class="muted">{{ result }}</p> }</div> }
+              <div class="action-row">
+                <button mat-stroked-button type="button" [disabled]="savingCommunityBulk" (click)="validateCommunityBulkJson()">Validate JSON</button>
+                @if (communityBulkRows.length) {
+                  <button mat-flat-button color="primary" type="button" [disabled]="savingCommunityBulk || !communityBulkIdentityId" (click)="createCommunityBulkPosts()">
+                    {{ savingCommunityBulk ? 'Creating…' : 'Create ' + communityBulkRows.length + ' Posts' }}
+                  </button>
+                }
+                <button mat-stroked-button type="button" [disabled]="savingCommunityBulk" (click)="closeCommunityBulkComposer()">Close</button>
+              </div>
+            </mat-card>
+          }
           @if (communityComposerOpen) {
             <mat-card class="panel stack">
               <h3>{{ editingCommunityPost ? 'Edit Community Post' : 'Create Community Post' }}</h3>
@@ -420,6 +475,16 @@ export class ModerationAlertsComponent implements OnInit {
   communityMedia: MediaAttachment[] = [];
   editingCommunityPost: Post | null = null;
   communityDraftPostId = '';
+  communityBulkOpen = false;
+  savingCommunityBulk = false;
+  communityBulkJson = '';
+  communityBulkIdentityId = '';
+  communityBulkDefaultCategory = 'community_announcements';
+  communityBulkDefaultLocationId = 'loc_in_ga';
+  communityBulkWorkflowState: 'draft' | 'pending_approval' | 'published' = 'draft';
+  communityBulkRows: Array<{ body: string; categoryTag: string; locationId: string; externalLinks: string[]; postId: string }> = [];
+  communityBulkValidationMessage = '';
+  communityBulkResults: string[] = [];
 
   contentReports: ContentReport[] = [];
   posts: Post[] = [];
@@ -493,6 +558,107 @@ export class ModerationAlertsComponent implements OnInit {
         this.posts = [...managedById.values(), ...this.posts.filter((post) => !managedById.has(post.id))];
         this.cdr.detectChanges();
       }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }));
+  }
+
+  openCommunityBulkComposer(): void {
+    this.communityBulkOpen = true;
+    this.communityBulkRows = [];
+    this.communityBulkValidationMessage = '';
+    this.communityBulkResults = [];
+    void this.adminData.fetchCommunityPostIdentities().then((result) => {
+      this.communityIdentities = result.identities;
+      this.communityPostSchedulingEnabled = result.communityPostSchedulingEnabled;
+      if (!result.identities.some((identity) => identity.id === this.communityBulkIdentityId)) {
+        this.communityBulkIdentityId = result.identities[0]?.id ?? '';
+      }
+      this.cdr.detectChanges();
+    }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }));
+  }
+
+  resetCommunityBulkPreview(): void {
+    this.communityBulkRows = [];
+    this.communityBulkValidationMessage = '';
+  }
+
+  closeCommunityBulkComposer(): void {
+    this.communityBulkOpen = false;
+    this.communityBulkRows = [];
+  }
+
+  async validateCommunityBulkJson(): Promise<void> {
+    this.resetCommunityBulkPreview();
+    try {
+      if (this.communityBulkJson.length > 100_000) throw new Error('JSON must be 100 KB or smaller.');
+      const parsed: unknown = JSON.parse(this.communityBulkJson);
+      if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 10) {
+        throw new Error('Paste a JSON array containing between 1 and 10 posts.');
+      }
+      const allowedKeys = new Set(['body', 'categoryTag', 'locationId', 'externalLinks']);
+      const categoryIds = new Set(this.communityCategories.map((item) => item.id));
+      const locationIds = new Set(this.communityLocations.map((item) => item.id));
+      const rows = await Promise.all(parsed.map(async (value, index) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Post ${index + 1} must be a JSON object.`);
+        const item = value as Record<string, unknown>;
+        const unexpected = Object.keys(item).find((key) => !allowedKeys.has(key));
+        if (unexpected) throw new Error(`Post ${index + 1} has unsupported field: ${unexpected}.`);
+        const body = typeof item['body'] === 'string' ? item['body'].trim() : '';
+        if (!body || body.length > 3000) throw new Error(`Post ${index + 1} needs body text up to 3,000 characters.`);
+        const categoryTag = typeof item['categoryTag'] === 'string' ? item['categoryTag'] : this.communityBulkDefaultCategory;
+        if (!categoryIds.has(categoryTag)) throw new Error(`Post ${index + 1} has an unknown category.`);
+        const locationId = typeof item['locationId'] === 'string' ? item['locationId'] : this.communityBulkDefaultLocationId;
+        if (!locationIds.has(locationId)) throw new Error(`Post ${index + 1} has an unknown Goa location.`);
+        const linksValue = item['externalLinks'] ?? [];
+        if (!Array.isArray(linksValue) || linksValue.length > 5 || linksValue.some((link) => typeof link !== 'string')) {
+          throw new Error(`Post ${index + 1} externalLinks must be an array of up to 5 URLs.`);
+        }
+        const externalLinks = linksValue.map((link) => (link as string).trim()).filter(Boolean);
+        const stableData = JSON.stringify({ body, categoryTag, locationId, externalLinks, identity: this.communityBulkIdentityId });
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stableData));
+        const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 24);
+        return { body, categoryTag, locationId, externalLinks, postId: `post_admin_bulk_${hash}` };
+      }));
+      if (new Set(rows.map((row) => row.postId)).size !== rows.length) throw new Error('Two posts have identical content and metadata; remove or change the duplicate before importing.');
+      this.communityBulkRows = rows;
+      this.communityBulkValidationMessage = `${rows.length} posts validated. Create will use the selected publisher and status. Repeating this same import is idempotent.`;
+    } catch (err) {
+      this.communityBulkValidationMessage = err instanceof Error ? err.message : 'Invalid JSON input.';
+    }
+  }
+
+  async createCommunityBulkPosts(): Promise<void> {
+    if (this.savingCommunityBulk || !this.communityBulkRows.length || !this.communityBulkIdentityId) return;
+    this.savingCommunityBulk = true;
+    this.communityBulkResults = [];
+    let succeeded = 0;
+    try {
+      for (let index = 0; index < this.communityBulkRows.length; index += 1) {
+        const row = this.communityBulkRows[index]!;
+        try {
+          await this.adminData.saveAdminCommunityPost({
+            postId: row.postId,
+            body: row.body,
+            locationId: row.locationId,
+            categoryTag: row.categoryTag,
+            externalLinks: row.externalLinks,
+            media: [],
+            visibility: row.locationId === 'loc_in_ga' ? 'public' : 'locality',
+            workflowState: this.communityBulkWorkflowState,
+            scheduledAt: null,
+            publisherIdentityId: this.communityBulkIdentityId,
+          });
+          succeeded += 1;
+          this.communityBulkResults.push(`Post ${index + 1}: created or already imported.`);
+        } catch (err) {
+          this.communityBulkResults.push(`Post ${index + 1}: ${err instanceof Error ? err.message : 'failed to create.'}`);
+        }
+        this.cdr.detectChanges();
+      }
+      this.communityBulkValidationMessage = `${succeeded} of ${this.communityBulkRows.length} posts created or already existed. You can retry safely; previously completed posts use stable IDs.`;
+      if (succeeded) await this.load();
+    } finally {
+      this.savingCommunityBulk = false;
+      this.cdr.detectChanges();
+    }
   }
 
   editCommunityPost(post: Post): void {
