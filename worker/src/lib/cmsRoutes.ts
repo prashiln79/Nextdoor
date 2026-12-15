@@ -27,6 +27,12 @@ import {
   type VerifiedGoaSourceSeedRecord,
 } from './cmsFoundation';
 import { PolicyError } from './mediaPolicy';
+import {
+  DEFAULT_FREE_TIER_THRESHOLDS,
+  ExecutionBudgetTracker,
+  evaluateCostStatus,
+  paginateArray,
+} from './freeTierGuard';
 import { assertSafeExternalUrl } from './urlSecurity';
 import {
   buildMobileAlertProjection,
@@ -174,7 +180,11 @@ export async function handleCmsFoundationRoutes(params: {
       permissions: CMS_ROLE_PERMISSIONS[roleId],
       legacyClaimRole: mapCmsRoleToLegacyUserRole(roleId),
     }));
-    return respond(200, { roles, languages: SUPPORTED_CMS_LANGUAGES });
+    return respond(
+      200,
+      { roles, languages: SUPPORTED_CMS_LANGUAGES },
+      { 'Cache-Control': 'public, max-age=300' }
+    );
   }
 
   // 2. Bootstrap Phase 1 normalized foundation collections in Firestore (idempotent)
@@ -334,7 +344,11 @@ export async function handleCmsFoundationRoutes(params: {
     );
     const items = existing.length > 0 ? existing : buildDefaultCmsCategories();
     items.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-    return respond(200, { items, languages: SUPPORTED_CMS_LANGUAGES });
+    return respond(
+      200,
+      { items, languages: SUPPORTED_CMS_LANGUAGES },
+      { 'Cache-Control': 'public, max-age=300' }
+    );
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/cms/categories') {
@@ -565,7 +579,12 @@ export async function handleCmsFoundationRoutes(params: {
       );
     }
     items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    return respond(200, { items });
+    const page = paginateArray(
+      items,
+      url.searchParams.get('limit'),
+      url.searchParams.get('offset')
+    );
+    return respond(200, page, { 'Cache-Control': 'no-store' });
   }
 
   const contentDetailMatch = /^\/v1\/admin\/cms\/content\/([^/]+)$/.exec(pathname);
@@ -1277,6 +1296,29 @@ export async function handleCmsFoundationRoutes(params: {
         title: body.title ?? '',
         body: body.body ?? '',
       })
+    );
+  }
+
+  // 11b. Free-Tier Cost & Quota Status
+  if (request.method === 'GET' && pathname === '/v1/admin/cms/cost-status') {
+    assertCmsPermission(user, 'view_dashboard');
+    const tracker = new ExecutionBudgetTracker();
+    const status = evaluateCostStatus({
+      dailyRequests: 0,
+      lastCpuMs: tracker.elapsedMs(),
+    });
+    return respond(
+      200,
+      {
+        plan: 'Cloudflare Workers Free ($0/month)',
+        status,
+        thresholds: DEFAULT_FREE_TIER_THRESHOLDS,
+        cronTriggersConfigured: 1,
+        maxCronTriggersAllowed: 5,
+        cloudflareDashboardUrl: 'https://dash.cloudflare.com/',
+        note: 'Account-wide daily request and CPU totals must be verified in Cloudflare Dashboard Analytics.',
+      },
+      { 'Cache-Control': 'no-store' }
     );
   }
 
