@@ -275,4 +275,8 @@ export class CmsFoundationService {
   async suggestAiDraft(payload: { title: string; body: string }): Promise<Record<string, unknown>> {
     return this.fb.callWorker('/v1/admin/cms/ai/suggest', payload, 'POST');
   }
+
+  async fetchCostStatus(): Promise<Record<string, unknown>> {
+    return this.fb.callWorker('/v1/admin/cms/cost-status', undefined, 'GET');
+  }
 }

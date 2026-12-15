@@ -153,6 +153,38 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
           </mat-card>
         </div>
       </mat-tab>
+      <mat-tab label="Free-Tier Cost & Quotas">
+        <div class="tab-body stack">
+          <mat-card class="panel stack">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+              <div>
+                <h2>{{ costStatus['plan'] || 'Cloudflare Workers Free ($0/month)' }}</h2>
+                <div class="muted">{{ costStatus['note'] || 'Verify account-wide usage in Cloudflare Dashboard Analytics.' }}</div>
+              </div>
+              <span class="pill">{{ costStatus['status'] || 'NORMAL' }}</span>
+            </div>
+            <div class="kpi-grid">
+              <mat-card class="kpi">
+                <div class="kpi-num">70k / 85k / 100k</div>
+                <div class="muted">Daily Requests (Warn / Crit / Ceiling)</div>
+              </mat-card>
+              <mat-card class="kpi">
+                <div class="kpi-num">7ms / 9ms / 10ms</div>
+                <div class="muted">CPU Time (Warn / Crit / Ceiling)</div>
+              </mat-card>
+              <mat-card class="kpi">
+                <div class="kpi-num">{{ costStatus['cronTriggersConfigured'] ?? 1 }} / {{ costStatus['maxCronTriggersAllowed'] ?? 5 }}</div>
+                <div class="muted">Cron Triggers Used</div>
+              </mat-card>
+            </div>
+            <div>
+              <a mat-stroked-button color="primary" href="https://dash.cloudflare.com/" target="_blank" rel="noopener">
+                Open Cloudflare Dashboard Analytics
+              </a>
+            </div>
+          </mat-card>
+        </div>
+      </mat-tab>
     </mat-tab-group>
   `,
   styles: [
@@ -205,6 +237,7 @@ export class CmsOperationsPageComponent implements OnInit {
   contributors: Record<string, unknown>[] = [];
   moderationCases: Record<string, unknown>[] = [];
   aiResult: Record<string, unknown> | null = null;
+  costStatus: Record<string, unknown> = {};
 
   contribForm = { uid: '', displayName: '' };
   aiInput = { title: '', body: '' };
@@ -216,16 +249,18 @@ export class CmsOperationsPageComponent implements OnInit {
   async load(): Promise<void> {
     this.busy = true;
     try {
-      const [an, cl, co, mc] = await Promise.all([
+      const [an, cl, co, mc, cs] = await Promise.all([
         this.cms.fetchAnalytics().catch(() => ({})),
         this.cms.fetchClusters().catch(() => []),
         this.cms.fetchContributors().catch(() => []),
         this.cms.fetchModerationCases().catch(() => []),
+        this.cms.fetchCostStatus().catch(() => ({})),
       ]);
       this.analytics = an;
       this.clusters = cl;
       this.contributors = co;
       this.moderationCases = mc;
+      this.costStatus = cs;
     } finally {
       this.busy = false;
       this.cdr.detectChanges();
