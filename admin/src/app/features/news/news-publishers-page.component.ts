@@ -898,7 +898,10 @@ import {
           </mat-form-field>
           <mat-form-field appearance="outline">
             <mat-label>Publishing Mode</mat-label>
-            <mat-select [(ngModel)]="editPublishingMode">
+            <mat-select
+              [(ngModel)]="editPublishingMode"
+              (selectionChange)="editAutoPublishEnabled = editPublishingMode === 'AUTO_PUBLISH'"
+            >
               @for (m of publishingModes; track m) {
                 <mat-option [value]="m">{{ m }}</mat-option>
               }
