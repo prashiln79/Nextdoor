@@ -24,14 +24,15 @@ import {
   DEFAULT_PUBLISHER_TYPES,
   DEFAULT_PUBLISHING_SETTINGS,
   detectDuplicateArticle,
+  detectGoaLocalitiesForNews,
   evaluateArticleValidationAndDecision,
   getPublishingSettings,
   isNewsOnlyPublisherSource,
   mapRawCategoryToFeedCategory,
-  matchConservativeGoaLocality,
   recordPublisherAuditLog,
   runScheduledNewsSyncCycle,
   syncPublisherSource,
+  type LocationAliasHint,
   type NewsArticleRecord,
   type NewsFeedCategory,
   type PublisherRecord,
@@ -390,7 +391,22 @@ export async function handleNewsAdminRoutes(params: {
       respectRobotsTxt: body.respectRobotsTxt ?? true,
       userAgent: env.NEWS_BOT_USER_AGENT,
     });
-    return respond(200, result);
+    const enrichedSamples = result.samples.map((sample) => {
+      const detected = detectGoaLocalitiesForNews({
+        title: sample.title,
+        description: sample.description,
+        url: sample.canonicalUrl || sample.originalUrl,
+        categoryRaw: sample.categoryRaw,
+        keywordsRaw: sample.keywordsRaw,
+      });
+      return {
+        ...sample,
+        suggestedLocalityIds: detected.localityIds,
+        suggestedLocalityNames: detected.matchedNames,
+        matchedLocalityKeywords: detected.matchedKeywords,
+      };
+    });
+    return respond(200, { ...result, samples: enrichedSamples });
   }
 
   // Enforce Admin-only routes before inspecting Service Account secret
@@ -1331,10 +1347,23 @@ export async function handleNewsAdminRoutes(params: {
       settings,
     });
 
-    const matchedLoc = matchConservativeGoaLocality({
+    const hasExplicitLocalities = Array.isArray(body.localityIds) && body.localityIds.length > 0;
+    const locationAliases = hasExplicitLocalities
+      ? []
+      : await firestoreListCollection<LocationAliasHint>(
+          saJson,
+          'cmsLocationAliases',
+          200
+        ).catch(() => [] as LocationAliasHint[]);
+
+    const detectedLocs = detectGoaLocalitiesForNews({
       title: sample.title,
       description: sample.description,
-      allowedLocalities: body.localityIds ?? pub.allowedLocalities,
+      url: canonicalUrl || sample.originalUrl,
+      categoryRaw: sample.categoryRaw,
+      keywordsRaw: sample.keywordsRaw,
+      allowedLocalities: hasExplicitLocalities ? body.localityIds : pub.allowedLocalities,
+      customAliases: locationAliases,
     });
 
     const now = Date.now();
@@ -1359,10 +1388,7 @@ export async function handleNewsAdminRoutes(params: {
       author: sample.author,
       categoryId: mappedCat.categoryId,
       categoryLabel: mappedCat.categoryLabel,
-      localityIds:
-        Array.isArray(body.localityIds) && body.localityIds.length > 0
-          ? body.localityIds
-          : [matchedLoc.id],
+      localityIds: hasExplicitLocalities ? body.localityIds! : detectedLocs.localityIds,
       originalPublishedAt: sample.publishedAt ?? now,
       importedAt: now,
       publishedAt: decision.publishingStatus === 'published' ? now : null,

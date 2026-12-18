@@ -185,6 +185,18 @@ import {
             @for (e of tr.errors; track e) {
               <div class="err-text">{{ e }}</div>
             }
+            @if (tr.samples.length > 0) {
+              <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px;">
+                @for (sample of tr.samples.slice(0, 3); track sample.canonicalUrl || sample.title) {
+                  <div class="muted" style="font-size: 12px;">
+                    <strong>{{ sample.title }}</strong>
+                    @if (sample.suggestedLocalityNames?.length) {
+                      — Detected localities: {{ sample.suggestedLocalityNames?.join(', ') }}
+                    }
+                  </div>
+                }
+              </div>
+            }
           </div>
         }
       </mat-card>
@@ -221,7 +233,7 @@ import {
           <mat-form-field appearance="outline" class="span-2">
             <mat-label>Locality Override (optional)</mat-label>
             <mat-select [(ngModel)]="manualLocalityId">
-              <mat-option [value]="''">Conservative auto-match (default Goa)</mat-option>
+              <mat-option [value]="''">Auto-detect from news keywords (default Goa)</mat-option>
               @for (loc of localityOptions; track loc.id) {
                 <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
               }
