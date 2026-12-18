@@ -35,6 +35,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingSkeleton,
+  NewsGraphicCard,
   StatusPill,
   UserAvatar,
   VerificationBadge,
@@ -78,6 +79,7 @@ export function NewsDetailScreen(): React.JSX.Element {
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [reportVisible, setReportVisible] = useState(false);
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
 
   const { data: article, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['newsDetail', newsId],
@@ -261,13 +263,21 @@ export function NewsDetailScreen(): React.JSX.Element {
           {/* Headline & Permitted Excerpt */}
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
 
-          <CategoryImage
-            uri={article.thumbnailUrl}
-            category={article.category}
-            accessibilityLabel={article.headline}
-            recyclingKey={article.id}
-            style={[styles.heroImage, { borderRadius: radii.md }]}
-          />
+          {article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim()) && !heroImageFailed ? (
+            <CategoryImage
+              uri={article.thumbnailUrl}
+              category={article.category}
+              accessibilityLabel={article.headline}
+              recyclingKey={article.id}
+              style={[styles.heroImage, { borderRadius: radii.md }]}
+              onError={() => setHeroImageFailed(true)}
+            />
+          ) : (
+            <NewsGraphicCard
+              article={article}
+              style={[styles.heroImage, { borderRadius: radii.md }]}
+            />
+          )}
 
           <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24 }]}>
             {article.excerpt}

@@ -13,6 +13,7 @@ export * from './components/BottomTabBar';
 export * from './components/CreateActionSheet';
 export * from './components/SocialPostCard';
 export * from './components/NewsCard';
+export * from './components/NewsGraphicCard';
 export * from './components/AlertCard';
 export * from './components/MarketplaceItemCard';
 export * from './components/BusinessAndEventCards';
