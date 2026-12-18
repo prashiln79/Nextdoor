@@ -25,6 +25,7 @@ import {
   DEFAULT_PUBLISHING_SETTINGS,
   detectDuplicateArticle,
   detectGoaLocalitiesForNews,
+  detectNewsCategoryForNews,
   evaluateArticleValidationAndDecision,
   getPublishingSettings,
   isNewsOnlyPublisherSource,
@@ -399,11 +400,21 @@ export async function handleNewsAdminRoutes(params: {
         categoryRaw: sample.categoryRaw,
         keywordsRaw: sample.keywordsRaw,
       });
+      const detectedCat = detectNewsCategoryForNews({
+        title: sample.title,
+        description: sample.description,
+        url: sample.canonicalUrl || sample.originalUrl,
+        categoryRaw: sample.categoryRaw,
+        keywordsRaw: sample.keywordsRaw,
+      });
       return {
         ...sample,
         suggestedLocalityIds: detected.localityIds,
         suggestedLocalityNames: detected.matchedNames,
         matchedLocalityKeywords: detected.matchedKeywords,
+        suggestedCategoryId: detectedCat.categoryId,
+        suggestedCategoryLabel: detectedCat.categoryLabel,
+        matchedCategoryKeywords: detectedCat.matchedKeywords,
       };
     });
     return respond(200, { ...result, samples: enrichedSamples });
@@ -1336,7 +1347,13 @@ export async function handleNewsAdminRoutes(params: {
 
     const mappedCat = body.categoryOverride
       ? { categoryId: body.categoryOverride, categoryLabel: body.categoryOverride }
-      : mapRawCategoryToFeedCategory(sample.categoryRaw);
+      : detectNewsCategoryForNews({
+          title: sample.title,
+          description: sample.description,
+          url: canonicalUrl || sample.originalUrl,
+          categoryRaw: sample.categoryRaw,
+          keywordsRaw: sample.keywordsRaw,
+        });
 
     const decision = evaluateArticleValidationAndDecision({
       sample: { ...sample, canonicalUrl },

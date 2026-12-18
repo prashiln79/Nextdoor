@@ -56,7 +56,7 @@ import {
           [disabled]="loading || busy || backfillingLocalities"
         >
           <mat-icon>location_searching</mat-icon>
-          {{ backfillingLocalities ? 'Updating Localities…' : 'Auto-Detect Localities' }}
+          {{ backfillingLocalities ? 'Updating News…' : 'Auto-Detect Localities & Categories' }}
         </button>
         <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading || backfillingLocalities">
           <mat-icon>refresh</mat-icon>

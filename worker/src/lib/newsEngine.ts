@@ -695,6 +695,226 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   return { categoryId: 'goa_news', categoryLabel: clean };
 }
 
+interface CategoryKeywordRule {
+  categoryId: NewsFeedCategory;
+  categoryLabel: string;
+  keywords: readonly string[];
+}
+
+const NEWS_CATEGORY_RULES: readonly CategoryKeywordRule[] = [
+  {
+    categoryId: 'government',
+    categoryLabel: 'Politics & Govt',
+    keywords: [
+      'politics', 'political', 'chief minister', 'minister', 'mla', 'mp',
+      'assembly', 'cabinet', 'election', 'bjp', 'congress', 'aap', 'mgp', 'rgp',
+      'panchayat', 'municipality', 'municipal', 'govt', 'government', 'circular',
+      'notification', 'ordinance', 'high court', 'governor', 'collector', 'budget',
+    ],
+  },
+  {
+    categoryId: 'roads',
+    categoryLabel: 'Roads & Transport',
+    keywords: [
+      'road', 'roads', 'highway', 'nh-66', 'nh66', 'nh-4a', 'traffic', 'bridge',
+      'flyover', 'bypass', 'junction', 'pothole', 'accident', 'bus', 'kadamba',
+      'ktcl', 'ferry', 'roro', 'railway', 'konkan railway', 'airport', 'mopa',
+      'dabolim', 'taxi', 'transport',
+    ],
+  },
+  {
+    categoryId: 'infrastructure',
+    categoryLabel: 'Infrastructure',
+    keywords: [
+      'electricity', 'power', 'feeder', 'transformer', 'substation', 'outage',
+      'water supply', 'pipeline', 'pwd', 'wrd', 'sewage', 'drainage', 'stormwater',
+      'garbage', 'waste', 'smart city', 'streetlight', 'telecom', 'infrastructure',
+    ],
+  },
+  {
+    categoryId: 'education',
+    categoryLabel: 'Education',
+    keywords: [
+      'education', 'school', 'college', 'university', 'goa university', 'gbshse',
+      'ssc', 'hssc', 'exam', 'exams', 'student', 'students', 'teacher', 'teachers',
+      'scholarship', 'admission', 'neet', 'jee', 'iit', 'nit', 'campus',
+    ],
+  },
+  {
+    categoryId: 'tourism',
+    categoryLabel: 'Tourism',
+    keywords: [
+      'tourism', 'tourist', 'tourists', 'beach', 'beaches', 'shack', 'shacks',
+      'hotel', 'resort', 'cruise', 'charter', 'heritage', 'fort', 'waterfall',
+      'dudhsagar', 'hospitality', 'homestay', 'lifeguard',
+    ],
+  },
+  {
+    categoryId: 'environment',
+    categoryLabel: 'Environment',
+    keywords: [
+      'environment', 'forest', 'wildlife', 'tiger', 'sanctuary', 'crz', 'coastal',
+      'pollution', 'mining', 'river', 'mandovi', 'zuari', 'mhadei', 'mahadayi',
+      'flood', 'cyclone', 'rain', 'rainfall', 'imd', 'monsoon', 'landslide', 'climate',
+    ],
+  },
+  {
+    categoryId: 'business',
+    categoryLabel: 'Business',
+    keywords: [
+      'business', 'economy', 'industry', 'industrial', 'idc', 'startup', 'it park',
+      'investment', 'bank', 'gst', 'tax', 'market', 'price', 'fuel', 'petrol',
+      'diesel', 'export', 'pharma', 'revenue', 'trade',
+    ],
+  },
+  {
+    categoryId: 'agriculture',
+    categoryLabel: 'Agriculture',
+    keywords: [
+      'agriculture', 'farmer', 'farmers', 'farming', 'paddy', 'rice', 'cashew',
+      'coconut', 'feni', 'horticulture', 'crop', 'crops', 'irrigation', 'dairy',
+      'fisheries', 'fish production', 'trawler', 'fishermen',
+    ],
+  },
+  {
+    categoryId: 'sports',
+    categoryLabel: 'Sports',
+    keywords: [
+      'sports', 'football', 'soccer', 'isl', 'fc goa', 'churchill', 'dempo',
+      'cricket', 'hockey', 'badminton', 'athletics', 'marathon', 'tournament',
+      'championship', 'medal', 'stadium', 'fatorda',
+    ],
+  },
+  {
+    categoryId: 'events',
+    categoryLabel: 'Events',
+    keywords: [
+      'festival', 'carnival', 'shigmo', 'shigmotsav', 'sao joao', 'chavoth',
+      'ganesh chaturthi', 'zatra', 'feast', 'iffi', 'film festival', 'concert',
+      'exhibition', 'cultural', 'event', 'events',
+    ],
+  },
+  {
+    categoryId: 'local_news',
+    categoryLabel: 'Local News',
+    keywords: [
+      'crime', 'police', 'arrest', 'arrested', 'theft', 'robbery', 'murder',
+      'assault', 'fire', 'rescue', 'hospital', 'opd', 'ward', 'gram sabha',
+      'civic', 'local', 'raid', 'seized',
+    ],
+  },
+];
+
+const COMPILED_CATEGORY_RULES = NEWS_CATEGORY_RULES.map((rule) => ({
+  ...rule,
+  patterns: rule.keywords.map((kw) => ({
+    kw,
+    re: new RegExp(`\\b${escapeRegexLiteral(kw)}\\b`, 'i'),
+  })),
+}));
+
+export interface DetectedNewsCategoryResult {
+  categoryId: NewsFeedCategory;
+  categoryLabel: string;
+  matchedKeywords: string[];
+}
+
+/**
+ * Detects the best Goa Connect news category from explicit feed category tags
+ * plus keyword signals across headline, tags, description/excerpt, and URL slug.
+ */
+export function detectNewsCategoryForNews(params: {
+  title: string;
+  description: string;
+  url?: string | null;
+  categoryRaw?: string | null;
+  keywordsRaw?: string | null;
+}): DetectedNewsCategoryResult {
+  const titleText = (params.title || '').toLowerCase();
+  const descText = (params.description || '').toLowerCase();
+  const tagsText = [params.keywordsRaw ?? '', params.categoryRaw ?? '']
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const urlSlugText = extractUrlSlugText(params.url);
+
+  const explicit = mapRawCategoryToFeedCategory(params.categoryRaw);
+  const scores = new Map<
+    NewsFeedCategory,
+    { label: string; score: number; matchedKeywords: Set<string>; order: number }
+  >();
+  let orderCounter = 0;
+
+  if (explicit.categoryId !== 'goa_news') {
+    scores.set(explicit.categoryId, {
+      label: explicit.categoryLabel || explicit.categoryId,
+      score: 12,
+      matchedKeywords: new Set(
+        params.categoryRaw?.trim() ? [params.categoryRaw.trim().toLowerCase()] : []
+      ),
+      order: orderCounter++,
+    });
+  }
+
+  for (const rule of COMPILED_CATEGORY_RULES) {
+    let score = 0;
+    const matched = new Set<string>();
+    for (const pattern of rule.patterns) {
+      let hit = false;
+      if (titleText && pattern.re.test(titleText)) {
+        score += 10;
+        hit = true;
+      }
+      if (tagsText && pattern.re.test(tagsText)) {
+        score += 7;
+        hit = true;
+      }
+      if (descText && pattern.re.test(descText)) {
+        score += 5;
+        hit = true;
+      }
+      if (urlSlugText && pattern.re.test(urlSlugText)) {
+        score += 4;
+        hit = true;
+      }
+      if (hit) matched.add(pattern.kw);
+    }
+    if (score > 0) {
+      const existing = scores.get(rule.categoryId);
+      if (existing) {
+        existing.score += score;
+        for (const kw of matched) existing.matchedKeywords.add(kw);
+      } else {
+        scores.set(rule.categoryId, {
+          label: rule.categoryLabel,
+          score,
+          matchedKeywords: matched,
+          order: orderCounter++,
+        });
+      }
+    }
+  }
+
+  if (scores.size === 0) {
+    return {
+      categoryId: 'goa_news',
+      categoryLabel: explicit.categoryLabel || 'Goa News',
+      matchedKeywords: [],
+    };
+  }
+
+  const ranked = Array.from(scores.entries()).sort((a, b) => {
+    if (b[1].score !== a[1].score) return b[1].score - a[1].score;
+    return a[1].order - b[1].order;
+  });
+  const [bestId, best] = ranked[0]!;
+  return {
+    categoryId: bestId,
+    categoryLabel: best.label,
+    matchedKeywords: [...best.matchedKeywords],
+  };
+}
+
 function extractUrlSlugText(url: string | null | undefined): string {
   if (!url) return '';
   try {
@@ -1420,7 +1640,13 @@ export async function syncPublisherSource(params: {
           continue;
         }
 
-        const { categoryId, categoryLabel } = mapRawCategoryToFeedCategory(sample.categoryRaw);
+        const { categoryId, categoryLabel } = detectNewsCategoryForNews({
+          title: sample.title,
+          description: sample.description,
+          url: canonicalUrl || sample.originalUrl,
+          categoryRaw: sample.categoryRaw,
+          keywordsRaw: sample.keywordsRaw,
+        });
         const decision = evaluateArticleValidationAndDecision({
           sample: { ...sample, canonicalUrl },
           publisher: params.publisher,

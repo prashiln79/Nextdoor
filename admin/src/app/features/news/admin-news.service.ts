@@ -6,6 +6,7 @@ import {
   addPublisherAuditLogToBatch,
   assertSafeExternalHttpUrl,
   detectGoaLocalitiesLocal,
+  detectNewsCategoryLocal,
   fetchPublishingSettingsFirestore,
   randomShortId,
   requireStaffContext,
@@ -73,6 +74,9 @@ export interface FeedSampleArticleDto {
   suggestedLocalityIds?: string[];
   suggestedLocalityNames?: string[];
   matchedLocalityKeywords?: string[];
+  suggestedCategoryId?: NewsCategory;
+  suggestedCategoryLabel?: string;
+  matchedCategoryKeywords?: string[];
   articleSource: string;
   isAudioEnclosure: boolean;
   parseWarnings: string[];
@@ -1499,27 +1503,52 @@ export class AdminNewsService {
         maxLocalities: 5,
       });
 
-      const isGenericOnly =
+      const detectedCat = detectNewsCategoryLocal({
+        title: article.title ?? '',
+        description: article.description ?? '',
+        url: article.originalUrl ?? article.canonicalUrl ?? null,
+        categoryRaw: article.categoryLabel ?? null,
+      });
+
+      const isGenericLocOnly =
         detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
-      if (isGenericOnly) continue;
+      const isGenericCatOnly = detectedCat.categoryId === 'goa_news';
 
       const currentIds = (article.localityIds ?? []).map((id) =>
         resolveCanonicalLocalityId(id)
       );
-      const nextIds = detected.localityIds.map((id) => resolveCanonicalLocalityId(id));
+      const nextIds = isGenericLocOnly
+        ? currentIds.length > 0
+          ? currentIds
+          : ['loc_in_ga']
+        : detected.localityIds.map((id) => resolveCanonicalLocalityId(id));
       const sameLocalityList =
-        currentIds.length === nextIds.length &&
-        currentIds.every((id, idx) => id === nextIds[idx]);
+        isGenericLocOnly ||
+        (currentIds.length === nextIds.length &&
+          currentIds.every((id, idx) => id === nextIds[idx]));
+
+      const canUpgradeCategory =
+        !isGenericCatOnly &&
+        (!article.categoryId || article.categoryId === 'goa_news') &&
+        article.categoryId !== detectedCat.categoryId;
+
+      const nextCategoryId = canUpgradeCategory ? detectedCat.categoryId : article.categoryId;
+      const nextCategoryLabel = canUpgradeCategory
+        ? detectedCat.categoryLabel
+        : article.categoryLabel;
 
       const existingPub = existingPublicById.get(article.id);
       const needsPublicSync =
         Boolean(existingPub) &&
-        resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0];
+        (resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0] ||
+          existingPub!.category !== nextCategoryId);
 
-      if (sameLocalityList && !needsPublicSync) continue;
+      if (sameLocalityList && !canUpgradeCategory && !needsPublicSync) continue;
 
       const updatedArticle: NewsArticle = {
         ...article,
+        categoryId: nextCategoryId,
+        categoryLabel: nextCategoryLabel,
         localityIds: nextIds,
         localitySnapshots: nextIds.map((id) => {
           const seedLoc = this.seedById.get(id) ?? this.seedById.get('loc_in_ga')!;
@@ -1528,7 +1557,7 @@ export class AdminNewsService {
         updatedAt: now,
       };
 
-      if (!sameLocalityList) {
+      if (!sameLocalityList || canUpgradeCategory) {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'newsArticles', article.id), updatedArticle)
         );
@@ -1571,16 +1600,33 @@ export class AdminNewsService {
         customAliases,
         maxLocalities: 3,
       });
-      const isGenericOnly =
+      const detectedCat = detectNewsCategoryLocal({
+        title: pubItem.headline ?? '',
+        description: pubItem.excerpt ?? '',
+        url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
+        categoryRaw: pubItem.categoryLabel ?? null,
+      });
+      const isGenericLocOnly =
         detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
-      if (isGenericOnly) continue;
+      const isGenericCatOnly = detectedCat.categoryId === 'goa_news';
 
-      const primaryId = resolveCanonicalLocalityId(detected.primary.id);
-      if (resolveCanonicalLocalityId(pubItem.localityId) === primaryId) continue;
+      const primaryId = isGenericLocOnly
+        ? resolveCanonicalLocalityId(pubItem.localityId)
+        : resolveCanonicalLocalityId(detected.primary.id);
+      const locChanged =
+        !isGenericLocOnly && resolveCanonicalLocalityId(pubItem.localityId) !== primaryId;
+      const catChanged =
+        !isGenericCatOnly &&
+        (!pubItem.category || pubItem.category === 'goa_news') &&
+        pubItem.category !== detectedCat.categoryId;
+
+      if (!locChanged && !catChanged) continue;
 
       const seedLoc = this.seedById.get(primaryId) ?? this.seedById.get('loc_in_ga')!;
       const updatedPub: NewsItem = {
         ...pubItem,
+        category: catChanged ? detectedCat.categoryId : pubItem.category,
+        categoryLabel: catChanged ? detectedCat.categoryLabel : pubItem.categoryLabel,
         localityId: seedLoc.id,
         localityAncestors: [...seedLoc.ancestors],
         localitySnapshot: buildLocalitySnapshot(seedLoc, this.seedById),
