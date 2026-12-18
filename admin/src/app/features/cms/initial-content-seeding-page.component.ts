@@ -106,6 +106,28 @@ const LAUNCH_SEEDING_TARGETS: readonly SeedingTargetBucket[] = [
   },
 ];
 
+interface JsonImportPreviewRow {
+  index: number;
+  valid: boolean;
+  error?: string;
+  title: string;
+  contentType: CmsContentType;
+  mappedFeedCategory: NewsCategory;
+  language: SupportedLanguage;
+  summary: string;
+  body: string;
+  localityIds: string[];
+  sourceAttribution: string;
+  sourceUrl: string | null;
+  department: string | null;
+  referenceNumber: string | null;
+  verificationChecklist: {
+    sourceCrossChecked: boolean;
+    localityConfirmed: boolean;
+    safetyReviewed: boolean;
+  };
+}
+
 @Component({
   selector: 'app-initial-content-seeding-page',
   standalone: true,
@@ -137,6 +159,10 @@ const LAUNCH_SEEDING_TARGETS: readonly SeedingTargetBucket[] = [
           <mat-icon>refresh</mat-icon>
           Refresh
         </button>
+        <button mat-stroked-button type="button" (click)="toggleJsonImport()">
+          <mat-icon>upload_file</mat-icon>
+          Upload JSON
+        </button>
         <a mat-flat-button color="primary" routerLink="/dashboard/cms/studio" [queryParams]="{ localityId: selectedLocalityId }">
           <mat-icon>edit_square</mat-icon>
           Open Content Studio
@@ -165,6 +191,116 @@ const LAUNCH_SEEDING_TARGETS: readonly SeedingTargetBucket[] = [
         </div>
       </div>
     </mat-card>
+
+    <!-- Bulk JSON Upload & Import Panel -->
+    @if (showJsonImport) {
+      <mat-card class="panel stack">
+        <div class="header-row" style="margin-bottom: 0;">
+          <div>
+            <h2>Upload Launch Content JSON ({{ selectedLocalityName }})</h2>
+            <p class="muted small">
+              Upload a <code>.json</code> file (array of items or <code>&#123; "items": [...] &#125;</code>) to bulk-create launch drafts or verified items.
+            </p>
+          </div>
+          <div class="btn-row">
+            <button mat-stroked-button type="button" (click)="downloadSampleJson()">
+              <mat-icon>download</mat-icon>
+              Sample JSON
+            </button>
+            <button mat-button type="button" (click)="showJsonImport = false">Close</button>
+          </div>
+        </div>
+
+        <div class="json-upload-row">
+          <input
+            type="file"
+            accept=".json,application/json"
+            (change)="onJsonFileSelected($event)"
+          />
+          @if (jsonFileName) {
+            <span class="muted small">Loaded: <strong>{{ jsonFileName }}</strong></span>
+          }
+        </div>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Or Paste JSON Payload</mat-label>
+          <textarea
+            matInput
+            rows="6"
+            [(ngModel)]="jsonRawInput"
+            placeholder='[{"title": "Ponda Municipal Market Guide", "contentType": "local_guide", "mappedFeedCategory": "local_news", "summary": "...", "sourceAttribution": "Goa Connect Editorial"}]'
+          ></textarea>
+        </mat-form-field>
+
+        <div class="btn-row">
+          <button mat-stroked-button type="button" (click)="parseJsonInput()" [disabled]="importing">
+            <mat-icon>preview</mat-icon>
+            Parse &amp; Preview
+          </button>
+          @if (jsonPreviewRows.length > 0) {
+            <span class="muted small">
+              Valid: <strong>{{ validJsonCount }}</strong> · Invalid: <strong>{{ invalidJsonCount }}</strong>
+            </span>
+          }
+        </div>
+
+        @if (jsonParseError) {
+          <p class="error-text">{{ jsonParseError }}</p>
+        }
+
+        @if (jsonPreviewRows.length > 0) {
+          <div class="preview-list">
+            @for (row of jsonPreviewRows; track row.index) {
+              <div class="row-item">
+                <div>
+                  <strong>#{{ row.index + 1 }} · {{ row.title || '(missing title)' }}</strong>
+                  <div class="muted small">
+                    {{ row.contentType }} · {{ row.mappedFeedCategory }} · {{ row.localityIds.join(', ') }} · {{ row.sourceAttribution }}
+                  </div>
+                  @if (!row.valid && row.error) {
+                    <div class="error-text small">{{ row.error }}</div>
+                  }
+                </div>
+                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
+                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                </span>
+              </div>
+            }
+          </div>
+
+          <div class="checks">
+            <mat-checkbox [(ngModel)]="jsonConfirmVerified">
+              Confirm all imported items are real, attributed, and verified for direct publishing
+            </mat-checkbox>
+          </div>
+
+          @if (importing) {
+            <mat-progress-bar mode="determinate" [value]="pct(jsonImportedCount, validJsonCount)"></mat-progress-bar>
+            <div class="muted small">Importing {{ jsonImportedCount }} / {{ validJsonCount }} items...</div>
+          }
+
+          <div class="btn-row">
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="importing || validJsonCount === 0"
+              (click)="importJsonItems(false)"
+            >
+              Import {{ validJsonCount }} as Drafts
+            </button>
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="importing || validJsonCount === 0 || !jsonConfirmVerified"
+              (click)="importJsonItems(true)"
+            >
+              Import, Verify &amp; Publish ({{ validJsonCount }})
+            </button>
+          </div>
+        }
+      </mat-card>
+    }
 
     <!-- 7 Launch Target Buckets (80 Total Target Items) -->
     <div class="targets-grid">
@@ -377,6 +513,10 @@ const LAUNCH_SEEDING_TARGETS: readonly SeedingTargetBucket[] = [
       .target-title { font-weight: 700; font-size: 15px; }
       .count-pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e2e8f0; color: #0f172a; white-space: nowrap; }
       .count-pill.done { background: #dcfce7; color: #166534; }
+      .count-pill.invalid { background: #fee2e2; color: #991b1b; }
+      .json-upload-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .preview-list { max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 12px; }
+      .error-text { color: #b91c1c; margin: 0; }
       .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
       .checks { display: flex; gap: 16px; flex-wrap: wrap; }
       .filter-controls { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -404,6 +544,14 @@ export class InitialContentSeedingPageComponent implements OnInit {
   loading = false;
   saving = false;
   showQuickForm = false;
+  showJsonImport = false;
+  importing = false;
+  jsonFileName = '';
+  jsonRawInput = '';
+  jsonParseError = '';
+  jsonPreviewRows: JsonImportPreviewRow[] = [];
+  jsonConfirmVerified = false;
+  jsonImportedCount = 0;
 
   filterType = '';
   filterState = '';
@@ -605,6 +753,258 @@ export class InitialContentSeedingPageComponent implements OnInit {
       });
     } finally {
       this.saving = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  get validJsonCount(): number {
+    return this.jsonPreviewRows.filter((r) => r.valid).length;
+  }
+
+  get invalidJsonCount(): number {
+    return this.jsonPreviewRows.filter((r) => !r.valid).length;
+  }
+
+  toggleJsonImport(): void {
+    this.showJsonImport = !this.showJsonImport;
+    if (this.showJsonImport) {
+      this.jsonParseError = '';
+    }
+  }
+
+  downloadSampleJson(): void {
+    const sample = [
+      {
+        title: 'Ponda Municipal Market & Bus Stand Guide',
+        contentType: 'local_guide',
+        mappedFeedCategory: 'local_news',
+        language: 'en',
+        summary: 'Timings, parking zones, and essential civic facilities around Ponda market.',
+        body: 'Located at the heart of Ponda, the municipal market operates daily from 6:00 AM to 8:30 PM.',
+        localityIds: [this.selectedLocalityId],
+        sourceAttribution: 'Goa Connect Editorial',
+        sourceUrl: '',
+      },
+      {
+        title: 'PWD Water Supply Maintenance Schedule',
+        contentType: 'service_update',
+        mappedFeedCategory: 'infrastructure',
+        language: 'en',
+        summary: 'Scheduled pipeline maintenance notice from PWD Water Supply Division.',
+        body: 'Residents in affected wards are advised to store water in advance.',
+        localityIds: [this.selectedLocalityId],
+        sourceAttribution: 'PWD Goa',
+        sourceUrl: 'https://www.goa.gov.in/',
+        department: 'Public Works Department (Water)',
+        referenceNumber: 'PWD/WD-XIX/2026/01',
+      },
+    ];
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `goa-connect-seeding-${this.selectedLocalityId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  onJsonFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.jsonFileName = file.name;
+    const reader = new FileReader();
+    reader.onload = () => {
+      this.jsonRawInput = typeof reader.result === 'string' ? reader.result : '';
+      this.parseJsonInput();
+      this.cdr.detectChanges();
+    };
+    reader.onerror = () => {
+      this.jsonParseError = 'Failed to read the selected JSON file.';
+      this.cdr.detectChanges();
+    };
+    reader.readAsText(file);
+  }
+
+  parseJsonInput(): void {
+    this.jsonParseError = '';
+    this.jsonPreviewRows = [];
+    const raw = this.jsonRawInput.trim();
+    if (!raw) {
+      this.jsonParseError = 'Paste JSON or select a .json file first.';
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      this.jsonParseError = err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON';
+      return;
+    }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
+      ? (parsed as { items: unknown[] }).items
+      : null;
+
+    if (!list) {
+      this.jsonParseError = 'JSON must be an array of items or an object with an "items" array.';
+      return;
+    }
+    if (list.length === 0) {
+      this.jsonParseError = 'The JSON array is empty.';
+      return;
+    }
+    if (list.length > 200) {
+      this.jsonParseError = 'Please upload at most 200 items per batch.';
+      return;
+    }
+
+    this.jsonPreviewRows = list.map((entry, index) => this.normalizeJsonRow(entry, index));
+  }
+
+  private normalizeJsonRow(entry: unknown, index: number): JsonImportPreviewRow {
+    const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const errors: string[] = [];
+
+    const title = typeof obj['title'] === 'string' ? obj['title'].trim() : '';
+    if (!title) errors.push('Missing title');
+
+    const rawType = typeof obj['contentType'] === 'string' ? obj['contentType'].trim() : 'local_guide';
+    const contentType = this.allContentTypes.includes(rawType as CmsContentType)
+      ? (rawType as CmsContentType)
+      : 'local_guide';
+    if (
+      typeof obj['contentType'] === 'string' &&
+      !this.allContentTypes.includes(rawType as CmsContentType)
+    ) {
+      errors.push(`Unsupported contentType "${rawType}"`);
+    }
+
+    const rawCat =
+      typeof obj['mappedFeedCategory'] === 'string'
+        ? obj['mappedFeedCategory'].trim()
+        : typeof obj['category'] === 'string'
+        ? obj['category'].trim()
+        : 'local_news';
+    const mappedFeedCategory = this.feedCategories.includes(rawCat as NewsCategory)
+      ? (rawCat as NewsCategory)
+      : 'local_news';
+
+    const rawLang = typeof obj['language'] === 'string' ? obj['language'].trim() : 'en';
+    const language: SupportedLanguage =
+      rawLang === 'kok' || rawLang === 'mr' || rawLang === 'hi' ? rawLang : 'en';
+
+    const rawLocs = Array.isArray(obj['localityIds'])
+      ? obj['localityIds'].filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+    const localityIds = rawLocs.length > 0 ? rawLocs : [this.selectedLocalityId];
+
+    const checklistObj =
+      obj['verificationChecklist'] && typeof obj['verificationChecklist'] === 'object'
+        ? (obj['verificationChecklist'] as Record<string, unknown>)
+        : {};
+
+    return {
+      index,
+      valid: errors.length === 0,
+      error: errors.length > 0 ? errors.join('; ') : undefined,
+      title,
+      contentType,
+      mappedFeedCategory,
+      language,
+      summary: typeof obj['summary'] === 'string' ? obj['summary'].trim() : '',
+      body: typeof obj['body'] === 'string' ? obj['body'].trim() : '',
+      localityIds,
+      sourceAttribution:
+        typeof obj['sourceAttribution'] === 'string' && obj['sourceAttribution'].trim()
+          ? obj['sourceAttribution'].trim()
+          : 'Goa Connect Editorial',
+      sourceUrl:
+        typeof obj['sourceUrl'] === 'string' && obj['sourceUrl'].trim()
+          ? obj['sourceUrl'].trim()
+          : null,
+      department:
+        typeof obj['department'] === 'string' && obj['department'].trim()
+          ? obj['department'].trim()
+          : null,
+      referenceNumber:
+        typeof obj['referenceNumber'] === 'string' && obj['referenceNumber'].trim()
+          ? obj['referenceNumber'].trim()
+          : null,
+      verificationChecklist: {
+        sourceCrossChecked: Boolean(checklistObj['sourceCrossChecked']),
+        localityConfirmed:
+          checklistObj['localityConfirmed'] === undefined ? true : Boolean(checklistObj['localityConfirmed']),
+        safetyReviewed: Boolean(checklistObj['safetyReviewed']),
+      },
+    };
+  }
+
+  async importJsonItems(publishNow: boolean): Promise<void> {
+    const validRows = this.jsonPreviewRows.filter((r) => r.valid);
+    if (validRows.length === 0) return;
+
+    this.importing = true;
+    this.jsonImportedCount = 0;
+    let succeeded = 0;
+    let failed = 0;
+    this.cdr.detectChanges();
+
+    try {
+      for (const row of validRows) {
+        try {
+          const saved = await this.cms.saveContentDraft({
+            contentType: row.contentType,
+            mappedFeedCategory: row.mappedFeedCategory,
+            language: row.language,
+            title: row.title,
+            summary: row.summary,
+            body: row.body,
+            localityIds: row.localityIds,
+            primaryLocalityId: row.localityIds[0] ?? this.selectedLocalityId,
+            sourceAttribution: row.sourceAttribution,
+            sourceUrl: row.sourceUrl,
+            department: row.department,
+            referenceNumber: row.referenceNumber,
+            verificationChecklist: {
+              sourceCrossChecked: publishNow ? true : row.verificationChecklist.sourceCrossChecked,
+              localityConfirmed: row.verificationChecklist.localityConfirmed,
+              safetyReviewed: publishNow ? true : row.verificationChecklist.safetyReviewed,
+            },
+            changeNote: `JSON bulk seeding (${this.selectedLocalityName})`,
+          });
+
+          if (publishNow && saved['id']) {
+            await this.cms.transitionContent(String(saved['id']), {
+              targetState: 'published',
+              verifyNow: true,
+              note: 'Verified and published from JSON Initial Content Seeding',
+            });
+          }
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+        this.jsonImportedCount += 1;
+        this.cdr.detectChanges();
+      }
+
+      this.snack.open(
+        `JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        'OK',
+        { duration: 4500 }
+      );
+      if (failed === 0) {
+        this.showJsonImport = false;
+        this.jsonRawInput = '';
+        this.jsonFileName = '';
+        this.jsonPreviewRows = [];
+        this.jsonConfirmVerified = false;
+      }
+      await this.loadAll();
+    } finally {
+      this.importing = false;
       this.cdr.detectChanges();
     }
   }
