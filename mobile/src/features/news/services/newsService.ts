@@ -29,6 +29,7 @@ import {
 import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 import {
   isNewsRelevantToLocality,
+  matchesLocalNewsFilter,
   shouldShowNewsInPublicFeed,
   sortNewsArticles,
 } from './newsHelpers';
@@ -82,16 +83,21 @@ export async function fetchNewsFeedPage(params: {
   const followedSet = new Set(params.followedPublisherIds ?? []);
   const newsRef = appCollection(db, 'news');
 
+  const isLocalNewsTab = params.category === 'local_news';
+  const fetchLimit = isLocalNewsTab ? Math.max(pageSize + 30, 60) : pageSize + 5;
+
   let docs: QueryDocumentSnapshot<DocumentData>[] = [];
   let hasMore = false;
 
   try {
     const constraints = [
       where('status', 'in', ['published', 'corrected']),
-      ...(params.category !== 'all' ? [where('category', '==', params.category)] : []),
+      ...(params.category !== 'all' && !isLocalNewsTab
+        ? [where('category', '==', params.category)]
+        : []),
       orderBy('sourcePublishedAt', 'desc'),
       ...(params.cursor ? [startAfter(params.cursor)] : []),
-      limit(pageSize + 5),
+      limit(fetchLimit),
     ];
     const snap = await getDocs(query(newsRef, ...constraints));
     docs = snap.docs;
@@ -101,7 +107,7 @@ export async function fetchNewsFeedPage(params: {
       throw err;
     }
     const fallbackSnap = await getDocs(
-      query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(60))
+      query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(150))
     );
     docs = fallbackSnap.docs;
     hasMore = false;
@@ -110,10 +116,26 @@ export async function fetchNewsFeedPage(params: {
   let items = docs
     .map((d) => d.data() as NewsItem)
     .filter((item) => shouldShowNewsInPublicFeed(item))
-    .filter((item) => (params.category === 'all' ? true : item.category === params.category));
+    .filter((item) => {
+      if (params.category === 'all') return true;
+      if (isLocalNewsTab) {
+        return (
+          item.category === 'local_news' ||
+          (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+        );
+      }
+      return item.category === params.category;
+    });
 
   if (params.followedOnly) {
     items = items.filter((item) => Boolean(item.publisherId && followedSet.has(item.publisherId)));
+  } else if (isLocalNewsTab) {
+    const localMatches = items.filter((item) =>
+      matchesLocalNewsFilter(item, params.localityId, params.localityAncestors)
+    );
+    if (localMatches.length > 0) {
+      items = localMatches;
+    }
   } else {
     const localMatches = items.filter((item) =>
       isNewsRelevantToLocality(item, params.localityId, params.localityAncestors)

@@ -13,6 +13,7 @@ import {
   NEWS_LABEL_META,
   formatNewsShareText,
   isNewsRelevantToLocality,
+  matchesLocalNewsFilter,
   shouldShowNewsInPublicFeed,
   sortNewsArticles,
 } from '../src/features/news/services/newsHelpers';
@@ -92,6 +93,22 @@ assert.equal(
     ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao']
   ),
   true
+);
+assert.equal(
+  matchesLocalNewsFilter(
+    { ...samplePanajiNews, category: 'goa_news' },
+    'loc_in_ga_ng_bardez_mapusa',
+    ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa']
+  ),
+  true
+);
+assert.equal(
+  matchesLocalNewsFilter(
+    sampleOlderGoaNews,
+    'loc_in_ga_ng_bardez_mapusa',
+    ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa']
+  ),
+  false
 );
 assert.ok(formatNewsShareText(samplePanajiNews).includes('https://example.com/herald/panaji-walkway'));
 console.log('PASS 1: News labels, attribution, locality matching & sort verified');

@@ -194,8 +194,11 @@ export function NewsScreen(): React.JSX.Element {
             <CategoryChip
               key={category}
               label={NEWS_CATEGORY_LABELS[category]}
-              selected={selectedCategory === category}
-              onPress={() => setSelectedCategory(category)}
+              selected={!followedOnly && selectedCategory === category}
+              onPress={() => {
+                setFollowedOnly(false);
+                setSelectedCategory(category);
+              }}
             />
           ))}
         </ScrollView>
