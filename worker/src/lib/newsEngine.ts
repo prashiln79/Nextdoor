@@ -1279,12 +1279,18 @@ export async function runScheduledNewsSyncCycle(params: {
   const pubById = new Map(publishers.map((p) => [p.id, p]));
   const now = Date.now();
   let sourcesSynced = 0;
-  const cronWork = clampCronWork(params.maxSources ?? 2, params.maxArticlesPerSource ?? 10);
+  const cronWork = clampCronWork(params.maxSources ?? 3, params.maxArticlesPerSource ?? 10);
   const maxSources = cronWork.maxSources;
   let totalPublished = 0;
   let totalQueued = 0;
 
-  for (const source of sources) {
+  // Fair rotation: sync never-synced or oldest-attempted due sources first so
+  // bounded Free-tier Cron runs never starve sources #3, #4, etc.
+  const orderedSources = [...sources].sort(
+    (a, b) => (a.lastAttemptedSyncAt ?? 0) - (b.lastAttemptedSyncAt ?? 0)
+  );
+
+  for (const source of orderedSources) {
     if (sourcesSynced >= maxSources) break;
     if (!source.isActive || !source.autoSyncEnabled) continue;
     if (!isNewsOnlyPublisherSource(source)) continue;
@@ -1298,19 +1304,31 @@ export async function runScheduledNewsSyncCycle(params: {
       continue;
     }
 
-    const res = await syncPublisherSource({
-      saJson: params.saJson,
-      publisher,
-      source,
-      settings,
-      triggerType: params.triggerType,
-      triggeredBy: params.triggeredBy,
-      userAgent: params.userAgent,
-      maxArticlesOverride: params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
-    });
-    sourcesSynced += 1;
-    totalPublished += res.published;
-    totalQueued += res.queued;
+    try {
+      const res = await syncPublisherSource({
+        saJson: params.saJson,
+        publisher,
+        source,
+        settings,
+        triggerType: params.triggerType,
+        triggeredBy: params.triggeredBy,
+        userAgent: params.userAgent,
+        maxArticlesOverride: params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
+      });
+      sourcesSynced += 1;
+      totalPublished += res.published;
+      totalQueued += res.queued;
+    } catch (err) {
+      sourcesSynced += 1;
+      console.error(
+        JSON.stringify({
+          event: 'news_source_sync_error',
+          sourceId: source.id,
+          publisherId: publisher.id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
   }
 
   return {
