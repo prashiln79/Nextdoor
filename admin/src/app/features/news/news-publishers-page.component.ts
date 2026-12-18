@@ -728,10 +728,20 @@ import {
                     </span>
                   </td>
                   <td>
-                    <span class="pill" [class.ok]="pub.publishingMode === 'AUTO_PUBLISH' && pub.autoPublishEnabled">
+                    <span class="pill" [class.ok]="pub.publishingMode === 'AUTO_PUBLISH' && pub.autoPublishEnabled && !globalPaused">
                       {{ pub.publishingMode ?? 'REVIEW_REQUIRED' }}
                     </span>
-                    @if (pub.autoPublishEnabled) {
+                    @if (pub.publishingMode === 'AUTO_PUBLISH') {
+                      @if (globalPaused) {
+                        <div class="warn-text">Blocked: Global Pause ON</div>
+                      } @else if ((pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) !== 'verified' || (pub.trustLevel !== 'VERIFIED' && pub.trustLevel !== 'TRUSTED')) {
+                        <div class="warn-text">Blocked: Needs VERIFIED/TRUSTED</div>
+                      } @else if (!pub.autoPublishEnabled) {
+                        <div class="warn-text">Blocked: Authorization OFF</div>
+                      } @else {
+                        <div class="ok-text">Auto-publish ON</div>
+                      }
+                    } @else if (pub.autoPublishEnabled) {
                       <div class="ok-text">Auto-publish ON</div>
                     }
                   </td>
@@ -1658,6 +1668,17 @@ export class NewsPublishersPageComponent implements OnInit {
 
   async savePublisherMetadataAndConfig(pub: Publisher): Promise<void> {
     try {
+      const currentVer =
+        pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified');
+      const currentTrust = pub.trustLevel ?? 'UNVERIFIED';
+      if (this.editVerificationStatus !== currentVer || this.editTrustLevel !== currentTrust) {
+        await this.newsService.verifyPublisher(pub.id, {
+          verificationStatus: this.editVerificationStatus,
+          trustLevel: this.editTrustLevel,
+          reason: this.editNote || 'Updated verification/trust with publishing config',
+          evidenceUrl: this.editVerificationEvidenceUrl.trim() || undefined,
+        });
+      }
       await this.newsService.updatePublisher(pub.id, {
         name: this.editName,
         websiteUrl: this.editWebsite,
