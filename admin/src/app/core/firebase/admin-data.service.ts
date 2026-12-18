@@ -40,6 +40,13 @@ import {
 } from '../../shared';
 import { FirebaseService } from './firebase.service';
 import { adminCollection, adminDoc } from './firestore-paths';
+import {
+  assertSafeExternalHttpUrl,
+  hasCmsPermission,
+  randomShortId,
+  requireStaffContext,
+  safeCommunityExternalLinks,
+} from '../services/admin-firestore-helpers';
 
 export interface OverviewStats {
   totalUsersLoaded: number;
@@ -292,10 +299,10 @@ export class AdminDataService {
   // ── Publishers & News ───────────────────────────────────────────────────
 
   async fetchPublishers(): Promise<Publisher[]> {
-    const snap = await getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(100)));
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200)));
     return snap.docs
       .map((d) => d.data() as Publisher)
-      .sort((a, b) => b.createdAt - a.createdAt);
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
   }
 
   async createOrUpdatePublisher(input: {
@@ -522,40 +529,123 @@ export class AdminDataService {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  async fetchCommunityPostIdentities(): Promise<{ identities: CommunityIdentityOption[]; communityPostSchedulingEnabled: boolean; warnings?: string[] }> {
-    const res = await this.fb.callWorker<{ identities: CommunityIdentityOption[]; communityPostSchedulingEnabled: boolean; warnings?: string[] }>(
-      '/v1/admin/cms/community-identities', undefined, 'GET'
-    );
-    return res;
+  async fetchCommunityPostIdentities(): Promise<{
+    identities: CommunityIdentityOption[];
+    communityPostSchedulingEnabled: boolean;
+    warnings?: string[];
+  }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const identities: CommunityIdentityOption[] = [];
+    const warnings: string[] = [];
+
+    if (hasCmsPermission(staff.cmsRole, 'publish_community_post')) {
+      identities.push({
+        id: 'goa_connect_official',
+        kind: 'goa_connect_official',
+        label: 'Goa Connect Official',
+        avatarUrl: null,
+        verified: true,
+      });
+    }
+
+    const [publisherRes, contributorRes, settingsRes] = await Promise.allSettled([
+      getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsContributors'), limit(150))),
+      getDoc(adminDoc(this.fb.db, 'newsPublishingSettings', 'global')),
+    ]);
+
+    if (publisherRes.status === 'fulfilled') {
+      for (const docSnap of publisherRes.value.docs) {
+        const pub = docSnap.data() as Record<string, unknown>;
+        const tracks = (pub['verificationTracks'] ?? {}) as Record<string, unknown>;
+        const owners = Array.isArray(pub['ownerUserIds']) ? pub['ownerUserIds'] : [];
+        if (
+          pub['status'] !== 'active' ||
+          pub['verificationStatus'] !== 'verified' ||
+          tracks['publisher_identity'] !== 'verified' ||
+          tracks['publisher_authorization'] !== 'verified' ||
+          !owners.includes(staff.uid)
+        ) {
+          continue;
+        }
+        const type = String(pub['type'] ?? '');
+        const isGov = ['government_department', 'local_authority'].includes(type);
+        identities.push({
+          id: String(pub['id'] ?? docSnap.id),
+          kind: isGov ? 'government_institution' : 'verified_organization',
+          label: String(pub['name'] ?? docSnap.id),
+          avatarUrl: typeof pub['logoUrl'] === 'string' ? pub['logoUrl'] : null,
+          verified: true,
+        });
+      }
+    } else {
+      warnings.push('Verified publisher identities could not be loaded.');
+    }
+
+    if (contributorRes.status === 'fulfilled') {
+      for (const docSnap of contributorRes.value.docs) {
+        const contributor = docSnap.data() as Record<string, unknown>;
+        const authorizedAdmins = Array.isArray(contributor['authorizedAdminUids'])
+          ? contributor['authorizedAdminUids']
+          : [];
+        const cUid = String(contributor['uid'] ?? contributor['id'] ?? docSnap.id);
+        if (
+          contributor['isActive'] === false ||
+          (!authorizedAdmins.includes(staff.uid) && cUid !== staff.uid)
+        ) {
+          continue;
+        }
+        identities.push({
+          id: cUid,
+          kind: 'authorized_community_account',
+          label: String(contributor['displayName'] ?? cUid),
+          avatarUrl: typeof contributor['avatarUrl'] === 'string' ? contributor['avatarUrl'] : null,
+          verified: true,
+        });
+      }
+    } else {
+      warnings.push('Authorized community accounts could not be loaded.');
+    }
+
+    let communityPostSchedulingEnabled = false;
+    if (settingsRes.status === 'fulfilled' && settingsRes.value.exists()) {
+      const settingsData = settingsRes.value.data() as Record<string, unknown>;
+      communityPostSchedulingEnabled = settingsData['communityPostSchedulingEnabled'] === true;
+    } else if (settingsRes.status === 'rejected') {
+      warnings.push('Publishing settings could not be loaded; scheduling is treated as disabled.');
+    }
+
+    return { identities, communityPostSchedulingEnabled, warnings };
   }
 
   async fetchAdminCommunityPosts(): Promise<Post[]> {
-    const res = await this.fb.callWorker<{ items: Post[] }>(
-      '/v1/admin/cms/community-posts', undefined, 'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'posts'), orderBy('updatedAt', 'desc'), limit(300))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'posts'), limit(300))));
+    return snap.docs
+      .map((d) => d.data() as Post)
+      .filter((post) => Boolean(post.publisherIdentity))
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, 150);
   }
 
-  async saveAdminCommunityPost(payload: {
-    postId: string;
-    body: string;
-    locationId: string;
-    categoryTag: string;
-    externalLinks: string[];
-    media: MediaAttachment[];
-    visibility: 'public' | 'locality';
-    workflowState: NonNullable<Post['workflowState']>;
-    scheduledAt: number | null;
-    publisherIdentityId: string;
-  }, postId?: string): Promise<Post> {
-    const res = await this.fb.callWorker<{ post: Post }>(
-      postId
-        ? `/v1/admin/cms/community-posts/${encodeURIComponent(postId)}`
-        : '/v1/admin/cms/community-posts',
-      payload,
-      postId ? 'PATCH' : 'POST'
-    );
-    return res.post;
+  async saveAdminCommunityPost(
+    payload: {
+      postId: string;
+      body: string;
+      locationId: string;
+      categoryTag: string;
+      externalLinks: string[];
+      media: MediaAttachment[];
+      visibility: 'public' | 'locality';
+      workflowState: NonNullable<Post['workflowState']>;
+      scheduledAt: number | null;
+      publisherIdentityId: string;
+    },
+    postId?: string
+  ): Promise<Post> {
+    return this.commitAdminCommunityPost(payload, postId);
   }
 
   async transitionAdminCommunityPost(
@@ -563,12 +653,346 @@ export class AdminDataService {
     workflowState: NonNullable<Post['workflowState']>,
     scheduledAt: number | null = null
   ): Promise<Post> {
-    const res = await this.fb.callWorker<{ post: Post }>(
-      `/v1/admin/cms/community-posts/${encodeURIComponent(postId)}`,
-      { workflowState, scheduledAt },
-      'PATCH'
-    );
-    return res.post;
+    return this.commitAdminCommunityPost({ workflowState, scheduledAt }, postId);
+  }
+
+  private async commitAdminCommunityPost(
+    payload: {
+      postId?: string;
+      body?: string;
+      locationId?: string;
+      categoryTag?: string;
+      externalLinks?: string[];
+      media?: MediaAttachment[];
+      visibility?: 'public' | 'locality';
+      workflowState: NonNullable<Post['workflowState']>;
+      scheduledAt: number | null;
+      publisherIdentityId?: string;
+    },
+    targetPostId?: string
+  ): Promise<Post> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const existingId = targetPostId?.trim() || payload.postId?.trim() || null;
+    const existingSnap = existingId
+      ? await getDoc(adminDoc(this.fb.db, 'posts', existingId))
+      : null;
+    const existing = existingSnap?.exists() ? (existingSnap.data() as Post) : null;
+
+    if (targetPostId && !existing) {
+      throw new Error('Community post not found.');
+    }
+    if (existing && !existing.publisherIdentity) {
+      throw new Error('This post was not created through Community Management.');
+    }
+
+    const workflowState = payload.workflowState ?? existing?.workflowState ?? 'draft';
+    const allowedStates: NonNullable<Post['workflowState']>[] = [
+      'draft',
+      'pending_approval',
+      'scheduled',
+      'published',
+      'hidden',
+      'archived',
+    ];
+    if (!allowedStates.includes(workflowState)) {
+      throw new Error('Invalid community post status.');
+    }
+    if (
+      (workflowState === 'published' || workflowState === 'scheduled') &&
+      !hasCmsPermission(staff.cmsRole, 'publish_community_post')
+    ) {
+      throw new Error('Publishing or scheduling community posts requires publish_community_post permission.');
+    }
+
+    const now = Date.now();
+    const scheduledAt =
+      workflowState === 'scheduled'
+        ? Number(payload.scheduledAt ?? existing?.scheduledAt ?? 0)
+        : null;
+    if (workflowState === 'scheduled') {
+      const settingsSnap = await getDoc(
+        adminDoc(this.fb.db, 'newsPublishingSettings', 'global')
+      );
+      const schedulingEnabled =
+        settingsSnap.exists() &&
+        (settingsSnap.data() as Record<string, unknown>)['communityPostSchedulingEnabled'] === true;
+      if (!schedulingEnabled) {
+        throw new Error('Scheduled community posts are disabled in Publishing Settings.');
+      }
+      if (
+        !Number.isFinite(scheduledAt) ||
+        scheduledAt! < now + 60_000 ||
+        scheduledAt! > now + 365 * 24 * 60 * 60_000
+      ) {
+        throw new Error(
+          'Choose a schedule time at least one minute from now and within one year.'
+        );
+      }
+    }
+
+    const identityId =
+      payload.publisherIdentityId ?? existing?.publisherIdentity?.id ?? 'goa_connect_official';
+    let identity: NonNullable<Post['publisherIdentity']>;
+    if (identityId === 'goa_connect_official') {
+      if (!hasCmsPermission(staff.cmsRole, 'publish_community_post')) {
+        throw new Error('Publishing as Goa Connect Official requires publish_community_post permission.');
+      }
+      identity = {
+        id: identityId,
+        kind: 'goa_connect_official',
+        label: 'Goa Connect Official',
+        avatarUrl: null,
+        verified: true,
+      };
+    } else if (existing?.publisherIdentity?.id === identityId && existing.publisherIdentity) {
+      identity = existing.publisherIdentity;
+    } else {
+      const [pubSnap, contribSnap] = await Promise.all([
+        getDoc(adminDoc(this.fb.db, 'publishers', identityId)),
+        getDoc(adminDoc(this.fb.db, 'cmsContributors', identityId)),
+      ]);
+      if (pubSnap.exists()) {
+        const publisher = pubSnap.data() as Record<string, unknown>;
+        const tracks = (publisher['verificationTracks'] ?? {}) as Record<string, unknown>;
+        const owners = Array.isArray(publisher['ownerUserIds']) ? publisher['ownerUserIds'] : [];
+        const type = String(publisher['type'] ?? '');
+        const isGov = ['government_department', 'local_authority'].includes(type);
+        if (
+          publisher['status'] !== 'active' ||
+          publisher['verificationStatus'] !== 'verified' ||
+          tracks['publisher_identity'] !== 'verified' ||
+          tracks['publisher_authorization'] !== 'verified' ||
+          !owners.includes(staff.uid)
+        ) {
+          throw new Error('You are not authorized to publish for that verified organization.');
+        }
+        identity = {
+          id: String(publisher['id'] ?? pubSnap.id),
+          kind: isGov ? 'government_institution' : 'verified_organization',
+          label: String(publisher['name'] ?? pubSnap.id).slice(0, 100),
+          avatarUrl: typeof publisher['logoUrl'] === 'string' ? publisher['logoUrl'] : null,
+          verified: true,
+        };
+      } else if (contribSnap.exists()) {
+        const contributor = contribSnap.data() as Record<string, unknown>;
+        const admins = Array.isArray(contributor['authorizedAdminUids'])
+          ? contributor['authorizedAdminUids']
+          : [];
+        const cUid = String(contributor['uid'] ?? contributor['id'] ?? contribSnap.id);
+        if (
+          contributor['isActive'] === false ||
+          (!admins.includes(staff.uid) && cUid !== staff.uid)
+        ) {
+          throw new Error('This account has not authorized you to publish on its behalf.');
+        }
+        const displayName =
+          typeof contributor['displayName'] === 'string'
+            ? contributor['displayName'].trim()
+            : '';
+        if (displayName.length < 2) {
+          throw new Error('The authorized community account needs a display name.');
+        }
+        identity = {
+          id: cUid,
+          kind: 'authorized_community_account',
+          label: displayName.slice(0, 100),
+          avatarUrl: typeof contributor['avatarUrl'] === 'string' ? contributor['avatarUrl'] : null,
+          verified: true,
+        };
+      } else {
+        throw new Error('Selected publishing identity could not be verified.');
+      }
+    }
+
+    const bodyText = (payload.body ?? existing?.body ?? '').trim().slice(0, 3000);
+    if (!bodyText) throw new Error('Post text is required.');
+
+    const supportedCategories = [
+      'local_updates',
+      'community_announcements',
+      'public_information',
+      'lost_found',
+      'events',
+      'infrastructure_issues',
+      'water_electricity',
+      'traffic_transport',
+      'public_safety',
+      'general_community',
+    ];
+    const categoryTag = payload.categoryTag ?? existing?.categoryTag ?? 'general_community';
+    if (!supportedCategories.includes(categoryTag)) {
+      throw new Error('Choose a supported community category.');
+    }
+
+    const localityId = payload.locationId ?? existing?.localityId ?? '';
+    if (!localityId) throw new Error('Choose a Goa location.');
+    const locSnap = await getDoc(adminDoc(this.fb.db, 'localities', localityId));
+    if (!locSnap.exists()) {
+      throw new Error('The selected location is not available.');
+    }
+    const locality = locSnap.data() as Record<string, unknown>;
+    if (locality['isActive'] === false) {
+      throw new Error('The selected location is not active.');
+    }
+    const ancestors = Array.isArray(locality['ancestors'])
+      ? locality['ancestors'].filter((v): v is string => typeof v === 'string').slice(0, 6)
+      : [];
+    if (!ancestors.includes('loc_in_ga') && localityId !== 'loc_in_ga') {
+      throw new Error('Community posts must target a Goa location.');
+    }
+
+    const id = existing?.id ?? payload.postId?.trim() ?? `post_admin_${now.toString(36)}_${randomShortId()}`;
+    if (!/^[a-zA-Z0-9_-]{3,120}$/.test(id)) {
+      throw new Error('Invalid post ID.');
+    }
+
+    const media = payload.media ?? existing?.media ?? [];
+    if (media.length > 10) {
+      throw new Error('Up to 10 image attachments are allowed per post.');
+    }
+    if (new Set(media.map((m) => m.mediaId)).size !== media.length) {
+      throw new Error('An image attachment can only appear once in a post.');
+    }
+    if (media.length > 0) {
+      const mediaSnaps = await Promise.all(
+        media.map((m) => getDoc(adminDoc(this.fb.db, 'media', m.mediaId)))
+      );
+      for (let i = 0; i < media.length; i++) {
+        const attachment = media[i]!;
+        assertSafeExternalHttpUrl(attachment.url);
+        const snap = mediaSnaps[i];
+        const asset = snap?.exists() ? (snap.data() as Record<string, unknown>) : null;
+        const alreadyAttached = Boolean(
+          existing?.media.some((item) => item.mediaId === attachment.mediaId)
+        );
+        if (
+          attachment.type !== 'image' ||
+          !attachment.objectKey.startsWith(`posts/${id}/images/`) ||
+          !asset ||
+          asset['uploadStatus'] !== 'uploaded' ||
+          asset['postId'] !== id ||
+          asset['objectKey'] !== attachment.objectKey ||
+          asset['publicUrl'] !== attachment.url ||
+          (!alreadyAttached && asset['ownerId'] !== staff.uid)
+        ) {
+          throw new Error(
+            'An image is missing a valid uploaded media record. Upload it again.'
+          );
+        }
+      }
+    }
+
+    const externalLinks =
+      payload.externalLinks === undefined && existing
+        ? existing.externalLinks ?? []
+        : safeCommunityExternalLinks(payload.externalLinks);
+
+    const moderationStatus: ModerationStatus =
+      workflowState === 'published'
+        ? 'active'
+        : workflowState === 'hidden'
+          ? 'hidden'
+          : workflowState === 'archived'
+            ? 'removed'
+            : 'under_review';
+
+    const postType: Post['type'] =
+      existing?.type ??
+      (media.length > 1 ? 'multi_photo' : media.length === 1 ? 'photo' : 'text');
+
+    const post: Post = {
+      ...(existing ?? ({} as Post)),
+      id,
+      authorId: existing?.authorId ?? staff.uid,
+      authorSnapshot: existing
+        ? {
+            ...existing.authorSnapshot,
+            displayName: identity.label.slice(0, 50),
+            avatarUrl: identity.avatarUrl,
+          }
+        : {
+            displayName: identity.label.slice(0, 50),
+            avatarUrl: identity.avatarUrl,
+            badges: {
+              verifiedResident: false,
+              verifiedLocalityId: null,
+              verifiedPublisher: false,
+              verifiedBusiness: false,
+            },
+          },
+      publisherIdentity: identity,
+      type: postType,
+      body: bodyText,
+      media,
+      externalLinks,
+      localityId,
+      localityAncestors: ancestors.length ? ancestors : [localityId],
+      localitySnapshot: {
+        id: localityId,
+        name: String(locality['name'] ?? localityId),
+        level: (locality['level'] as LocalityLevel | undefined) ?? 'city_village',
+      },
+      visibility: localityId === 'loc_in_ga' ? 'public' : 'locality',
+      groupId: null,
+      groupVisibility: null,
+      categoryTag,
+      moderationStatus,
+      workflowState,
+      scheduledAt,
+      engagement: existing?.engagement ?? {
+        likeCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+        bookmarkCount: 0,
+      },
+      isEdited: Boolean(existing),
+      editedAt: existing ? now : null,
+      createdAt:
+        existing && workflowState === 'published' && existing.workflowState !== 'published'
+          ? now
+          : existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    const historyId = `posthist_${id}_${now}`;
+    const auditId = `cmsaudit_${now.toString(36)}_${randomShortId()}`;
+    const action = existing
+      ? workflowState === 'published' && existing.workflowState !== 'published'
+        ? 'published'
+        : 'edited'
+      : workflowState === 'published'
+        ? 'published'
+        : 'created';
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'posts', id), post);
+    batch.set(adminDoc(this.fb.db, 'communityPostHistory', historyId), {
+      id: historyId,
+      postId: id,
+      action,
+      fromWorkflowState: existing?.workflowState ?? null,
+      workflowState,
+      actorUid: staff.uid,
+      actorRole: staff.cmsRole,
+      createdAt: now,
+    });
+    batch.set(adminDoc(this.fb.db, 'cmsAuditLogs', auditId), {
+      id: auditId,
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: existing
+        ? workflowState === 'published' && existing.workflowState !== 'published'
+          ? 'community_post_published'
+          : 'community_post_updated'
+        : `community_post_${workflowState}`,
+      targetCollection: 'posts',
+      targetId: id,
+      summary: `${workflowState}: ${identity.label} — ${bodyText.slice(0, 160)}`,
+      createdAt: now,
+    });
+    await batch.commit();
+
+    return post;
   }
 
   async uploadAdminPostImage(postId: string, file: File): Promise<MediaAttachment> {

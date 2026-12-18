@@ -23,6 +23,7 @@ export const CMS_PERMISSIONS = [
   'approve_news_content',
   'publish_official_notice',
   'publish_public_alert',
+  'publish_community_post',
   'moderate_community',
   'escalate_sensitive',
   'manage_events',

@@ -1,18 +1,53 @@
 import { Injectable, inject } from '@angular/core';
-import { getDocs, limit, orderBy, query } from 'firebase/firestore';
 import {
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  where,
+  writeBatch,
+  type WriteBatch,
+} from 'firebase/firestore';
+import { FirebaseService } from '../firebase/firebase.service';
+import { adminCollection, adminDoc } from '../firebase/firestore-paths';
+import {
+  addCmsAuditLogToBatch,
+  ALLOWED_CMS_WORKFLOW_TRANSITIONS,
+  buildAiEditorialSuggestionLocal,
+  buildMobileAlertProjectionLocal,
+  buildMobileNewsProjectionLocal,
+  buildStoryClustersLocal,
+  hasCmsPermission,
+  randomShortId,
+  requiredPermissionForTransitionLocal,
+  requireStaffContext,
+  sanitizeCmsContentInputLocal,
+  type CmsContentDoc,
+} from './admin-firestore-helpers';
+import {
+  buildDefaultCmsCategories,
+  GOA_ANNUAL_FESTIVALS_SEED,
+  SUPPORTED_CMS_LANGUAGES,
+  VERIFIED_GOA_SOURCE_SEED_LIST,
+} from './cms-seed-constants';
+import {
+  CMS_ROLE_DESCRIPTIONS,
+  CMS_ROLE_LABELS,
+  CMS_ROLE_PERMISSIONS,
+  mapCmsRoleToLegacyUserRole,
   type CmsAdminUserRecord,
   type CmsAuditLogRecord,
   type CmsCategoryRecord,
+  type CmsContentType,
   type CmsRole,
   type CmsRoleDefinition,
   type CmsSourceRegistryRecord,
+  type CmsWorkflowState,
   type Locality,
   type LocationAliasRecord,
   type SupportedLanguage,
 } from '../../shared';
-import { FirebaseService } from '../firebase/firebase.service';
-import { adminCollection } from '../firebase/firestore-paths';
 
 @Injectable({ providedIn: 'root' })
 export class CmsFoundationService {
@@ -22,7 +57,19 @@ export class CmsFoundationService {
     roles: CmsRoleDefinition[];
     languages: Array<{ code: string; label: string; nativeLabel: string; active: boolean }>;
   }> {
-    return this.fb.callWorker('/v1/admin/cms/roles', undefined, 'GET');
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const roles = (Object.keys(CMS_ROLE_PERMISSIONS) as CmsRole[]).map((roleId) => ({
+      id: roleId,
+      label: CMS_ROLE_LABELS[roleId],
+      description: CMS_ROLE_DESCRIPTIONS[roleId],
+      permissions: [...CMS_ROLE_PERMISSIONS[roleId]],
+      legacyClaimRole: mapCmsRoleToLegacyUserRole(roleId),
+      updatedAt: 0,
+    }));
+    return {
+      roles,
+      languages: SUPPORTED_CMS_LANGUAGES.map((l) => ({ ...l })),
+    };
   }
 
   async bootstrapPhase1(): Promise<{
@@ -31,21 +78,97 @@ export class CmsFoundationService {
     categoriesCount: number;
     sourcesSeeded: number;
   }> {
-    return this.fb.callWorker('/v1/admin/cms/bootstrap', {}, 'POST');
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_system_settings' });
+    const now = Date.now();
+    const roleIds = Object.keys(CMS_ROLE_PERMISSIONS) as CmsRole[];
+    const categories = buildDefaultCmsCategories(now);
+
+    const [catSnaps, sourceSnaps] = await Promise.all([
+      Promise.all(
+        categories.map((cat) => getDoc(adminDoc(this.fb.db, 'cmsContentCategories', cat.id)))
+      ),
+      Promise.all(
+        VERIFIED_GOA_SOURCE_SEED_LIST.map((src) =>
+          getDoc(adminDoc(this.fb.db, 'cmsSources', src.id))
+        )
+      ),
+    ]);
+
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    for (const roleId of roleIds) {
+      ops.push((batch) =>
+        batch.set(adminDoc(this.fb.db, 'cmsRoles', roleId), {
+          id: roleId,
+          label: CMS_ROLE_LABELS[roleId],
+          description: CMS_ROLE_DESCRIPTIONS[roleId],
+          permissions: [...CMS_ROLE_PERMISSIONS[roleId]],
+          legacyClaimRole: mapCmsRoleToLegacyUserRole(roleId),
+          updatedAt: now,
+        })
+      );
+    }
+
+    categories.forEach((cat, idx) => {
+      if (!catSnaps[idx]?.exists()) {
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'cmsContentCategories', cat.id), cat)
+        );
+      }
+    });
+
+    let sourcesSeeded = 0;
+    VERIFIED_GOA_SOURCE_SEED_LIST.forEach((src, idx) => {
+      if (!sourceSnaps[idx]?.exists()) {
+        sourcesSeeded += 1;
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'cmsSources', src.id), {
+            ...src,
+            createdBy: staff.uid,
+            createdAt: now,
+            updatedAt: now,
+          })
+        );
+      }
+    });
+
+    ops.push((batch) =>
+      addCmsAuditLogToBatch(batch, this.fb.db, {
+        actorUid: staff.uid,
+        actorCmsRole: staff.cmsRole,
+        action: 'cms_phase1_bootstrapped',
+        targetCollection: 'cmsRoles',
+        targetId: 'global',
+        summary: `Seeded ${roleIds.length} roles, ${categories.length} categories, ${sourcesSeeded} Goa sources`,
+        nowMs: now,
+      })
+    );
+
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(this.fb.db);
+      for (const op of ops.slice(i, i + 400)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
+
+    return {
+      ok: true,
+      rolesCount: roleIds.length,
+      categoriesCount: categories.length,
+      sourcesSeeded,
+    };
   }
 
   async fetchStaffMembers(): Promise<CmsAdminUserRecord[]> {
-    try {
-      const res = await this.fb.callWorker<{ items: CmsAdminUserRecord[] }>(
-        '/v1/admin/cms/staff',
-        undefined,
-        'GET'
-      );
-      return res.items;
-    } catch {
-      const snap = await getDocs(query(adminCollection(this.fb.db, 'cmsAdminUsers'), limit(150)));
-      return snap.docs.map((d) => d.data() as CmsAdminUserRecord);
+    const staff = await requireStaffContext(this.fb);
+    if (
+      !hasCmsPermission(staff.cmsRole, 'manage_roles') &&
+      !hasCmsPermission(staff.cmsRole, 'view_audit_logs')
+    ) {
+      throw new Error('Insufficient permissions to inspect CMS staff.');
     }
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'cmsAdminUsers'), limit(200)));
+    return snap.docs.map((d) => d.data() as CmsAdminUserRecord);
   }
 
   async assignStaffRole(payload: {
@@ -60,53 +183,100 @@ export class CmsFoundationService {
   }
 
   async fetchCategories(): Promise<CmsCategoryRecord[]> {
-    try {
-      const res = await this.fb.callWorker<{ items: CmsCategoryRecord[] }>(
-        '/v1/admin/cms/categories',
-        undefined,
-        'GET'
-      );
-      return res.items;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'cmsContentCategories'), limit(100))
-      );
-      return snap.docs.map((d) => d.data() as CmsCategoryRecord);
-    }
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsContentCategories'), limit(100))
+    );
+    const existing = snap.docs.map((d) => d.data() as CmsCategoryRecord);
+    const items =
+      existing.length > 0
+        ? existing
+        : (buildDefaultCmsCategories() as unknown as CmsCategoryRecord[]);
+    return items.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
   }
 
   async saveCategory(payload: Partial<CmsCategoryRecord>): Promise<CmsCategoryRecord> {
-    const res = await this.fb.callWorker<{ category: CmsCategoryRecord }>(
-      '/v1/admin/cms/categories',
-      payload,
-      'POST'
-    );
-    return res.category;
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_system_settings' });
+    const name = payload.name?.trim();
+    if (!name || name.length < 2) {
+      throw new Error('Category name is required.');
+    }
+    const slug = (
+      payload.slug?.trim() ||
+      name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    ).slice(0, 64);
+    const id = payload.id?.trim() || `cat_${slug.replace(/-/g, '_')}`;
+    const now = Date.now();
+    const record: CmsCategoryRecord = {
+      id,
+      slug,
+      name,
+      localizedNames: payload.localizedNames ?? {},
+      contentTypes:
+        Array.isArray(payload.contentTypes) && payload.contentTypes.length > 0
+          ? payload.contentTypes
+          : ['editorial_original', 'publisher_news'],
+      mappedFeedCategory: payload.mappedFeedCategory ?? 'local_news',
+      requiresHumanVerification: Boolean(payload.requiresHumanVerification),
+      sortOrder: Number(payload.sortOrder ?? 50),
+      isActive: payload.isActive !== false,
+      updatedAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContentCategories', id), record);
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_category_saved',
+      targetCollection: 'cmsContentCategories',
+      targetId: id,
+      summary: `${record.name} (verify=${record.requiresHumanVerification})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return record;
   }
 
   async fetchLocationAliases(): Promise<LocationAliasRecord[]> {
-    try {
-      const res = await this.fb.callWorker<{ aliases: LocationAliasRecord[] }>(
-        '/v1/admin/cms/locations',
-        undefined,
-        'GET'
-      );
-      return res.aliases;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'cmsLocationAliases'), limit(200))
-      );
-      return snap.docs.map((d) => d.data() as LocationAliasRecord);
-    }
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsLocationAliases'), limit(300))
+    );
+    return snap.docs.map((d) => d.data() as LocationAliasRecord);
   }
 
   async upsertLocationNode(payload: Partial<Locality> & { id: string; name: string }): Promise<Locality> {
-    const res = await this.fb.callWorker<{ location: Locality }>(
-      '/v1/admin/cms/locations',
-      payload,
-      'POST'
-    );
-    return res.location;
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_localities' });
+    const id = payload.id.trim();
+    const name = payload.name.trim();
+    if (!id || !name) {
+      throw new Error('Location id and name are required.');
+    }
+    const now = Date.now();
+    const existingSnap = await getDoc(adminDoc(this.fb.db, 'localities', id)).catch(() => null);
+    const existing = existingSnap?.exists() ? (existingSnap.data() as Locality) : null;
+    const saved = {
+      ...(existing ?? {}),
+      ...payload,
+      id,
+      name,
+      boundaryVersion: Number(payload.boundaryVersion ?? existing?.boundaryVersion ?? 1),
+      updatedAt: now,
+      createdAt: Number(existing?.createdAt ?? now),
+    } as Locality;
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'localities', id), saved);
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_location_saved',
+      targetCollection: 'localities',
+      targetId: id,
+      summary: `${name} (${String(payload.entityType ?? payload.level ?? 'location')})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return saved;
   }
 
   async addLocationAlias(
@@ -117,37 +287,61 @@ export class CmsFoundationService {
       aliasType: LocationAliasRecord['aliasType'];
     }
   ): Promise<LocationAliasRecord> {
-    const res = await this.fb.callWorker<{ alias: LocationAliasRecord }>(
-      `/v1/admin/cms/locations/${encodeURIComponent(locationId)}/aliases`,
-      payload,
-      'POST'
-    );
-    return res.alias;
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_localities' });
+    const aliasText = payload.alias.trim();
+    if (aliasText.length < 2) {
+      throw new Error('Alias text is required.');
+    }
+    const now = Date.now();
+    const id = `loc_alias_${now}_${randomShortId()}`;
+    const record: LocationAliasRecord = {
+      id,
+      locationId,
+      alias: aliasText,
+      language: payload.language ?? 'en',
+      aliasType: payload.aliasType ?? 'traditional_name',
+      createdBy: staff.uid,
+      createdAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsLocationAliases', id), record);
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_location_alias_added',
+      targetCollection: 'cmsLocationAliases',
+      targetId: id,
+      summary: `${locationId} += "${aliasText}" (${record.language})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return record;
   }
 
   async fetchCmsSources(): Promise<CmsSourceRegistryRecord[]> {
-    const res = await this.fb.callWorker<{ items: CmsSourceRegistryRecord[] }>(
-      '/v1/admin/cms/sources',
-      undefined,
-      'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'cmsSources'), limit(200)));
+    const items = snap.docs.map((d) => d.data() as CmsSourceRegistryRecord);
+    if (items.length > 0) return items;
+    return VERIFIED_GOA_SOURCE_SEED_LIST.map((src) => ({
+      ...src,
+      languages: [...src.languages] as SupportedLanguage[],
+      localityIds: [...src.localityIds],
+      categoryIds: [...src.categoryIds],
+      createdBy: 'system',
+      createdAt: 0,
+      updatedAt: 0,
+    })) as CmsSourceRegistryRecord[];
   }
 
   async fetchCmsAuditLogs(): Promise<CmsAuditLogRecord[]> {
-    try {
-      const res = await this.fb.callWorker<{ items: CmsAuditLogRecord[] }>(
-        '/v1/admin/cms/audit-logs',
-        undefined,
-        'GET'
-      );
-      return res.items;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'cmsAuditLogs'), orderBy('createdAt', 'desc'), limit(100))
-      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsAuditLogs'), limit(100))));
-      return snap.docs.map((d) => d.data() as CmsAuditLogRecord);
-    }
+    await requireStaffContext(this.fb, { permission: 'view_audit_logs' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsAuditLogs'), orderBy('createdAt', 'desc'), limit(150))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsAuditLogs'), limit(150))));
+    return snap.docs
+      .map((d) => d.data() as CmsAuditLogRecord)
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
   }
 
   // ── Phase 2 Content Studio & Editorial Workflow ─────────────────────────
@@ -158,36 +352,95 @@ export class CmsFoundationService {
     localityId?: string;
     search?: string;
   }): Promise<Record<string, unknown>[]> {
-    const params = new URLSearchParams();
-    if (filters?.contentType) params.set('contentType', filters.contentType);
-    if (filters?.workflowState) params.set('workflowState', filters.workflowState);
-    if (filters?.localityId) params.set('localityId', filters.localityId);
-    if (filters?.search) params.set('search', filters.search);
-    const qs = params.toString();
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      `/v1/admin/cms/content${qs ? `?${qs}` : ''}`,
-      undefined,
-      'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsContent'), orderBy('updatedAt', 'desc'), limit(250))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(250))));
+    let items = snap.docs.map((d) => d.data() as unknown as CmsContentDoc);
+    if (filters?.contentType) {
+      items = items.filter((i) => i.contentType === filters.contentType);
+    }
+    if (filters?.workflowState) {
+      items = items.filter((i) => i.workflowState === filters.workflowState);
+    }
+    if (filters?.localityId) {
+      const targetLoc = filters.localityId;
+      items = items.filter(
+        (i) => i.primaryLocalityId === targetLoc || (i.localityIds ?? []).includes(targetLoc)
+      );
+    }
+    if (filters?.search?.trim()) {
+      const term = filters.search.trim().toLowerCase();
+      items = items.filter(
+        (i) =>
+          (i.title ?? '').toLowerCase().includes(term) ||
+          (i.summary ?? '').toLowerCase().includes(term) ||
+          (i.sourceAttribution ?? '').toLowerCase().includes(term)
+      );
+    }
+    items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    return items.slice(0, 100) as unknown as Record<string, unknown>[];
   }
 
   async fetchContentItem(id: string): Promise<Record<string, unknown>> {
-    const res = await this.fb.callWorker<{ item: Record<string, unknown> }>(
-      `/v1/admin/cms/content/${encodeURIComponent(id)}`,
-      undefined,
-      'GET'
-    );
-    return res.item;
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDoc(adminDoc(this.fb.db, 'cmsContent', id));
+    if (!snap.exists()) {
+      throw new Error(`Content "${id}" not found.`);
+    }
+    return snap.data() as Record<string, unknown>;
   }
 
   async saveContentDraft(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const res = await this.fb.callWorker<{ item: Record<string, unknown> }>(
-      '/v1/admin/cms/content',
-      payload,
-      'POST'
-    );
-    return res.item;
+    const rawId = typeof payload['id'] === 'string' && payload['id'].trim() ? payload['id'].trim() : null;
+    const existingSnap = rawId ? await getDoc(adminDoc(this.fb.db, 'cmsContent', rawId)) : null;
+    const existing = existingSnap?.exists() ? (existingSnap.data() as CmsContentDoc) : null;
+
+    const staff = await requireStaffContext(this.fb, {
+      permission: existing ? 'edit_content' : 'create_editorial_content',
+    });
+
+    const nextDoc = sanitizeCmsContentInputLocal({
+      input: payload as Partial<CmsContentDoc>,
+      existing,
+      uid: staff.uid,
+    });
+    const versionId = `${nextDoc.id}_v${nextDoc.currentVersion}`;
+    const changeNote =
+      typeof payload['changeNote'] === 'string' && payload['changeNote'].trim()
+        ? payload['changeNote'].trim()
+        : existing
+          ? 'Updated draft'
+          : 'Created draft';
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContent', nextDoc.id), nextDoc);
+    batch.set(adminDoc(this.fb.db, 'cmsContentVersions', versionId), {
+      id: versionId,
+      contentId: nextDoc.id,
+      version: nextDoc.currentVersion,
+      workflowState: nextDoc.workflowState,
+      title: nextDoc.title,
+      summary: nextDoc.summary,
+      body: nextDoc.body,
+      localityIds: nextDoc.localityIds,
+      templateFields: nextDoc.templateFields,
+      editedBy: staff.uid,
+      editedByRole: staff.cmsRole,
+      changeNote,
+      createdAt: nextDoc.updatedAt,
+    });
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: existing ? 'cms_content_updated' : 'cms_content_created',
+      targetCollection: 'cmsContent',
+      targetId: nextDoc.id,
+      summary: `${nextDoc.contentType} v${nextDoc.currentVersion}: ${nextDoc.title}`,
+      nowMs: nextDoc.updatedAt,
+    });
+    await batch.commit();
+    return nextDoc as unknown as Record<string, unknown>;
   }
 
   async transitionContent(
@@ -199,81 +452,351 @@ export class CmsFoundationService {
       note?: string;
     }
   ): Promise<Record<string, unknown>> {
-    const res = await this.fb.callWorker<{ item: Record<string, unknown> }>(
-      `/v1/admin/cms/content/${encodeURIComponent(id)}/transition`,
-      payload,
-      'POST'
+    const snap = await getDoc(adminDoc(this.fb.db, 'cmsContent', id));
+    if (!snap.exists()) {
+      throw new Error(`Content "${id}" not found.`);
+    }
+    const existing = snap.data() as CmsContentDoc;
+    const targetState = payload.targetState as CmsWorkflowState;
+    const allowed = ALLOWED_CMS_WORKFLOW_TRANSITIONS[existing.workflowState] ?? [];
+    if (!allowed.includes(targetState)) {
+      throw new Error(
+        `Invalid editorial transition from "${existing.workflowState}" to "${targetState}".`
+      );
+    }
+
+    const requiredPerm = requiredPermissionForTransitionLocal(
+      existing.contentType as CmsContentType,
+      targetState
     );
-    return res.item;
+    const staff = await requireStaffContext(this.fb, { permission: requiredPerm });
+
+    const needsVerification =
+      existing.requiresHumanVerification ||
+      existing.contentType === 'official_notice' ||
+      existing.contentType === 'public_alert';
+    const isVerifiedAlready = Boolean(existing.verifiedBy && existing.verifiedAt);
+    const willBeVerified = isVerifiedAlready || Boolean(payload.verifyNow);
+    if (
+      (targetState === 'published' || targetState === 'scheduled') &&
+      needsVerification &&
+      !willBeVerified
+    ) {
+      throw new Error(
+        'Official notices and public alerts require human verification before publishing or scheduling.'
+      );
+    }
+
+    const now = Date.now();
+    const nextVersion = existing.currentVersion + 1;
+    const updated: CmsContentDoc = {
+      ...existing,
+      workflowState: targetState,
+      verifiedBy: willBeVerified ? existing.verifiedBy ?? staff.uid : null,
+      verifiedAt: willBeVerified ? existing.verifiedAt ?? now : null,
+      scheduledAt:
+        targetState === 'scheduled'
+          ? payload.scheduledAt ?? existing.scheduledAt ?? now + 3600_000
+          : existing.scheduledAt,
+      publishedAt: targetState === 'published' ? existing.publishedAt ?? now : existing.publishedAt,
+      currentVersion: nextVersion,
+      updatedBy: staff.uid,
+      updatedAt: now,
+    };
+
+    const versionId = `${id}_v${nextVersion}`;
+    const pubHistId = `pubhist_${now}_${randomShortId()}`;
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContent', id), updated);
+    batch.set(adminDoc(this.fb.db, 'cmsContentVersions', versionId), {
+      id: versionId,
+      contentId: id,
+      version: nextVersion,
+      workflowState: updated.workflowState,
+      title: updated.title,
+      summary: updated.summary,
+      body: updated.body,
+      localityIds: updated.localityIds,
+      templateFields: updated.templateFields,
+      editedBy: staff.uid,
+      editedByRole: staff.cmsRole,
+      changeNote: payload.note?.trim() || `Transition -> ${targetState}`,
+      createdAt: now,
+    });
+    batch.set(adminDoc(this.fb.db, 'cmsPublicationHistory', pubHistId), {
+      id: pubHistId,
+      contentId: id,
+      fromState: existing.workflowState,
+      toState: targetState,
+      actorUid: staff.uid,
+      actorRole: staff.cmsRole,
+      note: payload.note?.trim() || '',
+      createdAt: now,
+    });
+
+    if (
+      targetState === 'published' ||
+      targetState === 'archived' ||
+      targetState === 'expired'
+    ) {
+      if (updated.contentType === 'public_alert') {
+        const alertProj = buildMobileAlertProjectionLocal(updated, now);
+        batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj);
+      } else {
+        const newsProj = buildMobileNewsProjectionLocal(updated, now);
+        batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+      }
+    }
+
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: `cms_content_${targetState}`,
+      targetCollection: 'cmsContent',
+      targetId: id,
+      summary: `${existing.workflowState} -> ${targetState}: ${updated.title}`,
+      nowMs: now,
+    });
+
+    await batch.commit();
+    return updated as unknown as Record<string, unknown>;
   }
 
   async fetchContentVersions(id: string): Promise<Record<string, unknown>[]> {
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      `/v1/admin/cms/content/${encodeURIComponent(id)}/versions`,
-      undefined,
-      'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsContentVersions'), where('contentId', '==', id), limit(100))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContentVersions'), limit(250))));
+    return snap.docs
+      .map((d) => d.data() as Record<string, unknown>)
+      .filter((v) => v['contentId'] === id)
+      .sort((a, b) => Number(b['version'] ?? 0) - Number(a['version'] ?? 0));
   }
 
   // ── Phase 3-6: Clusters, Events, Contributors, Moderation, Analytics & AI ──
 
   async fetchClusters(): Promise<Record<string, unknown>[]> {
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      '/v1/admin/cms/clusters',
-      undefined,
-      'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsStoryClusters'), orderBy('sourceCount', 'desc'), limit(100))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsStoryClusters'), limit(100))));
+    return snap.docs
+      .map((d) => d.data() as Record<string, unknown>)
+      .sort((a, b) => Number(b['sourceCount'] ?? 1) - Number(a['sourceCount'] ?? 1));
   }
 
   async rebuildClusters(): Promise<{ count: number }> {
-    return this.fb.callWorker('/v1/admin/cms/clusters/rebuild', {}, 'POST');
+    const staff = await requireStaffContext(this.fb, { permission: 'approve_news_content' });
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(200)));
+    const candidates = snap.docs
+      .map((d) => d.data() as Record<string, unknown>)
+      .filter((a) => typeof a['id'] === 'string' && typeof a['title'] === 'string')
+      .map((a) => ({
+        id: String(a['id']),
+        title: String(a['title']),
+        localityIds: Array.isArray(a['localityIds']) ? (a['localityIds'] as string[]) : ['loc_in_ga'],
+        publishedAt: Number(a['originalPublishedAt'] ?? a['importedAt'] ?? Date.now()),
+      }));
+
+    const clusters = buildStoryClustersLocal(candidates);
+    const batch = writeBatch(this.fb.db);
+    for (const cluster of clusters.slice(0, 60)) {
+      batch.set(adminDoc(this.fb.db, 'cmsStoryClusters', cluster.id), cluster);
+    }
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_clusters_rebuilt',
+      targetCollection: 'cmsStoryClusters',
+      targetId: 'batch',
+      summary: `Built ${clusters.length} story clusters from ${candidates.length} articles`,
+    });
+    await batch.commit();
+    return { count: clusters.length };
   }
 
   async fetchEvents(): Promise<{
     series: Record<string, unknown>[];
     occurrences: Record<string, unknown>[];
   }> {
-    return this.fb.callWorker('/v1/admin/cms/events', undefined, 'GET');
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const [seriesSnap, occSnap] = await Promise.all([
+      getDocs(query(adminCollection(this.fb.db, 'cmsEvents'), limit(150))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsEventOccurrences'), limit(200))),
+    ]);
+    return {
+      series: seriesSnap.docs.map((d) => d.data() as Record<string, unknown>),
+      occurrences: occSnap.docs.map((d) => d.data() as Record<string, unknown>),
+    };
   }
 
   async seedGoaFestivals(): Promise<{ seeded: number }> {
-    return this.fb.callWorker('/v1/admin/cms/events/seed-goa', {}, 'POST');
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_events' });
+    const now = Date.now();
+    const year = new Date(now).getUTCFullYear();
+    const existingOccSnaps = await Promise.all(
+      GOA_ANNUAL_FESTIVALS_SEED.map((evt) =>
+        getDoc(adminDoc(this.fb.db, 'cmsEventOccurrences', `${evt.id}_${year}`))
+      )
+    );
+    const batch = writeBatch(this.fb.db);
+    GOA_ANNUAL_FESTIVALS_SEED.forEach((evt, idx) => {
+      batch.set(adminDoc(this.fb.db, 'cmsEvents', evt.id), {
+        ...evt,
+        localityIds: [...evt.localityIds],
+        createdBy: staff.uid,
+        updatedAt: now,
+      });
+      if (!existingOccSnaps[idx]?.exists()) {
+        const occId = `${evt.id}_${year}`;
+        batch.set(adminDoc(this.fb.db, 'cmsEventOccurrences', occId), {
+          id: occId,
+          eventId: evt.id,
+          eventName: evt.name,
+          year,
+          month: evt.typicalMonth,
+          localityIds: [...evt.localityIds],
+          confirmationStatus: evt.defaultConfirmationStatus,
+          startDateIso: `${year}-${String(evt.typicalMonth).padStart(2, '0')}-01`,
+          updatedAt: now,
+        });
+      }
+    });
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_goa_festivals_seeded',
+      targetCollection: 'cmsEvents',
+      targetId: String(year),
+      summary: `Seeded ${GOA_ANNUAL_FESTIVALS_SEED.length} recurring Goa festival series`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return { seeded: GOA_ANNUAL_FESTIVALS_SEED.length };
   }
 
   async saveEvent(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.fb.callWorker('/v1/admin/cms/events', payload, 'POST');
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_events' });
+    const name = typeof payload['name'] === 'string' ? payload['name'].trim() : '';
+    if (!name) throw new Error('Event name is required.');
+    const now = Date.now();
+    const id =
+      typeof payload['id'] === 'string' && payload['id'].trim()
+        ? payload['id'].trim()
+        : `evt_${now.toString(36)}_${randomShortId()}`;
+    const record = {
+      id,
+      name,
+      category: typeof payload['category'] === 'string' ? payload['category'] : 'cultural',
+      recurrencePattern:
+        typeof payload['recurrencePattern'] === 'string'
+          ? payload['recurrencePattern']
+          : 'one_time',
+      typicalMonth: Number(payload['typicalMonth'] ?? new Date(now).getUTCMonth() + 1),
+      localityIds:
+        Array.isArray(payload['localityIds']) && payload['localityIds'].length > 0
+          ? payload['localityIds']
+          : ['loc_in_ga_sg_ponda'],
+      description: typeof payload['description'] === 'string' ? payload['description'].trim() : '',
+      createdBy: staff.uid,
+      updatedAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsEvents', id), record);
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_event_saved',
+      targetCollection: 'cmsEvents',
+      targetId: id,
+      summary: record.name,
+      nowMs: now,
+    });
+    await batch.commit();
+    return { event: record };
   }
 
   async fetchContributors(): Promise<Record<string, unknown>[]> {
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      '/v1/admin/cms/contributors',
-      undefined,
-      'GET'
-    );
-    return res.items;
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const snap = await getDocs(query(adminCollection(this.fb.db, 'cmsContributors'), limit(150)));
+    return snap.docs.map((d) => d.data() as Record<string, unknown>);
   }
 
   async saveContributor(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.fb.callWorker('/v1/admin/cms/contributors', payload, 'POST');
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const uid = typeof payload['uid'] === 'string' ? payload['uid'].trim() : '';
+    if (!uid) throw new Error('Contributor uid is required.');
+    const now = Date.now();
+    const record = {
+      uid,
+      displayName:
+        typeof payload['displayName'] === 'string' && payload['displayName'].trim()
+          ? payload['displayName'].trim()
+          : 'Goa Contributor',
+      localityId:
+        typeof payload['localityId'] === 'string' && payload['localityId'].trim()
+          ? payload['localityId'].trim()
+          : 'loc_in_ga_sg_ponda',
+      roleTag: typeof payload['roleTag'] === 'string' ? payload['roleTag'] : 'field_reporter',
+      trustScore: Math.max(0, Math.min(100, Number(payload['trustScore'] ?? 60))),
+      updatedAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContributors', uid), record);
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_contributor_saved',
+      targetCollection: 'cmsContributors',
+      targetId: uid,
+      summary: `${record.displayName} (${record.roleTag})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return { contributor: record };
   }
 
   async fetchModerationCases(): Promise<Record<string, unknown>[]> {
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      '/v1/admin/cms/moderation-cases',
-      undefined,
-      'GET'
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsModerationCases'), limit(150))
     );
-    return res.items;
+    return snap.docs.map((d) => d.data() as Record<string, unknown>);
   }
 
   async fetchAnalytics(): Promise<Record<string, number>> {
-    return this.fb.callWorker('/v1/admin/cms/analytics', undefined, 'GET');
+    await requireStaffContext(this.fb, { permission: 'view_analytics' });
+    const [contentSnap, casesSnap, eventsSnap, sourcesSnap] = await Promise.all([
+      getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(300))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsModerationCases'), limit(150))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsEvents'), limit(150))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsSources'), limit(150))),
+    ]);
+    const content = contentSnap.docs.map((d) => d.data() as unknown as CmsContentDoc);
+    const published = content.filter((c) => c.workflowState === 'published');
+    const pondaCoverage = published.filter(
+      (c) =>
+        (c.primaryLocalityId ?? '').includes('ponda') ||
+        (c.localityIds ?? []).some((l) => l.includes('ponda'))
+    ).length;
+
+    return {
+      totalContent: content.length,
+      publishedCount: published.length,
+      pendingApprovalCount: content.filter((c) => c.workflowState === 'pending_approval').length,
+      pondaPilotPublishedCount: pondaCoverage,
+      moderationQueueCount: casesSnap.docs.filter((d) => d.data()['status'] !== 'resolved').length,
+      eventsCount: eventsSnap.size,
+      activeSourcesCount: sourcesSnap.docs.filter((d) => d.data()['isActive'] !== false).length,
+    };
   }
 
   async suggestAiDraft(payload: { title: string; body: string }): Promise<Record<string, unknown>> {
-    return this.fb.callWorker('/v1/admin/cms/ai/suggest', payload, 'POST');
+    await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    if (!payload.title?.trim() && !payload.body?.trim()) {
+      throw new Error('Provide title or body for AI draft suggestion.');
+    }
+    return buildAiEditorialSuggestionLocal(payload);
   }
 
   async fetchCostStatus(): Promise<Record<string, unknown>> {

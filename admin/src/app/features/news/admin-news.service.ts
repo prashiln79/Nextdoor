@@ -1,8 +1,24 @@
 import { Injectable, inject } from '@angular/core';
-import { getDoc, getDocs, limit, query, writeBatch } from 'firebase/firestore';
+import { getDoc, getDocs, limit, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { FirebaseService } from '../../core/firebase/firebase.service';
+import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
+import {
+  addPublisherAuditLogToBatch,
+  assertSafeExternalHttpUrl,
+  fetchPublishingSettingsFirestore,
+  randomShortId,
+  requireStaffContext,
+  sha256HexBrowser,
+  syncPublisherDimensionDocsFirestore,
+} from '../../core/services/admin-firestore-helpers';
+import {
+  DEFAULT_PUBLISHER_CONTENT_TYPES,
+  DEFAULT_PUBLISHER_TYPES,
+  DEFAULT_PUBLISHING_SETTINGS,
+  type PublisherTypeOption,
+} from '../../core/services/cms-seed-constants';
 import {
   GOA_LOCALITIES_SEED,
-  PUBLISHER_TYPES,
   buildLocalitySnapshot,
   resolveCanonicalLocalityId,
 } from '../../shared';
@@ -27,8 +43,6 @@ import type {
   SourceContentClassification,
 } from '../../shared';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
-import { FirebaseService } from '../../core/firebase/firebase.service';
-import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 
 export interface DiscoveredSourceDto {
   sourceUrl: string;
@@ -73,31 +87,9 @@ export interface SourceTestResponse {
   samples: FeedSampleArticleDto[];
 }
 
-export interface PublisherTypeOption {
-  id: string;
-  label: string;
-  isActive: boolean;
-  isSystem: boolean;
-}
+export type { PublisherTypeOption };
 
-export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = {
-  id: 'global',
-  pauseAllAutoPublishing: false,
-  scheduledSyncEnabled: true,
-  communityPostSchedulingEnabled: false,
-  defaultSyncFrequencyMinutes: 30,
-  defaultMaxArticlesPerSync: 20,
-  respectRobotsTxt: true,
-  trustThresholds: {
-    minTrustScoreForAutoPublish: 65,
-    maxInvalidArticlePct: 25,
-    maxDuplicateArticlePct: 65,
-    maxBrokenUrlPct: 20,
-    maxMalformedArticlePct: 25,
-    maxConsecutiveFailures: 3,
-  },
-  updatedAt: 0,
-};
+export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = DEFAULT_PUBLISHING_SETTINGS;
 
 @Injectable({ providedIn: 'root' })
 export class AdminNewsService {
@@ -107,16 +99,13 @@ export class AdminNewsService {
   // ── Publishers ────────────────────────────────────────────────────────────
 
   async fetchPublishers(): Promise<Publisher[]> {
-    try {
-      const res = await this.fb.callWorker<{ publishers: Publisher[] }>(
-        '/v1/admin/news/publishers',
-        undefined,
-        'GET'
-      );
-      return res.publishers;
-    } catch {
-      return this.adminData.fetchPublishers();
-    }
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(200))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))));
+    return snap.docs
+      .map((d) => d.data() as Publisher)
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
   }
 
   async createPublisher(input: {
@@ -137,61 +126,200 @@ export class AdminNewsService {
     supportedContentFormats?: string[];
     verificationEvidenceUrls?: string[];
   }): Promise<Publisher> {
-    const res = await this.fb.callWorker<{ publisher: Publisher }>(
-      '/v1/admin/news/publishers',
-      input,
-      'POST'
-    );
-    return res.publisher;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const name = input.name.trim();
+    if (name.length < 2) {
+      throw new Error('Publisher name must be at least 2 characters.');
+    }
+    const websiteUrl = assertSafeExternalHttpUrl(input.websiteUrl);
+    const logoUrl = input.logoUrl?.trim() ? assertSafeExternalHttpUrl(input.logoUrl) : null;
+    const publisherType = input.type?.trim() || 'news_agency';
+    const availableTypes = await this.fetchPublisherTypes();
+    if (!availableTypes.some((t) => t.id === publisherType && t.isActive !== false)) {
+      throw new Error('Select an active publisher type.');
+    }
+    const verificationEvidenceUrls = (input.verificationEvidenceUrls ?? [])
+      .slice(0, 10)
+      .map((url) => assertSafeExternalHttpUrl(url));
+    const now = Date.now();
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28);
+    const id = `pub_${slug || 'news'}_${now}`;
+
+    const created: Publisher = {
+      id,
+      name,
+      type: publisherType,
+      logoUrl,
+      bio: input.description.trim().slice(0, 500),
+      description: input.description.trim().slice(0, 1000),
+      websiteUrl,
+      country: input.country.trim() || 'India',
+      stateId: input.stateId.trim() || 'loc_in_ga',
+      districtIds: Array.isArray(input.districtIds) ? input.districtIds : [],
+      contactEmail: input.contactEmail?.trim() || null,
+      contactPhone: input.contactPhone?.trim() || null,
+      approvedLocalityIds: input.allowedLocalities.length > 0 ? input.allowedLocalities : ['loc_in_ga'],
+      ownerUserIds: [],
+      rssFeedUrl: null,
+      rssApproved: false,
+      isVerified: false,
+      status: 'pending',
+      verificationStatus: 'unverified',
+      trustLevel: 'UNVERIFIED',
+      trustScore: 0,
+      publishingMode: 'REVIEW_REQUIRED',
+      autoPublishEnabled: false,
+      maxArticlesPerSync: 20,
+      allowedCategories: input.allowedCategories.length > 0 ? input.allowedCategories : ['goa_news', 'local_news'],
+      allowedLocalities: input.allowedLocalities.length > 0 ? input.allowedLocalities : ['loc_in_ga'],
+      languages: Array.from(new Set((input.languages ?? ['en']).map((v) => v.trim()).filter(Boolean))).slice(0, 10),
+      supportedContentTypes: Array.from(
+        new Set((input.supportedContentTypes ?? ['news']).map((v) => v.trim()).filter(Boolean))
+      ).slice(0, 20),
+      supportedContentFormats: Array.from(
+        new Set((input.supportedContentFormats ?? ['articles']).map((v) => v.trim()).filter(Boolean))
+      ).slice(0, 20),
+      verificationEvidenceUrls,
+      connectedSourcesCount: 0,
+      importedArticleCount: 0,
+      publishedArticleCount: 0,
+      lastSuccessfulSyncAt: null,
+      lastAttemptedSyncAt: null,
+      qualityMetrics: {
+        feedAvailabilityPct: 100,
+        invalidArticlePct: 0,
+        duplicateArticlePct: 0,
+        brokenUrlPct: 0,
+        malformedArticlePct: 0,
+        correctionWithdrawalCount: 0,
+        moderationIncidentsCount: 0,
+      },
+      approvedBy: null,
+      approvedAt: null,
+      lastReviewedAt: now,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'publishers', id), created);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_created',
+      targetType: 'publisher',
+      targetId: id,
+      publisherId: id,
+      details: `Created publisher "${name}" (default mode: REVIEW_REQUIRED, verification=unverified)`,
+      nowMs: now,
+    });
+    await batch.commit();
+
+    await Promise.all([
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId: id,
+        collectionName: 'publisherCategories',
+        fieldName: 'categoryId',
+        values: created.allowedCategories ?? [],
+      }),
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId: id,
+        collectionName: 'publisherLocations',
+        fieldName: 'localityId',
+        values: created.allowedLocalities ?? [],
+      }),
+    ]);
+
+    return created;
+  }
+
+  private async fetchConfiguredTypeOptions(
+    collectionName: 'publisherTypes' | 'contentTypes',
+    defaults: readonly PublisherTypeOption[]
+  ): Promise<PublisherTypeOption[]> {
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(query(adminCollection(this.fb.db, collectionName), limit(200)));
+    const byId = new Map(defaults.map((t) => [t.id, { ...t }]));
+    for (const docSnap of snap.docs) {
+      const item = docSnap.data() as PublisherTypeOption;
+      if (item.id) byId.set(item.id, item);
+    }
+    return [...byId.values()].filter((t) => t.isActive !== false);
+  }
+
+  private async createConfiguredTypeOption(
+    collectionName: 'publisherTypes' | 'contentTypes',
+    defaults: readonly PublisherTypeOption[],
+    actionName: string,
+    entityLabel: string,
+    label: string
+  ): Promise<PublisherTypeOption> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const cleanLabel = label.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (cleanLabel.length < 2) {
+      throw new Error(`${entityLabel} label must be at least 2 characters.`);
+    }
+    const id = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60);
+    if (!id) {
+      throw new Error(`A valid ${entityLabel.toLowerCase()} id could not be generated.`);
+    }
+    const existingSnap = await getDoc(adminDoc(this.fb.db, collectionName, id));
+    const existing = existingSnap.exists() ? (existingSnap.data() as PublisherTypeOption) : null;
+    if (defaults.some((d) => d.id === id) || (existing && existing.isActive !== false)) {
+      throw new Error(`That ${entityLabel.toLowerCase()} already exists.`);
+    }
+    const now = Date.now();
+    const created: PublisherTypeOption = {
+      id,
+      label: cleanLabel,
+      isActive: true,
+      isSystem: false,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, collectionName, id), created);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: actionName,
+      targetType: 'settings',
+      targetId: id,
+      publisherId: null,
+      details: `Created ${entityLabel.toLowerCase()} "${cleanLabel}"`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return created;
   }
 
   async fetchPublisherTypes(): Promise<PublisherTypeOption[]> {
-    try {
-      const res = await this.fb.callWorker<{ types: PublisherTypeOption[] }>(
-        '/v1/admin/news/publisher-types',
-        undefined,
-        'GET'
-      );
-      return res.types;
-    } catch {
-      return PUBLISHER_TYPES.map((id) => ({
-        id,
-        label: id.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
-        isActive: true,
-        isSystem: true,
-      }));
-    }
+    return this.fetchConfiguredTypeOptions('publisherTypes', DEFAULT_PUBLISHER_TYPES);
   }
 
   async createPublisherType(label: string): Promise<PublisherTypeOption> {
-    const res = await this.fb.callWorker<{ type: PublisherTypeOption }>(
-      '/v1/admin/news/publisher-types',
-      { label },
-      'POST'
+    return this.createConfiguredTypeOption(
+      'publisherTypes',
+      DEFAULT_PUBLISHER_TYPES,
+      'publisher_type_created',
+      'Publisher type',
+      label
     );
-    return res.type;
   }
 
   async fetchContentTypes(): Promise<PublisherTypeOption[]> {
-    try {
-      const res = await this.fb.callWorker<{ types: PublisherTypeOption[] }>(
-        '/v1/admin/news/content-types', undefined, 'GET'
-      );
-      return res.types;
-    } catch {
-      return [
-        ['news', 'News'], ['government_notice', 'Government Notices'], ['public_alert', 'Public Alerts'],
-        ['event', 'Events'], ['community_update', 'Community Updates'], ['video', 'Videos'],
-        ['podcast', 'Podcasts'], ['guide', 'Articles & Guides'],
-      ].map(([id, label]) => ({ id, label, isActive: true, isSystem: true }));
-    }
+    return this.fetchConfiguredTypeOptions('contentTypes', DEFAULT_PUBLISHER_CONTENT_TYPES);
   }
 
   async createContentType(label: string): Promise<PublisherTypeOption> {
-    const res = await this.fb.callWorker<{ type: PublisherTypeOption }>(
-      '/v1/admin/news/content-types', { label }, 'POST'
+    return this.createConfiguredTypeOption(
+      'contentTypes',
+      DEFAULT_PUBLISHER_CONTENT_TYPES,
+      'content_type_created',
+      'Content type',
+      label
     );
-    return res.type;
   }
 
   async updatePublisher(
@@ -216,12 +344,102 @@ export class AdminNewsService {
       verificationEvidenceUrls?: string[];
     }
   ): Promise<Publisher> {
-    const res = await this.fb.callWorker<{ publisher: Publisher }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}`,
-      patch,
-      'PATCH'
-    );
-    return res.publisher;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const snap = await getDoc(pubRef);
+    if (!snap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    const pub = snap.data() as Publisher;
+
+    if (patch.type) {
+      const types = await this.fetchPublisherTypes();
+      if (!types.some((t) => t.id === patch.type && t.isActive !== false)) {
+        throw new Error('Select an active publisher type.');
+      }
+    }
+
+    const now = Date.now();
+    const updatePayload: Partial<Publisher> = {
+      updatedAt: now,
+      ...(patch.name ? { name: patch.name.trim().slice(0, 120) } : {}),
+      ...(patch.websiteUrl ? { websiteUrl: assertSafeExternalHttpUrl(patch.websiteUrl) } : {}),
+      ...(patch.logoUrl !== undefined
+        ? { logoUrl: patch.logoUrl ? assertSafeExternalHttpUrl(patch.logoUrl) : null }
+        : {}),
+      ...(typeof patch.description === 'string'
+        ? {
+            description: patch.description.trim().slice(0, 1000),
+            bio: patch.description.trim().slice(0, 500),
+          }
+        : {}),
+      ...(patch.type ? { type: patch.type } : {}),
+      ...(patch.country ? { country: patch.country.trim() } : {}),
+      ...(patch.stateId ? { stateId: patch.stateId.trim() } : {}),
+      ...(Array.isArray(patch.districtIds) ? { districtIds: patch.districtIds } : {}),
+      ...(patch.contactEmail !== undefined ? { contactEmail: patch.contactEmail } : {}),
+      ...(patch.contactPhone !== undefined ? { contactPhone: patch.contactPhone } : {}),
+      ...(Array.isArray(patch.allowedCategories) ? { allowedCategories: patch.allowedCategories } : {}),
+      ...(Array.isArray(patch.allowedLocalities)
+        ? {
+            allowedLocalities: patch.allowedLocalities,
+            approvedLocalityIds: patch.allowedLocalities,
+          }
+        : {}),
+      ...(Array.isArray(patch.languages) ? { languages: patch.languages.slice(0, 10) } : {}),
+      ...(Array.isArray(patch.supportedContentTypes)
+        ? { supportedContentTypes: patch.supportedContentTypes.slice(0, 20) }
+        : {}),
+      ...(Array.isArray(patch.supportedContentFormats)
+        ? { supportedContentFormats: patch.supportedContentFormats.slice(0, 20) }
+        : {}),
+      ...(Array.isArray(patch.verificationEvidenceUrls)
+        ? {
+            verificationEvidenceUrls: patch.verificationEvidenceUrls
+              .slice(0, 10)
+              .map((url) => assertSafeExternalHttpUrl(url)),
+          }
+        : {}),
+      ...(typeof patch.isActive === 'boolean'
+        ? {
+            isActive: patch.isActive,
+            ...(patch.isActive ? {} : { autoPublishEnabled: false, status: 'suspended' as const }),
+          }
+        : {}),
+    };
+
+    const nextPublisher: Publisher = { ...pub, ...updatePayload };
+    const batch = writeBatch(this.fb.db);
+    batch.set(pubRef, nextPublisher);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_edited',
+      targetType: 'publisher',
+      targetId: publisherId,
+      publisherId,
+      details: `Updated metadata/scope for publisher "${pub.name}"`,
+      nowMs: now,
+    });
+    await batch.commit();
+
+    await Promise.all([
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId,
+        collectionName: 'publisherCategories',
+        fieldName: 'categoryId',
+        values: nextPublisher.allowedCategories ?? ['goa_news'],
+      }),
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId,
+        collectionName: 'publisherLocations',
+        fieldName: 'localityId',
+        values: nextPublisher.allowedLocalities ?? ['loc_in_ga'],
+      }),
+    ]);
+
+    return nextPublisher;
   }
 
   async verifyPublisher(
@@ -233,48 +451,234 @@ export class AdminNewsService {
       evidenceUrl?: string;
     }
   ): Promise<Publisher> {
-    const res = await this.fb.callWorker<{ publisher: Publisher }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/verify`,
-      payload,
-      'POST'
-    );
-    return res.publisher;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const snap = await getDoc(pubRef);
+    if (!snap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    const pub = snap.data() as Publisher;
+    const verificationStatus = payload.verificationStatus ?? pub.verificationStatus ?? 'unverified';
+    const trustLevel = payload.trustLevel ?? pub.trustLevel ?? 'UNVERIFIED';
+    const now = Date.now();
+    const isVerified = verificationStatus === 'verified';
+    const isSuspended = trustLevel === 'SUSPENDED' || verificationStatus === 'suspended';
+    const evidenceUrl = payload.evidenceUrl?.trim()
+      ? assertSafeExternalHttpUrl(payload.evidenceUrl.trim())
+      : null;
+
+    const updated: Publisher = {
+      ...pub,
+      verificationStatus,
+      trustLevel,
+      isVerified,
+      status: isSuspended ? 'suspended' : isVerified ? 'active' : pub.status,
+      approvedBy: isVerified ? staff.uid : pub.approvedBy ?? null,
+      approvedAt: isVerified ? now : pub.approvedAt ?? null,
+      lastReviewedAt: now,
+      updatedAt: now,
+      ...(evidenceUrl
+        ? {
+            verificationEvidenceUrls: Array.from(
+              new Set([...(pub.verificationEvidenceUrls ?? []), evidenceUrl])
+            ),
+          }
+        : {}),
+      ...(isSuspended || !isVerified
+        ? {
+            autoPublishEnabled: false,
+            ...(pub.publishingMode === 'AUTO_PUBLISH'
+              ? { publishingMode: 'REVIEW_REQUIRED' as const }
+              : {}),
+          }
+        : {}),
+    };
+
+    const verificationId = `pver_${now}_${randomShortId()}`;
+    const batch = writeBatch(this.fb.db);
+    batch.set(pubRef, updated);
+    batch.set(adminDoc(this.fb.db, 'publisherVerifications', verificationId), {
+      id: verificationId,
+      publisherId,
+      verificationType: 'publisher_identity',
+      verificationStatus,
+      evidenceUrl,
+      note: payload.reason.trim().slice(0, 500),
+      reviewerUid: staff.uid,
+      reviewerEmail: staff.email,
+      reviewedAt: now,
+    });
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_verification_updated',
+      targetType: 'publisher',
+      targetId: publisherId,
+      publisherId,
+      details: `verification=${verificationStatus}, trust=${trustLevel}. ${payload.reason}`.trim(),
+      nowMs: now,
+    });
+    await batch.commit();
+    return updated;
   }
 
   async fetchPublisherVerifications(publisherId: string): Promise<Record<string, unknown>[]> {
-    const res = await this.fb.callWorker<{ items: Record<string, unknown>[] }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/verifications`,
-      undefined,
-      'GET'
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'publisherVerifications'),
+        where('publisherId', '==', publisherId),
+        limit(100)
+      )
     );
-    return res.items;
+    return snap.docs
+      .map((d) => d.data() as Record<string, unknown>)
+      .sort((a, b) => Number(b['reviewedAt'] ?? 0) - Number(a['reviewedAt'] ?? 0));
   }
 
   async fetchPublisherContent(publisherId: string): Promise<NewsArticle[]> {
-    const res = await this.fb.callWorker<{ items: NewsArticle[] }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/content`,
-      undefined,
-      'GET'
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'newsArticles'),
+        where('publisherId', '==', publisherId),
+        limit(150)
+      )
     );
-    return res.items;
+    return snap.docs
+      .map((d) => d.data() as NewsArticle)
+      .sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
   }
 
   async addPublisherVerification(
     publisherId: string,
     payload: {
-      verificationType: 'publisher_identity' | 'publisher_authorization' | 'source_authenticity' | 'content_authenticity';
+      verificationType:
+        | 'publisher_identity'
+        | 'publisher_authorization'
+        | 'source_authenticity'
+        | 'content_authenticity';
       verificationStatus: PublisherVerificationStatus;
       targetId?: string;
       evidenceUrl?: string;
       note?: string;
     }
   ): Promise<Record<string, unknown>> {
-    const res = await this.fb.callWorker<{ verification: Record<string, unknown> }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/verifications`,
-      payload,
-      'POST'
-    );
-    return res.verification;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const pubSnap = await getDoc(pubRef);
+    if (!pubSnap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    const publisher = pubSnap.data() as Publisher;
+    const verificationStatus = payload.verificationStatus ?? 'pending';
+    const targetId = payload.targetId?.trim() || '';
+    const needsTarget =
+      payload.verificationType === 'source_authenticity' ||
+      payload.verificationType === 'content_authenticity' ||
+      (payload.verificationType === 'publisher_authorization' && verificationStatus === 'verified');
+    if (needsTarget && !targetId) {
+      throw new Error('Source or article ID is required for this verification track.');
+    }
+    const evidenceUrl = payload.evidenceUrl?.trim()
+      ? assertSafeExternalHttpUrl(payload.evidenceUrl.trim())
+      : null;
+
+    const now = Date.now();
+    const batch = writeBatch(this.fb.db);
+
+    if (payload.verificationType === 'source_authenticity') {
+      const srcRef = adminDoc(this.fb.db, 'publisherSources', targetId);
+      const srcSnap = await getDoc(srcRef);
+      const src = srcSnap.exists() ? (srcSnap.data() as PublisherSource) : null;
+      if (!src || src.publisherId !== publisherId) {
+        throw new Error('Publisher source not found.');
+      }
+      batch.set(srcRef, {
+        ...src,
+        verificationStatus,
+        verificationEvidenceUrl: evidenceUrl,
+        updatedAt: now,
+      });
+    } else if (payload.verificationType === 'content_authenticity') {
+      const artSnap = await getDoc(adminDoc(this.fb.db, 'newsArticles', targetId));
+      const article = artSnap.exists() ? (artSnap.data() as NewsArticle) : null;
+      if (!article || article.publisherId !== publisherId) {
+        throw new Error('Publisher article not found.');
+      }
+    }
+
+    let authorizedOwnerUserIds = [...(publisher.ownerUserIds ?? [])];
+    if (payload.verificationType === 'publisher_authorization' && targetId) {
+      if (targetId === staff.uid && verificationStatus === 'verified') {
+        throw new Error('A reviewer cannot self-authorize a publisher account.');
+      }
+      const userSnap = await getDoc(adminDoc(this.fb.db, 'users', targetId));
+      const userData = userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null;
+      if (
+        !userData ||
+        userData['accountStatus'] === 'suspended' ||
+        userData['accountStatus'] === 'deleted'
+      ) {
+        throw new Error('Authorized Firebase user was not found or is inactive.');
+      }
+      if (verificationStatus === 'verified') {
+        if (!evidenceUrl) {
+          throw new Error('Authorization evidence URL is required before approval.');
+        }
+        authorizedOwnerUserIds = Array.from(new Set([...authorizedOwnerUserIds, targetId]));
+      } else if (verificationStatus === 'rejected' || verificationStatus === 'suspended') {
+        authorizedOwnerUserIds = authorizedOwnerUserIds.filter((uid) => uid !== targetId);
+      }
+    }
+
+    const id = `pver_${now}_${randomShortId()}`;
+    const verification = {
+      id,
+      publisherId,
+      verificationType: payload.verificationType,
+      verificationStatus,
+      ...(targetId ? { targetId } : {}),
+      evidenceUrl,
+      note: payload.note?.trim().slice(0, 500) ?? '',
+      reviewerUid: staff.uid,
+      reviewerEmail: staff.email,
+      reviewedAt: now,
+    };
+    const existingTracks =
+      ((publisher as unknown as Record<string, unknown>)['verificationTracks'] as
+        | Record<string, unknown>
+        | undefined) ?? {};
+
+    batch.set(adminDoc(this.fb.db, 'publisherVerifications', id), verification);
+    batch.set(pubRef, {
+      ...publisher,
+      verificationTracks: {
+        ...existingTracks,
+        [payload.verificationType]: verificationStatus,
+      },
+      ...(payload.verificationType === 'publisher_authorization' && targetId
+        ? { ownerUserIds: authorizedOwnerUserIds }
+        : {}),
+      ...(payload.verificationType === 'publisher_identity' && evidenceUrl
+        ? {
+            verificationEvidenceUrls: Array.from(
+              new Set([...(publisher.verificationEvidenceUrls ?? []), evidenceUrl])
+            ),
+          }
+        : {}),
+      updatedAt: now,
+    });
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_verification_recorded',
+      targetType: payload.verificationType === 'source_authenticity' ? 'source' : 'publisher',
+      targetId: targetId || publisherId,
+      publisherId,
+      details: `${payload.verificationType}=${verificationStatus}. ${verification.note}`.trim(),
+      nowMs: now,
+    });
+    await batch.commit();
+    return verification;
   }
 
   async updatePublishingConfig(
@@ -289,28 +693,171 @@ export class AdminNewsService {
       note?: string;
     }
   ): Promise<Publisher> {
-    const res = await this.fb.callWorker<{ publisher: Publisher }>(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/publishing-config`,
-      payload,
-      'POST'
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const snap = await getDoc(pubRef);
+    if (!snap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    const pub = snap.data() as Publisher;
+
+    const nextMode: PublishingMode = payload.publishingMode ?? pub.publishingMode ?? 'REVIEW_REQUIRED';
+    const wantsAuto = nextMode === 'AUTO_PUBLISH' && payload.autoPublishEnabled !== false;
+    const currentVerStatus = pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified');
+    const currentTrust = pub.trustLevel ?? 'UNVERIFIED';
+
+    if (wantsAuto) {
+      if (currentTrust === 'SUSPENDED' || pub.status === 'suspended') {
+        throw new Error('Cannot enable AUTO_PUBLISH while publisher is SUSPENDED.');
+      }
+      if (
+        currentVerStatus !== 'verified' ||
+        (currentTrust !== 'VERIFIED' && currentTrust !== 'TRUSTED')
+      ) {
+        throw new Error(
+          'Publisher must be explicitly VERIFIED (VERIFIED or TRUSTED level) before AUTO_PUBLISH can be enabled.'
+        );
+      }
+    }
+
+    const now = Date.now();
+    const maxArticlesPerSync = Math.min(
+      100,
+      Math.max(1, Number(payload.maxArticlesPerSync ?? pub.maxArticlesPerSync ?? 20))
     );
-    return res.publisher;
+    const updated: Publisher = {
+      ...pub,
+      publishingMode: nextMode,
+      autoPublishEnabled: wantsAuto,
+      rssApproved: wantsAuto || pub.rssApproved,
+      maxArticlesPerSync,
+      allowedCategories: payload.allowedCategories ?? pub.allowedCategories ?? ['goa_news'],
+      allowedLocalities: payload.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga'],
+      approvedLocalityIds: payload.allowedLocalities ?? pub.approvedLocalityIds ?? ['loc_in_ga'],
+      ...(typeof payload.isActive === 'boolean'
+        ? {
+            isActive: payload.isActive,
+            status: payload.isActive ? 'active' : 'suspended',
+          }
+        : {}),
+      lastReviewedAt: now,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(pubRef, updated);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_publishing_config_updated',
+      targetType: 'publisher',
+      targetId: publisherId,
+      publisherId,
+      details: `mode=${nextMode}, autoPublish=${wantsAuto}, maxPerSync=${maxArticlesPerSync}. ${payload.note ?? ''}`.trim(),
+      nowMs: now,
+    });
+    await batch.commit();
+
+    await Promise.all([
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId,
+        collectionName: 'publisherCategories',
+        fieldName: 'categoryId',
+        values: updated.allowedCategories ?? ['goa_news'],
+      }),
+      syncPublisherDimensionDocsFirestore({
+        fb: this.fb,
+        publisherId,
+        collectionName: 'publisherLocations',
+        fieldName: 'localityId',
+        values: updated.allowedLocalities ?? ['loc_in_ga'],
+      }),
+    ]);
+
+    return updated;
   }
 
   async disconnectPublisher(publisherId: string): Promise<void> {
-    await this.fb.callWorker(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}`,
-      {},
-      'DELETE'
-    );
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const [pubSnap, sourcesSnap] = await Promise.all([
+      getDoc(pubRef),
+      getDocs(
+        query(adminCollection(this.fb.db, 'publisherSources'), where('publisherId', '==', publisherId))
+      ),
+    ]);
+    if (!pubSnap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    const pub = pubSnap.data() as Publisher;
+    const now = Date.now();
+    const batch = writeBatch(this.fb.db);
+    batch.set(pubRef, {
+      ...pub,
+      isActive: false,
+      status: 'suspended',
+      autoPublishEnabled: false,
+      publishingMode: 'IMPORT_ONLY',
+      updatedAt: now,
+    });
+    for (const sourceDoc of sourcesSnap.docs) {
+      batch.set(sourceDoc.ref, {
+        ...(sourceDoc.data() as PublisherSource),
+        isActive: false,
+        autoSyncEnabled: false,
+        updatedAt: now,
+      });
+    }
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_disconnected',
+      targetType: 'publisher',
+      targetId: publisherId,
+      publisherId,
+      details: `Disconnected publisher "${pub.name}" and disabled ${sourcesSnap.size} connected source(s); imported history preserved.`,
+      nowMs: now,
+    });
+    await batch.commit();
   }
 
   async deletePublisher(publisherId: string): Promise<void> {
-    await this.fb.callWorker(
-      `/v1/admin/news/publishers/${encodeURIComponent(publisherId)}/permanent`,
-      {},
-      'DELETE'
-    );
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const [pubSnap, sourcesSnap] = await Promise.all([
+      getDoc(pubRef),
+      getDocs(
+        query(
+          adminCollection(this.fb.db, 'publisherSources'),
+          where('publisherId', '==', publisherId),
+          limit(300)
+        )
+      ),
+    ]);
+    if (!pubSnap.exists()) {
+      throw new Error('Publisher not found.');
+    }
+    if (sourcesSnap.size >= 300) {
+      throw new Error(
+        'Publisher has a large source history. Disconnect it first and review source cleanup.'
+      );
+    }
+    const pub = pubSnap.data() as Publisher;
+    const now = Date.now();
+    const batch = writeBatch(this.fb.db);
+    for (const sourceDoc of sourcesSnap.docs) {
+      batch.delete(sourceDoc.ref);
+    }
+    batch.delete(pubRef);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'publisher_deleted',
+      targetType: 'publisher',
+      targetId: publisherId,
+      publisherId,
+      details: `Permanently deleted publisher "${pub.name}" and ${sourcesSnap.size} source(s); imported article history was preserved.`,
+      nowMs: now,
+    });
+    await batch.commit();
   }
 
   // ── Source Discovery, Testing & Management ────────────────────────────────
@@ -336,19 +883,13 @@ export class AdminNewsService {
   }
 
   async fetchSources(): Promise<PublisherSource[]> {
-    try {
-      const res = await this.fb.callWorker<{ sources: PublisherSource[] }>(
-        '/v1/admin/news/sources',
-        undefined,
-        'GET'
-      );
-      return res.sources;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'publisherSources'), limit(200))
-      ).catch(() => null);
-      return snap ? snap.docs.map((d) => d.data() as PublisherSource) : [];
-    }
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(200))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(200))));
+    return snap.docs
+      .map((d) => d.data() as PublisherSource)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   }
 
   async registerSource(input: {
@@ -366,12 +907,101 @@ export class AdminNewsService {
     discoveryStatus: PublisherSource['discoveryStatus'];
     adapterConfig?: PublisherSourceAdapterConfig;
   }): Promise<PublisherSource> {
-    const res = await this.fb.callWorker<{ source: PublisherSource }>(
-      '/v1/admin/news/sources',
-      input,
-      'POST'
-    );
-    return res.source;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const publisherId = input.publisherId.trim();
+    const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+    const [pubSnap, existingSourcesSnap] = await Promise.all([
+      getDoc(pubRef),
+      getDocs(
+        query(
+          adminCollection(this.fb.db, 'publisherSources'),
+          where('publisherId', '==', publisherId),
+          limit(100)
+        )
+      ),
+    ]);
+    if (!pubSnap.exists()) {
+      throw new Error('Target publisher does not exist.');
+    }
+    const pub = pubSnap.data() as Publisher;
+    const feedUrl = assertSafeExternalHttpUrl(input.feedUrl);
+    const sourceUrl = input.sourceUrl ? assertSafeExternalHttpUrl(input.sourceUrl) : feedUrl;
+    const isPodcast =
+      input.sourceType === 'podcast_rss' || input.contentClassification === 'podcast_audio';
+    const contentTypes = Array.from(
+      new Set(
+        (input.contentTypes ?? [
+          isPodcast ? 'podcast' : input.contentClassification === 'video' ? 'video' : 'news',
+        ])
+          .map((value) => value.trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
+    const classification: SourceContentClassification =
+      input.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article');
+    const newsOnlySource =
+      classification === 'news_article' &&
+      (contentTypes.length === 0 || (contentTypes.length === 1 && contentTypes[0] === 'news'));
+
+    const now = Date.now();
+    const hash = await sha256HexBrowser(`${publisherId}::${feedUrl}`);
+    const id = `src_${hash.slice(0, 18)}`;
+
+    const doc: PublisherSource = {
+      id,
+      publisherId,
+      publisherName: pub.name,
+      sourceUrl,
+      feedUrl,
+      sourceType: input.sourceType ?? 'rss',
+      contentClassification: classification,
+      contentTypes,
+      verificationStatus: 'pending',
+      verificationEvidenceUrl: null,
+      title: (input.title || feedUrl).trim().slice(0, 160),
+      description: (input.description || '').trim().slice(0, 500),
+      discoveryStatus: input.discoveryStatus ?? 'confirmed',
+      isActive: Boolean(input.isActive ?? true),
+      autoSyncEnabled: newsOnlySource && Boolean(input.autoSyncEnabled ?? true),
+      syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(input.syncFrequencyMinutes ?? 30))),
+      robotsAllowed: true,
+      ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
+      lastTestedAt: now,
+      lastAttemptedSyncAt: null,
+      lastSuccessfulSyncAt: null,
+      nextSyncAt: now,
+      consecutiveFailures: 0,
+      backoffUntil: null,
+      lastError: null,
+      articleSampleCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const existingIds = new Set(existingSourcesSnap.docs.map((d) => d.id));
+    const connectedSourcesCount = existingIds.has(id)
+      ? existingSourcesSnap.size
+      : existingSourcesSnap.size + 1;
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'publisherSources', id), doc);
+    batch.set(pubRef, {
+      ...pub,
+      connectedSourcesCount,
+      rssFeedUrl: doc.isActive ? doc.feedUrl : pub.rssFeedUrl,
+      updatedAt: now,
+    });
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'source_connected',
+      targetType: 'source',
+      targetId: id,
+      publisherId,
+      details: `Connected ${doc.sourceType} (${contentTypes.join(', ')} / ${doc.contentClassification}): ${doc.feedUrl}`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return doc;
   }
 
   async updateSource(
@@ -384,12 +1014,50 @@ export class AdminNewsService {
       adapterConfig?: PublisherSourceAdapterConfig;
     }
   ): Promise<PublisherSource> {
-    const res = await this.fb.callWorker<{ source: PublisherSource }>(
-      `/v1/admin/news/sources/${encodeURIComponent(sourceId)}`,
-      patch,
-      'PATCH'
-    );
-    return res.source;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const srcRef = adminDoc(this.fb.db, 'publisherSources', sourceId);
+    const snap = await getDoc(srcRef);
+    if (!snap.exists()) {
+      throw new Error('Source not found.');
+    }
+    const source = snap.data() as PublisherSource;
+    const newsOnlySource =
+      source.contentClassification === 'news_article' &&
+      (!source.contentTypes ||
+        (source.contentTypes.length === 1 && source.contentTypes[0] === 'news'));
+    if (!newsOnlySource && patch.autoSyncEnabled === true) {
+      throw new Error(
+        'Only news-only sources can be enabled for automated news publishing.'
+      );
+    }
+    const now = Date.now();
+    const updated: PublisherSource = {
+      ...source,
+      updatedAt: now,
+      ...(typeof patch.isActive === 'boolean' ? { isActive: patch.isActive } : {}),
+      ...(typeof patch.autoSyncEnabled === 'boolean'
+        ? { autoSyncEnabled: patch.autoSyncEnabled }
+        : {}),
+      ...(typeof patch.syncFrequencyMinutes === 'number'
+        ? { syncFrequencyMinutes: Math.min(1440, Math.max(5, patch.syncFrequencyMinutes)) }
+        : {}),
+      ...(patch.title ? { title: patch.title.trim().slice(0, 160) } : {}),
+      ...(patch.adapterConfig ? { adapterConfig: patch.adapterConfig } : {}),
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(srcRef, updated);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'source_updated',
+      targetType: 'source',
+      targetId: sourceId,
+      publisherId: source.publisherId,
+      details: `Updated source configuration (${source.feedUrl})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return updated;
   }
 
   async syncSourceNow(sourceId: string): Promise<{
@@ -435,23 +1103,13 @@ export class AdminNewsService {
   }
 
   async fetchArticles(): Promise<NewsArticle[]> {
-    try {
-      const res = await this.fb.callWorker<{ articles: NewsArticle[] }>(
-        '/v1/admin/news/articles',
-        undefined,
-        'GET'
-      );
-      return res.articles;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'newsArticles'), limit(250))
-      ).catch(() => null);
-      return snap
-        ? snap.docs
-            .map((d) => d.data() as NewsArticle)
-            .sort((a, b) => b.importedAt - a.importedAt)
-        : [];
-    }
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'newsArticles'), orderBy('importedAt', 'desc'), limit(250))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(250))));
+    return snap.docs
+      .map((d) => d.data() as NewsArticle)
+      .sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
   }
 
   private readonly seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
@@ -752,48 +1410,101 @@ export class AdminNewsService {
   // ── Settings, Categories, Logs & Alerts ───────────────────────────────────
 
   async fetchPublishingSettings(): Promise<NewsPublishingSettings> {
-    try {
-      const res = await this.fb.callWorker<{ settings: NewsPublishingSettings }>(
-        '/v1/admin/news/settings',
-        undefined,
-        'GET'
-      );
-      return res.settings;
-    } catch {
-      const snap = await getDoc(adminDoc(this.fb.db, 'newsPublishingSettings', 'global')).catch(
-        () => null
-      );
-      return snap?.exists()
-        ? (snap.data() as NewsPublishingSettings)
-        : { ...DEFAULT_ADMIN_NEWS_SETTINGS };
-    }
+    await requireStaffContext(this.fb);
+    return fetchPublishingSettingsFirestore(this.fb.db);
   }
 
   async savePublishingSettings(
     patch: Partial<NewsPublishingSettings> & { pauseReason?: string }
   ): Promise<NewsPublishingSettings> {
-    const res = await this.fb.callWorker<{ settings: NewsPublishingSettings }>(
-      '/v1/admin/news/settings',
-      patch,
-      'PATCH'
-    );
-    return res.settings;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const current = await fetchPublishingSettingsFirestore(this.fb.db);
+    const now = Date.now();
+    const nextPaused =
+      typeof patch.pauseAllAutoPublishing === 'boolean'
+        ? patch.pauseAllAutoPublishing
+        : current.pauseAllAutoPublishing;
+
+    const updated: NewsPublishingSettings = {
+      ...current,
+      pauseAllAutoPublishing: nextPaused,
+      scheduledSyncEnabled:
+        typeof patch.scheduledSyncEnabled === 'boolean'
+          ? patch.scheduledSyncEnabled
+          : current.scheduledSyncEnabled,
+      communityPostSchedulingEnabled:
+        typeof patch.communityPostSchedulingEnabled === 'boolean'
+          ? patch.communityPostSchedulingEnabled
+          : current.communityPostSchedulingEnabled,
+      defaultSyncFrequencyMinutes: Math.min(
+        1440,
+        Math.max(5, Number(patch.defaultSyncFrequencyMinutes ?? current.defaultSyncFrequencyMinutes))
+      ),
+      defaultMaxArticlesPerSync: Math.min(
+        100,
+        Math.max(1, Number(patch.defaultMaxArticlesPerSync ?? current.defaultMaxArticlesPerSync))
+      ),
+      respectRobotsTxt:
+        typeof patch.respectRobotsTxt === 'boolean'
+          ? patch.respectRobotsTxt
+          : current.respectRobotsTxt,
+      trustThresholds: {
+        ...DEFAULT_ADMIN_NEWS_SETTINGS.trustThresholds,
+        ...current.trustThresholds,
+        ...(patch.trustThresholds ?? {}),
+      },
+      ...(nextPaused && !current.pauseAllAutoPublishing
+        ? {
+            pausedBy: staff.uid,
+            pausedAt: now,
+            pauseReason: patch.pauseReason?.trim() || 'Paused globally by administrator',
+          }
+        : !nextPaused
+          ? { pausedBy: null, pausedAt: null, pauseReason: null }
+          : {}),
+      updatedBy: staff.uid,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'newsPublishingSettings', 'global'), updated);
+    if (nextPaused !== current.pauseAllAutoPublishing) {
+      const notifId = `pnotif_${now}_${randomShortId()}`;
+      batch.set(adminDoc(this.fb.db, 'publisherNotifications', notifId), {
+        id: notifId,
+        type: 'auto_publish_paused',
+        severity: nextPaused ? 'critical' : 'info',
+        publisherId: null,
+        sourceId: null,
+        title: nextPaused ? 'PAUSE_ALL_AUTO_PUBLISHING enabled' : 'Global auto-publishing resumed',
+        message: nextPaused
+          ? 'All newly imported articles are held in Import Queue until resumed.'
+          : 'Trusted, authorized publishers may now resume auto-publishing.',
+        isRead: false,
+        createdAt: now,
+      });
+    }
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'news_publishing_settings_updated',
+      targetType: 'settings',
+      targetId: 'global',
+      publisherId: null,
+      details: `pauseAllAutoPublishing=${updated.pauseAllAutoPublishing}, scheduledSync=${updated.scheduledSyncEnabled}`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return updated;
   }
 
   async fetchCategories(): Promise<NewsCategoryConfig[]> {
-    try {
-      const res = await this.fb.callWorker<{ categories: NewsCategoryConfig[] }>(
-        '/v1/admin/news/categories',
-        undefined,
-        'GET'
-      );
-      return res.categories;
-    } catch {
-      const snap = await getDocs(
-        query(adminCollection(this.fb.db, 'newsCategories'), limit(100))
-      ).catch(() => null);
-      return snap ? snap.docs.map((d) => d.data() as NewsCategoryConfig) : [];
-    }
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'newsCategories'), limit(100))
+    );
+    return snap.docs
+      .map((d) => d.data() as NewsCategoryConfig)
+      .sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
   }
 
   async saveCategory(input: {
@@ -804,12 +1515,40 @@ export class AdminNewsService {
     isActive: boolean;
     sortOrder?: number;
   }): Promise<NewsCategoryConfig> {
-    const res = await this.fb.callWorker<{ category: NewsCategoryConfig }>(
-      '/v1/admin/news/categories',
-      input,
-      'POST'
-    );
-    return res.category;
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const label = input.label.trim();
+    if (label.length < 2) {
+      throw new Error('Category label is required.');
+    }
+    const slug = (input.slug || label)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const id = input.id || `cat_${slug}`;
+    const now = Date.now();
+    const catDoc: NewsCategoryConfig = {
+      id,
+      slug,
+      label,
+      mappedFeedCategory: input.mappedFeedCategory ?? 'local_news',
+      isDefault: false,
+      isActive: input.isActive ?? true,
+      sortOrder: input.sortOrder ?? 100,
+      updatedAt: now,
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'newsCategories', id), catDoc);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'news_category_upserted',
+      targetType: 'category',
+      targetId: id,
+      publisherId: null,
+      details: `${catDoc.label} -> ${catDoc.mappedFeedCategory} (active=${catDoc.isActive})`,
+      nowMs: now,
+    });
+    await batch.commit();
+    return catDoc;
   }
 
   async fetchLogsAndAlerts(): Promise<{
@@ -818,35 +1557,39 @@ export class AdminNewsService {
     auditLogs: PublisherAuditLog[];
     notifications: PublisherAdminNotification[];
   }> {
-    try {
-      return await this.fb.callWorker('/v1/admin/news/logs', undefined, 'GET');
-    } catch {
-      const [lSnap, jSnap, aSnap, nSnap] = await Promise.all([
-        getDocs(query(adminCollection(this.fb.db, 'newsImportLogs'), limit(100))).catch(() => null),
-        getDocs(query(adminCollection(this.fb.db, 'newsImportJobs'), limit(80))).catch(() => null),
-        getDocs(query(adminCollection(this.fb.db, 'publisherAuditLogs'), limit(100))).catch(
-          () => null
-        ),
-        getDocs(query(adminCollection(this.fb.db, 'publisherNotifications'), limit(80))).catch(
-          () => null
-        ),
-      ]);
-      return {
-        logs: lSnap ? lSnap.docs.map((d) => d.data() as NewsImportLog) : [],
-        jobs: jSnap ? jSnap.docs.map((d) => d.data() as NewsImportJob) : [],
-        auditLogs: aSnap ? aSnap.docs.map((d) => d.data() as PublisherAuditLog) : [],
-        notifications: nSnap
-          ? nSnap.docs.map((d) => d.data() as PublisherAdminNotification)
-          : [],
-      };
-    }
+    await requireStaffContext(this.fb);
+    const [lSnap, jSnap, aSnap, nSnap] = await Promise.all([
+      getDocs(
+        query(adminCollection(this.fb.db, 'newsImportLogs'), orderBy('startedAt', 'desc'), limit(120))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsImportLogs'), limit(120))).catch(() => null)),
+      getDocs(
+        query(adminCollection(this.fb.db, 'newsImportJobs'), orderBy('startedAt', 'desc'), limit(80))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsImportJobs'), limit(80))).catch(() => null)),
+      getDocs(
+        query(adminCollection(this.fb.db, 'publisherAuditLogs'), orderBy('createdAt', 'desc'), limit(120))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherAuditLogs'), limit(120))).catch(() => null)),
+      getDocs(
+        query(adminCollection(this.fb.db, 'publisherNotifications'), orderBy('createdAt', 'desc'), limit(80))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherNotifications'), limit(80))).catch(() => null)),
+    ]);
+    const sortDesc = <T extends { createdAt?: number; startedAt?: number }>(rows: T[]): T[] =>
+      rows.sort(
+        (a, b) => Number(b.createdAt ?? b.startedAt ?? 0) - Number(a.createdAt ?? a.startedAt ?? 0)
+      );
+    return {
+      logs: sortDesc(lSnap ? lSnap.docs.map((d) => d.data() as NewsImportLog) : []),
+      jobs: sortDesc(jSnap ? jSnap.docs.map((d) => d.data() as NewsImportJob) : []),
+      auditLogs: sortDesc(aSnap ? aSnap.docs.map((d) => d.data() as PublisherAuditLog) : []),
+      notifications: sortDesc(
+        nSnap ? nSnap.docs.map((d) => d.data() as PublisherAdminNotification) : []
+      ),
+    };
   }
 
   async markAlertRead(notificationId: string): Promise<void> {
-    await this.fb.callWorker(
-      '/v1/admin/news/notifications/read',
-      { notificationId },
-      'POST'
-    );
+    await requireStaffContext(this.fb);
+    await updateDoc(adminDoc(this.fb.db, 'publisherNotifications', notificationId), {
+      isRead: true,
+    });
   }
 }
