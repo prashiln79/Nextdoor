@@ -68,6 +68,10 @@ export interface FeedSampleArticleDto {
   publishedAt: number | null;
   author: string | null;
   categoryRaw: string | null;
+  keywordsRaw?: string | null;
+  suggestedLocalityIds?: string[];
+  suggestedLocalityNames?: string[];
+  matchedLocalityKeywords?: string[];
   articleSource: string;
   isAudioEnclosure: boolean;
   parseWarnings: string[];

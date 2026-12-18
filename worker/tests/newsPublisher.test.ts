@@ -22,6 +22,7 @@ import {
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   detectDuplicateArticle,
+  detectGoaLocalitiesForNews,
   evaluateArticleValidationAndDecision,
   evaluatePublisherReliability,
   clampCronWork,
@@ -458,6 +459,65 @@ Sitemap: https://news.example.com/sitemap.xml
       allowedLocalities: ['loc_in_ga'],
     });
     assert.equal(uncertainGoa.id, 'loc_in_ga');
+
+    // Keyword-based multi-locality, URL slug, RSS/HTML tag, ancestor pruning, alias & false-positive checks
+    const multiTown = detectGoaLocalitiesForNews({
+      title: 'Road widening work from Panaji to Mapusa via Porvorim',
+      description: 'North Goa PWD executive engineer inspected the highway.',
+      allowedLocalities: ['loc_in_ga'],
+    });
+    assert.deepEqual(multiTown.localityIds, [
+      'loc_in_ga_ng_tiswadi_panaji',
+      'loc_in_ga_ng_bardez_mapusa',
+      'loc_in_ga_ng_bardez_porvorim',
+    ]);
+
+    const prunedDistrict = detectGoaLocalitiesForNews({
+      title: 'Fatorda stadium maintenance in North Goa and South Goa news',
+      description: 'Dabolim and Verna feeder lines inspected.',
+    });
+    assert.ok(prunedDistrict.localityIds.includes('loc_in_ga_sg_salcete_margao_fatorda'));
+    assert.ok(prunedDistrict.localityIds.includes('loc_in_ga_sg_mormugao_dabolim'));
+    assert.ok(prunedDistrict.localityIds.includes('loc_in_ga_sg_salcete_verna'));
+    assert.equal(prunedDistrict.localityIds.includes('loc_in_ga_sg'), false);
+
+    const slugAndTags = detectGoaLocalitiesForNews({
+      title: 'Water pipeline repair completed ahead of schedule',
+      description: 'Residents alerted about morning pressure.',
+      url: 'https://news.example.com/goa/farmagudi-mardol-water-line-repaired',
+      keywordsRaw: 'Goa, Ponda',
+    });
+    assert.ok(slugAndTags.localityIds.includes('loc_in_ga_sg_ponda_ponda_town'));
+    assert.ok(slugAndTags.localityIds.includes('loc_in_ga_sg_ponda_farmagudi'));
+    assert.ok(slugAndTags.localityIds.includes('loc_in_ga_sg_ponda_mardol'));
+
+    const aliasDetected = detectGoaLocalitiesForNews({
+      title: 'Santacruz panchayat cleans stormwater drains',
+      description: 'Pre-monsoon work completed.',
+      customAliases: [{ locationId: 'loc_in_ga_ng_tiswadi_calapor', alias: 'Santacruz' }],
+    });
+    assert.deepEqual(aliasDetected.localityIds, ['loc_in_ga_ng_tiswadi_calapor']);
+
+    const falsePositives = detectGoaLocalitiesForNews({
+      title: 'Honda launches new commuter bike; tourists fly to Bali and Thane',
+      description: 'Global automotive and travel roundup.',
+    });
+    assert.deepEqual(falsePositives.localityIds, ['loc_in_ga']);
+
+    const multiTagRss = parseRssOrAtomFeed({
+      xml: `<?xml version="1.0"?><rss version="2.0"><channel><title>Goa</title><item><title>Power feeder work</title><link>https://news.example.com/p1</link><category>Goa</category><category>Valpoi</category><category>Sanquelim</category></item></channel></rss>`,
+      feedUrl: 'https://news.example.com/rss.xml',
+    });
+    assert.ok(multiTagRss.samples[0]?.keywordsRaw?.includes('Valpoi'));
+    assert.ok(multiTagRss.samples[0]?.keywordsRaw?.includes('Sanquelim'));
+    const rssTagDetected = detectGoaLocalitiesForNews({
+      title: multiTagRss.samples[0]!.title,
+      description: multiTagRss.samples[0]!.description,
+      categoryRaw: multiTagRss.samples[0]!.categoryRaw,
+      keywordsRaw: multiTagRss.samples[0]!.keywordsRaw,
+    });
+    assert.ok(rssTagDetected.localityIds.includes('loc_in_ga_ng_sattari_valpoi'));
+    assert.ok(rssTagDetected.localityIds.includes('loc_in_ga_ng_bicholim_sanquelim'));
 
     const validSample = {
       externalArticleId: 'art_good',

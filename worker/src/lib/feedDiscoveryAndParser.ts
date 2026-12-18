@@ -57,6 +57,7 @@ export interface ParsedFeedArticleSample {
   publishedAt: number | null;
   author: string | null;
   categoryRaw: string | null;
+  keywordsRaw?: string | null;
   articleSource: string;
   isAudioEnclosure: boolean;
   parseWarnings: string[];
@@ -137,6 +138,37 @@ function readFirstTagText(block: string, tagNames: readonly string[]): string {
     }
   }
   return '';
+}
+
+function readAllTagTexts(block: string, tagNames: readonly string[], maxItems = 12): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of tagNames) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(block)) !== null && out.length < maxItems) {
+      const cleaned = stripHtmlToExcerpt(match[1] ?? '', 80);
+      const norm = cleaned.toLowerCase();
+      if (cleaned && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(cleaned);
+      }
+    }
+  }
+  return out;
+}
+
+function readAtomCategoryTerms(block: string, maxItems = 12): string[] {
+  const out: string[] = [];
+  const tags = block.match(/<category\b[^>]*>/gi) ?? [];
+  for (const tag of tags) {
+    if (out.length >= maxItems) break;
+    const attrs = extractAttributes(tag);
+    const term = stripHtmlToExcerpt(attrs.label || attrs.term || '', 80);
+    if (term) out.push(term);
+  }
+  return out;
 }
 
 function extractAllBlocks(xml: string, tagName: string): string[] {
@@ -356,8 +388,15 @@ export function parseRssOrAtomFeed(params: {
         readFirstTagText(block, ['dc:creator', 'author', 'itunes:author']),
         100
       ) || null;
+    const categoryTags = [
+      ...readAllTagTexts(block, ['category', 'dc:subject', 'news:keywords']),
+      ...readAtomCategoryTerms(block),
+    ];
+    const uniqueTags = Array.from(new Set(categoryTags.map((t) => t.trim()).filter(Boolean)));
     const categoryRaw =
-      stripHtmlToExcerpt(readFirstTagText(block, ['category']), 60) || null;
+      stripHtmlToExcerpt(readFirstTagText(block, ['category']), 60) ||
+      (uniqueTags[0]?.slice(0, 60) ?? null);
+    const keywordsRaw = uniqueTags.length > 0 ? uniqueTags.join(', ').slice(0, 300) : null;
 
     let isAudioEnclosure = /<itunes:duration|<enclosure[^>]+audio\//i.test(block);
     let rawThumb: string | null = null;
@@ -397,6 +436,7 @@ export function parseRssOrAtomFeed(params: {
       publishedAt,
       author,
       categoryRaw,
+      keywordsRaw,
       articleSource,
       isAudioEnclosure,
       parseWarnings,
@@ -477,6 +517,7 @@ export function parseSitemapXml(params: {
     const thumbRaw = readFirstTagText(block, ['image:loc']);
     const thumbnailUrl = resolveOptionalThumbnail(thumbRaw || null, params.sitemapUrl);
 
+    const sitemapKeywords = stripHtmlToExcerpt(readFirstTagText(block, ['news:keywords']), 300) || null;
     samples.push({
       externalArticleId: canonicalUrl.slice(0, 240),
       originalUrl: loc,
@@ -486,7 +527,8 @@ export function parseSitemapXml(params: {
       thumbnailUrl,
       publishedAt,
       author: null,
-      categoryRaw: readFirstTagText(block, ['news:keywords']) || null,
+      categoryRaw: sitemapKeywords ? sitemapKeywords.slice(0, 60) : null,
+      keywordsRaw: sitemapKeywords,
       articleSource: host,
       isAudioEnclosure: false,
       parseWarnings: newsTitle ? [] : ['Sitemap entry lacks <news:title>; review metadata before publishing.'],
@@ -578,6 +620,19 @@ export function parseJsonApiFeed(params: {
     const thumbRaw = readNestedValue(rec, cfg?.thumbnailField) ?? rec.thumbnailUrl ?? rec.image ?? rec.urlToImage;
     const authorRaw = readNestedValue(rec, cfg?.authorField) ?? rec.author;
     const categoryRaw = readNestedValue(rec, cfg?.categoryField) ?? rec.category;
+    const rawKeywordsCandidates = [
+      categoryRaw,
+      rec.tags,
+      rec.keywords,
+      rec.locality,
+      rec.location,
+      rec.localities,
+    ]
+      .flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : []))
+      .map((v) => stripHtmlToExcerpt(String(v), 80))
+      .filter(Boolean);
+    const jsonKeywordsRaw =
+      rawKeywordsCandidates.length > 0 ? Array.from(new Set(rawKeywordsCandidates)).join(', ').slice(0, 300) : null;
 
     let canonicalUrl = '';
     const parseWarnings: string[] = [];
@@ -604,6 +659,7 @@ export function parseJsonApiFeed(params: {
       publishedAt,
       author: typeof authorRaw === 'string' ? stripHtmlToExcerpt(authorRaw, 100) || null : null,
       categoryRaw: typeof categoryRaw === 'string' ? stripHtmlToExcerpt(categoryRaw, 60) || null : null,
+      keywordsRaw: jsonKeywordsRaw,
       articleSource: host,
       isAudioEnclosure: false,
       parseWarnings,
@@ -691,6 +747,23 @@ export function extractHtmlArticleMetadata(
   const rawImage = metaMap.get('og:image') || metaMap.get('twitter:image') || null;
   const author = metaMap.get('author') || metaMap.get('article:author') || null;
   const categoryRaw = metaMap.get('article:section') || null;
+  const htmlTagChunks: string[] = [];
+  for (const tag of metas) {
+    const attrs = extractAttributes(tag);
+    const key = (attrs.property || attrs.name || '').toLowerCase();
+    const val = attrs.content || '';
+    if (
+      val &&
+      (key === 'keywords' ||
+        key === 'news_keywords' ||
+        key === 'article:tag' ||
+        key === 'article:section')
+    ) {
+      htmlTagChunks.push(stripHtmlToExcerpt(val, 120));
+    }
+  }
+  const htmlKeywordsRaw =
+    htmlTagChunks.length > 0 ? Array.from(new Set(htmlTagChunks.filter(Boolean))).join(', ').slice(0, 300) : null;
 
   let canonicalUrl = '';
   const parseWarnings: string[] = [];
@@ -717,6 +790,7 @@ export function extractHtmlArticleMetadata(
     publishedAt,
     author: author ? stripHtmlToExcerpt(author, 100) : null,
     categoryRaw: categoryRaw ? stripHtmlToExcerpt(categoryRaw, 60) : null,
+    keywordsRaw: htmlKeywordsRaw,
     articleSource: host,
     isAudioEnclosure: false,
     parseWarnings,

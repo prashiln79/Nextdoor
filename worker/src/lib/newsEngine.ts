@@ -204,130 +204,287 @@ export interface GoaLocalityHint {
   keywords: string[];
 }
 
+export interface LocationAliasHint {
+  locationId: string;
+  alias: string;
+}
+
+export interface DetectedGoaLocalitiesResult {
+  primary: GoaLocalityHint;
+  localityIds: string[];
+  matchedKeywords: string[];
+  matchedNames: string[];
+}
+
+function makePlaceHint(
+  parent: {
+    id: string;
+    ancestors: string[];
+    talukaName?: string;
+    districtName?: string;
+  },
+  idSuffix: string,
+  name: string,
+  level: 'taluka' | 'city_village' | 'ward',
+  keywords: string[]
+): GoaLocalityHint {
+  const id = `${parent.id}_${idSuffix}`;
+  return {
+    id,
+    name,
+    level,
+    ...(parent.talukaName ? { talukaName: parent.talukaName } : level === 'taluka' ? { talukaName: name } : {}),
+    ...(parent.districtName ? { districtName: parent.districtName } : {}),
+    ancestors: [...parent.ancestors, id],
+    keywords,
+  };
+}
+
+const DIST_NORTH_GOA: GoaLocalityHint = {
+  id: 'loc_in_ga_ng',
+  name: 'North Goa',
+  level: 'district',
+  districtName: 'North Goa',
+  ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng'],
+  keywords: ['north goa', 'north-goa'],
+};
+
+const DIST_SOUTH_GOA: GoaLocalityHint = {
+  id: 'loc_in_ga_sg',
+  name: 'South Goa',
+  level: 'district',
+  districtName: 'South Goa',
+  ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg'],
+  keywords: ['south goa', 'south-goa'],
+};
+
+const DIST_KUSHAVATI: GoaLocalityHint = {
+  id: 'loc_in_ga_kv',
+  name: 'Kushavati',
+  level: 'district',
+  districtName: 'Kushavati',
+  ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv'],
+  keywords: ['kushavati'],
+};
+
+const TAL_TISWADI = makePlaceHint(DIST_NORTH_GOA, 'tiswadi', 'Tiswadi', 'taluka', ['tiswadi', 'ilhas']);
+const TAL_BARDEZ = makePlaceHint(DIST_NORTH_GOA, 'bardez', 'Bardez', 'taluka', ['bardez']);
+const TAL_PERNEM = makePlaceHint(DIST_NORTH_GOA, 'pernem', 'Pernem', 'taluka', ['pernem taluka']);
+const TAL_BICHOLIM = makePlaceHint(DIST_NORTH_GOA, 'bicholim', 'Bicholim', 'taluka', ['bicholim taluka']);
+const TAL_SATTARI = makePlaceHint(DIST_NORTH_GOA, 'sattari', 'Sattari', 'taluka', ['sattari']);
+
+const TAL_PONDA = makePlaceHint(DIST_SOUTH_GOA, 'ponda', 'Ponda', 'taluka', ['ponda taluka']);
+const TAL_SALCETE = makePlaceHint(DIST_SOUTH_GOA, 'salcete', 'Salcete', 'taluka', ['salcete', 'salcette']);
+const TAL_MORMUGAO = makePlaceHint(DIST_SOUTH_GOA, 'mormugao', 'Mormugao', 'taluka', ['mormugao taluka']);
+
+const TAL_QUEPEM = makePlaceHint(DIST_KUSHAVATI, 'quepem', 'Quepem', 'taluka', ['quepem taluka']);
+const TAL_SANGUEM = makePlaceHint(DIST_KUSHAVATI, 'sanguem', 'Sanguem', 'taluka', ['sanguem taluka']);
+const TAL_CANACONA = makePlaceHint(DIST_KUSHAVATI, 'canacona', 'Canacona', 'taluka', ['canacona taluka']);
+const TAL_DHARBANDORA = makePlaceHint(DIST_KUSHAVATI, 'dharbandora', 'Dharbandora', 'taluka', ['dharbandora taluka']);
+
+const TOWN_PANAJI = makePlaceHint(TAL_TISWADI, 'panaji', 'Panaji', 'city_village', ['panaji', 'panjim', 'patto']);
+const TOWN_MARGAO = makePlaceHint(TAL_SALCETE, 'margao', 'Margao', 'city_village', ['margao', 'madgaon']);
+
 export const GOA_LOCALITY_MATCHERS: readonly GoaLocalityHint[] = [
-  {
-    id: 'loc_in_ga_ng_tiswadi_panaji',
-    name: 'Panaji',
-    level: 'city_village',
-    talukaName: 'Tiswadi',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji'],
-    keywords: ['panaji', 'panjim'],
-  },
-  {
-    id: 'loc_in_ga_ng_bardez_mapusa',
-    name: 'Mapusa',
-    level: 'city_village',
-    talukaName: 'Bardez',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa'],
-    keywords: ['mapusa', 'mapuca'],
-  },
-  {
-    id: 'loc_in_ga_ng_bardez_calangute',
-    name: 'Calangute',
-    level: 'city_village',
-    talukaName: 'Bardez',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_calangute'],
-    keywords: ['calangute'],
-  },
-  {
-    id: 'loc_in_ga_ng_bardez_porvorim',
-    name: 'Porvorim',
-    level: 'city_village',
-    talukaName: 'Bardez',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_porvorim'],
-    keywords: ['porvorim'],
-  },
-  {
-    id: 'loc_in_ga_sg_ponda_ponda_town',
-    name: 'Ponda Town',
-    level: 'city_village',
-    talukaName: 'Ponda',
-    districtName: 'South Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_ponda_town'],
-    keywords: ['ponda'],
-  },
-  {
-    id: 'loc_in_ga_ng_pernem_pernem',
-    name: 'Pernem',
-    level: 'city_village',
-    talukaName: 'Pernem',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_pernem', 'loc_in_ga_ng_pernem_pernem'],
-    keywords: ['pernem', 'mopa'],
-  },
-  {
-    id: 'loc_in_ga_ng_bicholim_bicholim',
-    name: 'Bicholim',
-    level: 'city_village',
-    talukaName: 'Bicholim',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bicholim', 'loc_in_ga_ng_bicholim_bicholim'],
-    keywords: ['bicholim'],
-  },
-  {
-    id: 'loc_in_ga_sg_salcete_margao',
-    name: 'Margao',
-    level: 'city_village',
-    talukaName: 'Salcete',
-    districtName: 'South Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao'],
-    keywords: ['margao', 'madgaon'],
-  },
-  {
-    id: 'loc_in_ga_sg_mormugao_vasco_da_gama',
-    name: 'Vasco da Gama',
-    level: 'city_village',
-    talukaName: 'Mormugao',
-    districtName: 'South Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_mormugao', 'loc_in_ga_sg_mormugao_vasco_da_gama'],
-    keywords: ['vasco da gama', 'vasco', 'mormugao', 'dabolim'],
-  },
-  {
-    id: 'loc_in_ga_kv_canacona_chaudi',
-    name: 'Canacona',
-    level: 'city_village',
-    talukaName: 'Canacona',
-    districtName: 'Kushavati',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_canacona', 'loc_in_ga_kv_canacona_chaudi'],
-    keywords: ['canacona', 'chaudi', 'palolem'],
-  },
-  {
-    id: 'loc_in_ga_kv_quepem_quepem',
-    name: 'Quepem',
-    level: 'city_village',
-    talukaName: 'Quepem',
-    districtName: 'Kushavati',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_quepem', 'loc_in_ga_kv_quepem_quepem'],
-    keywords: ['quepem'],
-  },
-  {
-    id: 'loc_in_ga_ng',
-    name: 'North Goa',
-    level: 'district',
-    districtName: 'North Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng'],
-    keywords: ['north goa'],
-  },
-  {
-    id: 'loc_in_ga_kv',
-    name: 'Kushavati',
-    level: 'district',
-    districtName: 'Kushavati',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv'],
-    keywords: ['kushavati'],
-  },
-  {
-    id: 'loc_in_ga_sg',
-    name: 'South Goa',
-    level: 'district',
-    districtName: 'South Goa',
-    ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg'],
-    keywords: ['south goa'],
-  },
+  // Panaji Wards (most specific)
+  makePlaceHint(TOWN_PANAJI, 'altinho', 'Altinho', 'ward', ['altinho']),
+  makePlaceHint(TOWN_PANAJI, 'bhatlem', 'Bhatlem', 'ward', ['bhatlem']),
+  makePlaceHint(TOWN_PANAJI, 'campal', 'Campal', 'ward', ['campal']),
+  makePlaceHint(TOWN_PANAJI, 'caranzalem', 'Caranzalem', 'ward', ['caranzalem']),
+  makePlaceHint(TOWN_PANAJI, 'fontainhas', 'Fontainhas', 'ward', ['fontainhas', 'mala panaji']),
+  makePlaceHint(TOWN_PANAJI, 'miramar', 'Miramar', 'ward', ['miramar']),
+  makePlaceHint(TOWN_PANAJI, 'st_inez', 'St. Inez', 'ward', ['st inez', 'st. inez', 'santa inez', 'tonca']),
+
+  // Margao Wards
+  makePlaceHint(TOWN_MARGAO, 'fatorda', 'Fatorda', 'ward', ['fatorda']),
+  makePlaceHint(TOWN_MARGAO, 'gogol', 'Gogol', 'ward', ['gogol']),
+  makePlaceHint(TOWN_MARGAO, 'borda', 'Borda', 'ward', ['borda margao', 'borda']),
+  makePlaceHint(TOWN_MARGAO, 'comba', 'Comba', 'ward', ['comba']),
+  makePlaceHint(TOWN_MARGAO, 'malbhat', 'Malbhat', 'ward', ['malbhat']),
+  makePlaceHint(TOWN_MARGAO, 'pajifond', 'Pajifond', 'ward', ['pajifond']),
+
+  // Tiswadi
+  TOWN_PANAJI,
+  makePlaceHint(TAL_TISWADI, 'bambolim', 'Bambolim', 'city_village', ['bambolim']),
+  makePlaceHint(TAL_TISWADI, 'taleigao', 'Taleigao', 'city_village', ['taleigao', 'taleigaon']),
+  makePlaceHint(TAL_TISWADI, 'dona_paula', 'Dona Paula', 'city_village', ['dona paula']),
+  makePlaceHint(TAL_TISWADI, 'calapor', 'Calapor (St. Cruz)', 'city_village', ['st cruz', 'st. cruz', 'santa cruz', 'calapor']),
+  makePlaceHint(TAL_TISWADI, 'murda', 'Murda (Merces)', 'city_village', ['merces', 'murda']),
+  makePlaceHint(TAL_TISWADI, 'chimbel', 'Chimbel', 'city_village', ['chimbel']),
+  makePlaceHint(TAL_TISWADI, 'old_goa', 'Old Goa', 'city_village', ['old goa', 'velha goa']),
+  makePlaceHint(TAL_TISWADI, 'ribandar', 'Ribandar', 'city_village', ['ribandar']),
+  makePlaceHint(TAL_TISWADI, 'corlim', 'Corlim', 'city_village', ['corlim', 'karmali industrial']),
+  makePlaceHint(TAL_TISWADI, 'cumbarjua', 'Cumbarjua', 'city_village', ['cumbarjua', 'cumbharjua']),
+  makePlaceHint(TAL_TISWADI, 'chorao', 'Chorao (Chodan)', 'city_village', ['chorao', 'chodan']),
+  makePlaceHint(TAL_TISWADI, 'goltim', 'Goltim (Divar)', 'city_village', ['divar', 'goltim']),
+  makePlaceHint(TAL_TISWADI, 'jua', 'Jua (St. Estevam)', 'city_village', ['st estevam', 'st. estevam']),
+  makePlaceHint(TAL_TISWADI, 'mercurim', 'Mercurim (Agassaim)', 'city_village', ['agassaim', 'agacaim', 'mercurim']),
+  makePlaceHint(TAL_TISWADI, 'goa_velha', 'Goa Velha', 'city_village', ['goa velha']),
+  makePlaceHint(TAL_TISWADI, 'siridao', 'Siridao', 'city_village', ['siridao']),
+  makePlaceHint(TAL_TISWADI, 'carambolim', 'Carambolim', 'city_village', ['carambolim', 'karmali']),
+  makePlaceHint(TAL_TISWADI, 'bainguinim', 'Bainguinim', 'city_village', ['bainguinim']),
+  makePlaceHint(TAL_TISWADI, 'cujira', 'Cujira', 'city_village', ['cujira']),
+
+  // Bardez
+  makePlaceHint(TAL_BARDEZ, 'mapusa', 'Mapusa', 'city_village', ['mapusa', 'mapuca']),
+  makePlaceHint(TAL_BARDEZ, 'porvorim', 'Porvorim', 'city_village', ['porvorim', 'alto porvorim']),
+  makePlaceHint(TAL_BARDEZ, 'calangute', 'Calangute', 'city_village', ['calangute']),
+  makePlaceHint(TAL_BARDEZ, 'candolim', 'Candolim', 'city_village', ['candolim']),
+  makePlaceHint(TAL_BARDEZ, 'anjuna', 'Anjuna', 'city_village', ['anjuna']),
+  makePlaceHint(TAL_BARDEZ, 'vagator', 'Vagator', 'city_village', ['vagator']),
+  makePlaceHint(TAL_BARDEZ, 'baga', 'Baga', 'city_village', ['baga beach', 'baga calangute', 'baga']),
+  makePlaceHint(TAL_BARDEZ, 'siolim', 'Siolim', 'city_village', ['siolim']),
+  makePlaceHint(TAL_BARDEZ, 'assagao', 'Assagao', 'city_village', ['assagao']),
+  makePlaceHint(TAL_BARDEZ, 'saligao', 'Saligao', 'city_village', ['saligao']),
+  makePlaceHint(TAL_BARDEZ, 'arpora', 'Arpora', 'city_village', ['arpora']),
+  makePlaceHint(TAL_BARDEZ, 'nerul', 'Nerul', 'city_village', ['nerul goa', 'nerul bardez', 'nerul']),
+  makePlaceHint(TAL_BARDEZ, 'reis_magos', 'Reis Magos', 'city_village', ['reis magos']),
+  makePlaceHint(TAL_BARDEZ, 'betim', 'Betim', 'city_village', ['betim']),
+  makePlaceHint(TAL_BARDEZ, 'verem', 'Verem', 'city_village', ['verem']),
+  makePlaceHint(TAL_BARDEZ, 'aldona', 'Aldona', 'city_village', ['aldona']),
+  makePlaceHint(TAL_BARDEZ, 'colvale', 'Colvale', 'city_village', ['colvale']),
+  makePlaceHint(TAL_BARDEZ, 'tivim', 'Tivim', 'city_village', ['tivim', 'thivim']),
+  makePlaceHint(TAL_BARDEZ, 'assonora', 'Assonora', 'city_village', ['assonora']),
+  makePlaceHint(TAL_BARDEZ, 'guirim', 'Guirim', 'city_village', ['guirim']),
+  makePlaceHint(TAL_BARDEZ, 'sangolda', 'Sangolda', 'city_village', ['sangolda']),
+  makePlaceHint(TAL_BARDEZ, 'socorro', 'Socorro', 'city_village', ['socorro porvorim', 'socorro bardez', 'socorro']),
+  makePlaceHint(TAL_BARDEZ, 'moira', 'Moira', 'city_village', ['moira goa', 'moira bardez', 'moira']),
+  makePlaceHint(TAL_BARDEZ, 'parra', 'Parra', 'city_village', ['parra goa', 'parra bardez', 'parra']),
+  makePlaceHint(TAL_BARDEZ, 'bastora', 'Bastora', 'city_village', ['bastora']),
+  makePlaceHint(TAL_BARDEZ, 'pomburpa', 'Pomburpa', 'city_village', ['pomburpa']),
+  makePlaceHint(TAL_BARDEZ, 'pilerne', 'Pilerne', 'city_village', ['pilerne']),
+  makePlaceHint(TAL_BARDEZ, 'penha_de_franca', 'Penha-de-Franca', 'city_village', ['penha de franca', 'penha-de-franca']),
+
+  // Pernem
+  makePlaceHint(TAL_PERNEM, 'pernem_town', 'Pernem Town', 'city_village', ['pernem']),
+  makePlaceHint(TAL_PERNEM, 'mopa', 'Mopa', 'city_village', ['mopa', 'manohar international airport']),
+  makePlaceHint(TAL_PERNEM, 'arambol', 'Arambol', 'city_village', ['arambol', 'harmal']),
+  makePlaceHint(TAL_PERNEM, 'morjim', 'Morjim', 'city_village', ['morjim']),
+  makePlaceHint(TAL_PERNEM, 'mandrem', 'Mandrem', 'city_village', ['mandrem']),
+  makePlaceHint(TAL_PERNEM, 'dargalim_dhargal', 'Dargalim (Dhargal)', 'city_village', ['dargalim', 'dhargal']),
+  makePlaceHint(TAL_PERNEM, 'tuem', 'Tuem', 'city_village', ['tuem']),
+  makePlaceHint(TAL_PERNEM, 'querim_keri', 'Querim (Keri)', 'city_village', ['keri pernem', 'querim pernem', 'keri beach', 'keri']),
+  makePlaceHint(TAL_PERNEM, 'tiracol_terekhol', 'Tiracol (Terekhol)', 'city_village', ['tiracol', 'terekhol']),
+
+  // Bicholim
+  makePlaceHint(TAL_BICHOLIM, 'bicholim_town', 'Bicholim Town', 'city_village', ['bicholim']),
+  makePlaceHint(TAL_BICHOLIM, 'sanquelim', 'Sanquelim', 'city_village', ['sanquelim', 'sankhali']),
+  makePlaceHint(TAL_BICHOLIM, 'maem_mayem', 'Maem (Mayem)', 'city_village', ['mayem', 'maem']),
+  makePlaceHint(TAL_BICHOLIM, 'harvalem', 'Harvalem', 'city_village', ['harvalem', 'arvalem']),
+  makePlaceHint(TAL_BICHOLIM, 'latambarcem', 'Latambarcem', 'city_village', ['latambarcem']),
+  makePlaceHint(TAL_BICHOLIM, 'mulgao', 'Mulgao', 'city_village', ['mulgao']),
+  makePlaceHint(TAL_BICHOLIM, 'piligao', 'Piligao', 'city_village', ['piligao']),
+  makePlaceHint(TAL_BICHOLIM, 'sirigao', 'Sirigao', 'city_village', ['sirigao']),
+
+  // Sattari
+  makePlaceHint(TAL_SATTARI, 'valpoi', 'Valpoi', 'city_village', ['valpoi']),
+  makePlaceHint(TAL_SATTARI, 'onda_honda', 'Onda (Honda)', 'city_village', ['honda sattari', 'honda industrial', 'honda panchayat', 'onda']),
+  makePlaceHint(TAL_SATTARI, 'pissurlem', 'Pissurlem', 'city_village', ['pissurlem']),
+  makePlaceHint(TAL_SATTARI, 'melauli', 'Melauli', 'city_village', ['melauli']),
+  makePlaceHint(TAL_SATTARI, 'morlem', 'Morlem', 'city_village', ['morlem']),
+
+  // Ponda
+  makePlaceHint(TAL_PONDA, 'ponda_town', 'Ponda Town', 'city_village', ['ponda']),
+  makePlaceHint(TAL_PONDA, 'farmagudi', 'Farmagudi', 'city_village', ['farmagudi']),
+  makePlaceHint(TAL_PONDA, 'mardol', 'Mardol', 'city_village', ['mardol', 'mangueshi', 'mangeshi']),
+  makePlaceHint(TAL_PONDA, 'bandora', 'Bandora', 'city_village', ['bandora', 'bandiwade']),
+  makePlaceHint(TAL_PONDA, 'curti', 'Curti', 'city_village', ['curti', 'curti-khandepar']),
+  makePlaceHint(TAL_PONDA, 'candepar_khandepar', 'Candepar (Khandepar)', 'city_village', ['khandepar', 'candepar']),
+  makePlaceHint(TAL_PONDA, 'siroda_shiroda', 'Siroda (Shiroda)', 'city_village', ['shiroda', 'siroda']),
+  makePlaceHint(TAL_PONDA, 'borim', 'Borim', 'city_village', ['borim']),
+  makePlaceHint(TAL_PONDA, 'cundaim', 'Cundaim', 'city_village', ['kundaim', 'cundaim']),
+  makePlaceHint(TAL_PONDA, 'usgao', 'Usgao', 'city_village', ['usgao', 'usgaon', 'tiska usgao']),
+  makePlaceHint(TAL_PONDA, 'orgao_marcela', 'Orgao (Marcela)', 'city_village', ['marcela', 'marcel goa', 'marcel']),
+  makePlaceHint(TAL_PONDA, 'quela_queula', 'Quela (Queula)', 'city_village', ['queula', 'kavlem', 'quela']),
+  makePlaceHint(TAL_PONDA, 'betora', 'Betora', 'city_village', ['betora', 'bethora']),
+  makePlaceHint(TAL_PONDA, 'priol', 'Priol', 'city_village', ['priol']),
+  makePlaceHint(TAL_PONDA, 'khandola', 'Khandola', 'city_village', ['khandola']),
+  makePlaceHint(TAL_PONDA, 'marcaim', 'Marcaim', 'city_village', ['marcaim', 'madkai']),
+
+  // Salcete
+  TOWN_MARGAO,
+  makePlaceHint(TAL_SALCETE, 'colva', 'Colva', 'city_village', ['colva']),
+  makePlaceHint(TAL_SALCETE, 'benaulim', 'Benaulim', 'city_village', ['benaulim']),
+  makePlaceHint(TAL_SALCETE, 'cuncolim', 'Cuncolim', 'city_village', ['cuncolim']),
+  makePlaceHint(TAL_SALCETE, 'verna', 'Verna', 'city_village', ['verna']),
+  makePlaceHint(TAL_SALCETE, 'nuvem', 'Nuvem', 'city_village', ['nuvem']),
+  makePlaceHint(TAL_SALCETE, 'navelim', 'Navelim', 'city_village', ['navelim']),
+  makePlaceHint(TAL_SALCETE, 'curtorim', 'Curtorim', 'city_village', ['curtorim']),
+  makePlaceHint(TAL_SALCETE, 'chinchinim', 'Chinchinim', 'city_village', ['chinchinim']),
+  makePlaceHint(TAL_SALCETE, 'raia', 'Raia', 'city_village', ['raia']),
+  makePlaceHint(TAL_SALCETE, 'loutolim_loutulim', 'Loutolim (Loutulim)', 'city_village', ['loutolim', 'loutulim']),
+  makePlaceHint(TAL_SALCETE, 'betalbatim', 'Betalbatim', 'city_village', ['betalbatim']),
+  makePlaceHint(TAL_SALCETE, 'majorda', 'Majorda', 'city_village', ['majorda']),
+  makePlaceHint(TAL_SALCETE, 'cavelossim', 'Cavelossim', 'city_village', ['cavelossim']),
+  makePlaceHint(TAL_SALCETE, 'varca', 'Varca', 'city_village', ['varca']),
+  makePlaceHint(TAL_SALCETE, 'assolna', 'Assolna', 'city_village', ['assolna']),
+  makePlaceHint(TAL_SALCETE, 'velim', 'Velim', 'city_village', ['velim']),
+  makePlaceHint(TAL_SALCETE, 'aquem', 'Aquem', 'city_village', ['aquem']),
+  makePlaceHint(TAL_SALCETE, 'chandor', 'Chandor', 'city_village', ['chandor']),
+  makePlaceHint(TAL_SALCETE, 'utorda', 'Utorda', 'city_village', ['utorda']),
+  makePlaceHint(TAL_SALCETE, 'carmona', 'Carmona', 'city_village', ['carmona']),
+  makePlaceHint(TAL_SALCETE, 'davorlim', 'Davorlim', 'city_village', ['davorlim']),
+
+  // Mormugao
+  makePlaceHint(TAL_MORMUGAO, 'vasco', 'Vasco da Gama', 'city_village', ['vasco da gama', 'vasco', 'mormugao']),
+  makePlaceHint(TAL_MORMUGAO, 'dabolim', 'Dabolim', 'city_village', ['dabolim']),
+  makePlaceHint(TAL_MORMUGAO, 'chicalim', 'Chicalim', 'city_village', ['chicalim']),
+  makePlaceHint(TAL_MORMUGAO, 'sancoale', 'Sancoale', 'city_village', ['sancoale', 'sankwal']),
+  makePlaceHint(TAL_MORMUGAO, 'zuarinagar', 'Zuarinagar', 'city_village', ['zuarinagar']),
+  makePlaceHint(TAL_MORMUGAO, 'bogmalo', 'Bogmalo', 'city_village', ['bogmalo']),
+  makePlaceHint(TAL_MORMUGAO, 'cortalim', 'Cortalim', 'city_village', ['cortalim']),
+  makePlaceHint(TAL_MORMUGAO, 'cansaulim', 'Cansaulim', 'city_village', ['cansaulim']),
+  makePlaceHint(TAL_MORMUGAO, 'baina', 'Baina', 'city_village', ['baina']),
+  makePlaceHint(TAL_MORMUGAO, 'vadem', 'Vadem', 'city_village', ['vadem']),
+  makePlaceHint(TAL_MORMUGAO, 'mormugao_harbour', 'Mormugao Harbour', 'city_village', ['mormugao harbour', 'mormugao port', 'headland sada']),
+
+  // Quepem
+  makePlaceHint(TAL_QUEPEM, 'quepem_town', 'Quepem Town', 'city_village', ['quepem']),
+  makePlaceHint(TAL_QUEPEM, 'curchorem', 'Curchorem', 'city_village', ['curchorem']),
+  makePlaceHint(TAL_QUEPEM, 'bali_balli', 'Bali (Balli)', 'city_village', ['balli', 'bali quepem', 'bali village']),
+  makePlaceHint(TAL_QUEPEM, 'fatorpa', 'Fatorpa', 'city_village', ['fatorpa']),
+  makePlaceHint(TAL_QUEPEM, 'quitol', 'Quitol', 'city_village', ['quitol']),
+  makePlaceHint(TAL_QUEPEM, 'cacora', 'Cacora', 'city_village', ['cacora']),
+
+  // Sanguem
+  makePlaceHint(TAL_SANGUEM, 'sanguem_town', 'Sanguem Town', 'city_village', ['sanguem']),
+  makePlaceHint(TAL_SANGUEM, 'sanvordem', 'Sanvordem', 'city_village', ['sanvordem']),
+  makePlaceHint(TAL_SANGUEM, 'neturlim_netravali', 'Neturlim (Netravali)', 'city_village', ['netravali', 'neturlim']),
+  makePlaceHint(TAL_SANGUEM, 'rivona', 'Rivona', 'city_village', ['rivona']),
+  makePlaceHint(TAL_SANGUEM, 'salauli', 'Salauli', 'city_village', ['salaulim', 'salauli']),
+
+  // Canacona
+  makePlaceHint(TAL_CANACONA, 'chaudi', 'Canacona', 'city_village', ['canacona', 'chaudi']),
+  makePlaceHint(TAL_CANACONA, 'palolem', 'Palolem', 'city_village', ['palolem']),
+  makePlaceHint(TAL_CANACONA, 'agonda', 'Agonda', 'city_village', ['agonda']),
+  makePlaceHint(TAL_CANACONA, 'cotigao', 'Cotigao', 'city_village', ['cotigao']),
+  makePlaceHint(TAL_CANACONA, 'poinguinim', 'Poinguinim', 'city_village', ['poinguinim']),
+  makePlaceHint(TAL_CANACONA, 'loliem', 'Loliem', 'city_village', ['loliem']),
+
+  // Dharbandora
+  makePlaceHint(TAL_DHARBANDORA, 'dharbandora_town', 'Dharbandora Town', 'city_village', ['dharbandora']),
+  makePlaceHint(TAL_DHARBANDORA, 'molem', 'Molem', 'city_village', ['mollem', 'molem']),
+  makePlaceHint(TAL_DHARBANDORA, 'colem_collem', 'Colem (Collem)', 'city_village', ['collem', 'colem', 'dudhsagar']),
+  makePlaceHint(TAL_DHARBANDORA, 'surla_tambdi_surla', 'Surla (Tambdi Surla)', 'city_village', ['tambdi surla']),
+
+  // Talukas
+  TAL_TISWADI,
+  TAL_BARDEZ,
+  TAL_PERNEM,
+  TAL_BICHOLIM,
+  TAL_SATTARI,
+  TAL_PONDA,
+  TAL_SALCETE,
+  TAL_MORMUGAO,
+  TAL_QUEPEM,
+  TAL_SANGUEM,
+  TAL_CANACONA,
+  TAL_DHARBANDORA,
+
+  // Districts
+  DIST_NORTH_GOA,
+  DIST_KUSHAVATI,
+  DIST_SOUTH_GOA,
 ];
 
 export const GOA_STATE_LOC: GoaLocalityHint = {
@@ -337,6 +494,82 @@ export const GOA_STATE_LOC: GoaLocalityHint = {
   ancestors: ['loc_in', 'loc_in_ga'],
   keywords: ['goa'],
 };
+
+const LEGACY_EXACT_LOCALITY_ID_MAP: Readonly<Record<string, string>> = {
+  loc_in_ga_ng_pernem_pernem: 'loc_in_ga_ng_pernem_pernem_town',
+  loc_in_ga_ng_bicholim_bicholim: 'loc_in_ga_ng_bicholim_bicholim_town',
+  loc_in_ga_sg_mormugao_vasco_da_gama: 'loc_in_ga_sg_mormugao_vasco',
+  loc_in_ga_kv_quepem_quepem: 'loc_in_ga_kv_quepem_quepem_town',
+};
+
+const LEGACY_PREFIX_MAP: ReadonlyArray<readonly [string, string]> = [
+  ['loc_in_ga_ng_ponda', 'loc_in_ga_sg_ponda'],
+  ['loc_in_ga_sg_quepem', 'loc_in_ga_kv_quepem'],
+  ['loc_in_ga_sg_sanguem', 'loc_in_ga_kv_sanguem'],
+  ['loc_in_ga_sg_canacona', 'loc_in_ga_kv_canacona'],
+  ['loc_in_ga_sg_dharbandora', 'loc_in_ga_kv_dharbandora'],
+];
+
+const LOCALITY_BY_ID = new Map<string, GoaLocalityHint>(
+  [GOA_STATE_LOC, ...GOA_LOCALITY_MATCHERS].map((loc) => [loc.id, loc])
+);
+
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const COMPILED_LOCALITY_MATCHERS = GOA_LOCALITY_MATCHERS.map((loc) => ({
+  loc,
+  patterns: loc.keywords.map((kw) => ({
+    kw,
+    re: new RegExp(`\\b${escapeRegexLiteral(kw)}\\b`, 'i'),
+  })),
+}));
+
+export function resolveLocalityHintById(rawId: string | null | undefined): GoaLocalityHint {
+  if (!rawId) return GOA_STATE_LOC;
+  let id = LEGACY_EXACT_LOCALITY_ID_MAP[rawId] ?? rawId;
+  for (const [legacyPrefix, canonicalPrefix] of LEGACY_PREFIX_MAP) {
+    if (id === legacyPrefix || id.startsWith(`${legacyPrefix}_`)) {
+      id = `${canonicalPrefix}${id.slice(legacyPrefix.length)}`;
+      break;
+    }
+  }
+  const exact = LOCALITY_BY_ID.get(id);
+  if (exact) return exact;
+
+  // Fallback for villages/wards present in Goa seed but not in keyword list:
+  // preserve the exact locality ID and reconstruct its taluka/district ancestors.
+  const parts = id.split('_');
+  if (parts.length >= 4 && id.startsWith('loc_in_ga_')) {
+    const districtId = parts.slice(0, 4).join('_');
+    const talukaId = parts.length >= 5 ? parts.slice(0, 5).join('_') : undefined;
+    const dist = LOCALITY_BY_ID.get(districtId);
+    const tal = talukaId ? LOCALITY_BY_ID.get(talukaId) : undefined;
+    const rawSuffix = parts.slice(tal ? 5 : 4).join(' ');
+    const displayName = rawSuffix
+      ? rawSuffix.replace(/\b\w/g, (ch) => ch.toUpperCase())
+      : tal?.name ?? dist?.name ?? 'Goa';
+    const ancestors = [
+      'loc_in',
+      'loc_in_ga',
+      ...(dist ? [dist.id] : []),
+      ...(tal ? [tal.id] : []),
+      ...(tal && id !== tal.id ? [id] : []),
+    ];
+    return {
+      id,
+      name: displayName,
+      level: tal && id !== tal.id ? 'city_village' : tal ? 'taluka' : 'district',
+      ...(tal ? { talukaName: tal.name } : {}),
+      ...(dist ? { districtName: dist.name } : {}),
+      ancestors: Array.from(new Set(ancestors)),
+      keywords: [],
+    };
+  }
+
+  return GOA_STATE_LOC;
+}
 
 export interface NewsArticleRecord {
   id: string;
@@ -462,34 +695,189 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   return { categoryId: 'goa_news', categoryLabel: clean };
 }
 
+function extractUrlSlugText(url: string | null | undefined): string {
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    return decodeURIComponent(parsed.pathname)
+      .replace(/[-_/+.]+/g, ' ')
+      .replace(/\b(html?|php|aspx|amp|news|goa|article|story)\b/gi, ' ')
+      .trim()
+      .toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function localityLevelWeight(level: GoaLocalityHint['level']): number {
+  if (level === 'ward') return 4;
+  if (level === 'city_village') return 3;
+  if (level === 'taluka') return 2;
+  if (level === 'district') return 1;
+  return 0;
+}
+
 /**
- * Conservatively assigns a locality ONLY when unambiguous textual evidence matches a Goa town/district
- * or the publisher is scoped to one exact locality; otherwise falls back to Goa state (`loc_in_ga`)
- * so administrators can assign specific villages manually.
+ * Determines one or more Goa localities from keywords found inside fetched news metadata
+ * (headline, RSS/HTML keyword tags, excerpt/description, URL slug, and optional CMS aliases).
+ * Ranks title hits highest, prunes broad district/taluka parents when child places match,
+ * and falls back cleanly to `allowedLocalities` or Goa state (`loc_in_ga`) when ambiguous.
+ */
+export function detectGoaLocalitiesForNews(params: {
+  title: string;
+  description: string;
+  url?: string | null;
+  categoryRaw?: string | null;
+  keywordsRaw?: string | null;
+  allowedLocalities?: readonly string[];
+  customAliases?: readonly LocationAliasHint[];
+  maxLocalities?: number;
+}): DetectedGoaLocalitiesResult {
+  const titleText = (params.title || '').toLowerCase();
+  const descText = (params.description || '').toLowerCase();
+  const tagsText = [params.keywordsRaw ?? '', params.categoryRaw ?? '']
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const urlSlugText = extractUrlSlugText(params.url);
+
+  const scores = new Map<
+    string,
+    { loc: GoaLocalityHint; score: number; matchedKeywords: Set<string>; order: number }
+  >();
+  let orderCounter = 0;
+
+  const recordMatch = (loc: GoaLocalityHint, kw: string, re: RegExp) => {
+    let score = 0;
+    if (titleText && re.test(titleText)) score += 10;
+    if (tagsText && re.test(tagsText)) score += 7;
+    if (descText && re.test(descText)) score += 5;
+    if (urlSlugText && re.test(urlSlugText)) score += 4;
+    if (score === 0) return;
+
+    score += localityLevelWeight(loc.level);
+    const existing = scores.get(loc.id);
+    if (existing) {
+      existing.score += score;
+      existing.matchedKeywords.add(kw);
+    } else {
+      scores.set(loc.id, {
+        loc,
+        score,
+        matchedKeywords: new Set([kw]),
+        order: orderCounter++,
+      });
+    }
+  };
+
+  for (const entry of COMPILED_LOCALITY_MATCHERS) {
+    for (const pattern of entry.patterns) {
+      recordMatch(entry.loc, pattern.kw, pattern.re);
+    }
+  }
+
+  if (Array.isArray(params.customAliases) && params.customAliases.length > 0) {
+    for (const item of params.customAliases) {
+      const alias = (item.alias ?? '').trim().toLowerCase();
+      if (alias.length < 3 || alias === 'goa') continue;
+      const loc = resolveLocalityHintById(item.locationId);
+      if (loc.id === GOA_STATE_LOC.id) continue;
+      const re = new RegExp(`\\b${escapeRegexLiteral(alias)}\\b`, 'i');
+      recordMatch(loc, alias, re);
+    }
+  }
+
+  let ranked = Array.from(scores.values());
+
+  // Prune broad district/taluka matches when a specific town/village/ward inside them also matched.
+  const specificEntries = ranked.filter(
+    (entry) => entry.loc.level === 'city_village' || entry.loc.level === 'ward'
+  );
+  if (specificEntries.length > 0) {
+    const ancestorIdsCoveredBySpecific = new Set<string>();
+    for (const spec of specificEntries) {
+      for (const ancId of spec.loc.ancestors) {
+        if (ancId !== spec.loc.id) {
+          ancestorIdsCoveredBySpecific.add(ancId);
+        }
+      }
+    }
+    ranked = ranked.filter(
+      (entry) =>
+        !(
+          (entry.loc.level === 'district' || entry.loc.level === 'taluka') &&
+          ancestorIdsCoveredBySpecific.has(entry.loc.id)
+        )
+    );
+  }
+
+  // Respect publisher-scoped allowedLocalities if provided (other than statewide loc_in_ga)
+  const specificAllowed = (params.allowedLocalities ?? [])
+    .map((id) => resolveLocalityHintById(id).id)
+    .filter((id) => id !== GOA_STATE_LOC.id);
+
+  if (specificAllowed.length > 0) {
+    const allowedSet = new Set(specificAllowed);
+    const scopedRanked = ranked.filter(
+      (entry) =>
+        allowedSet.has(entry.loc.id) ||
+        entry.loc.ancestors.some((ancId) => allowedSet.has(ancId))
+    );
+    if (scopedRanked.length > 0) {
+      ranked = scopedRanked;
+    } else if (specificAllowed.length === 1) {
+      const singleLoc = resolveLocalityHintById(specificAllowed[0]!);
+      return {
+        primary: singleLoc,
+        localityIds: [singleLoc.id],
+        matchedKeywords: [],
+        matchedNames: [singleLoc.name],
+      };
+    }
+  }
+
+  if (ranked.length === 0) {
+    return {
+      primary: GOA_STATE_LOC,
+      localityIds: [GOA_STATE_LOC.id],
+      matchedKeywords: [],
+      matchedNames: [GOA_STATE_LOC.name],
+    };
+  }
+
+  ranked.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.order - b.order;
+  });
+
+  const cap = Math.max(1, Math.min(10, params.maxLocalities ?? 5));
+  const selected = ranked.slice(0, cap);
+  const primary = selected[0]!.loc;
+  const matchedKeywords = Array.from(
+    new Set(selected.flatMap((item) => Array.from(item.matchedKeywords)))
+  );
+
+  return {
+    primary,
+    localityIds: selected.map((item) => item.loc.id),
+    matchedKeywords,
+    matchedNames: selected.map((item) => item.loc.name),
+  };
+}
+
+/**
+ * Conservatively assigns a locality ONLY when textual evidence matches a Goa town/district
+ * or the publisher is scoped to one exact locality; otherwise falls back to Goa state (`loc_in_ga`).
  */
 export function matchConservativeGoaLocality(params: {
   title: string;
   description: string;
+  url?: string | null;
+  categoryRaw?: string | null;
+  keywordsRaw?: string | null;
   allowedLocalities?: readonly string[];
 }): GoaLocalityHint {
-  const haystack = `${params.title} ${params.description}`.toLowerCase();
-  const specificAllowed = (params.allowedLocalities ?? []).filter((id) => id !== 'loc_in_ga');
-  if (specificAllowed.length === 1) {
-    const exactMatch = GOA_LOCALITY_MATCHERS.find((m) => m.id === specificAllowed[0]);
-    if (exactMatch) return exactMatch;
-  }
-
-  const hits: GoaLocalityHint[] = [];
-  for (const loc of GOA_LOCALITY_MATCHERS) {
-    if (loc.keywords.some((kw) => new RegExp(`\\b${kw}\\b`, 'i').test(haystack))) {
-      hits.push(loc);
-    }
-  }
-
-  if (hits.length === 1) {
-    return hits[0]!;
-  }
-  return GOA_STATE_LOC;
+  return detectGoaLocalitiesForNews(params).primary;
 }
 
 export async function computeArticleContentFingerprint(params: {
@@ -766,8 +1154,7 @@ export function evaluatePublisherReliability(params: {
 
 export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Record<string, unknown> {
   const firstLocId = article.localityIds[0] ?? GOA_STATE_LOC.id;
-  const matchedLoc =
-    GOA_LOCALITY_MATCHERS.find((l) => l.id === firstLocId) ?? GOA_STATE_LOC;
+  const matchedLoc = resolveLocalityHintById(firstLocId);
 
   return {
     id: article.id,
@@ -894,6 +1281,7 @@ export async function syncPublisherSource(params: {
   triggeredBy: string;
   userAgent?: string;
   maxArticlesOverride?: number;
+  locationAliases?: readonly LocationAliasHint[];
 }): Promise<{
   logId: string;
   discovered: number;
@@ -947,13 +1335,22 @@ export async function syncPublisherSource(params: {
     }
 
     if (fetchSucceeded) {
-      const existingArticles = await firestoreQueryByField<NewsArticleRecord>(
-        params.saJson,
-        'newsArticles',
-        'publisherId',
-        params.publisher.id,
-        150
-      );
+      const [existingArticles, locationAliases] = await Promise.all([
+        firestoreQueryByField<NewsArticleRecord>(
+          params.saJson,
+          'newsArticles',
+          'publisherId',
+          params.publisher.id,
+          150
+        ),
+        params.locationAliases
+          ? Promise.resolve(params.locationAliases)
+          : firestoreListCollection<LocationAliasHint>(
+              params.saJson,
+              'cmsLocationAliases',
+              200
+            ).catch(() => [] as LocationAliasHint[]),
+      ]);
 
       const batchSamples = tested.samples.slice(0, boundedMaxPerSync);
       discovered = batchSamples.length;
@@ -989,17 +1386,33 @@ export async function syncPublisherSource(params: {
           const titleChanged = sample.title && sample.title !== existing.title;
           const descChanged = sample.description && sample.description !== existing.description;
           if ((titleChanged || descChanged) && !existing.isWithdrawn) {
+            const nextTitle = sample.title || existing.title;
+            const nextDesc = sample.description || existing.description;
+            const canAutoRefineLocality =
+              existing.localityIds.length === 1 && existing.localityIds[0] === GOA_STATE_LOC.id;
+            const refinedLocs = canAutoRefineLocality
+              ? detectGoaLocalitiesForNews({
+                  title: nextTitle,
+                  description: nextDesc,
+                  url: canonicalUrl || sample.originalUrl,
+                  categoryRaw: sample.categoryRaw,
+                  keywordsRaw: sample.keywordsRaw,
+                  allowedLocalities: params.publisher.allowedLocalities,
+                  customAliases: locationAliases,
+                })
+              : null;
             const nextRev = (existing.revisionCount ?? 0) + 1;
             await firestorePatchDoc(params.saJson, 'newsArticles', existing.id, {
-              title: sample.title || existing.title,
-              description: sample.description || existing.description,
+              title: nextTitle,
+              description: nextDesc,
+              ...(refinedLocs ? { localityIds: refinedLocs.localityIds } : {}),
               updatedAt: Date.now(),
               revisionCount: nextRev,
             });
             if (existing.publishingStatus === 'published') {
               await firestorePatchDoc(params.saJson, 'news', existing.id, {
-                headline: (sample.title || existing.title).slice(0, 160),
-                excerpt: (sample.description || sample.title || existing.description).slice(0, 500),
+                headline: nextTitle.slice(0, 160),
+                excerpt: (sample.description || nextTitle).slice(0, 500),
                 updatedAt: Date.now(),
               }).catch(() => undefined);
             }
@@ -1027,10 +1440,14 @@ export async function syncPublisherSource(params: {
           }
         }
 
-        const matchedLoc = matchConservativeGoaLocality({
+        const detectedLocs = detectGoaLocalitiesForNews({
           title: sample.title,
           description: sample.description,
+          url: canonicalUrl || sample.originalUrl,
+          categoryRaw: sample.categoryRaw,
+          keywordsRaw: sample.keywordsRaw,
           allowedLocalities: params.publisher.allowedLocalities,
+          customAliases: locationAliases,
         });
 
         const nowMs = Date.now();
@@ -1055,7 +1472,7 @@ export async function syncPublisherSource(params: {
           author: sample.author,
           categoryId,
           categoryLabel,
-          localityIds: [matchedLoc.id],
+          localityIds: detectedLocs.localityIds,
           originalPublishedAt: sample.publishedAt ?? nowMs,
           importedAt: nowMs,
           publishedAt: decision.publishingStatus === 'published' ? nowMs : null,
@@ -1284,9 +1701,12 @@ export async function runScheduledNewsSyncCycle(params: {
     };
   }
 
-  const [publishers, sources] = await Promise.all([
+  const [publishers, sources, locationAliases] = await Promise.all([
     firestoreListCollection<PublisherRecord>(params.saJson, 'publishers', 200),
     firestoreListCollection<PublisherSourceRecord>(params.saJson, 'publisherSources', 300),
+    firestoreListCollection<LocationAliasHint>(params.saJson, 'cmsLocationAliases', 200).catch(
+      () => [] as LocationAliasHint[]
+    ),
   ]);
 
   const pubById = new Map(publishers.map((p) => [p.id, p]));
@@ -1327,6 +1747,7 @@ export async function runScheduledNewsSyncCycle(params: {
         triggeredBy: params.triggeredBy,
         userAgent: params.userAgent,
         maxArticlesOverride: params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
+        locationAliases,
       });
       sourcesSynced += 1;
       totalPublished += res.published;
