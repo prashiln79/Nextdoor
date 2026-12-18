@@ -50,11 +50,20 @@ import {
         </p>
       </div>
       <div class="btn-row">
+        <button
+          mat-stroked-button
+          type="button"
+          (click)="autoDetectExistingLocalities()"
+          [disabled]="loading || busy || backfillingLocalities"
+        >
+          <mat-icon>location_searching</mat-icon>
+          {{ backfillingLocalities ? 'Updating Localities…' : 'Auto-Detect Localities' }}
+        </button>
         <button mat-stroked-button type="button" (click)="toggleManualForm()">
           <mat-icon>edit_note</mat-icon>
           {{ showManualForm ? 'Close Manual Story' : 'Publish Manual Story' }}
         </button>
-        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
+        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading || backfillingLocalities">
           <mat-icon>refresh</mat-icon>
           Refresh
         </button>
@@ -409,6 +418,7 @@ export class PublishedNewsPageComponent implements OnInit {
 
   loading = true;
   busy = false;
+  backfillingLocalities = false;
   showManualForm = false;
 
   articles: NewsArticle[] = [];
@@ -484,6 +494,30 @@ export class PublishedNewsPageComponent implements OnInit {
         a.originalUrl.toLowerCase().includes(q)
       );
     });
+  }
+
+  async autoDetectExistingLocalities(): Promise<void> {
+    this.backfillingLocalities = true;
+    this.cdr.detectChanges();
+    try {
+      const result = await this.newsService.backfillExistingNewsLocalities();
+      await this.loadAll();
+      const total = result.updatedArticles + result.updatedPublicNews;
+      const msg =
+        total > 0
+          ? `Updated localities for ${result.updatedArticles} article(s) and ${result.updatedPublicNews} public news item(s) across ${result.scannedArticles} scanned.`
+          : `All ${result.scannedArticles} scanned news articles already have matching localities.`;
+      this.snack.open(msg, 'OK', { duration: 5000 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Failed to auto-detect localities',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.backfillingLocalities = false;
+      this.cdr.detectChanges();
+    }
   }
 
   toggleManualForm(): void {

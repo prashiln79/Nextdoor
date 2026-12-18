@@ -286,68 +286,183 @@ export async function fetchPublishingSettingsFirestore(
   };
 }
 
+export interface DetectedGoaLocalitiesLocalResult {
+  primary: GoaLocalityHint;
+  localityIds: string[];
+  matchedKeywords: string[];
+  matchedNames: string[];
+}
+
+function escapeRegexLiteralLocal(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractUrlSlugTextLocal(rawUrl: string | null | undefined): string {
+  if (!rawUrl || !rawUrl.trim()) return '';
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return decodeURIComponent(parsed.pathname)
+      .replace(/[-/_+.]+/g, ' ')
+      .toLowerCase()
+      .trim();
+  } catch {
+    return rawUrl.replace(/[-/_+.]+/g, ' ').toLowerCase();
+  }
+}
+
+export function detectGoaLocalitiesLocal(params: {
+  title: string;
+  description: string;
+  url?: string | null;
+  categoryRaw?: string | null;
+  keywordsRaw?: string | null;
+  allowedLocalities?: readonly string[];
+  customAliases?: ReadonlyArray<{ locationId: string; alias: string }>;
+  maxLocalities?: number;
+}): DetectedGoaLocalitiesLocalResult {
+  const titleText = (params.title || '').toLowerCase();
+  const descText = (params.description || '').toLowerCase();
+  const tagsText = [params.keywordsRaw ?? '', params.categoryRaw ?? '']
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const urlSlugText = extractUrlSlugTextLocal(params.url);
+
+  const scores = new Map<
+    string,
+    { loc: GoaLocalityHint; score: number; matchedKeywords: Set<string>; order: number }
+  >();
+  let orderCounter = 0;
+
+  const recordMatch = (loc: GoaLocalityHint, kw: string, re: RegExp) => {
+    let score = 0;
+    if (titleText && re.test(titleText)) score += 10;
+    if (tagsText && re.test(tagsText)) score += 7;
+    if (descText && re.test(descText)) score += 5;
+    if (urlSlugText && re.test(urlSlugText)) score += 4;
+    if (score === 0) return;
+
+    const bonus =
+      loc.level === 'ward'
+        ? 4
+        : loc.level === 'city_village'
+          ? 3
+          : loc.level === 'taluka'
+            ? 2
+            : 1;
+    score += bonus;
+    const existing = scores.get(loc.id);
+    if (existing) {
+      existing.score += score;
+      existing.matchedKeywords.add(kw);
+    } else {
+      scores.set(loc.id, {
+        loc,
+        score,
+        matchedKeywords: new Set([kw]),
+        order: orderCounter++,
+      });
+    }
+  };
+
+  for (const loc of GOA_LOCALITY_MATCHERS) {
+    for (const kw of loc.keywords) {
+      const re = new RegExp(`\\b${escapeRegexLiteralLocal(kw)}\\b`, 'i');
+      recordMatch(loc, kw, re);
+    }
+  }
+
+  if (Array.isArray(params.customAliases) && params.customAliases.length > 0) {
+    for (const item of params.customAliases) {
+      const alias = (item.alias ?? '').trim().toLowerCase();
+      if (alias.length < 3 || alias === 'goa') continue;
+      const loc = GOA_LOCALITY_MATCHERS.find((m) => m.id === item.locationId);
+      if (!loc || loc.id === GOA_STATE_LOC.id) continue;
+      const re = new RegExp(`\\b${escapeRegexLiteralLocal(alias)}\\b`, 'i');
+      recordMatch(loc, alias, re);
+    }
+  }
+
+  let ranked = Array.from(scores.values());
+  const specificEntries = ranked.filter(
+    (entry) => entry.loc.level === 'city_village' || entry.loc.level === 'ward'
+  );
+  if (specificEntries.length > 0) {
+    const coveredAncestors = new Set<string>();
+    for (const spec of specificEntries) {
+      for (const ancId of spec.loc.ancestors) {
+        if (ancId !== spec.loc.id) coveredAncestors.add(ancId);
+      }
+    }
+    ranked = ranked.filter(
+      (entry) =>
+        !(
+          (entry.loc.level === 'district' || entry.loc.level === 'taluka') &&
+          coveredAncestors.has(entry.loc.id)
+        )
+    );
+  }
+
+  const specificAllowed = (params.allowedLocalities ?? []).filter(
+    (id) => id !== GOA_STATE_LOC.id
+  );
+  if (specificAllowed.length > 0) {
+    const allowedSet = new Set(specificAllowed);
+    const scoped = ranked.filter(
+      (entry) =>
+        allowedSet.has(entry.loc.id) ||
+        entry.loc.ancestors.some((ancId) => allowedSet.has(ancId))
+    );
+    if (scoped.length > 0) {
+      ranked = scoped;
+    } else if (specificAllowed.length === 1) {
+      const exact = GOA_LOCALITY_MATCHERS.find((m) => m.id === specificAllowed[0]);
+      if (exact) {
+        return {
+          primary: exact,
+          localityIds: [exact.id],
+          matchedKeywords: [],
+          matchedNames: [exact.name],
+        };
+      }
+    }
+  }
+
+  if (ranked.length === 0) {
+    return {
+      primary: GOA_STATE_LOC,
+      localityIds: [GOA_STATE_LOC.id],
+      matchedKeywords: [],
+      matchedNames: [GOA_STATE_LOC.name],
+    };
+  }
+
+  ranked.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.order - b.order;
+  });
+
+  const cap = Math.max(1, Math.min(10, params.maxLocalities ?? 5));
+  const selected = ranked.slice(0, cap);
+  const kwSet = new Set<string>();
+  for (const item of selected) {
+    for (const kw of item.matchedKeywords) kwSet.add(kw);
+  }
+
+  return {
+    primary: selected[0]!.loc,
+    localityIds: selected.map((s) => s.loc.id),
+    matchedKeywords: [...kwSet],
+    matchedNames: selected.map((s) => s.loc.name),
+  };
+}
+
 export function matchConservativeGoaLocalityLocal(params: {
   title: string;
   description: string;
   allowedLocalities?: readonly string[];
 }): GoaLocalityHint {
-  const titleText = (params.title || '').toLowerCase();
-  const descText = (params.description || '').toLowerCase();
-  const scored: Array<{ loc: GoaLocalityHint; score: number }> = [];
-
-  for (const loc of GOA_LOCALITY_MATCHERS) {
-    let score = 0;
-    for (const kw of loc.keywords) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`\\b${escaped}\\b`, 'i');
-      if (re.test(titleText)) score += 10;
-      if (re.test(descText)) score += 5;
-    }
-    if (score > 0) {
-      const bonus = loc.level === 'ward' ? 4 : loc.level === 'city_village' ? 3 : loc.level === 'taluka' ? 2 : 1;
-      scored.push({ loc, score: score + bonus });
-    }
-  }
-
-  const specificMatches = scored.filter(
-    (s) => s.loc.level === 'city_village' || s.loc.level === 'ward'
-  );
-  let filtered = scored;
-  if (specificMatches.length > 0) {
-    const coveredAncestors = new Set<string>();
-    for (const m of specificMatches) {
-      for (const anc of m.loc.ancestors) {
-        if (anc !== m.loc.id) coveredAncestors.add(anc);
-      }
-    }
-    filtered = scored.filter(
-      (s) =>
-        !(
-          (s.loc.level === 'district' || s.loc.level === 'taluka') &&
-          coveredAncestors.has(s.loc.id)
-        )
-    );
-  }
-
-  const specificAllowed = (params.allowedLocalities ?? []).filter((id) => id !== 'loc_in_ga');
-  if (specificAllowed.length > 0) {
-    const allowedSet = new Set(specificAllowed);
-    const scoped = filtered.filter(
-      (s) => allowedSet.has(s.loc.id) || s.loc.ancestors.some((anc) => allowedSet.has(anc))
-    );
-    if (scoped.length > 0) {
-      scoped.sort((a, b) => b.score - a.score);
-      return scoped[0]!.loc;
-    }
-    if (specificAllowed.length === 1) {
-      const exact = GOA_LOCALITY_MATCHERS.find((m) => m.id === specificAllowed[0]);
-      if (exact) return exact;
-    }
-  }
-
-  if (filtered.length === 0) return GOA_STATE_LOC;
-  filtered.sort((a, b) => b.score - a.score);
-  return filtered[0]!.loc;
+  return detectGoaLocalitiesLocal(params).primary;
 }
 
 export function requiresSensitiveEscalationLocal(text: string): {

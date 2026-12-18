@@ -5,6 +5,7 @@ import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 import {
   addPublisherAuditLogToBatch,
   assertSafeExternalHttpUrl,
+  detectGoaLocalitiesLocal,
   fetchPublishingSettingsFirestore,
   randomShortId,
   requireStaffContext,
@@ -1433,6 +1434,197 @@ export class AdminNewsService {
 
   async fetchLegacyPublicNews(): Promise<NewsItem[]> {
     return this.adminData.fetchNewsList(100);
+  }
+
+  async backfillExistingNewsLocalities(): Promise<{
+    scannedArticles: number;
+    updatedArticles: number;
+    updatedPublicNews: number;
+    samples: Array<{ id: string; title: string; localityNames: string[] }>;
+  }> {
+    const staff = await requireStaffContext(this.fb);
+    const [articlesSnap, publicNewsSnap, publishersSnap, aliasesSnap] = await Promise.all([
+      getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))),
+      getDocs(query(adminCollection(this.fb.db, 'news'), limit(500))),
+      getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))),
+      getDocs(query(adminCollection(this.fb.db, 'cmsLocationAliases'), limit(300))).catch(
+        () => null
+      ),
+    ]);
+
+    const publisherAllowedMap = new Map<string, string[]>();
+    for (const d of publishersSnap.docs) {
+      const pub = d.data() as Publisher;
+      if (pub.id) {
+        publisherAllowedMap.set(pub.id, pub.allowedLocalities ?? ['loc_in_ga']);
+      }
+    }
+
+    const customAliases: Array<{ locationId: string; alias: string }> = aliasesSnap
+      ? aliasesSnap.docs
+          .map((d) => d.data() as Record<string, unknown>)
+          .filter(
+            (a) => typeof a['locationId'] === 'string' && typeof a['alias'] === 'string'
+          )
+          .map((a) => ({
+            locationId: String(a['locationId']),
+            alias: String(a['alias']),
+          }))
+      : [];
+
+    const existingPublicById = new Map<string, NewsItem>();
+    for (const d of publicNewsSnap.docs) {
+      const item = d.data() as NewsItem;
+      if (item.id) existingPublicById.set(item.id, item);
+    }
+
+    const now = Date.now();
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    const updatedArticleIds = new Set<string>();
+    const samples: Array<{ id: string; title: string; localityNames: string[] }> = [];
+    let updatedArticles = 0;
+    let updatedPublicNews = 0;
+
+    for (const docSnap of articlesSnap.docs) {
+      const article = docSnap.data() as NewsArticle;
+      if (!article.id) continue;
+      const allowedLocalities = publisherAllowedMap.get(article.publisherId);
+      const detected = detectGoaLocalitiesLocal({
+        title: article.title ?? '',
+        description: article.description ?? '',
+        url: article.originalUrl ?? article.canonicalUrl ?? null,
+        categoryRaw: article.categoryLabel ?? null,
+        allowedLocalities,
+        customAliases,
+        maxLocalities: 5,
+      });
+
+      const isGenericOnly =
+        detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
+      if (isGenericOnly) continue;
+
+      const currentIds = (article.localityIds ?? []).map((id) =>
+        resolveCanonicalLocalityId(id)
+      );
+      const nextIds = detected.localityIds.map((id) => resolveCanonicalLocalityId(id));
+      const sameLocalityList =
+        currentIds.length === nextIds.length &&
+        currentIds.every((id, idx) => id === nextIds[idx]);
+
+      const existingPub = existingPublicById.get(article.id);
+      const needsPublicSync =
+        Boolean(existingPub) &&
+        resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0];
+
+      if (sameLocalityList && !needsPublicSync) continue;
+
+      const updatedArticle: NewsArticle = {
+        ...article,
+        localityIds: nextIds,
+        localitySnapshots: nextIds.map((id) => {
+          const seedLoc = this.seedById.get(id) ?? this.seedById.get('loc_in_ga')!;
+          return buildLocalitySnapshot(seedLoc, this.seedById);
+        }),
+        updatedAt: now,
+      };
+
+      if (!sameLocalityList) {
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'newsArticles', article.id), updatedArticle)
+        );
+        updatedArticles += 1;
+        if (samples.length < 15) {
+          samples.push({
+            id: article.id,
+            title: article.title,
+            localityNames: detected.matchedNames,
+          });
+        }
+      }
+
+      if (
+        existingPub &&
+        (updatedArticle.publishingStatus === 'published' || needsPublicSync)
+      ) {
+        const publicNews = this.buildPublicNewsItemFromArticle(
+          updatedArticle,
+          existingPub.status === 'corrected' ? 'corrected' : 'published'
+        );
+        publicNews.createdAt = existingPub.createdAt;
+        publicNews.engagement = existingPub.engagement;
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'news', article.id), publicNews)
+        );
+        updatedArticleIds.add(article.id);
+        updatedPublicNews += 1;
+      }
+    }
+
+    for (const d of publicNewsSnap.docs) {
+      const pubItem = d.data() as NewsItem;
+      if (!pubItem.id || updatedArticleIds.has(pubItem.id)) continue;
+      const detected = detectGoaLocalitiesLocal({
+        title: pubItem.headline ?? '',
+        description: pubItem.excerpt ?? '',
+        url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
+        categoryRaw: pubItem.categoryLabel ?? null,
+        customAliases,
+        maxLocalities: 3,
+      });
+      const isGenericOnly =
+        detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
+      if (isGenericOnly) continue;
+
+      const primaryId = resolveCanonicalLocalityId(detected.primary.id);
+      if (resolveCanonicalLocalityId(pubItem.localityId) === primaryId) continue;
+
+      const seedLoc = this.seedById.get(primaryId) ?? this.seedById.get('loc_in_ga')!;
+      const updatedPub: NewsItem = {
+        ...pubItem,
+        localityId: seedLoc.id,
+        localityAncestors: [...seedLoc.ancestors],
+        localitySnapshot: buildLocalitySnapshot(seedLoc, this.seedById),
+        updatedAt: now,
+      };
+      ops.push((batch) => batch.set(adminDoc(this.fb.db, 'news', pubItem.id), updatedPub));
+      updatedPublicNews += 1;
+      if (samples.length < 15) {
+        samples.push({
+          id: pubItem.id,
+          title: pubItem.headline,
+          localityNames: detected.matchedNames,
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      ops.push((batch) =>
+        addPublisherAuditLogToBatch(batch, this.fb.db, {
+          staff,
+          action: 'news_localities_backfilled',
+          targetType: 'article',
+          targetId: 'bulk_locality_backfill',
+          publisherId: null,
+          details: `Keyword locality backfill updated ${updatedArticles} article(s) and ${updatedPublicNews} public news item(s).`,
+          nowMs: now,
+        })
+      );
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) {
+          op(batch);
+        }
+        await batch.commit();
+      }
+    }
+
+    return {
+      scannedArticles: articlesSnap.size,
+      updatedArticles,
+      updatedPublicNews,
+      samples,
+    };
   }
 
   // ── Settings, Categories, Logs & Alerts ───────────────────────────────────
