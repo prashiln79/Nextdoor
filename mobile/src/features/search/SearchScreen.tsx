@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
-import { MapPin, Search, X } from 'lucide-react-native';
+import { MapPin, Newspaper, Search, X } from 'lucide-react-native';
 import {
   AppInput,
   CategoryChip,
@@ -18,6 +18,7 @@ import {
   SocialPostCard,
   useTheme,
 } from '../../design-system';
+import { GOA_LOCALITIES_SEED } from '../../shared';
 import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import { useLocalityStore } from '../../store/localityStore';
 import { useAuth } from '../auth/context/AuthContext';
@@ -33,6 +34,7 @@ import {
   buildSnapshotFromHierarchy,
   searchSeedLocalities,
 } from '../localities/services/localityService';
+import { fetchNewsFeedPage } from '../news/services/newsService';
 
 export function SearchScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
@@ -47,6 +49,15 @@ export function SearchScreen(): React.JSX.Element {
   const [scope, setScope] = useState<'locality' | 'goa'>('locality');
 
   const scopeLocalityId = scope === 'locality' ? activeLocality.id : 'loc_in_ga';
+  const scopeAncestors = useMemo(() => {
+    if (scope !== 'locality') return ['loc_in_ga'];
+    return (
+      GOA_LOCALITIES_SEED.find((l) => l.id === activeLocality.id)?.ancestors ?? [
+        activeLocality.id,
+        'loc_in_ga',
+      ]
+    );
+  }, [scope, activeLocality.id]);
 
   const matchingLocalities = useMemo(
     () => searchSeedLocalities(queryText, 8),
@@ -54,23 +65,70 @@ export function SearchScreen(): React.JSX.Element {
   );
 
   const postsQuery = useQuery({
-    queryKey: ['searchPosts', scopeLocalityId, queryText.trim().toLowerCase()],
+    queryKey: ['searchPostsBase', scopeLocalityId],
     queryFn: () =>
       searchPostsInLocality({
         localityId: scopeLocalityId,
-        searchText: queryText,
+        searchText: '',
+        limitCount: 60,
       }),
+    staleTime: 60_000,
   });
 
-  const postIdsKey = (postsQuery.data ?? []).map((p) => p.id).join(',');
+  const newsQuery = useQuery({
+    queryKey: ['searchNewsBase', scopeLocalityId],
+    queryFn: () =>
+      fetchNewsFeedPage({
+        category: 'all',
+        localityId: scopeLocalityId,
+        localityAncestors: scopeAncestors,
+        userId: myUid,
+        pageSize: 40,
+      }),
+    staleTime: 60_000,
+  });
+
+  const needle = queryText.trim().toLowerCase();
+
+  const filteredPosts = useMemo(() => {
+    const all = postsQuery.data ?? [];
+    if (!needle) return all.slice(0, 15);
+    return all.filter(
+      (p) =>
+        (p.body?.toLowerCase().includes(needle) ?? false) ||
+        (p.authorSnapshot?.displayName?.toLowerCase().includes(needle) ?? false) ||
+        (p.localitySnapshot?.name?.toLowerCase().includes(needle) ?? false) ||
+        (p.categoryTag?.toLowerCase().includes(needle) ?? false) ||
+        (p.type?.toLowerCase().includes(needle) ?? false)
+    );
+  }, [postsQuery.data, needle]);
+
+  const filteredNews = useMemo(() => {
+    const all = newsQuery.data?.items ?? [];
+    if (!needle) return all.slice(0, 5);
+    return all
+      .filter(
+        (n) =>
+          (n.headline?.toLowerCase().includes(needle) ?? false) ||
+          (n.excerpt?.toLowerCase().includes(needle) ?? false) ||
+          (n.publisherSnapshot?.name?.toLowerCase().includes(needle) ?? false) ||
+          (n.sourceName?.toLowerCase().includes(needle) ?? false) ||
+          (n.localitySnapshot?.name?.toLowerCase().includes(needle) ?? false) ||
+          (n.category?.toLowerCase().includes(needle) ?? false) ||
+          (n.categoryLabel?.toLowerCase().includes(needle) ?? false)
+      )
+      .slice(0, 10);
+  }, [newsQuery.data?.items, needle]);
+
+  const postIdsKey = filteredPosts.map((p) => p.id).join(',');
   const likedQuery = useQuery({
     queryKey: ['searchPostsLikes', myUid, postIdsKey],
     queryFn: () =>
       fetchLikedPostIds(
         myUid,
-        (postsQuery.data ?? []).map((p) => p.id)
+        filteredPosts.map((p) => p.id)
       ),
-    enabled: Boolean(myUid) && (postsQuery.data?.length ?? 0) > 0,
+    enabled: Boolean(myUid) && filteredPosts.length > 0,
   });
 
   const { bookmarkedPostIds } = useUserBookmarksSet();
@@ -120,43 +178,97 @@ export function SearchScreen(): React.JSX.Element {
       </View>
 
       <FlatList
-        data={postsQuery.data ?? []}
+        data={filteredPosts}
         keyExtractor={(item) => item.id}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
-          matchingLocalities.length > 0 ? (
+          matchingLocalities.length > 0 || filteredNews.length > 0 ? (
             <View style={{ marginBottom: spacing.lg, gap: spacing.sm }}>
-              <Text style={[typography.label, { color: colors.textSecondary }]}>
-                Goa Localities
-              </Text>
-              <View style={styles.localityChips}>
-                {matchingLocalities.map((loc) => (
-                  <Pressable
-                    key={loc.id}
-                    onPress={() => {
-                      setActiveLocality(buildSnapshotFromHierarchy(loc, [loc]));
-                      navigation.goBack();
-                    }}
+              {matchingLocalities.length > 0 ? (
+                <>
+                  <Text style={[typography.label, { color: colors.textSecondary }]}>
+                    Goa Localities
+                  </Text>
+                  <View style={styles.localityChips}>
+                    {matchingLocalities.map((loc) => (
+                      <Pressable
+                        key={loc.id}
+                        onPress={() => {
+                          setActiveLocality(buildSnapshotFromHierarchy(loc, [loc]));
+                          navigation.goBack();
+                        }}
+                        style={[
+                          styles.locPill,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radii.pill,
+                          },
+                        ]}
+                      >
+                        <MapPin size={13} color={colors.primary} />
+                        <Text
+                          style={[
+                            typography.label,
+                            { color: colors.textPrimary, marginLeft: 5 },
+                          ]}
+                        >
+                          {loc.name}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
+              {filteredNews.length > 0 ? (
+                <>
+                  <Text
                     style={[
-                      styles.locPill,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: colors.border,
-                        borderRadius: radii.pill,
-                      },
+                      typography.label,
+                      { color: colors.textSecondary, marginTop: spacing.xs },
                     ]}
                   >
-                    <MapPin size={13} color={colors.primary} />
-                    <Text
-                      style={[
-                        typography.label,
-                        { color: colors.textPrimary, marginLeft: 5 },
-                      ]}
-                    >
-                      {loc.name}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+                    News &amp; Updates
+                  </Text>
+                  <View style={{ gap: spacing.xs }}>
+                    {filteredNews.map((newsItem) => (
+                      <Pressable
+                        key={newsItem.id}
+                        onPress={() =>
+                          navigation.navigate('NewsDetail', { newsId: newsItem.id })
+                        }
+                        style={[
+                          styles.newsRow,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radii.md,
+                          },
+                        ]}
+                      >
+                        <Newspaper size={16} color={colors.primary} />
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={2}
+                            style={[typography.body, { fontWeight: '600', color: colors.textPrimary }]}
+                          >
+                            {newsItem.headline}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[typography.caption, { color: colors.textSecondary }]}
+                          >
+                            {newsItem.publisherSnapshot?.name ?? newsItem.sourceName ?? 'Goa Connect'} ·{' '}
+                            {newsItem.localitySnapshot?.name ?? 'Goa'}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
               <Text style={[typography.label, { color: colors.textSecondary, marginTop: spacing.xs }]}>
                 Neighbourhood Posts
               </Text>
@@ -241,5 +353,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 7,
+  },
+  newsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
 });

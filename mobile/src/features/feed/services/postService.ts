@@ -906,13 +906,14 @@ export async function searchPostsInLocality(params: {
   }
 
   const needle = params.searchText.trim().toLowerCase();
-  if (!needle) return posts.slice(0, 15);
+  if (!needle) return posts.slice(0, limitCount);
   return posts.filter(
     (p) =>
-      p.body.toLowerCase().includes(needle) ||
-      p.authorSnapshot.displayName.toLowerCase().includes(needle) ||
-      p.localitySnapshot.name.toLowerCase().includes(needle) ||
-      (p.categoryTag?.toLowerCase().includes(needle) ?? false)
+      (p.body?.toLowerCase().includes(needle) ?? false) ||
+      (p.authorSnapshot?.displayName?.toLowerCase().includes(needle) ?? false) ||
+      (p.localitySnapshot?.name?.toLowerCase().includes(needle) ?? false) ||
+      (p.categoryTag?.toLowerCase().includes(needle) ?? false) ||
+      (p.type?.toLowerCase().includes(needle) ?? false)
   );
 }
 
