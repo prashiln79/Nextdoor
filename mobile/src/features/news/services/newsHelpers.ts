@@ -1,4 +1,10 @@
-import type { NewsCategory, NewsItem, NewsLabel, NewsSourceType } from '../../../shared';
+import {
+  resolveCanonicalLocalityId,
+  type NewsCategory,
+  type NewsItem,
+  type NewsLabel,
+  type NewsSourceType,
+} from '../../../shared';
 
 export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
   goa_news: 'Goa News',
@@ -123,4 +129,58 @@ export function matchesLocalNewsFilter(
     return true;
   }
   return false;
+}
+
+/**
+ * Selects up to `maxItems` for the Home "Today's Local News" carousel, strictly
+ * prioritizing exact locality -> same taluka -> same district before falling back
+ * to statewide Goa news only when no local/district stories exist.
+ */
+export function selectLocalCarouselNews(
+  items: readonly NewsItem[],
+  activeLocalityId: string,
+  activeAncestors: readonly string[],
+  maxItems = 6
+): NewsItem[] {
+  const active = sortNewsArticles(items.filter((item) => shouldShowNewsInPublicFeed(item)));
+  const canonicalId = resolveCanonicalLocalityId(activeLocalityId);
+  if (canonicalId === 'loc_in_ga') {
+    return active.slice(0, maxItems);
+  }
+
+  const districtId = activeAncestors[2] && activeAncestors[2] !== canonicalId ? activeAncestors[2] : null;
+  const talukaId = activeAncestors[3] && activeAncestors[3] !== canonicalId ? activeAncestors[3] : null;
+
+  const exactAndChild: NewsItem[] = [];
+  const sameTaluka: NewsItem[] = [];
+  const sameDistrict: NewsItem[] = [];
+  const stateFallback: NewsItem[] = [];
+
+  for (const item of active) {
+    const itemLoc = resolveCanonicalLocalityId(item.localityId);
+    const itemAncs = item.localityAncestors ?? [];
+    if (
+      itemLoc === canonicalId ||
+      item.localityId === activeLocalityId ||
+      itemAncs.includes(canonicalId) ||
+      itemAncs.includes(activeLocalityId)
+    ) {
+      exactAndChild.push(item);
+    } else if (talukaId && (itemLoc === talukaId || itemAncs.includes(talukaId))) {
+      sameTaluka.push(item);
+    } else if (districtId && (itemLoc === districtId || itemAncs.includes(districtId))) {
+      sameDistrict.push(item);
+    } else {
+      stateFallback.push(item);
+    }
+  }
+
+  const localTaluka = [...exactAndChild, ...sameTaluka];
+  if (localTaluka.length > 0) {
+    return localTaluka.slice(0, maxItems);
+  }
+  if (sameDistrict.length > 0) {
+    return sameDistrict.slice(0, maxItems);
+  }
+  return stateFallback.slice(0, maxItems);
 }

@@ -14,6 +14,7 @@ import {
   formatNewsShareText,
   isNewsRelevantToLocality,
   matchesLocalNewsFilter,
+  selectLocalCarouselNews,
   shouldShowNewsInPublicFeed,
   sortNewsArticles,
 } from '../src/features/news/services/newsHelpers';
@@ -109,6 +110,31 @@ assert.equal(
     ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa']
   ),
   false
+);
+
+const pondaTownNews: NewsItem = {
+  ...samplePanajiNews,
+  id: 'news_ponda',
+  localityId: 'loc_in_ga_sg_ponda_ponda_town',
+  localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_ponda_town'],
+  sourcePublishedAt: 1500,
+};
+const mardolNews: NewsItem = {
+  ...samplePanajiNews,
+  id: 'news_mardol',
+  localityId: 'loc_in_ga_sg_ponda_mardol',
+  localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_mardol'],
+  sourcePublishedAt: 1800,
+};
+const carouselForPonda = selectLocalCarouselNews(
+  [samplePanajiNews, sampleOlderGoaNews, pondaTownNews, mardolNews],
+  'loc_in_ga_sg_ponda_ponda_town',
+  ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_ponda_town'],
+  6
+);
+assert.deepEqual(
+  carouselForPonda.map((n) => n.id),
+  ['news_ponda', 'news_mardol']
 );
 assert.ok(formatNewsShareText(samplePanajiNews).includes('https://example.com/herald/panaji-walkway'));
 console.log('PASS 1: News labels, attribution, locality matching & sort verified');
