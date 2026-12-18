@@ -23,6 +23,7 @@ import {
   computeArticleContentFingerprint,
   detectDuplicateArticle,
   detectGoaLocalitiesForNews,
+  detectNewsCategoryForNews,
   evaluateArticleValidationAndDecision,
   evaluatePublisherReliability,
   clampCronWork,
@@ -518,6 +519,58 @@ Sitemap: https://news.example.com/sitemap.xml
     });
     assert.ok(rssTagDetected.localityIds.includes('loc_in_ga_ng_sattari_valpoi'));
     assert.ok(rssTagDetected.localityIds.includes('loc_in_ga_ng_bicholim_sanquelim'));
+
+    // Keyword-based category detection (Politics/Govt, Roads, Infra, Education, Tourism, URL slug)
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'CM Sawant chairs cabinet meeting on panchayat funds',
+        description: 'Ministers reviewed municipal proposals.',
+      }).categoryId,
+      'government'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'NH-66 flyover traffic diversion announced near Porvorim',
+        description: 'Commuters advised to use alternate highway.',
+      }).categoryId,
+      'roads'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: '11kV feeder maintenance causes power outage in Ponda',
+        description: 'Water supply pipeline repairs also scheduled.',
+      }).categoryId,
+      'infrastructure'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'GBSHSE announces HSSC exam timetable for Goa schools',
+        description: 'Students can check college admission dates.',
+      }).categoryId,
+      'education'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'Charter flights boost beach shack tourism in North Goa',
+        description: 'Hotel occupancy rises ahead of holiday season.',
+      }).categoryId,
+      'tourism'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'Major announcement from Panaji today',
+        description: 'Details awaited.',
+        url: 'https://prudentmedia.in/politics/major-announcement/39400.html',
+      }).categoryId,
+      'government'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'Weekend weather remains pleasant across Goa',
+        description: 'General community update.',
+      }).categoryId,
+      'goa_news'
+    );
 
     const validSample = {
       externalArticleId: 'art_good',

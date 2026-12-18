@@ -190,8 +190,14 @@ import {
                 @for (sample of tr.samples.slice(0, 3); track sample.canonicalUrl || sample.title) {
                   <div class="muted" style="font-size: 12px;">
                     <strong>{{ sample.title }}</strong>
-                    @if (sample.suggestedLocalityNames?.length) {
-                      — Detected localities: {{ sample.suggestedLocalityNames?.join(', ') }}
+                    @if (sample.suggestedCategoryLabel || sample.suggestedLocalityNames?.length) {
+                      — Detected:
+                      @if (sample.suggestedCategoryLabel) {
+                        [{{ sample.suggestedCategoryLabel }}]
+                      }
+                      @if (sample.suggestedLocalityNames?.length) {
+                        {{ sample.suggestedLocalityNames?.join(', ') }}
+                      }
                     }
                   </div>
                 }
