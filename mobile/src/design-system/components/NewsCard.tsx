@@ -11,6 +11,7 @@ import { formatRelativeTime, type NewsItem, type NewsLabel } from "../../shared"
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import { CategoryImage } from './CategoryImage';
+import { NewsGraphicCard } from './NewsGraphicCard';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
@@ -116,7 +117,7 @@ export function NewsCard({
         </Text>
       </View>
 
-      {/* Edge-to-edge Thumbnail */}
+      {/* Edge-to-edge Thumbnail or Generated Broadcast Graphic */}
       {hasImage ? (
         <CategoryImage
           uri={imageUri}
@@ -126,7 +127,9 @@ export function NewsCard({
           style={styles.thumbnail}
           onError={() => setFailedImageKey(imageKey)}
         />
-      ) : null}
+      ) : (
+        <NewsGraphicCard article={article} style={styles.thumbnail} />
+      )}
 
       {/* Excerpt & Attribution Footer */}
       <View style={{ padding: spacing.md }}>
