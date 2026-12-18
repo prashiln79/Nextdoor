@@ -16,13 +16,11 @@ service cloud.firestore {
     //     * request.auth.token.accountStatus: 'active' (default) | 'suspended' | 'deleted'
     //     * request.auth.token.firebase.sign_in_provider: 'anonymous' for guests
     //     * request.auth.token.role: 'user' (default) | 'moderator' | 'admin'
-    //     * request.auth.token.cmsRole: 'super_admin' | 'admin' | 'editor_in_chief' |
-    //         'news_editor' | 'content_editor' | 'moderator' | 'source_manager' | 'analyst'
     //     * request.auth.token.verifiedResident: bool
     //     * request.auth.token.verifiedLocalityId: string | null
     //     * request.auth.token.verifiedPublisher: bool
     //     * request.auth.token.verifiedBusiness: bool
-    //   - Client-supplied document fields (role, cmsRole, badges, verificationStatus, isGuest)
+    //   - Client-supplied document fields (role, badges, verificationStatus, isGuest)
     //     are NEVER used as a source of authority.
     //
     // ---------------------------------------------------------------
@@ -102,10 +100,7 @@ service cloud.firestore {
     // Collection: nextdoor/data/news/{newsId}
     // Subcollections: news/{newsId}/comments/{commentId}, reactions/{userId}, likes/{likeId}, corrections/{correctionId}
     //
-    // News Management & Normalized Publisher Collections:
-    //   - publisherTypes/{typeId}, contentTypes/{typeId} (read: mod/admin; write: admin)
-    //   - publisherVerifications/{verId} (read: mod/admin; write: admin)
-    //   - publisherCategories/{docId}, publisherLocations/{docId} (read: mod/admin; write: admin)
+    // News Management Collections (Moderator / Admin only):
     //   - publisherSources/{sourceId}
     //   - newsArticles/{articleId}
     //   - newsImportJobs/{jobId}
@@ -114,15 +109,6 @@ service cloud.firestore {
     //   - newsPublishingSettings/{docId} ('global')
     //   - publisherAuditLogs/{logId} (append-only)
     //   - publisherNotifications/{notificationId}
-    //   - communityPostHistory/{historyId} (append-only; read: mod/admin)
-    //   - communityPostPublicationLocks/{lockId} (Cron Service Account only; client access denied)
-    //
-    // Goa Connect CMS Normalized Collections:
-    //   - cmsRoles/{roleId}, cmsAdminUsers/{uid}, cmsContentCategories/{categoryId} (read: mod/admin; write: admin)
-    //   - cmsLocationAliases/{aliasId}, cmsEvents/{eventId}, cmsEventOccurrences/{occId} (read: active users; write: mod/admin)
-    //   - cmsSources/{sourceId}, cmsStoryClusters/{clusterId}, cmsContributors/{uid} (read/write: mod/admin)
-    //   - cmsContent/{contentId}, cmsModerationCases/{caseId} (read/create/update: mod/admin; delete: admin)
-    //   - cmsContentVersions/{versionId}, cmsPublicationHistory/{historyId}, cmsAuditLogs/{logId} (append-only; read: mod/admin)
     //
     // Civic & Moderation Collections:
     //   - citizenReports/{reportId} + statusHistory/{eventId}, comments/{commentId}, subscribers/{userId}
@@ -178,50 +164,14 @@ service cloud.firestore {
         request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
-    function tokenLegacyRole() {
-      return request.auth.token.get('role', 'user') is string
-        ? request.auth.token.get('role', 'user')
-        : 'user';
-    }
-
-    function tokenCmsRole() {
-      return request.auth.token.get('cmsRole', '') is string
-        ? request.auth.token.get('cmsRole', '')
-        : '';
-    }
-
     function isAdmin() {
-      return isRegisteredUser() && (
-        tokenLegacyRole() == 'admin' ||
-        tokenCmsRole() in ['super_admin', 'admin']
-      );
+      return isRegisteredUser() &&
+        request.auth.token.get('role', 'user') == 'admin';
     }
 
     function isModeratorOrAdmin() {
-      return isRegisteredUser() && (
-        isAdmin() ||
-        tokenLegacyRole() == 'moderator' ||
-        tokenCmsRole() in [
-          'super_admin', 'admin', 'editor_in_chief', 'news_editor',
-          'content_editor', 'moderator', 'source_manager', 'analyst'
-        ]
-      );
-    }
-
-    function isValidStaffActorRole(actorRole) {
-      return (isAdmin() && actorRole in ['admin', 'moderator']) ||
-        (!isAdmin() && isModeratorOrAdmin() && actorRole == 'moderator');
-    }
-
-    function isValidCmsActorRole(actorRole) {
-      return (isAdmin() && actorRole in [
-          'super_admin', 'admin', 'editor_in_chief', 'news_editor',
-          'content_editor', 'moderator', 'source_manager', 'analyst'
-        ]) ||
-        (!isAdmin() && isModeratorOrAdmin() && actorRole in [
-          'editor_in_chief', 'news_editor', 'content_editor',
-          'moderator', 'source_manager', 'analyst'
-        ]);
+      return isRegisteredUser() &&
+        request.auth.token.get('role', 'user') in ['admin', 'moderator'];
     }
 
     function isOwner(userId) {
@@ -333,11 +283,6 @@ service cloud.firestore {
         val is timestamp;
     }
 
-    function isValidNonNegativeMillis(val) {
-      return (val is int && val >= 0 && val <= 4102444800000) ||
-        val is timestamp;
-    }
-
     function isValidNullableMillis(val) {
       return val == null || isValidMillis(val);
     }
@@ -382,89 +327,6 @@ service cloud.firestore {
         (list.size() < 8 || isValidString(list[7], minLen, maxLen)) &&
         (list.size() < 9 || isValidString(list[8], minLen, maxLen)) &&
         (list.size() < 10 || isValidString(list[9], minLen, maxLen));
-    }
-
-    function isValidStringList20(list, minSize, maxSize, minLen, maxLen) {
-      return list is list &&
-        list.size() >= minSize &&
-        list.size() <= maxSize &&
-        (list.size() < 1 || isValidString(list[0], minLen, maxLen)) &&
-        (list.size() < 2 || isValidString(list[1], minLen, maxLen)) &&
-        (list.size() < 3 || isValidString(list[2], minLen, maxLen)) &&
-        (list.size() < 4 || isValidString(list[3], minLen, maxLen)) &&
-        (list.size() < 5 || isValidString(list[4], minLen, maxLen)) &&
-        (list.size() < 6 || isValidString(list[5], minLen, maxLen)) &&
-        (list.size() < 7 || isValidString(list[6], minLen, maxLen)) &&
-        (list.size() < 8 || isValidString(list[7], minLen, maxLen)) &&
-        (list.size() < 9 || isValidString(list[8], minLen, maxLen)) &&
-        (list.size() < 10 || isValidString(list[9], minLen, maxLen)) &&
-        (list.size() < 11 || isValidString(list[10], minLen, maxLen)) &&
-        (list.size() < 12 || isValidString(list[11], minLen, maxLen)) &&
-        (list.size() < 13 || isValidString(list[12], minLen, maxLen)) &&
-        (list.size() < 14 || isValidString(list[13], minLen, maxLen)) &&
-        (list.size() < 15 || isValidString(list[14], minLen, maxLen)) &&
-        (list.size() < 16 || isValidString(list[15], minLen, maxLen)) &&
-        (list.size() < 17 || isValidString(list[16], minLen, maxLen)) &&
-        (list.size() < 18 || isValidString(list[17], minLen, maxLen)) &&
-        (list.size() < 19 || isValidString(list[18], minLen, maxLen)) &&
-        (list.size() < 20 || isValidString(list[19], minLen, maxLen));
-    }
-
-    function isValidUrlList5(list, maxSize) {
-      return list is list &&
-        list.size() <= maxSize &&
-        (list.size() < 1 || isValidUrl(list[0])) &&
-        (list.size() < 2 || isValidUrl(list[1])) &&
-        (list.size() < 3 || isValidUrl(list[2])) &&
-        (list.size() < 4 || isValidUrl(list[3])) &&
-        (list.size() < 5 || isValidUrl(list[4]));
-    }
-
-    function isValidUrlList10(list, maxSize) {
-      return list is list &&
-        list.size() <= maxSize &&
-        (list.size() < 1 || isValidUrl(list[0])) &&
-        (list.size() < 2 || isValidUrl(list[1])) &&
-        (list.size() < 3 || isValidUrl(list[2])) &&
-        (list.size() < 4 || isValidUrl(list[3])) &&
-        (list.size() < 5 || isValidUrl(list[4])) &&
-        (list.size() < 6 || isValidUrl(list[5])) &&
-        (list.size() < 7 || isValidUrl(list[6])) &&
-        (list.size() < 8 || isValidUrl(list[7])) &&
-        (list.size() < 9 || isValidUrl(list[8])) &&
-        (list.size() < 10 || isValidUrl(list[9]));
-    }
-
-    function isValidPublisherVerificationStatus(status) {
-      return status in ['unverified', 'pending', 'in_progress', 'verified', 'rejected', 'suspended'];
-    }
-
-    function isValidCmsRoleValue(role) {
-      return role in [
-        'super_admin', 'admin', 'editor_in_chief', 'news_editor',
-        'content_editor', 'moderator', 'source_manager', 'analyst'
-      ];
-    }
-
-    function isValidCmsContentType(ct) {
-      return ct in [
-        'official_notice', 'publisher_news', 'editorial_original',
-        'community_update', 'public_alert', 'event', 'guide', 'sponsored'
-      ];
-    }
-
-    function isValidCmsWorkflowState(state) {
-      return state in [
-        'new', 'processing', 'needs_verification', 'draft', 'pending_approval',
-        'approved', 'scheduled', 'published', 'rejected', 'archived', 'expired'
-      ];
-    }
-
-    function isValidNewsFeedCategory(cat) {
-      return cat in [
-        'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-        'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
-      ];
     }
 
     // ===============================================================
