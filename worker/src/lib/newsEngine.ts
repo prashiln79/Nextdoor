@@ -902,6 +902,7 @@ export async function syncPublisherSource(params: {
   queued: number;
   duplicates: number;
   errors: string[];
+  queueReason?: string;
 }> {
   const startedAt = Date.now();
   const jobId = `job_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1223,7 +1224,18 @@ export async function syncPublisherSource(params: {
       details: reliability.pauseReason,
     });
   }
+  let queueReason: string | undefined;
   if (queued > 0) {
+    const reasons: string[] = [];
+    if (params.settings.pauseAllAutoPublishing) reasons.push('PAUSE_ALL_AUTO_PUBLISHING is ON');
+    if (params.publisher.publishingMode !== 'AUTO_PUBLISH') reasons.push(`mode=${params.publisher.publishingMode ?? 'REVIEW_REQUIRED'}`);
+    if (params.publisher.autoPublishEnabled !== true) reasons.push('autoPublishEnabled=false');
+    const verStatus = params.publisher.verificationStatus ?? (params.publisher.isVerified ? 'verified' : 'unverified');
+    if (verStatus !== 'verified') reasons.push(`verificationStatus=${verStatus}`);
+    const tl = params.publisher.trustLevel ?? 'UNVERIFIED';
+    if (tl !== 'VERIFIED' && tl !== 'TRUSTED') reasons.push(`trustLevel=${tl}`);
+    queueReason = reasons.length > 0 ? reasons.join(', ') : 'article validation review required';
+
     await createPublisherAdminAlert(params.saJson, {
       type: 'review_needed',
       severity: 'info',
@@ -1231,7 +1243,7 @@ export async function syncPublisherSource(params: {
       publisherName: params.publisher.name,
       sourceId: params.source.id,
       title: `${queued} imported article(s) queued for review`,
-      message: `${params.publisher.name} added ${queued} article(s) to the Import Queue.`,
+      message: `${params.publisher.name} added ${queued} article(s) to the Import Queue (${queueReason}).`,
     });
   }
 
@@ -1243,6 +1255,7 @@ export async function syncPublisherSource(params: {
     queued,
     duplicates,
     errors,
+    ...(queueReason ? { queueReason } : {}),
   };
 }
 
