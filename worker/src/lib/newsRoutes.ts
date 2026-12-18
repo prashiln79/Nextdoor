@@ -1415,23 +1415,83 @@ export async function handleNewsAdminRoutes(params: {
       note?: string;
     }>(request);
 
-    const ids = Array.isArray(body.articleIds) ? body.articleIds.slice(0, 50) : [];
+    const ids = Array.isArray(body.articleIds) ? body.articleIds.slice(0, 20) : [];
     const action = body.action;
     if (ids.length === 0 || (action !== 'approve_publish' && action !== 'reject')) {
       throw new PolicyError(400, 'articleIds[] and action (approve_publish | reject) are required.');
     }
 
+    const existingList = await Promise.all(
+      ids.map((id) => firestoreGetDoc<NewsArticleRecord>(saJson, 'newsArticles', id))
+    );
+
+    const now = Date.now();
     const updated: NewsArticleRecord[] = [];
-    for (const articleId of ids) {
-      const res = await applySingleArticleDecision({
-        saJson,
-        user,
-        articleId,
-        action,
-        note: body.note,
+    const docsToCommit: Array<{ collectionPath: string; docId: string; data: object }> = [];
+
+    for (const existing of existingList) {
+      if (!existing || !existing.id) continue;
+      const nextDoc: NewsArticleRecord =
+        action === 'approve_publish'
+          ? {
+              ...existing,
+              publishingStatus: 'published',
+              reviewRequired: false,
+              isWithdrawn: false,
+              publishedAt: existing.publishedAt ?? now,
+              rejectionReason: null,
+              validationStatus: 'valid',
+              updatedAt: now,
+            }
+          : {
+              ...existing,
+              publishingStatus: 'rejected',
+              reviewRequired: false,
+              rejectionReason: body.note?.trim() || 'Rejected by moderator',
+              updatedAt: now,
+            };
+
+      updated.push(nextDoc);
+      docsToCommit.push({
+        collectionPath: 'newsArticles',
+        docId: nextDoc.id,
+        data: nextDoc,
       });
-      updated.push(res);
+      if (action === 'approve_publish') {
+        docsToCommit.push({
+          collectionPath: 'news',
+          docId: nextDoc.id,
+          data: buildPublicNewsItemFromArticle(nextDoc),
+        });
+      } else if (existing.publishingStatus === 'published') {
+        docsToCommit.push({
+          collectionPath: 'news',
+          docId: nextDoc.id,
+          data: {
+            ...buildPublicNewsItemFromArticle(nextDoc),
+            status: 'removed',
+            updatedAt: now,
+          },
+        });
+      }
     }
+
+    for (let i = 0; i < docsToCommit.length; i += 20) {
+      await firestoreBatchSetDocs(saJson, docsToCommit.slice(i, i + 20));
+    }
+
+    if (updated.length > 0) {
+      await recordPublisherAuditLog(saJson, {
+        actorId: user.uid,
+        actorRole: user.role === 'admin' ? 'admin' : 'moderator',
+        action: `articles_bulk_${action}`,
+        targetType: 'article',
+        targetId: updated[0]!.id,
+        publisherId: updated[0]!.publisherId,
+        details: `Bulk ${action} on ${updated.length} article(s). ${body.note ?? ''}`.trim(),
+      });
+    }
+
     return respond(200, { count: updated.length, articles: updated });
   }
 
