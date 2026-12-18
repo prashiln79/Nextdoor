@@ -93,7 +93,32 @@ export function isNewsRelevantToLocality(
   if (article.localityAncestors.includes(activeLocalityId)) return true;
   if (activeAncestors.includes(article.localityId)) return true;
   // Share district / taluka stories gracefully when nearby locality is selected
-  const activeDistrict = activeAncestors.find((id) => id.includes('_ng') || id.includes('_sg'));
+  const activeDistrict = activeAncestors.find(
+    (id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')
+  );
+  if (activeDistrict && article.localityAncestors.includes(activeDistrict)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Matches items for the "Local News" chip: includes explicit `local_news` category
+ * items AND locality-specific stories (any non-statewide `localityId`) relevant to the user's area.
+ */
+export function matchesLocalNewsFilter(
+  article: Pick<NewsItem, 'category' | 'localityId' | 'localityAncestors'>,
+  activeLocalityId: string,
+  activeAncestors: readonly string[]
+): boolean {
+  if (article.category === 'local_news') return true;
+  if (!article.localityId || article.localityId === 'loc_in_ga') return false;
+  if (article.localityId === activeLocalityId) return true;
+  if (article.localityAncestors.includes(activeLocalityId)) return true;
+  if (activeAncestors.includes(article.localityId)) return true;
+  const activeDistrict = activeAncestors.find(
+    (id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')
+  );
   if (activeDistrict && article.localityAncestors.includes(activeDistrict)) {
     return true;
   }
