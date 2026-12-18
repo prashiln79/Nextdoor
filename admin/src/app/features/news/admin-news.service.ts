@@ -1197,6 +1197,9 @@ export class AdminNewsService {
     const actorRole: 'admin' | 'moderator' = staffRole === 'admin' ? 'admin' : 'moderator';
     const now = Date.now();
 
+    if (payload.title !== undefined && payload.title.trim().length > 0 && payload.title.trim().length < 3) {
+      throw new Error('Headline must be at least 3 characters.');
+    }
     const nextTitle = payload.title?.trim() ? payload.title.trim().slice(0, 180) : existing.title;
     const nextDesc =
       typeof payload.description === 'string'
@@ -1275,10 +1278,22 @@ export class AdminNewsService {
       (updated.publishingStatus === 'published' && !updated.isWithdrawn) ||
       payload.action === 'approve_publish'
     ) {
+      const existingNewsSnap = await getDoc(adminDoc(this.fb.db, 'news', articleId));
+      const existingNewsData = existingNewsSnap.exists()
+        ? (existingNewsSnap.data() as Partial<NewsItem>)
+        : null;
       const publicNews = this.buildPublicNewsItemFromArticle(
         updated,
         payload.action === 'correct' ? 'corrected' : 'published'
       );
+      if (existingNewsData) {
+        if (existingNewsData.createdAt !== undefined) {
+          publicNews.createdAt = existingNewsData.createdAt;
+        }
+        if (existingNewsData.engagement) {
+          publicNews.engagement = existingNewsData.engagement;
+        }
+      }
       batch.set(adminDoc(this.fb.db, 'news', articleId), publicNews);
     } else if (
       payload.action === 'unpublish' ||
@@ -1296,10 +1311,19 @@ export class AdminNewsService {
 
     if (payload.action === 'correct') {
       const corrId = `corr_${now}`;
+      const rawNote = payload.note?.trim() ?? '';
+      const summary =
+        rawNote.length >= 3
+          ? rawNote.slice(0, 500)
+          : rawNote.length > 0
+            ? `Correction: ${rawNote}`.slice(0, 500)
+            : 'Editorial metadata correction';
       batch.set(adminDoc(this.fb.db, 'news', articleId, 'corrections', corrId), {
         id: corrId,
-        summary: payload.note?.trim() || 'Editorial metadata correction',
-        ...(updated.title !== existing.title ? { previousHeadline: existing.title } : {}),
+        summary,
+        ...(updated.title !== existing.title
+          ? { previousHeadline: existing.title.slice(0, 180) }
+          : {}),
         correctedBy: actorUid,
         correctedAt: now,
       });

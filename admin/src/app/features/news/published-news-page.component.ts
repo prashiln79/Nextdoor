@@ -50,7 +50,7 @@ import {
         </p>
       </div>
       <div class="btn-row">
-        <button mat-stroked-button type="button" (click)="showManualForm = !showManualForm">
+        <button mat-stroked-button type="button" (click)="toggleManualForm()">
           <mat-icon>edit_note</mat-icon>
           {{ showManualForm ? 'Close Manual Story' : 'Publish Manual Story' }}
         </button>
@@ -486,19 +486,30 @@ export class PublishedNewsPageComponent implements OnInit {
     });
   }
 
+  toggleManualForm(): void {
+    this.showManualForm = !this.showManualForm;
+    this.cdr.detectChanges();
+  }
+
   toggleEdit(art: NewsArticle): void {
     if (this.editingId === art.id) {
       this.editingId = null;
+      this.cdr.detectChanges();
       return;
     }
     this.editingId = art.id;
     this.editDraft = {
-      title: art.title,
-      description: art.description,
-      categoryId: art.categoryId,
-      localityIds: [...(art.localityIds?.length ? art.localityIds : ['loc_in_ga'])],
+      title: art.title ?? '',
+      description: art.description ?? '',
+      categoryId: art.categoryId ?? 'goa_news',
+      localityIds: [
+        ...(Array.isArray(art.localityIds) && art.localityIds.length > 0
+          ? art.localityIds
+          : ['loc_in_ga']),
+      ],
       note: '',
     };
+    this.cdr.detectChanges();
   }
 
   async applyAction(
@@ -532,6 +543,9 @@ export class PublishedNewsPageComponent implements OnInit {
       this.articles = this.articles.map((item) => (item.id === updated.id ? updated : item));
       this.applyFilter();
       this.editingId = null;
+      this.legacyPublicItems = await this.newsService
+        .fetchLegacyPublicNews()
+        .catch(() => this.legacyPublicItems);
       this.snack.open(`Story updated (${action}).`, 'OK', { duration: 3000 });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Operation failed', 'Close', {
