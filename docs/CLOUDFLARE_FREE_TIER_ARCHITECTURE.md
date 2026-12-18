@@ -9,7 +9,7 @@ Goa Connect's Worker backend (`goa-connect-media-worker`) is configured for the 
 | **Daily Worker Requests** | 100,000 / day | 70,000 / day | 85,000 / day |
 | **CPU Time per Invocation** | 10 ms | 7 ms | 9 ms |
 | **Memory** | 128 MB | — | — |
-| **Cron Triggers** | 5 / account | 1 active (`*/15 * * * *`) | — |
+| **Cron Triggers** | 5 / account | 1 active (`0 */2 * * *`, 12 runs/day) | — |
 
 > **Note:** Cloudflare Workers Free covers **$0/month for Workers**. Firebase (Spark/Blaze), domain registration, or external services have separate quotas.
 
@@ -28,7 +28,7 @@ Goa Connect's Worker backend (`goa-connect-media-worker`) is configured for the 
 
 - **Pagination & Payload Limits**: `paginateArray` caps list responses at `maxPageSize = 50` (`limit` & `offset`).
 - **HTTP Caching**: Public-safe metadata (`/v1/admin/cms/roles`, `/v1/admin/cms/categories`) returns `Cache-Control: public, max-age=300`; privileged/private endpoints return `Cache-Control: no-store`.
-- **Bounded Cron & Duplicate Lock**: Single Cron Trigger (`*/15 * * * *`) acquires a KV lock (`acquireCronExecutionLock`), bounds `maxSources` (up to 5) and `maxArticlesPerSource` (up to 15), tracks elapsed ms via `ExecutionBudgetTracker`, and calls `controller.noRetry()` on failure to prevent retry storms.
+- **Bounded Cron & Duplicate Lock**: Single Cron Trigger (`0 */2 * * *` — 12 runs/day out of 100,000) acquires a KV lock (`acquireCronExecutionLock`), bounds `maxSources` (3, rotated oldest-first) and `maxArticlesPerSource` (10), tracks elapsed ms via `ExecutionBudgetTracker`, and calls `controller.noRetry()` on failure to prevent retry storms.
 - **Fallback Behaviour**: Under load or approaching limits, authentication/security, official public alerts, and government notices take priority over nonessential background ingestion.
 
 ---
