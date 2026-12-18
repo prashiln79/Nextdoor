@@ -48,6 +48,9 @@ export type RootStackParamList = {
   VerificationRequest: undefined;
   SettingsAndPrivacy: undefined;
   PrivacyPolicy: undefined;
+  Groups: undefined;
+  Events: undefined;
+  Businesses: undefined;
   AccountUpgrade:
     | {
         focusMode?: 'google' | 'email';

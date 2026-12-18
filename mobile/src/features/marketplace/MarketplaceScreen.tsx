@@ -1,5 +1,6 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
 import {
   Gift,
   MapPin,
@@ -8,14 +9,19 @@ import {
   Tag,
 } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
+import { CACHE_POLICIES } from '../../cache/cachePolicies';
 import {
   AppButton,
   CategoryChip,
   EmptyState,
+  LoadingSkeleton,
+  MarketplaceItemCard,
   StatusPill,
   useTheme,
 } from '../../design-system';
 import { useAuth } from '../auth/context/AuthContext';
+import { fetchMarketplaceListingsForLocality } from '../explore/services/exploreService';
+import { getSeedLocalityAncestors } from '../localities/services/localityService';
 import { useLocalityStore } from '../../store/localityStore';
 
 const PREVIEW_CATEGORIES = [
@@ -43,6 +49,14 @@ export function MarketplaceScreen({
   const { t } = useTranslation();
   const { capabilities, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const ancestors = getSeedLocalityAncestors(activeLocality.id);
+
+  const listingsQuery = useQuery({
+    queryKey: ['marketplaceListings', activeLocality.id],
+    enabled: marketplaceEnabled,
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    queryFn: () => fetchMarketplaceListingsForLocality(activeLocality.id, ancestors),
+  });
 
   if (marketplaceEnabled) {
     if (!capabilities.marketplace) {
@@ -62,13 +76,38 @@ export function MarketplaceScreen({
       );
     }
     return (
-      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
-        <EmptyState
-          title={`Marketplace in ${activeLocality.name}`}
-          body="Listings will appear here once neighbours publish items in your locality."
-          icon={<ShoppingBag size={24} color={colors.primary} />}
-        />
-      </View>
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl + 40 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={listingsQuery.isRefetching}
+            onRefresh={() => void listingsQuery.refetch()}
+            tintColor={colors.primary}
+          />
+        }
+      >
+        <Text style={[typography.h2, { color: colors.textPrimary }]}>
+          Marketplace · {activeLocality.name}
+        </Text>
+        {listingsQuery.isLoading ? (
+          <LoadingSkeleton count={3} />
+        ) : (listingsQuery.data?.length ?? 0) === 0 ? (
+          <EmptyState
+            title={`Marketplace in ${activeLocality.name}`}
+            body="Listings will appear here once neighbours publish items in your locality."
+            icon={<ShoppingBag size={24} color={colors.primary} />}
+          />
+        ) : (
+          <View style={styles.grid}>
+            {listingsQuery.data!.map((item) => (
+              <View key={item.id} style={styles.gridItem}>
+                <MarketplaceItemCard item={item} />
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
     );
   }
 
@@ -185,6 +224,14 @@ export function MarketplaceScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  gridItem: {
+    width: '48%',
   },
   heroCard: {
     borderWidth: 1,

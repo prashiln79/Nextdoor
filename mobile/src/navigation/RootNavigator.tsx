@@ -28,6 +28,9 @@ import { NotificationsScreen } from '../features/notifications/screens/Notificat
 import type { NotificationRouteTarget } from '../features/notifications/services/notificationHelpers';
 import { CitizenReportDetailScreen } from '../features/reports/screens/CitizenReportDetailScreen';
 import { CreateCitizenReportScreen } from '../features/reports/screens/CreateCitizenReportScreen';
+import { BusinessesScreen } from '../features/explore/screens/BusinessesScreen';
+import { EventsScreen } from '../features/explore/screens/EventsScreen';
+import { GroupsScreen } from '../features/explore/screens/GroupsScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { AccountUpgradeScreen } from '../features/profile/screens/AccountUpgradeScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
@@ -201,6 +204,9 @@ export function RootNavigator(): React.JSX.Element {
             options={{ headerShown: false }}
           />
           <RootStack.Screen name="Search" component={SearchScreen} options={{ title: 'Search' }} />
+          <RootStack.Screen name="Groups" component={GroupsScreen} options={{ title: 'Neighbourhood Groups' }} />
+          <RootStack.Screen name="Events" component={EventsScreen} options={{ title: 'Local Events' }} />
+          <RootStack.Screen name="Businesses" component={BusinessesScreen} options={{ title: 'Local Businesses' }} />
           <RootStack.Screen
             name="Notifications"
             component={NotificationsScreen}

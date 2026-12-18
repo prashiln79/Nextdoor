@@ -1,14 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { invalidateOnLocalityChanged } from '../cache/cacheInvalidation';
-import {
-  getCachedFeatureFlags,
-  refreshRemoteConfigFlags,
-  type AppFeatureFlags,
-} from '../config/remoteConfig';
+import { useFeatureFlags } from '../config/useFeatureFlags';
 import {
   AppHeader,
   BottomTabBar,
@@ -46,15 +42,7 @@ export function MainTabNavigator(): React.JSX.Element {
   const [localitySheetOpen, setLocalitySheetOpen] = useState(false);
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [phase2NoticeVisible, setPhase2NoticeVisible] = useState(false);
-  const [featureFlags, setFeatureFlags] = useState<AppFeatureFlags>(() =>
-    getCachedFeatureFlags()
-  );
-
-  useEffect(() => {
-    refreshRemoteConfigFlags()
-      .then((flags) => setFeatureFlags(flags))
-      .catch(() => undefined);
-  }, []);
+  const featureFlags = useFeatureFlags();
 
   const handleCreateAction = (kind: CreateActionKind) => {
     switch (kind) {
@@ -75,10 +63,12 @@ export function MainTabNavigator(): React.JSX.Element {
         navigation.navigate('CreateCitizenReport');
         break;
       case 'event':
-        if (!guardAction('create_event_or_group', 'MainTabs')) return;
-        if (!featureFlags.eventsEnabled) {
-          setPhase2NoticeVisible(true);
+        if (featureFlags.eventsEnabled) {
+          navigation.navigate('Events');
+          return;
         }
+        if (!guardAction('create_event_or_group', 'MainTabs')) return;
+        setPhase2NoticeVisible(true);
         break;
     }
   };
