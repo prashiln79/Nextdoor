@@ -1,6 +1,11 @@
 import { Injectable, inject } from '@angular/core';
-import { getDoc, getDocs, limit, query } from 'firebase/firestore';
-import { PUBLISHER_TYPES } from '../../shared';
+import { getDoc, getDocs, limit, query, writeBatch } from 'firebase/firestore';
+import {
+  GOA_LOCALITIES_SEED,
+  PUBLISHER_TYPES,
+  buildLocalitySnapshot,
+  resolveCanonicalLocalityId,
+} from '../../shared';
 import type {
   NewsArticle,
   NewsCategory,
@@ -449,6 +454,58 @@ export class AdminNewsService {
     }
   }
 
+  private readonly seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+
+  private buildPublicNewsItemFromArticle(
+    article: NewsArticle,
+    statusOverride?: 'published' | 'corrected'
+  ): NewsItem {
+    const rawLocId = article.localityIds[0] ?? 'loc_in_ga';
+    const canonicalId = resolveCanonicalLocalityId(rawLocId);
+    const seedLoc =
+      this.seedById.get(canonicalId) ??
+      this.seedById.get(rawLocId) ??
+      this.seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(seedLoc, this.seedById);
+
+    return {
+      id: article.id,
+      headline: article.title.slice(0, 160),
+      excerpt: (article.description || article.title).slice(0, 500),
+      category: article.categoryId,
+      categoryLabel: article.categoryLabel,
+      label: article.publisherVerified ? 'verified_news' : 'under_review',
+      sourceType: 'publisher',
+      publisherId: article.publisherId,
+      publisherSnapshot: {
+        name: article.publisherName,
+        logoUrl: article.publisherLogoUrl ?? null,
+        isVerified: article.publisherVerified,
+      },
+      authorId: `publisher:${article.publisherId}`,
+      sourceName: article.publisherName,
+      sourceUrl: article.originalUrl,
+      canonicalUrl: article.canonicalUrl,
+      thumbnailUrl: article.thumbnailUrl ?? null,
+      imageRightsStatus: article.imageRightsStatus,
+      localityId: seedLoc.id,
+      localityAncestors: [...seedLoc.ancestors],
+      localitySnapshot: snapshot,
+      sourcePublishedAt: article.originalPublishedAt,
+      ingestedAt: article.importedAt,
+      status: statusOverride ?? 'published',
+      isWithdrawn: article.isWithdrawn,
+      engagement: {
+        likeCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+        bookmarkCount: 0,
+      },
+      createdAt: article.publishedAt ?? article.importedAt,
+      updatedAt: article.updatedAt,
+    };
+  }
+
   async decideArticle(
     articleId: string,
     payload: {
@@ -472,12 +529,139 @@ export class AdminNewsService {
       duplicateOfArticleId?: string;
     }
   ): Promise<NewsArticle> {
-    const res = await this.fb.callWorker<{ article: NewsArticle }>(
-      `/v1/admin/news/articles/${encodeURIComponent(articleId)}/decision`,
-      payload,
-      'POST'
-    );
-    return res.article;
+    const snap = await getDoc(adminDoc(this.fb.db, 'newsArticles', articleId));
+    if (!snap.exists()) {
+      throw new Error(`Article "${articleId}" not found.`);
+    }
+    const existing = snap.data() as NewsArticle;
+    const staffRole = await this.fb.getCurrentStaffRole(false);
+    const actorUid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const actorRole: 'admin' | 'moderator' = staffRole === 'admin' ? 'admin' : 'moderator';
+    const now = Date.now();
+
+    const nextTitle = payload.title?.trim() ? payload.title.trim().slice(0, 180) : existing.title;
+    const nextDesc =
+      typeof payload.description === 'string'
+        ? payload.description.trim().slice(0, 500)
+        : existing.description;
+    const nextCategoryId = payload.categoryId ?? existing.categoryId;
+    const nextCategoryLabel = payload.categoryLabel?.trim() || existing.categoryLabel;
+    const nextLocalityIds =
+      Array.isArray(payload.localityIds) && payload.localityIds.length > 0
+        ? payload.localityIds
+        : existing.localityIds;
+
+    let publishingStatus = existing.publishingStatus;
+    let reviewRequired = existing.reviewRequired;
+    let isWithdrawn = existing.isWithdrawn;
+    let publishedAt = existing.publishedAt;
+    let rejectionReason = existing.rejectionReason;
+    let duplicateOf = existing.duplicateOfArticleId ?? null;
+    let validationStatus = existing.validationStatus;
+
+    if (payload.action === 'approve_publish') {
+      publishingStatus = 'published';
+      reviewRequired = false;
+      isWithdrawn = false;
+      publishedAt = publishedAt ?? now;
+      rejectionReason = null;
+      validationStatus = 'valid';
+    } else if (payload.action === 'reject') {
+      publishingStatus = 'rejected';
+      reviewRequired = false;
+      rejectionReason = payload.note?.trim() || 'Rejected by moderator';
+    } else if (payload.action === 'ignore') {
+      publishingStatus = 'archived';
+      reviewRequired = false;
+    } else if (payload.action === 'mark_duplicate') {
+      publishingStatus = 'duplicate';
+      validationStatus = 'duplicate';
+      reviewRequired = false;
+      duplicateOf = payload.duplicateOfArticleId ?? null;
+    } else if (payload.action === 'unpublish') {
+      publishingStatus = 'unpublished';
+    } else if (payload.action === 'archive') {
+      publishingStatus = 'archived';
+    } else if (payload.action === 'withdraw') {
+      publishingStatus = 'withdrawn';
+      isWithdrawn = true;
+    } else if (payload.action === 'correct') {
+      publishingStatus = 'published';
+      isWithdrawn = false;
+    }
+
+    const updated: NewsArticle = {
+      ...existing,
+      title: nextTitle,
+      description: nextDesc,
+      categoryId: nextCategoryId,
+      categoryLabel: nextCategoryLabel,
+      localityIds: nextLocalityIds,
+      publishingStatus,
+      reviewRequired,
+      isWithdrawn,
+      publishedAt,
+      rejectionReason,
+      duplicateOfArticleId: duplicateOf,
+      validationStatus,
+      ...(['correct', 'edit_metadata'].includes(payload.action)
+        ? { revisionCount: (existing.revisionCount ?? 0) + 1 }
+        : {}),
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'newsArticles', articleId), updated);
+
+    if (
+      (updated.publishingStatus === 'published' && !updated.isWithdrawn) ||
+      payload.action === 'approve_publish'
+    ) {
+      const publicNews = this.buildPublicNewsItemFromArticle(
+        updated,
+        payload.action === 'correct' ? 'corrected' : 'published'
+      );
+      batch.set(adminDoc(this.fb.db, 'news', articleId), publicNews);
+    } else if (
+      payload.action === 'unpublish' ||
+      payload.action === 'archive' ||
+      payload.action === 'withdraw' ||
+      payload.action === 'reject' ||
+      payload.action === 'mark_duplicate'
+    ) {
+      batch.set(
+        adminDoc(this.fb.db, 'news', articleId),
+        { status: 'removed', isWithdrawn: updated.isWithdrawn, updatedAt: now },
+        { merge: true }
+      );
+    }
+
+    if (payload.action === 'correct') {
+      const corrId = `corr_${now}`;
+      batch.set(adminDoc(this.fb.db, 'news', articleId, 'corrections', corrId), {
+        id: corrId,
+        summary: payload.note?.trim() || 'Editorial metadata correction',
+        ...(updated.title !== existing.title ? { previousHeadline: existing.title } : {}),
+        correctedBy: actorUid,
+        correctedAt: now,
+      });
+    }
+
+    const auditId = `paud_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    batch.set(adminDoc(this.fb.db, 'publisherAuditLogs', auditId), {
+      id: auditId,
+      actorId: actorUid,
+      actorRole,
+      action: `article_${payload.action}`,
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: existing.publisherId,
+      details: `${payload.action}: ${updated.title}${payload.note ? ` (${payload.note})` : ''}`.slice(0, 480),
+      createdAt: now,
+    });
+
+    await batch.commit();
+    return updated;
   }
 
   async bulkDecideArticles(
@@ -485,11 +669,80 @@ export class AdminNewsService {
     action: 'approve_publish' | 'reject',
     note?: string
   ): Promise<{ count: number; articles: NewsArticle[] }> {
-    return this.fb.callWorker(
-      '/v1/admin/news/articles/bulk-decision',
-      { articleIds, action, note },
-      'POST'
+    const snapshots = await Promise.all(
+      articleIds.map((id) => getDoc(adminDoc(this.fb.db, 'newsArticles', id)))
     );
+
+    const staffRole = await this.fb.getCurrentStaffRole(false);
+    const actorUid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const actorRole: 'admin' | 'moderator' = staffRole === 'admin' ? 'admin' : 'moderator';
+    const now = Date.now();
+    const updatedArticles: NewsArticle[] = [];
+
+    // Direct Firestore writeBatch (<= 500 writes/commit, 0 Worker requests)
+    const BATCH_LIMIT = 200; // 2 writes per approved article => 400 ops (< 500 Firestore max)
+    for (let i = 0; i < snapshots.length; i += BATCH_LIMIT) {
+      const slice = snapshots.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(this.fb.db);
+      let sliceCount = 0;
+      let firstPubId: string | null = null;
+      let firstArticleId: string | null = null;
+
+      for (const snap of slice) {
+        if (!snap.exists()) continue;
+        const existing = snap.data() as NewsArticle;
+        firstPubId ??= existing.publisherId;
+        firstArticleId ??= existing.id;
+
+        const nextDoc: NewsArticle =
+          action === 'approve_publish'
+            ? {
+                ...existing,
+                publishingStatus: 'published',
+                reviewRequired: false,
+                isWithdrawn: false,
+                publishedAt: existing.publishedAt ?? now,
+                rejectionReason: null,
+                validationStatus: 'valid',
+                updatedAt: now,
+              }
+            : {
+                ...existing,
+                publishingStatus: 'rejected',
+                reviewRequired: false,
+                rejectionReason: note?.trim() || 'Rejected by moderator',
+                updatedAt: now,
+              };
+
+        updatedArticles.push(nextDoc);
+        batch.set(adminDoc(this.fb.db, 'newsArticles', nextDoc.id), nextDoc);
+        if (action === 'approve_publish') {
+          batch.set(
+            adminDoc(this.fb.db, 'news', nextDoc.id),
+            this.buildPublicNewsItemFromArticle(nextDoc)
+          );
+        }
+        sliceCount += 1;
+      }
+
+      if (sliceCount > 0 && firstArticleId) {
+        const auditId = `paud_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+        batch.set(adminDoc(this.fb.db, 'publisherAuditLogs', auditId), {
+          id: auditId,
+          actorId: actorUid,
+          actorRole,
+          action: `articles_bulk_${action}`,
+          targetType: 'article',
+          targetId: firstArticleId,
+          publisherId: firstPubId,
+          details: `Bulk ${action} on ${sliceCount} article(s). ${note ?? ''}`.trim().slice(0, 480),
+          createdAt: now,
+        });
+        await batch.commit();
+      }
+    }
+
+    return { count: updatedArticles.length, articles: updatedArticles };
   }
 
   async fetchLegacyPublicNews(): Promise<NewsItem[]> {
