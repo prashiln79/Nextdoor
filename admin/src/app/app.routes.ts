@@ -119,6 +119,13 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'cms/seeding',
+        loadComponent: () =>
+          import('./features/cms/initial-content-seeding-page.component').then(
+            (m) => m.InitialContentSeedingPageComponent
+          ),
+      },
+      {
         path: 'cms/studio',
         loadComponent: () =>
           import('./features/cms/cms-content-studio-page.component').then(
