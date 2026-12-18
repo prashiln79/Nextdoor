@@ -4,6 +4,7 @@ import {
   createContentReportSchema,
   createPostSchema,
   getDeterministicNotificationId,
+  resolveCanonicalLocalityId,
   type Comment,
   type ContentReport,
   type ContentReportReason,
@@ -38,6 +39,8 @@ import {
   type QueryDocumentSnapshot,
 } from '../../../config/firestoreClient';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
+import { getSeedLocalityAncestors } from '../../localities/services/localityService';
+import { selectLocalCarouselNews } from '../../news/services/newsHelpers';
 import { performanceTracker } from '../../../cache/performanceMetrics';
 import {
   cleanupEntityMediaViaWorker,
@@ -988,52 +991,58 @@ export async function fetchLocalNewsCarousel(
   maxItems = 6
 ): Promise<NewsItem[]> {
   const db = getFirebaseDb();
-  const filterActive = (docs: Array<{ data: () => unknown }>) =>
-    docs
-      .map((d) => d.data() as NewsItem)
-      .filter((item) => !item.isWithdrawn && (item.status === 'published' || item.status === 'corrected'))
-      .sort((a, b) => (b.sourcePublishedAt ?? 0) - (a.sourcePublishedAt ?? 0));
+  const canonicalId = resolveCanonicalLocalityId(localityId);
+  const ancestors = getSeedLocalityAncestors(canonicalId);
 
   try {
     const localQ = query(
       appCollection(db, 'news'),
       where('status', 'in', ['published', 'corrected']),
-      where('localityAncestors', 'array-contains', localityId),
+      where('localityAncestors', 'array-contains', canonicalId),
       orderBy('sourcePublishedAt', 'desc'),
       limit(maxItems)
     );
     const localSnap = await getDocs(localQ);
-    const activeLocal = filterActive(localSnap.docs);
-    if (activeLocal.length > 0) {
-      return activeLocal.slice(0, maxItems);
-    }
-
-    // Fallback to Goa state-level news when the selected ward/village has no local stories yet
-    if (localityId !== 'loc_in_ga') {
-      const goaQ = query(
-        appCollection(db, 'news'),
-        where('status', 'in', ['published', 'corrected']),
-        where('localityAncestors', 'array-contains', 'loc_in_ga'),
-        orderBy('sourcePublishedAt', 'desc'),
-        limit(maxItems)
-      );
-      const goaSnap = await getDocs(goaQ);
-      const activeGoa = filterActive(goaSnap.docs);
-      if (activeGoa.length > 0) {
-        return activeGoa.slice(0, maxItems);
-      }
+    const exactLocal = selectLocalCarouselNews(
+      localSnap.docs.map((d) => d.data() as NewsItem),
+      canonicalId,
+      ancestors,
+      maxItems
+    );
+    if (exactLocal.length >= maxItems || canonicalId === 'loc_in_ga') {
+      return exactLocal;
     }
   } catch {
-    // Fall through to non-indexed fallback query below
+    // Missing composite index or offline: fall through to single-field recent query below
   }
 
-  const fallbackQ = query(
-    appCollection(db, 'news'),
-    where('status', 'in', ['published', 'corrected']),
-    limit(maxItems * 3)
-  );
-  const fallbackSnap = await getDocs(fallbackQ);
-  return filterActive(fallbackSnap.docs).slice(0, maxItems);
+  try {
+    const recentQ = query(
+      appCollection(db, 'news'),
+      orderBy('sourcePublishedAt', 'desc'),
+      limit(120)
+    );
+    const recentSnap = await getDocs(recentQ);
+    return selectLocalCarouselNews(
+      recentSnap.docs.map((d) => d.data() as NewsItem),
+      canonicalId,
+      ancestors,
+      maxItems
+    );
+  } catch {
+    const fallbackQ = query(
+      appCollection(db, 'news'),
+      where('status', 'in', ['published', 'corrected']),
+      limit(60)
+    );
+    const fallbackSnap = await getDocs(fallbackQ);
+    return selectLocalCarouselNews(
+      fallbackSnap.docs.map((d) => d.data() as NewsItem),
+      canonicalId,
+      ancestors,
+      maxItems
+    );
+  }
 }
 
 export async function fetchPostComments(postId: string): Promise<Comment[]> {
