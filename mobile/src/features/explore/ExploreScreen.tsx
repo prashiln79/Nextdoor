@@ -22,7 +22,7 @@ import {
 } from 'lucide-react-native';
 import { CITIZEN_REPORT_CATEGORIES, type CitizenReportCategory } from '../../shared';
 import { CACHE_POLICIES } from '../../cache/cachePolicies';
-import { getCachedFeatureFlags, refreshRemoteConfigFlags } from '../../config/remoteConfig';
+import { useFeatureFlags } from '../../config/useFeatureFlags';
 import {
   AlertCard,
   AppButton,
@@ -67,12 +67,8 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
     'loc_in_ga',
     activeLocality.id,
   ]);
-  const [flags, setFlags] = useState(() => getCachedFeatureFlags());
+  const flags = useFeatureFlags();
   const [phase2Dialog, setPhase2Dialog] = useState<{ title: string; body: string } | null>(null);
-
-  useEffect(() => {
-    refreshRemoteConfigFlags().then(setFlags).catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,6 +119,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       subtitle: 'Village forums, apartments, sports & cycling clubs',
       icon: Users,
       enabled: flags.groupsEnabled,
+      route: 'Groups' as const,
       phaseLabel: flags.groupsEnabled ? 'Active' : 'Phase 2',
       dialogTitle: 'Neighbourhood Groups arrive in Phase 2',
       dialogBody:
@@ -133,6 +130,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       subtitle: 'Festivals, Gram Sabha meetings, workshops & tournaments',
       icon: Calendar,
       enabled: flags.eventsEnabled,
+      route: 'Events' as const,
       phaseLabel: flags.eventsEnabled ? 'Active' : 'Phase 2',
       dialogTitle: 'Local Events launch in Phase 2',
       dialogBody:
@@ -143,6 +141,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       subtitle: 'Trusted tradespeople, shops, clinics & resident recommendations',
       icon: Building2,
       enabled: flags.businessesEnabled,
+      route: 'Businesses' as const,
       phaseLabel: flags.businessesEnabled ? 'Active' : 'Phase 2',
       dialogTitle: 'Local Business Directory opens in Phase 2',
       dialogBody:
@@ -401,7 +400,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
               <Pressable
                 key={item.title}
                 onPress={() => {
-                  if (item.enabled && !guardAction('create_event_or_group', 'Explore')) return;
+                  if (item.enabled) {
+                    navigation.navigate(item.route);
+                    return;
+                  }
                   setPhase2Dialog({ title: item.dialogTitle, body: item.dialogBody });
                 }}
                 style={[

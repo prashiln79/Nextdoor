@@ -4,13 +4,16 @@ import {
   getNumber,
   getString,
 } from '@react-native-firebase/remote-config';
+import { getDoc } from './firestoreClient';
+import { appDoc } from './firestorePaths';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   REMOTE_CONFIG_DEFAULTS,
   normalizeGuestAccessConfig,
+  type AppSettings,
   type GuestAccessConfig,
 } from '../shared';
-import { getFirebaseRemoteConfig } from './firebase';
+import { getFirebaseDb, getFirebaseRemoteConfig } from './firebase';
 
 export interface AppFeatureFlags {
   appDisplayName: string;
@@ -44,11 +47,29 @@ export function getDefaultFeatureFlags(): AppFeatureFlags {
   };
 }
 
+const flagListeners = new Set<(flags: AppFeatureFlags) => void>();
+
 export function getCachedFeatureFlags(): AppFeatureFlags {
   return cachedFlags;
 }
 
+export function subscribeFeatureFlags(
+  listener: (flags: AppFeatureFlags) => void
+): () => void {
+  flagListeners.add(listener);
+  return () => {
+    flagListeners.delete(listener);
+  };
+}
+
+function notifyFlagListeners(flags: AppFeatureFlags): void {
+  for (const listener of flagListeners) {
+    listener(flags);
+  }
+}
+
 export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
+  let nextFlags: AppFeatureFlags = { ...cachedFlags };
   try {
     const rc = getFirebaseRemoteConfig();
     rc.defaultConfig = { ...REMOTE_CONFIG_DEFAULTS };
@@ -58,7 +79,7 @@ export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
     };
     await fetchAndActivate(rc);
 
-    cachedFlags = {
+    nextFlags = {
       appDisplayName:
         getString(rc, 'app_display_name') || REMOTE_CONFIG_DEFAULTS.app_display_name,
       marketplaceEnabled: getBoolean(rc, 'marketplace_enabled'),
@@ -86,7 +107,38 @@ export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
       }),
     };
   } catch {
-    // Keep safe defaults when offline or unconfigured locally
+    // Keep current defaults when offline or Remote Config is unconfigured locally
   }
+
+  // Admin Dashboard writes featureFlags to nextdoor/data/appSettings/global;
+  // merge them so toggling flags in Admin immediately controls mobile modules.
+  try {
+    const snap = await getDoc(appDoc(getFirebaseDb(), 'appSettings', 'global'));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<AppSettings>;
+      if (typeof data.appDisplayName === 'string' && data.appDisplayName.trim()) {
+        nextFlags.appDisplayName = data.appDisplayName.trim();
+      }
+      if (data.featureFlags) {
+        if (typeof data.featureFlags.marketplaceEnabled === 'boolean') {
+          nextFlags.marketplaceEnabled = data.featureFlags.marketplaceEnabled;
+        }
+        if (typeof data.featureFlags.groupsEnabled === 'boolean') {
+          nextFlags.groupsEnabled = data.featureFlags.groupsEnabled;
+        }
+        if (typeof data.featureFlags.eventsEnabled === 'boolean') {
+          nextFlags.eventsEnabled = data.featureFlags.eventsEnabled;
+        }
+        if (typeof data.featureFlags.businessesEnabled === 'boolean') {
+          nextFlags.businessesEnabled = data.featureFlags.businessesEnabled;
+        }
+      }
+    }
+  } catch {
+    // Ignore when offline or unauthenticated
+  }
+
+  cachedFlags = nextFlags;
+  notifyFlagListeners(cachedFlags);
   return cachedFlags;
 }
