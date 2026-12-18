@@ -115,12 +115,12 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
           </mat-form-field>
         </div>
 
-        @if (form.contentType === 'official_notice') {
+        @if (form.contentType === 'official_notice' || form.contentType === 'service_update') {
           <div class="template-box">
-            <strong>Government Notice Fields</strong>
+            <strong>{{ form.contentType === 'service_update' ? 'Verified Service Update Fields' : 'Government Notice Fields' }}</strong>
             <div class="form-grid">
               <mat-form-field appearance="outline">
-                <mat-label>Department</mat-label>
+                <mat-label>Department / Utility</mat-label>
                 <input matInput [(ngModel)]="form.department" />
               </mat-form-field>
               <mat-form-field appearance="outline">
@@ -128,7 +128,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
                 <input matInput [(ngModel)]="form.referenceNumber" />
               </mat-form-field>
               <mat-form-field appearance="outline">
-                <mat-label>Official Document URL</mat-label>
+                <mat-label>Official Document / Source URL</mat-label>
                 <input matInput [(ngModel)]="form.officialDocumentUrl" />
               </mat-form-field>
             </div>
@@ -337,6 +337,24 @@ export class CmsContentStudioPageComponent implements OnInit {
     if (id) {
       this.contentId = id;
       await this.loadExisting(id);
+      return;
+    }
+    const qp = this.route.snapshot.queryParamMap;
+    const ct = qp.get('contentType') as CmsContentType | null;
+    if (ct && this.contentTypes.includes(ct)) {
+      this.form.contentType = ct;
+    }
+    const loc = qp.get('localityId');
+    if (loc) {
+      this.form.localityIds = [loc];
+    }
+    const cat = qp.get('category') as NewsCategory | null;
+    if (cat && this.feedCategories.includes(cat)) {
+      this.form.mappedFeedCategory = cat;
+    }
+    const bucket = qp.get('seedingBucket');
+    if (bucket) {
+      this.form.changeNote = `Initial Content Seeding (${bucket})`;
     }
   }
 

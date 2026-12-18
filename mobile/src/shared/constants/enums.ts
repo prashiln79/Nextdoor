@@ -50,12 +50,17 @@ export const LOCATION_ENTITY_TYPES = [
 export type LocationEntityType = (typeof LOCATION_ENTITY_TYPES)[number];
 
 export const CMS_CONTENT_TYPES = [
+  'news',
   'official_notice',
+  'public_alert',
+  'community_update',
+  'local_guide',
+  'event',
+  'service_update',
+  'sponsored_content',
+  // Legacy aliases retained for backward compatibility with existing CMS records
   'publisher_news',
   'editorial_original',
-  'community_update',
-  'public_alert',
-  'event',
   'guide',
   'sponsored',
 ] as const;

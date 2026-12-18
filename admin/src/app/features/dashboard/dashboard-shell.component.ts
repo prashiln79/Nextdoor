@@ -53,6 +53,10 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>inventory_2</mat-icon>
             <span matListItemTitle>Content Management</span>
           </a>
+          <a mat-list-item routerLink="cms/seeding" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>rocket_launch</mat-icon>
+            <span matListItemTitle>Initial Content Seeding</span>
+          </a>
           <a mat-list-item routerLink="cms/studio" routerLinkActive="active-link">
             <mat-icon matListItemIcon>edit_square</mat-icon>
             <span matListItemTitle>Content Studio</span>

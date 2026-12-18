@@ -474,7 +474,8 @@ export class CmsFoundationService {
     const needsVerification =
       existing.requiresHumanVerification ||
       existing.contentType === 'official_notice' ||
-      existing.contentType === 'public_alert';
+      existing.contentType === 'public_alert' ||
+      existing.contentType === 'service_update';
     const isVerifiedAlready = Boolean(existing.verifiedBy && existing.verifiedAt);
     const willBeVerified = isVerifiedAlready || Boolean(payload.verifyNow);
     if (

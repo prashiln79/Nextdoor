@@ -5,12 +5,16 @@ import { matchConservativeGoaLocality, type NewsFeedCategory } from './newsEngin
 import { assertSafeExternalUrl } from './urlSecurity';
 
 export type CmsContentType =
+  | 'news'
   | 'official_notice'
+  | 'public_alert'
+  | 'community_update'
+  | 'local_guide'
+  | 'event'
+  | 'service_update'
+  | 'sponsored_content'
   | 'publisher_news'
   | 'editorial_original'
-  | 'community_update'
-  | 'public_alert'
-  | 'event'
   | 'guide'
   | 'sponsored';
 
@@ -122,7 +126,9 @@ export function requiredPermissionForTransition(
   targetState: CmsWorkflowState
 ): CmsPermission {
   if (targetState === 'published' || targetState === 'scheduled' || targetState === 'approved') {
-    if (contentType === 'official_notice') return 'publish_official_notice';
+    if (contentType === 'official_notice' || contentType === 'service_update') {
+      return 'publish_official_notice';
+    }
     if (contentType === 'public_alert') return 'publish_public_alert';
     if (contentType === 'community_update') return 'moderate_community';
     return 'approve_news_content';
@@ -157,7 +163,8 @@ export function validateContentTransition(params: {
   const needsVerification =
     doc.requiresHumanVerification ||
     doc.contentType === 'official_notice' ||
-    doc.contentType === 'public_alert';
+    doc.contentType === 'public_alert' ||
+    doc.contentType === 'service_update';
 
   const isVerifiedAlready = Boolean(doc.verifiedBy && doc.verifiedAt);
   const willBeVerified = isVerifiedAlready || Boolean(verifyNow);
@@ -243,7 +250,9 @@ export function sanitizeCmsContentInput(params: {
     requiresHumanVerification:
       input.requiresHumanVerification ??
       existing?.requiresHumanVerification ??
-      (contentType === 'official_notice' || contentType === 'public_alert'),
+      (contentType === 'official_notice' ||
+        contentType === 'public_alert' ||
+        contentType === 'service_update'),
     verificationChecklist: {
       sourceCrossChecked: Boolean(
         input.verificationChecklist?.sourceCrossChecked ??
@@ -282,9 +291,11 @@ export function buildMobileNewsProjection(doc: CmsContentDocument, nowMs = Date.
   const loc = matchConservativeGoaLocality({ title: doc.title, description: doc.summary });
   const localityId = doc.primaryLocalityId || loc.id;
   const label =
-    doc.contentType === 'official_notice' || doc.contentType === 'public_alert'
+    doc.contentType === 'official_notice' ||
+    doc.contentType === 'public_alert' ||
+    doc.contentType === 'service_update'
       ? 'official_update'
-      : doc.contentType === 'sponsored'
+      : doc.contentType === 'sponsored' || doc.contentType === 'sponsored_content'
         ? 'sponsored'
         : doc.contentType === 'community_update'
           ? 'citizen_report'
