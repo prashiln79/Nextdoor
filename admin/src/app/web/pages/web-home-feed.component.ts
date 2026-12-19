@@ -1,0 +1,377 @@
+import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { MatIconModule } from '@angular/material/icon';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
+import { WebAuthService } from '../services/web-auth.service';
+import {
+  WEB_POST_CATEGORIES,
+  WebDataService,
+  type WebNewsItem,
+  type WebPost,
+  type WebPostCategory,
+} from '../services/web-data.service';
+
+@Component({
+  selector: 'app-web-home-feed',
+  standalone: true,
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  template: `
+    <div class="feed-wrap">
+      <div class="card hero-card">
+        <div class="hero-top">
+          <div>
+            <h1 class="page-title">{{ heading() }}</h1>
+            <p class="muted">
+              Local news, community discussions, and verified civic updates for {{ data.activeLocality().name }}.
+            </p>
+          </div>
+          <button type="button" class="btn-outline" (click)="refresh()" [disabled]="loading()">
+            <mat-icon>refresh</mat-icon>
+            Refresh
+          </button>
+        </div>
+
+        <div class="filter-bar">
+          @for (f of filters; track f.id) {
+            <button
+              type="button"
+              class="filter-chip"
+              [class.active]="activeFilter() === f.id"
+              (click)="selectFilter(f.id)"
+            >
+              {{ f.label }}
+            </button>
+          }
+        </div>
+      </div>
+
+      <!-- Post composer entry -->
+      <div class="card composer-card">
+        @if (auth.isRegistered()) {
+          <textarea
+            class="composer-input"
+            rows="3"
+            [(ngModel)]="draftBody"
+            placeholder="Share an update, question, or civic alert with {{ data.activeLocality().name }}..."
+          ></textarea>
+          <div class="composer-foot">
+            <select class="field-select" [(ngModel)]="draftCategory">
+              @for (cat of postCategories; track cat) {
+                <option [value]="cat">{{ formatCategory(cat) }}</option>
+              }
+            </select>
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="posting() || !draftBody.trim()"
+              (click)="submitPost()"
+            >
+              {{ posting() ? 'Posting...' : 'Post to locality' }}
+            </button>
+          </div>
+        } @else {
+          <div class="guest-bar">
+            <div>
+              <strong>Have something to share with {{ data.activeLocality().name }}?</strong>
+              <p class="muted">Sign in or create a free account to post, like, and comment.</p>
+            </div>
+            <div class="btn-row">
+              <a routerLink="/register" class="btn-primary">Create account</a>
+              <a routerLink="/login" class="btn-outline">Sign in</a>
+            </div>
+          </div>
+        }
+        @if (feedback()) {
+          <p class="feedback">{{ feedback() }}</p>
+        }
+      </div>
+
+      <!-- Latest local news strip -->
+      @if ((activeFilter() === 'for_you' || activeFilter() === 'local_news') && news().length > 0) {
+        <section class="card stack">
+          <div class="section-head">
+            <h2 class="section-title">Local News &amp; Notices</h2>
+            <a routerLink="/news" class="link">See all →</a>
+          </div>
+          <div class="news-strip">
+            @for (item of news().slice(0, activeFilter() === 'local_news' ? 12 : 3); track item.id) {
+              <a [routerLink]="['/news', item.id]" class="news-mini-card">
+                @if (item.thumbnailUrl) {
+                  <img [src]="item.thumbnailUrl" [alt]="item.headline" loading="lazy" class="news-thumb" />
+                }
+                <div class="news-body">
+                  <span class="badge">{{ item.category }}</span>
+                  <div class="news-headline">{{ item.headline }}</div>
+                  <div class="meta">
+                    {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
+                    {{ data.formatRelativeTime(item.sourcePublishedAt) }}
+                  </div>
+                </div>
+              </a>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Feed Posts -->
+      @if (loading()) {
+        <div class="card skeleton"></div>
+        <div class="card skeleton"></div>
+      } @else if (posts().length === 0 && activeFilter() !== 'local_news') {
+        <div class="card empty">
+          <h3>No posts in {{ data.activeLocality().name }} yet</h3>
+          <p class="muted">Switch to All Goa or be the first neighbour to share a local update.</p>
+          <button type="button" class="btn-outline" (click)="showAllGoa()">View All Goa</button>
+        </div>
+      } @else if (activeFilter() !== 'local_news') {
+        @for (post of posts(); track post.id) {
+          <article class="card post-card">
+            <div class="post-head">
+              <div class="avatar">{{ (post.authorSnapshot?.displayName || 'N').slice(0, 1).toUpperCase() }}</div>
+              <div class="post-author">
+                <a [routerLink]="['/profile', post.authorId]" class="author-name">
+                  {{ post.authorSnapshot?.displayName || 'Neighbour' }}
+                </a>
+                <div class="meta">
+                  {{ post.localitySnapshot?.name || 'Goa' }} · {{ data.formatRelativeTime(post.createdAt) }}
+                </div>
+              </div>
+              @if (post.categoryTag) {
+                <span class="badge">{{ formatCategory(post.categoryTag) }}</span>
+              }
+            </div>
+
+            <a [routerLink]="['/post', post.id]" class="post-body-link">
+              <p class="post-body">{{ post.body }}</p>
+            </a>
+
+            @if (post.media && post.media.length > 0 && post.media[0].url) {
+              <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
+            }
+
+            <div class="post-actions">
+              <button type="button" class="action-btn" (click)="likePost(post)">
+                <mat-icon>favorite_border</mat-icon>
+                <span>{{ post.engagement?.likeCount || 0 }} Like</span>
+              </button>
+              <a [routerLink]="['/post', post.id]" class="action-btn">
+                <mat-icon>chat_bubble_outline</mat-icon>
+                <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
+              </a>
+              <button type="button" class="action-btn" (click)="sharePost(post)">
+                <mat-icon>share</mat-icon>
+                <span>Share</span>
+              </button>
+            </div>
+          </article>
+        }
+
+        @if (hasMore()) {
+          <div class="center">
+            <button type="button" class="btn-outline" [disabled]="loadingMore()" (click)="loadMore()">
+              {{ loadingMore() ? 'Loading...' : 'Load more posts' }}
+            </button>
+          </div>
+        }
+      }
+    </div>
+  `,
+  styles: [
+    `
+      .feed-wrap { display: flex; flex-direction: column; gap: 14px; }
+      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
+      .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+      .page-title { margin: 0; font-size: 22px; font-weight: 700; }
+      .muted { margin: 4px 0 0; font-size: 13px; color: var(--gc-text-secondary); }
+      .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      .filter-chip { border: 1px solid var(--gc-border); background: #f8faf8; color: var(--gc-text); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 500; cursor: pointer; }
+      .filter-chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
+      .composer-input { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 10px 12px; font-family: inherit; font-size: 14px; resize: vertical; }
+      .composer-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+      .field-select { border: 1px solid var(--gc-border); border-radius: 10px; padding: 7px 10px; font-size: 13px; background: #fff; }
+      .guest-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .btn-primary, .btn-outline { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
+      .btn-primary { background: var(--gc-primary); color: #fff; border: none; }
+      .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+      .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
+      .btn-outline mat-icon { font-size: 18px; width: 18px; height: 18px; }
+      .feedback { margin: 8px 0 0; font-size: 12px; color: var(--gc-primary-dark); }
+      .stack { display: flex; flex-direction: column; gap: 10px; }
+      .section-head { display: flex; justify-content: space-between; align-items: center; }
+      .section-title { margin: 0; font-size: 16px; }
+      .link { font-size: 13px; color: var(--gc-primary); font-weight: 600; text-decoration: none; }
+      .news-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+      .news-mini-card { border: 1px solid var(--gc-border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; }
+      .news-thumb { width: 100%; height: 120px; object-fit: cover; }
+      .news-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
+      .news-headline { font-size: 14px; font-weight: 600; line-height: 1.3; }
+      .badge { align-self: flex-start; background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
+      .meta { font-size: 12px; color: var(--gc-text-secondary); }
+      .post-card { display: flex; flex-direction: column; gap: 10px; }
+      .post-head { display: flex; align-items: center; gap: 10px; }
+      .avatar { width: 38px; height: 38px; border-radius: 999px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .post-author { flex: 1; min-width: 0; }
+      .author-name { font-weight: 600; font-size: 14px; color: inherit; text-decoration: none; }
+      .post-body-link { color: inherit; text-decoration: none; }
+      .post-body { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+      .post-img { width: 100%; max-height: 420px; object-fit: cover; border-radius: 10px; }
+      .post-actions { display: flex; gap: 10px; border-top: 1px solid #f1f4f1; padding-top: 8px; }
+      .action-btn { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: none; color: var(--gc-text-secondary); font-size: 13px; cursor: pointer; text-decoration: none; padding: 4px 8px; border-radius: 8px; }
+      .action-btn:hover { background: #f3f6f3; color: var(--gc-text); }
+      .action-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
+      .skeleton { height: 120px; background: linear-gradient(90deg, #eef2ee 25%, #f6f8f6 50%, #eef2ee 75%); }
+      .empty { text-align: center; padding: 28px 16px; }
+      .center { display: flex; justify-content: center; }
+    `,
+  ],
+})
+export class WebHomeFeedComponent implements OnInit {
+  readonly data = inject(WebDataService);
+  readonly auth = inject(WebAuthService);
+  private readonly route = inject(ActivatedRoute);
+
+  readonly postCategories = WEB_POST_CATEGORIES;
+  readonly filters = [
+    { id: 'for_you', label: 'For You', tag: null },
+    { id: 'latest', label: 'Latest', tag: null },
+    { id: 'local_news', label: 'Local News', tag: null },
+    { id: 'community', label: 'Community', tag: 'general_community' },
+    { id: 'public_info', label: 'Public Info', tag: 'public_information' },
+    { id: 'events', label: 'Events', tag: 'events' },
+    { id: 'infrastructure', label: 'Infrastructure', tag: 'infrastructure_issues' },
+  ];
+
+  readonly heading = signal('Home Feed');
+  readonly activeFilter = signal('for_you');
+  readonly posts = signal<WebPost[]>([]);
+  readonly news = signal<WebNewsItem[]>([]);
+  readonly loading = signal(true);
+  readonly loadingMore = signal(false);
+  readonly hasMore = signal(false);
+  readonly posting = signal(false);
+  readonly feedback = signal('');
+
+  private cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+  draftBody = '';
+  draftCategory: WebPostCategory = 'local_updates';
+
+  async ngOnInit(): Promise<void> {
+    const slug = this.route.snapshot.paramMap.get('slug');
+    if (slug) {
+      const matched = this.data.findLocalityBySlugOrId(slug);
+      if (matched) {
+        this.data.setActiveLocality(matched.id);
+        this.heading.set(matched.name);
+      }
+    } else if (this.route.snapshot.data['mode'] === 'community') {
+      this.heading.set('Community Discussions');
+      this.activeFilter.set('community');
+    }
+    this.data.updatePageMeta(
+      this.heading(),
+      `Discover local news, discussions, and public updates in ${this.data.activeLocality().name}, Goa.`
+    );
+    await this.refresh();
+  }
+
+  async selectFilter(id: string): Promise<void> {
+    this.activeFilter.set(id);
+    await this.refresh();
+  }
+
+  async showAllGoa(): Promise<void> {
+    this.data.setActiveLocality('loc_in_ga');
+    await this.refresh();
+  }
+
+  async refresh(): Promise<void> {
+    this.loading.set(true);
+    this.cursor = null;
+    try {
+      const filterObj = this.filters.find((f) => f.id === this.activeFilter());
+      const [postPage, newsPage] = await Promise.all([
+        this.data.fetchPostsPage({
+          localityId: this.data.activeLocalityId(),
+          categoryTag: filterObj?.tag ?? null,
+          pageSize: 15,
+        }),
+        this.data.fetchNewsPage({
+          localityId: this.data.activeLocalityId(),
+          pageSize: 12,
+        }),
+      ]);
+      this.posts.set(postPage.items);
+      this.cursor = postPage.cursor;
+      this.hasMore.set(postPage.hasMore);
+      this.news.set(newsPage.items);
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async loadMore(): Promise<void> {
+    if (!this.cursor) return;
+    this.loadingMore.set(true);
+    try {
+      const filterObj = this.filters.find((f) => f.id === this.activeFilter());
+      const next = await this.data.fetchPostsPage({
+        localityId: this.data.activeLocalityId(),
+        categoryTag: filterObj?.tag ?? null,
+        pageSize: 15,
+        cursor: this.cursor,
+      });
+      const existing = new Set(this.posts().map((p) => p.id));
+      const merged = [...this.posts(), ...next.items.filter((p) => !existing.has(p.id))];
+      this.posts.set(merged);
+      this.cursor = next.cursor;
+      this.hasMore.set(next.hasMore);
+    } finally {
+      this.loadingMore.set(false);
+    }
+  }
+
+  async submitPost(): Promise<void> {
+    this.posting.set(true);
+    this.feedback.set('');
+    try {
+      await this.data.createCommunityPost({
+        body: this.draftBody,
+        categoryTag: this.draftCategory,
+        localityId: this.data.activeLocalityId(),
+      });
+      this.draftBody = '';
+      this.feedback.set('Post published to your locality feed.');
+      await this.refresh();
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Could not publish post.');
+    } finally {
+      this.posting.set(false);
+    }
+  }
+
+  async likePost(post: WebPost): Promise<void> {
+    try {
+      await this.data.togglePostLike(post);
+      this.feedback.set('Updated like.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Sign in to like posts.');
+    }
+  }
+
+  sharePost(post: WebPost): void {
+    const url = `${window.location.origin}${window.location.pathname}#/post/${post.id}`;
+    if (navigator.share) {
+      void navigator.share({ title: 'Goa Connect', text: post.body.slice(0, 120), url });
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(url);
+      this.feedback.set('Post link copied to clipboard.');
+    }
+  }
+
+  formatCategory(cat: string): string {
+    return cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+}
