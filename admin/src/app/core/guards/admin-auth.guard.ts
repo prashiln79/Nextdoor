@@ -14,5 +14,7 @@ export const adminAuthGuard: CanActivateFn = async () => {
   if (staffRole === 'admin' || staffRole === 'moderator') {
     return true;
   }
-  return router.createUrlTree(['/login']);
+  return router.createUrlTree(['/login'], {
+    queryParams: { next: '/dashboard', reason: 'admin' },
+  });
 };

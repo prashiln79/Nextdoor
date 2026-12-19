@@ -10,7 +10,7 @@ import {
   inject,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,6 +20,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import {
   GoogleAuthProvider,
   getRedirectResult,
+  signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -68,6 +69,7 @@ declare global {
   imports: [
     CommonModule,
     FormsModule,
+    RouterLink,
     MatCardModule,
     MatFormFieldModule,
     MatInputModule,
@@ -81,14 +83,20 @@ declare global {
         <div class="brand-header">
           <div class="brand-mark">GC</div>
           <div>
-            <h1>Goa Connect Admin</h1>
-            <p class="subtitle">Moderation, verification & civic operations portal</p>
+            <h1>{{ isAdminIntent ? 'Goa Connect Admin' : 'Sign in to Goa Connect' }}</h1>
+            <p class="subtitle">
+              {{
+                isAdminIntent
+                  ? 'Moderation, verification & civic operations portal'
+                  : 'Connect with your locality across Goa — news, events & community'
+              }}
+            </p>
           </div>
         </div>
 
         <form (ngSubmit)="signInWithEmail()" class="login-form">
           <mat-form-field appearance="outline" class="full-width">
-            <mat-label>Staff Email</mat-label>
+            <mat-label>{{ isAdminIntent ? 'Staff Email' : 'Email' }}</mat-label>
             <input
               matInput
               type="email"
@@ -157,12 +165,28 @@ declare global {
           >
             Try Firebase Google Popup
           </button>
+
+          @if (!isAdminIntent) {
+            <button
+              mat-stroked-button
+              type="button"
+              class="full-width submit-btn"
+              [disabled]="loading"
+              (click)="continueAsGuest()"
+            >
+              Continue as Guest
+            </button>
+          }
         </div>
 
         <p class="footnote">
-          Access requires Firebase Custom Claims (<code>role: 'admin'</code> or
-          <code>'moderator'</code>). If browser COOP blocks popups, use the Google button above,
-          Google Redirect, or Email & Password.
+          @if (isAdminIntent) {
+            Admin CMS access requires Firebase Custom Claims (<code>role: 'admin'</code> or
+            <code>'moderator'</code>). <a routerLink="/" class="inline-link">Go to public feed</a>
+          } @else {
+            New to Goa Connect? <a routerLink="/register" class="inline-link">Create an account</a> ·
+            <a routerLink="/" class="inline-link">Back to Feed</a>
+          }
         </p>
       </mat-card>
     </div>
@@ -274,11 +298,17 @@ declare global {
         line-height: 1.5;
         color: var(--gc-text-secondary);
       }
+      .inline-link {
+        color: var(--gc-primary);
+        font-weight: 600;
+        text-decoration: none;
+      }
     `,
   ],
 })
 export class LoginComponent implements OnInit, AfterViewInit {
   private readonly fb = inject(FirebaseService);
+  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly ngZone = inject(NgZone);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -286,6 +316,12 @@ export class LoginComponent implements OnInit, AfterViewInit {
   @ViewChild('gisContainer') gisContainer?: ElementRef<HTMLDivElement>;
 
   readonly hasGoogleClientId = Boolean(environment.googleWebClientId);
+
+  get isAdminIntent(): boolean {
+    const next = this.route.snapshot.queryParamMap.get('next') ?? '';
+    const reason = this.route.snapshot.queryParamMap.get('reason') ?? '';
+    return reason === 'admin' || next.startsWith('/dashboard');
+  }
 
   email = '';
   password = '';
@@ -304,9 +340,13 @@ export class LoginComponent implements OnInit, AfterViewInit {
         return;
       }
 
-      const role = await this.fb.getCurrentStaffRole(false);
-      if (role) {
-        await this.router.navigate(['/dashboard']);
+      if (this.fb.auth.currentUser && !this.fb.auth.currentUser.isAnonymous) {
+        const role = await this.fb.getCurrentStaffRole(false);
+        if (role && this.isAdminIntent) {
+          await this.router.navigate(['/dashboard']);
+        } else if (!this.isAdminIntent) {
+          await this.router.navigate([role ? '/dashboard' : '/']);
+        }
       }
     } finally {
       this.loading = false;
@@ -372,14 +412,39 @@ export class LoginComponent implements OnInit, AfterViewInit {
   private async verifyStaffAndRedirect(): Promise<void> {
     const currentUser = this.fb.auth.currentUser;
     const role = await this.fb.getCurrentStaffRole(true);
-    if (!role) {
-      const uidNote = currentUser?.uid ? ` (UID: ${currentUser.uid})` : '';
-      await signOut(this.fb.auth);
-      this.errorMsg = `Access denied: ${currentUser?.email || 'this account'}${uidNote} does not have active Admin or Moderator custom claims.`;
-      this.cdr.detectChanges();
+    if (this.isAdminIntent) {
+      if (!role) {
+        const uidNote = currentUser?.uid ? ` (UID: ${currentUser.uid})` : '';
+        await signOut(this.fb.auth);
+        this.errorMsg = `Access denied: ${currentUser?.email || 'this account'}${uidNote} does not have active Admin or Moderator custom claims.`;
+        this.cdr.detectChanges();
+        return;
+      }
+      await this.router.navigate(['/dashboard']);
       return;
     }
-    await this.router.navigate(['/dashboard']);
+
+    // Public web login: allow all valid users; staff land on /dashboard, residents land on /
+    const next = this.route.snapshot.queryParamMap.get('next');
+    if (next && next.startsWith('/') && !next.startsWith('/dashboard')) {
+      await this.router.navigateByUrl(next);
+      return;
+    }
+    await this.router.navigate([role ? '/dashboard' : '/']);
+  }
+
+  async continueAsGuest(): Promise<void> {
+    this.loading = true;
+    this.errorMsg = '';
+    try {
+      await signInAnonymously(this.fb.auth);
+      await this.router.navigate(['/']);
+    } catch (err) {
+      this.errorMsg = this.formatAuthError(err);
+    } finally {
+      this.loading = false;
+      this.cdr.detectChanges();
+    }
   }
 
   private formatAuthError(err: unknown): string {
