@@ -25,7 +25,6 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
-  signOut,
 } from 'firebase/auth';
 import { environment } from '../../../environments/environment';
 import { FirebaseService } from '../../core/firebase/firebase.service';
@@ -120,7 +119,14 @@ declare global {
           </mat-form-field>
 
           @if (errorMsg) {
-            <div class="error-banner">{{ errorMsg }}</div>
+            <div class="error-banner">
+              <div>{{ errorMsg }}</div>
+              @if (signedInNonAdmin) {
+                <a routerLink="/" class="inline-link" style="display: inline-block; margin-top: 6px;">
+                  Continue to Goa Connect Feed →
+                </a>
+              }
+            </div>
           }
 
           <button
@@ -327,6 +333,7 @@ export class LoginComponent implements OnInit, AfterViewInit {
   password = '';
   loading = false;
   errorMsg = '';
+  signedInNonAdmin = false;
 
   async ngOnInit(): Promise<void> {
     this.loading = true;
@@ -414,9 +421,9 @@ export class LoginComponent implements OnInit, AfterViewInit {
     const role = await this.fb.getCurrentStaffRole(true);
     if (this.isAdminIntent) {
       if (!role) {
+        this.signedInNonAdmin = true;
         const uidNote = currentUser?.uid ? ` (UID: ${currentUser.uid})` : '';
-        await signOut(this.fb.auth);
-        this.errorMsg = `Access denied: ${currentUser?.email || 'this account'}${uidNote} does not have active Admin or Moderator custom claims.`;
+        this.errorMsg = `Signed in as ${currentUser?.email || 'this account'}${uidNote}. This account does not have Admin/Moderator access for /dashboard, but you can continue to the public Goa Connect feed.`;
         this.cdr.detectChanges();
         return;
       }
