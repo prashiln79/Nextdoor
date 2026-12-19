@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   checkAccountActionPermission,
@@ -78,6 +79,59 @@ interface AuthContextValue {
 }
 
 const DEFAULT_CAPABILITIES = resolveUserCapabilities('GUEST', DEFAULT_GUEST_ACCESS_CONFIG);
+const AUTH_SESSION_CACHE_KEY = '@goa-connect/auth-session-cache';
+
+interface CachedAuthSession {
+  uid: string;
+  publicProfile: UserPublic;
+  privateProfile: UserPrivate;
+  savedAt: number;
+}
+
+async function readCachedAuthSession(uid: string): Promise<CachedAuthSession | null> {
+  try {
+    const raw = await AsyncStorage.getItem(AUTH_SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthSession>;
+    if (
+      parsed &&
+      parsed.uid === uid &&
+      parsed.publicProfile &&
+      parsed.privateProfile
+    ) {
+      return parsed as CachedAuthSession;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedAuthSession(
+  uid: string,
+  publicProfile: UserPublic,
+  privateProfile: UserPrivate
+): Promise<void> {
+  try {
+    const payload: CachedAuthSession = {
+      uid,
+      publicProfile,
+      privateProfile,
+      savedAt: Date.now(),
+    };
+    await AsyncStorage.setItem(AUTH_SESSION_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
+
+async function clearCachedAuthSession(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(AUTH_SESSION_CACHE_KEY);
+  } catch {
+    // Non-fatal
+  }
+}
 
 const AuthContext = createContext<AuthContextValue>({
   status: 'initializing',
@@ -130,20 +184,34 @@ export function AuthProvider({
 
   const loadSession = useCallback(
     async (user: FirebaseAuthUser) => {
+      const cachedSession = await readCachedAuthSession(user.uid);
+      if (cachedSession) {
+        setProfile((prev) => prev ?? cachedSession.publicProfile);
+        setPrivateProfile((prev) => prev ?? cachedSession.privateProfile);
+        setLanguage(cachedSession.privateProfile.preferredLanguage);
+        if (cachedSession.publicProfile.homeLocalitySnapshot) {
+          setHomeLocality(cachedSession.publicProfile.homeLocalitySnapshot);
+          setActiveLocality(cachedSession.publicProfile.homeLocalitySnapshot);
+        }
+      }
+
       try {
         const [{ publicProfile, privateProfile: priv }, userClaims, followed, dynGuestConfig] =
           await Promise.all([
             ensureUserDocuments(user),
-            readUserClaims(user),
+            readUserClaims(user).catch(() => null),
             fetchFollowedLocalities(user.uid).catch(() => []),
             fetchDynamicGuestAccessConfig().catch(() => getCachedGuestAccessConfig()),
           ]);
 
         setProfile(publicProfile);
         setPrivateProfile(priv);
-        setClaims(userClaims);
+        if (userClaims) {
+          setClaims(userClaims);
+        }
         setGuestConfig(dynGuestConfig);
         setLanguage(priv.preferredLanguage);
+        void writeCachedAuthSession(user.uid, publicProfile, priv);
 
         if (publicProfile.homeLocalitySnapshot) {
           setHomeLocality(publicProfile.homeLocalitySnapshot);
@@ -160,7 +228,7 @@ export function AuthProvider({
         }
 
         if (
-          userClaims.accountStatus === 'suspended' ||
+          userClaims?.accountStatus === 'suspended' ||
           publicProfile.accountStatus === 'suspended'
         ) {
           setStatus('suspended');
@@ -176,7 +244,36 @@ export function AuthProvider({
         setStatus('authenticated');
       } catch (err) {
         console.warn('[AuthProvider] loadSession notice:', err);
-        setStatus(user.isAnonymous ? 'authenticated' : 'needs_onboarding');
+        if (user.isAnonymous) {
+          setStatus('authenticated');
+          return;
+        }
+        const fallback = cachedSession ?? (await readCachedAuthSession(user.uid));
+        if (fallback) {
+          setProfile(fallback.publicProfile);
+          setPrivateProfile(fallback.privateProfile);
+          setLanguage(fallback.privateProfile.preferredLanguage);
+          if (fallback.publicProfile.homeLocalitySnapshot) {
+            setHomeLocality(fallback.publicProfile.homeLocalitySnapshot);
+            setActiveLocality(fallback.publicProfile.homeLocalitySnapshot);
+          }
+          if (fallback.publicProfile.accountStatus === 'suspended') {
+            setStatus('suspended');
+            return;
+          }
+          if (
+            fallback.publicProfile.homeLocalityId &&
+            fallback.publicProfile.homeLocalitySnapshot
+          ) {
+            setStatus('authenticated');
+            return;
+          }
+          setStatus('needs_onboarding');
+          return;
+        }
+        // Without a cached profile snapshot on an offline launch, stay authenticated
+        // instead of incorrectly forcing returning users back to "Introduce yourself".
+        setStatus('authenticated');
       }
     },
     [setActiveLocality, setFollowedLocalities, setHomeLocality, setLanguage]
@@ -193,6 +290,7 @@ export function AuthProvider({
           setProfile(null);
           setPrivateProfile(null);
           setClaims(null);
+          void clearCachedAuthSession();
           resetLocalityState();
           setStatus('unauthenticated');
           return;
