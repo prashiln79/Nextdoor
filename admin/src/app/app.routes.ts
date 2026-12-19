@@ -8,6 +8,13 @@ export const appRoutes: Routes = [
       import('./features/auth/login.component').then((m) => m.LoginComponent),
   },
   {
+    path: 'register',
+    loadComponent: () =>
+      import('./web/pages/web-account-pages.component').then(
+        (m) => m.WebRegisterComponent
+      ),
+  },
+  {
     path: 'dashboard',
     canActivate: [adminAuthGuard],
     loadComponent: () =>
@@ -156,6 +163,112 @@ export const appRoutes: Routes = [
       { path: '', redirectTo: 'overview', pathMatch: 'full' },
     ],
   },
-  { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
-  { path: '**', redirectTo: 'dashboard' },
+  {
+    path: '',
+    loadComponent: () =>
+      import('./web/layout/web-shell.component').then((m) => m.WebShellComponent),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        loadComponent: () =>
+          import('./web/pages/web-home-feed.component').then(
+            (m) => m.WebHomeFeedComponent
+          ),
+      },
+      {
+        path: 'explore',
+        loadComponent: () =>
+          import('./web/pages/web-explore.component').then(
+            (m) => m.WebExploreComponent
+          ),
+      },
+      {
+        path: 'news',
+        loadComponent: () =>
+          import('./web/pages/web-news.component').then(
+            (m) => m.WebNewsComponent
+          ),
+      },
+      {
+        path: 'news/:newsId',
+        loadComponent: () =>
+          import('./web/pages/web-news.component').then(
+            (m) => m.WebNewsDetailComponent
+          ),
+      },
+      {
+        path: 'events',
+        loadComponent: () =>
+          import('./web/pages/web-events.component').then(
+            (m) => m.WebEventsComponent
+          ),
+      },
+      {
+        path: 'community',
+        data: { mode: 'community' },
+        loadComponent: () =>
+          import('./web/pages/web-home-feed.component').then(
+            (m) => m.WebHomeFeedComponent
+          ),
+      },
+      {
+        path: 'localities',
+        loadComponent: () =>
+          import('./web/pages/web-localities.component').then(
+            (m) => m.WebLocalitiesComponent
+          ),
+      },
+      {
+        path: 'locality/:slug',
+        loadComponent: () =>
+          import('./web/pages/web-home-feed.component').then(
+            (m) => m.WebHomeFeedComponent
+          ),
+      },
+      {
+        path: 'post/:postId',
+        loadComponent: () =>
+          import('./web/pages/web-post-detail.component').then(
+            (m) => m.WebPostDetailComponent
+          ),
+      },
+      {
+        path: 'search',
+        loadComponent: () =>
+          import('./web/pages/web-search.component').then(
+            (m) => m.WebSearchComponent
+          ),
+      },
+      {
+        path: 'notifications',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebNotificationsComponent
+          ),
+      },
+      {
+        path: 'profile/:userId',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebProfileComponent
+          ),
+      },
+      {
+        path: 'settings',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebSettingsComponent
+          ),
+      },
+      {
+        path: 'about',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebAboutComponent
+          ),
+      },
+    ],
+  },
+  { path: '**', redirectTo: '' },
 ];

@@ -32,7 +32,7 @@ export function BottomTabBar({
 }: CustomBottomTabBarProps): React.JSX.Element {
   const { colors, shadows, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
-  const bottomPad = Math.max(insets.bottom, spacing.sm);
+  const bottomPad = Math.max(insets.bottom + spacing.sm, spacing.lg);
 
   return (
     <View pointerEvents="box-none" style={styles.host}>
@@ -45,7 +45,7 @@ export function BottomTabBar({
           styles.createFab,
           shadows.floating,
           {
-            bottom: bottomPad + 64,
+            bottom: bottomPad + 72,
             right: spacing.lg,
             backgroundColor: pressed ? colors.primaryDark : colors.primary,
           },
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 46,
+    minHeight: 52,
   },
   iconIndicator: {
     paddingHorizontal: 12,
