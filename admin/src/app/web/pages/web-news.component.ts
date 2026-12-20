@@ -1,9 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { NEWS_CATEGORIES } from '../../shared';
-import { WebDataService, type WebNewsItem } from '../services/web-data.service';
+import { WebAuthService } from '../services/web-auth.service';
+import { WebDataService, type WebComment, type WebNewsItem } from '../services/web-data.service';
 
 @Component({
   selector: 'app-web-news',
@@ -130,9 +132,24 @@ export class WebNewsComponent implements OnInit {
       const page = await this.data.fetchNewsPage({
         category: this.category(),
         localityId: this.data.activeLocalityId(),
-        pageSize: 30,
+        pageSize: 40,
       });
-      this.items.set(page.items);
+      const nonNewsLabels = new Set([
+        'community update',
+        'local guide',
+        'editorial original',
+        'event',
+      ]);
+      this.items.set(
+        page.items.filter((item) => {
+          const catLabel = String(
+            (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
+          )
+            .trim()
+            .toLowerCase();
+          return !nonNewsLabels.has(catLabel);
+        })
+      );
     } finally {
       this.loading.set(false);
     }
@@ -146,14 +163,14 @@ export class WebNewsComponent implements OnInit {
 @Component({
   selector: 'app-web-news-detail',
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="stack">
-      <a routerLink="/news" class="back-link">← Back to Local News</a>
+      <a routerLink="/" class="back-link">← Back to Feed</a>
       @if (loading()) {
         <div class="card skeleton"></div>
       } @else if (!item()) {
-        <div class="card"><h2>Article not found</h2><p class="muted">It may have been removed or unpublished.</p></div>
+        <div class="card"><h2>Item not found</h2><p class="muted">It may have been removed or unpublished.</p></div>
       } @else {
         <article class="card stack">
           @if (item()!.thumbnailUrl) {
@@ -166,18 +183,57 @@ export class WebNewsComponent implements OnInit {
           </div>
           <h1 class="title">{{ item()!.headline }}</h1>
           <p class="excerpt">{{ item()!.excerpt }}</p>
-          <p class="notice">
-            Goa Connect displays publisher-attributed summaries only. Read the complete article at the original source.
-          </p>
+          @if (item()!.sourceUrl && !item()!.sourceUrl!.includes('github.io/Nextdoor')) {
+            <p class="notice">
+              Goa Connect displays publisher-attributed summaries only. Read the complete article at the original source.
+            </p>
+          }
           <div class="btn-row">
-            @if (item()!.sourceUrl) {
+            <button type="button" class="btn-outline" (click)="like()">
+              Like ({{ item()!.engagement?.likeCount || 0 }})
+            </button>
+            @if (item()!.sourceUrl && !item()!.sourceUrl!.includes('github.io/Nextdoor')) {
               <a [href]="item()!.sourceUrl" target="_blank" rel="noopener noreferrer" class="btn-primary">
                 Read full article at {{ item()!.publisherSnapshot?.name || 'source' }} ↗
               </a>
             }
             <button type="button" class="btn-outline" (click)="share()">Share</button>
+            <button type="button" class="btn-outline" (click)="report()">Report</button>
           </div>
         </article>
+
+        <section class="card stack">
+          <h2 class="sub">Comments ({{ comments().length }})</h2>
+          @if (auth.isRegistered()) {
+            <div class="comment-form">
+              <input class="input" [(ngModel)]="newComment" placeholder="Add a helpful comment..." />
+              <button type="button" class="btn-primary" [disabled]="!newComment.trim()" (click)="submitComment()">
+                Reply
+              </button>
+            </div>
+          } @else {
+            <p class="muted">
+              <a routerLink="/register" class="back-link">Create an account</a> or
+              <a routerLink="/login" class="back-link">sign in</a> to like and comment.
+            </p>
+          }
+
+          @if (feedback()) {
+            <p class="feedback">{{ feedback() }}</p>
+          }
+
+          @for (c of comments(); track c.id) {
+            <div class="comment-item">
+              <div class="comment-head">
+                <strong>{{ c.authorSnapshot?.displayName || 'Neighbour' }}</strong>
+                <span class="muted">{{ data.formatRelativeTime(c.createdAt) }}</span>
+              </div>
+              <p class="comment-body">{{ c.body }}</p>
+            </div>
+          } @empty {
+            <p class="muted">No comments yet. Be the first to reply.</p>
+          }
+        </section>
       }
     </div>
   `,
@@ -190,34 +246,92 @@ export class WebNewsComponent implements OnInit {
       .badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
       .title { margin: 0; font-size: 24px; line-height: 1.25; }
-      .excerpt { margin: 0; font-size: 15px; line-height: 1.6; color: #2b352e; }
+      .sub { margin: 0; font-size: 16px; }
+      .excerpt { margin: 0; font-size: 15px; line-height: 1.6; color: #2b352e; white-space: pre-wrap; }
       .notice { margin: 0; font-size: 12px; color: var(--gc-text-secondary); background: #f6f8f6; padding: 10px 12px; border-radius: 8px; }
-      .muted { font-size: 13px; color: var(--gc-text-secondary); }
+      .muted { font-size: 13px; color: var(--gc-text-secondary); margin: 0; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
       .btn-primary, .btn-outline { border-radius: 999px; padding: 9px 16px; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
       .btn-primary { background: var(--gc-primary); color: #fff; border: none; }
       .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
+      .comment-form { display: flex; gap: 8px; }
+      .input { flex: 1; border: 1px solid var(--gc-border); border-radius: 10px; padding: 9px 12px; font-size: 14px; }
+      .feedback { margin: 0; font-size: 12px; color: var(--gc-primary-dark); }
+      .comment-item { border-top: 1px solid #f1f4f1; padding-top: 10px; }
+      .comment-head { display: flex; justify-content: space-between; font-size: 13px; }
+      .comment-body { margin: 4px 0 0; font-size: 14px; }
       .skeleton { height: 220px; background: #eef2ee; }
     `,
   ],
 })
 export class WebNewsDetailComponent implements OnInit {
   readonly data = inject(WebDataService);
+  readonly auth = inject(WebAuthService);
   private readonly route = inject(ActivatedRoute);
 
   readonly item = signal<WebNewsItem | null>(null);
+  readonly comments = signal<WebComment[]>([]);
   readonly loading = signal(true);
+  readonly feedback = signal('');
+  newComment = '';
 
   async ngOnInit(): Promise<void> {
     const newsId = this.route.snapshot.paramMap.get('newsId') ?? '';
     try {
-      const doc = newsId ? await this.data.fetchNewsById(newsId) : null;
+      const [doc, comments] = await Promise.all([
+        newsId ? this.data.fetchNewsById(newsId) : Promise.resolve(null),
+        newsId ? this.data.fetchNewsComments(newsId).catch(() => []) : Promise.resolve([]),
+      ]);
       this.item.set(doc);
+      this.comments.set(comments);
       if (doc) {
         this.data.updatePageMeta(doc.headline, doc.excerpt || 'Goa Connect local news');
       }
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  async like(): Promise<void> {
+    const current = this.item();
+    if (!current) return;
+    try {
+      const liked = await this.data.toggleNewsLike(current.id);
+      const delta = liked ? 1 : -1;
+      this.item.set({
+        ...current,
+        engagement: {
+          ...(current.engagement ?? {}),
+          likeCount: Math.max(0, (current.engagement?.likeCount ?? 0) + delta),
+        },
+      });
+      this.feedback.set(liked ? 'Liked!' : 'Like removed.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Sign in to like.');
+    }
+  }
+
+  async submitComment(): Promise<void> {
+    const current = this.item();
+    if (!current || !this.newComment.trim()) return;
+    try {
+      await this.data.addNewsComment(current.id, this.newComment);
+      this.newComment = '';
+      this.comments.set(await this.data.fetchNewsComments(current.id));
+      this.feedback.set('Comment posted.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Could not post comment.');
+    }
+  }
+
+  async report(): Promise<void> {
+    const current = this.item();
+    if (!current) return;
+    try {
+      await this.data.reportContent('news', current.id, 'Reported from web');
+      this.feedback.set('Report submitted for moderation review.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Could not submit report.');
     }
   }
 
@@ -229,6 +343,7 @@ export class WebNewsDetailComponent implements OnInit {
       void navigator.share({ title: current.headline, text: current.excerpt, url });
     } else if (navigator.clipboard) {
       void navigator.clipboard.writeText(url);
+      this.feedback.set('Link copied to clipboard.');
     }
   }
 }

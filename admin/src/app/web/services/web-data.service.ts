@@ -74,6 +74,7 @@ export interface WebNewsItem {
   sourcePublishedAt: number;
   status?: string;
   isWithdrawn?: boolean;
+  engagement?: { likeCount?: number; commentCount?: number; shareCount?: number };
 }
 
 export interface WebEventItem {
@@ -372,11 +373,14 @@ export class WebDataService {
 
   async fetchUpcomingEvents(maxItems = 20): Promise<WebEventItem[]> {
     try {
-      const snap = await getDocs(
-        query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))
-      );
+      const [eventsSnap, newsEvents] = await Promise.all([
+        getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))),
+        this.fetchNewsPage({ category: 'events', localityId: 'loc_in_ga', pageSize: 15 }).catch(() => ({
+          items: [] as WebNewsItem[],
+        })),
+      ]);
       const currentMonth = new Date().getMonth() + 1;
-      const items = snap.docs.map((d) => {
+      const cmsList = eventsSnap.docs.map((d) => {
         const raw = d.data() as Record<string, unknown>;
         const localityIds = Array.isArray(raw['localityIds'])
           ? (raw['localityIds'] as string[])
@@ -415,8 +419,22 @@ export class WebDataService {
               : 99,
         };
       });
-      items.sort((a, b) => a._monthSort - b._monthSort);
-      return items.slice(0, maxItems).map(({ _monthSort: _, ...rest }) => rest);
+      cmsList.sort((a, b) => a._monthSort - b._monthSort);
+      const fromNews: WebEventItem[] = newsEvents.items.map((n) => ({
+        id: n.id,
+        title: n.headline,
+        description: n.excerpt,
+        venue: n.localitySnapshot?.name || 'Goa',
+        organizerName: n.publisherSnapshot?.name || n.sourceName || 'Goa Connect',
+        category: 'Event',
+        localityIds: n.localityId ? [n.localityId] : [],
+        confirmationStatus: 'confirmed',
+      }));
+      const seen = new Set(cmsList.map((e) => e.id));
+      return [
+        ...cmsList.map(({ _monthSort: _, ...rest }) => rest),
+        ...fromNews.filter((e) => !seen.has(e.id)),
+      ].slice(0, maxItems);
     } catch {
       return [];
     }
@@ -487,6 +505,9 @@ export class WebDataService {
   }
 
   async togglePostLike(post: WebPost): Promise<boolean> {
+    if (post.type === 'cms_feed') {
+      return this.toggleNewsLike(post.id);
+    }
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to like posts.');
@@ -497,32 +518,76 @@ export class WebDataService {
       await deleteDoc(likeRef);
       return false;
     }
-    await setDoc(likeRef, { userId: user.uid, createdAt: Date.now() });
+    await setDoc(likeRef, { userId: user.uid, type: 'like', createdAt: Date.now() });
     return true;
   }
 
+  async toggleNewsLike(newsId: string): Promise<boolean> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) {
+      throw new Error('Please sign in to like.');
+    }
+    const likeRef = doc(this.firebase.db, 'nextdoor', 'data', 'news', newsId, 'likes', user.uid);
+    const existing = await getDoc(likeRef);
+    if (existing.exists()) {
+      await deleteDoc(likeRef);
+      return false;
+    }
+    await setDoc(likeRef, { userId: user.uid, type: 'like', createdAt: Date.now() });
+    return true;
+  }
+
+  async fetchNewsComments(newsId: string): Promise<WebComment[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.firebase.db, 'news', newsId, 'comments'),
+        orderBy('createdAt', 'asc'),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WebComment, 'id'>) }));
+  }
+
   async addPostComment(postId: string, body: string): Promise<void> {
+    return this.createCommentInCollection('posts', postId, body);
+  }
+
+  async addNewsComment(newsId: string, body: string): Promise<void> {
+    return this.createCommentInCollection('news', newsId, body);
+  }
+
+  private async createCommentInCollection(
+    parentCollection: 'posts' | 'news',
+    parentId: string,
+    body: string
+  ): Promise<void> {
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to comment.');
     }
     const clean = body.trim();
     if (!clean) return;
-    await addDoc(adminCollection(this.firebase.db, 'posts', postId, 'comments'), {
+    const commentRef = doc(adminCollection(this.firebase.db, parentCollection, parentId, 'comments'));
+    const now = Date.now();
+    await setDoc(commentRef, {
+      id: commentRef.id,
       authorId: user.uid,
       authorSnapshot: {
         displayName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
         avatarUrl: user.photoURL ?? null,
+        badges: {
+          verifiedResident: false,
+          verifiedPublisher: false,
+          verifiedBusiness: false,
+        },
       },
-      body: clean,
       parentCommentId: null,
+      body: clean.slice(0, 1000),
+      replyCount: 0,
       moderationStatus: 'active',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     });
-    await updateDoc(adminDoc(this.firebase.db, 'posts', postId), {
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
   }
 
   async reportContent(targetType: 'post' | 'news', targetId: string, reason: string): Promise<void> {

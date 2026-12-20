@@ -152,21 +152,14 @@ import {
             }
 
             <div class="post-actions">
-              @if (post.type !== 'cms_feed') {
-                <button type="button" class="action-btn" (click)="likePost(post)">
-                  <mat-icon>favorite_border</mat-icon>
-                  <span>{{ post.engagement?.likeCount || 0 }} Like</span>
-                </button>
-                <a [routerLink]="['/post', post.id]" class="action-btn">
-                  <mat-icon>chat_bubble_outline</mat-icon>
-                  <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
-                </a>
-              } @else {
-                <a [routerLink]="['/news', post.id]" class="action-btn">
-                  <mat-icon>article</mat-icon>
-                  <span>Read details</span>
-                </a>
-              }
+              <button type="button" class="action-btn" (click)="likePost(post)">
+                <mat-icon>favorite_border</mat-icon>
+                <span>{{ post.engagement?.likeCount || 0 }} Like</span>
+              </button>
+              <a [routerLink]="post.type === 'cms_feed' ? ['/news', post.id] : ['/post', post.id]" class="action-btn">
+                <mat-icon>chat_bubble_outline</mat-icon>
+                <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
+              </a>
               <button type="button" class="action-btn" (click)="sharePost(post)">
                 <mat-icon>share</mat-icon>
                 <span>Share</span>
@@ -292,7 +285,7 @@ export class WebHomeFeedComponent implements OnInit {
           localitySnapshot: item.localitySnapshot,
           categoryTag: catLabel,
           createdAt: item.sourcePublishedAt,
-          engagement: { likeCount: 0, commentCount: 0, shareCount: 0 },
+          engagement: item.engagement ?? { likeCount: 0, commentCount: 0, shareCount: 0 },
         };
       });
     return [...directPosts, ...cmsFeedItems].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -403,8 +396,38 @@ export class WebHomeFeedComponent implements OnInit {
 
   async likePost(post: WebPost): Promise<void> {
     try {
-      await this.data.togglePostLike(post);
-      this.feedback.set('Updated like.');
+      const liked = await this.data.togglePostLike(post);
+      const delta = liked ? 1 : -1;
+      if (post.type === 'cms_feed') {
+        this.news.update((list) =>
+          list.map((n) =>
+            n.id === post.id
+              ? {
+                  ...n,
+                  engagement: {
+                    ...(n.engagement ?? {}),
+                    likeCount: Math.max(0, (n.engagement?.likeCount ?? 0) + delta),
+                  },
+                }
+              : n
+          )
+        );
+      } else {
+        this.posts.update((list) =>
+          list.map((p) =>
+            p.id === post.id
+              ? {
+                  ...p,
+                  engagement: {
+                    ...(p.engagement ?? {}),
+                    likeCount: Math.max(0, (p.engagement?.likeCount ?? 0) + delta),
+                  },
+                }
+              : p
+          )
+        );
+      }
+      this.feedback.set(liked ? 'Liked!' : 'Like removed.');
     } catch (err) {
       this.feedback.set(err instanceof Error ? err.message : 'Sign in to like posts.');
     }

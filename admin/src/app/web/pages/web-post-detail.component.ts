@@ -31,6 +31,7 @@ import { WebDataService, type WebComment, type WebPost } from '../services/web-d
           }
           <div class="btn-row">
             <button type="button" class="btn-outline" (click)="like()">Like ({{ post()!.engagement?.likeCount || 0 }})</button>
+            <button type="button" class="btn-outline" (click)="share()">Share</button>
             <button type="button" class="btn-outline" (click)="report()">Report</button>
           </div>
         </article>
@@ -129,10 +130,29 @@ export class WebPostDetailComponent implements OnInit {
     const p = this.post();
     if (!p) return;
     try {
-      await this.data.togglePostLike(p);
-      this.feedback.set('Like updated.');
+      const liked = await this.data.togglePostLike(p);
+      this.post.set({
+        ...p,
+        engagement: {
+          ...(p.engagement ?? {}),
+          likeCount: Math.max(0, (p.engagement?.likeCount ?? 0) + (liked ? 1 : -1)),
+        },
+      });
+      this.feedback.set(liked ? 'Liked!' : 'Like removed.');
     } catch (err) {
       this.feedback.set(err instanceof Error ? err.message : 'Sign in to like.');
+    }
+  }
+
+  share(): void {
+    const p = this.post();
+    if (!p) return;
+    const url = window.location.href;
+    if (navigator.share) {
+      void navigator.share({ title: 'Goa Connect', text: p.body.slice(0, 120), url });
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(url);
+      this.feedback.set('Post link copied to clipboard.');
     }
   }
 
