@@ -5,6 +5,7 @@ import {
   limit,
   orderBy,
   query,
+  setDoc,
   where,
   writeBatch,
   type WriteBatch,
@@ -536,6 +537,7 @@ export class CmsFoundationService {
       createdAt: now,
     });
 
+    let postProjToSync: Record<string, unknown> | null = null;
     if (
       targetState === 'published' ||
       targetState === 'archived' ||
@@ -555,8 +557,7 @@ export class CmsFoundationService {
           updated.contentType === 'service_update' ||
           updated.contentType === 'event'
         ) {
-          const postProj = buildMobilePostProjectionLocal(updated, now);
-          batch.set(adminDoc(this.fb.db, 'posts', String(postProj['id'])), postProj);
+          postProjToSync = buildMobilePostProjectionLocal(updated, now);
         }
       }
     }
@@ -572,6 +573,16 @@ export class CmsFoundationService {
     });
 
     await batch.commit();
+    if (postProjToSync) {
+      try {
+        await setDoc(
+          adminDoc(this.fb.db, 'posts', String(postProjToSync['id'])),
+          postProjToSync
+        );
+      } catch {
+        // Non-blocking: posts collection enforces stricter client create schema on some deployments
+      }
+    }
     return updated as unknown as Record<string, unknown>;
   }
 

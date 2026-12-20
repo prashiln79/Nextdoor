@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -88,21 +88,21 @@ import {
         }
       </div>
 
-      <!-- Latest local news & CMS content strip -->
-      @if (news().length > 0 && (activeFilter() === 'for_you' || activeFilter() === 'latest' || activeFilter() === 'local_news' || activeFilter() === 'public_info' || activeFilter() === 'infrastructure')) {
+      <!-- Latest local news strip (actual news only) -->
+      @if (newsOnly().length > 0 && (activeFilter() === 'for_you' || activeFilter() === 'local_news')) {
         <section class="card stack">
           <div class="section-head">
-            <h2 class="section-title">Local News, Guides &amp; Notices</h2>
+            <h2 class="section-title">Local News</h2>
             <a routerLink="/news" class="link">See all →</a>
           </div>
           <div class="news-strip">
-            @for (item of news().slice(0, activeFilter() === 'local_news' ? 12 : 6); track item.id) {
+            @for (item of newsOnly().slice(0, activeFilter() === 'local_news' ? 12 : 3); track item.id) {
               <a [routerLink]="['/news', item.id]" class="news-mini-card">
                 @if (item.thumbnailUrl) {
                   <img [src]="item.thumbnailUrl" [alt]="item.headline" loading="lazy" class="news-thumb" />
                 }
                 <div class="news-body">
-                  <span class="badge">{{ formatCategory(item.label || item.category) }}</span>
+                  <span class="badge">{{ formatCategory(item.category) }}</span>
                   <div class="news-headline">{{ item.headline }}</div>
                   <div class="meta">
                     {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
@@ -115,18 +115,18 @@ import {
         </section>
       }
 
-      <!-- Feed Posts -->
+      <!-- Feed Posts (user posts + CMS seeded guides, community updates, notices, stories, events) -->
       @if (loading()) {
         <div class="card skeleton"></div>
         <div class="card skeleton"></div>
-      } @else if (posts().length === 0 && news().length === 0 && activeFilter() !== 'local_news') {
+      } @else if (feedPosts().length === 0 && newsOnly().length === 0 && activeFilter() !== 'local_news') {
         <div class="card empty">
           <h3>No posts in {{ data.activeLocality().name }} yet</h3>
           <p class="muted">Switch to All Goa or be the first neighbour to share a local update.</p>
           <button type="button" class="btn-outline" (click)="showAllGoa()">View All Goa</button>
         </div>
       } @else if (activeFilter() !== 'local_news') {
-        @for (post of posts(); track post.id) {
+        @for (post of feedPosts(); track post.id) {
           <article class="card post-card">
             <div class="post-head">
               <div class="avatar">{{ (post.authorSnapshot?.displayName || 'N').slice(0, 1).toUpperCase() }}</div>
@@ -143,7 +143,7 @@ import {
               }
             </div>
 
-            <a [routerLink]="['/post', post.id]" class="post-body-link">
+            <a [routerLink]="post.type === 'cms_feed' ? ['/news', post.id] : ['/post', post.id]" class="post-body-link">
               <p class="post-body">{{ post.body }}</p>
             </a>
 
@@ -152,14 +152,21 @@ import {
             }
 
             <div class="post-actions">
-              <button type="button" class="action-btn" (click)="likePost(post)">
-                <mat-icon>favorite_border</mat-icon>
-                <span>{{ post.engagement?.likeCount || 0 }} Like</span>
-              </button>
-              <a [routerLink]="['/post', post.id]" class="action-btn">
-                <mat-icon>chat_bubble_outline</mat-icon>
-                <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
-              </a>
+              @if (post.type !== 'cms_feed') {
+                <button type="button" class="action-btn" (click)="likePost(post)">
+                  <mat-icon>favorite_border</mat-icon>
+                  <span>{{ post.engagement?.likeCount || 0 }} Like</span>
+                </button>
+                <a [routerLink]="['/post', post.id]" class="action-btn">
+                  <mat-icon>chat_bubble_outline</mat-icon>
+                  <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
+                </a>
+              } @else {
+                <a [routerLink]="['/news', post.id]" class="action-btn">
+                  <mat-icon>article</mat-icon>
+                  <span>Read details</span>
+                </a>
+              }
               <button type="button" class="action-btn" (click)="sharePost(post)">
                 <mat-icon>share</mat-icon>
                 <span>Share</span>
@@ -248,6 +255,48 @@ export class WebHomeFeedComponent implements OnInit {
   readonly activeFilter = signal('for_you');
   readonly posts = signal<WebPost[]>([]);
   readonly news = signal<WebNewsItem[]>([]);
+  readonly newsOnly = computed(() =>
+    this.news().filter((item) => {
+      const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? '').toLowerCase();
+      return !catLabel || catLabel === 'news' || catLabel === 'publisher news';
+    })
+  );
+  readonly feedPosts = computed<WebPost[]>(() => {
+    const directPosts = this.posts();
+    const directIds = new Set(directPosts.map((p) => p.id));
+    const filter = this.activeFilter();
+    const cmsFeedItems: WebPost[] = this.news()
+      .filter((item) => {
+        if (directIds.has(item.id)) return false;
+        const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? '').toLowerCase();
+        if (!catLabel || catLabel === 'news' || catLabel === 'publisher news') return false;
+        if (filter === 'community') return catLabel.includes('community') || catLabel.includes('guide') || catLabel.includes('editorial');
+        if (filter === 'public_info') return catLabel.includes('official') || catLabel.includes('service') || item.category === 'government';
+        if (filter === 'events') return catLabel.includes('event') || item.category === 'events';
+        if (filter === 'infrastructure') return item.category === 'infrastructure' || item.category === 'roads';
+        return true;
+      })
+      .map((item) => {
+        const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? item.category ?? 'update');
+        return {
+          id: item.id,
+          authorId: 'goa_connect_editorial',
+          authorSnapshot: {
+            displayName: item.publisherSnapshot?.name || item.sourceName || 'Goa Connect',
+            avatarUrl: null,
+          },
+          type: 'cms_feed',
+          body: item.excerpt ? `${item.headline}\n\n${item.excerpt}` : item.headline,
+          media: item.thumbnailUrl ? [{ url: item.thumbnailUrl, type: 'image' }] : [],
+          localityId: item.localityId || 'loc_in_ga',
+          localitySnapshot: item.localitySnapshot,
+          categoryTag: catLabel,
+          createdAt: item.sourcePublishedAt,
+          engagement: { likeCount: 0, commentCount: 0, shareCount: 0 },
+        };
+      });
+    return [...directPosts, ...cmsFeedItems].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  });
   readonly loading = signal(true);
   readonly loadingMore = signal(false);
   readonly hasMore = signal(false);
