@@ -19,6 +19,7 @@ import {
 } from '../src/lib/feedDiscoveryAndParser';
 import {
   DEFAULT_PUBLISHING_SETTINGS,
+  buildLocalityAlertFromNewsArticle,
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   detectDuplicateArticle,
@@ -28,6 +29,8 @@ import {
   evaluatePublisherReliability,
   clampCronWork,
   isNewsOnlyPublisherSource,
+  isPublicAlertPublisherSource,
+  isSyncableNewsOrAlertSource,
   matchConservativeGoaLocality,
   type NewsArticleRecord,
   type PublisherRecord,
@@ -164,6 +167,18 @@ async function runTests(): Promise<void> {
     assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'news_article', contentTypes: ['news', 'event'] }), false);
     assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'video', contentTypes: ['video'] }), false);
     assert.equal(isNewsOnlyPublisherSource({ contentClassification: 'podcast_audio', contentTypes: ['podcast'] }), false);
+    assert.equal(
+      isSyncableNewsOrAlertSource({ contentClassification: 'news_article', contentTypes: ['public_alert'] }),
+      true
+    );
+    assert.equal(
+      isSyncableNewsOrAlertSource({ contentClassification: 'news_article', contentTypes: ['government_notice'] }),
+      true
+    );
+    assert.equal(
+      isPublicAlertPublisherSource({ contentTypes: ['public_alert'] }),
+      true
+    );
     console.log('PASS: Cron source and article work limits are clamped');
   }
 
@@ -740,6 +755,46 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.equal(tokenCred.__firebaseUserToken, 'eyJ.fake.token');
     assert.equal(tokenCred.projectId, 'money-manager-b394e');
     console.log('PASS 7: Worker RBAC, trailing-slash normalization & SSRF rejection verified');
+
+    const alertProjection = buildLocalityAlertFromNewsArticle({
+      id: 'art_pwd_water_1',
+      publisherId: 'pub_pwd',
+      publisherName: 'PWD Goa',
+      publisherLogoUrl: null,
+      publisherVerified: true,
+      sourceId: 'src_pwd_alerts',
+      sourceType: 'rss',
+      externalArticleId: 'ext_1',
+      canonicalUrl: 'https://pwd.goa.gov.in/water-notice',
+      canonicalUrlHash: 'abcd1234abcd1234',
+      originalUrl: 'https://pwd.goa.gov.in/water-notice',
+      title: 'Water supply shutdown in Ponda on Dec 22',
+      description: 'Pipe maintenance works scheduled in Ponda wards.',
+      thumbnailUrl: null,
+      imageRightsStatus: 'source_link_only',
+      author: null,
+      categoryId: 'infrastructure',
+      categoryLabel: 'Infrastructure',
+      localityIds: ['loc_in_ga_sg_ponda'],
+      originalPublishedAt: 1700000000000,
+      importedAt: 1700000001000,
+      publishedAt: 1700000002000,
+      expiresAt: 1700086400000,
+      updatedAt: 1700000002000,
+      contentFingerprint: 'fp1234567890123456',
+      validationStatus: 'valid',
+      validationErrors: [],
+      publishingStatus: 'published',
+      reviewRequired: false,
+      rejectionReason: null,
+      isWithdrawn: false,
+    });
+    assert.equal(alertProjection['id'], 'pubalert_art_pwd_water_1');
+    assert.equal(alertProjection['severity'], 'warning');
+    assert.equal(alertProjection['active'], true);
+    assert.equal(alertProjection['expiresAt'], 1700086400000);
+    assert.equal(alertProjection['localityId'], 'loc_in_ga_sg_ponda');
+    console.log('PASS 8: Publisher news-to-alert projection & expiry preserved');
   }
 }
 

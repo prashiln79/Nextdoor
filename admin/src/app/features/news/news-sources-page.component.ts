@@ -413,8 +413,13 @@ export class NewsSourcesPageComponent implements OnInit {
   }
 
   isNewsOnlySource(source: PublisherSource): boolean {
-    return source.contentClassification === 'news_article' &&
-      (!source.contentTypes || (source.contentTypes.length === 1 && source.contentTypes[0] === 'news'));
+    return (
+      source.contentClassification === 'news_article' &&
+      (!source.contentTypes ||
+        source.contentTypes.every(
+          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+        ))
+    );
   }
 
   private buildAdapterConfig(): PublisherSourceAdapterConfig | undefined {
@@ -464,7 +469,9 @@ export class NewsSourcesPageComponent implements OnInit {
         title: tested.feedTitle || this.newFeedUrl.trim(),
         description: tested.feedDescription,
         syncFrequencyMinutes: this.newSyncMinutes,
-        autoSyncEnabled: this.newContentType === 'news' && tested.contentClassification === 'news_article',
+        autoSyncEnabled:
+          ['news', 'government_notice', 'public_alert'].includes(this.newContentType) &&
+          tested.contentClassification === 'news_article',
         isActive: true,
         discoveryStatus: 'confirmed',
         adapterConfig: this.buildAdapterConfig(),

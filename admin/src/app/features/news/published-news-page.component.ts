@@ -3,6 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -10,12 +11,20 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
-import type {
-  NewsArticle,
-  NewsCategory,
-  NewsItem,
-  NewsSourceType,
-  Publisher,
+import {
+  formatEpochToLocalDateInput,
+  formatEpochToLocalTimeInput,
+  getDeterministicPublisherAlertId,
+  inferAlertSeverityFromText,
+  isExpiredTimestamp,
+  resolveExpiryTimestampFromDate,
+  type AlertSeverity,
+  type LocalityAlert,
+  type NewsArticle,
+  type NewsCategory,
+  type NewsItem,
+  type NewsSourceType,
+  type Publisher,
 } from '../../shared';
 import { AdminNewsService } from './admin-news.service';
 import {
@@ -33,6 +42,7 @@ import {
     FormsModule,
     MatCardModule,
     MatButtonModule,
+    MatCheckboxModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
@@ -114,6 +124,16 @@ import {
           </mat-form-field>
 
           <mat-form-field appearance="outline">
+            <mat-label>Onboarded Publisher (optional)</mat-label>
+            <mat-select [(ngModel)]="manualForm.publisherId" (ngModelChange)="onManualPublisherChange($event)">
+              <mat-option value="">Custom / Goa Connect Official Desk</mat-option>
+              @for (pub of publishers; track pub.id) {
+                <mat-option [value]="pub.id">{{ pub.name }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
             <mat-label>Publisher Name</mat-label>
             <input matInput [(ngModel)]="manualForm.sourceName" />
           </mat-form-field>
@@ -122,6 +142,32 @@ import {
             <mat-label>Original Article / Official Source URL</mat-label>
             <input matInput [(ngModel)]="manualForm.sourceUrl" placeholder="https://..." />
           </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Hide after Date (optional)</mat-label>
+            <input matInput type="date" [(ngModel)]="manualForm.expiresDate" />
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Hide at Time (default 23:59)</mat-label>
+            <input matInput type="time" [(ngModel)]="manualForm.expiresTime" />
+          </mat-form-field>
+
+          <div class="span-2" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
+            <mat-checkbox [(ngModel)]="manualForm.alsoPublishAlert">
+              Also publish to Alerts &amp; Civic Advisories
+            </mat-checkbox>
+            @if (manualForm.alsoPublishAlert) {
+              <mat-form-field appearance="outline" style="min-width: 220px;">
+                <mat-label>Alert Severity</mat-label>
+                <mat-select [(ngModel)]="manualForm.alertSeverity">
+                  <mat-option value="advisory">Advisory</mat-option>
+                  <mat-option value="warning">Warning</mat-option>
+                  <mat-option value="emergency">Emergency</mat-option>
+                </mat-select>
+              </mat-form-field>
+            }
+          </div>
         </div>
 
         <button
@@ -149,6 +195,7 @@ import {
           <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
             <mat-option value="ACTIVE">Published (incl. Corrected)</mat-option>
             <mat-option value="published">Published Only</mat-option>
+            <mat-option value="expired">Expired (Hidden)</mat-option>
             <mat-option value="unpublished">Unpublished</mat-option>
             <mat-option value="archived">Archived</mat-option>
             <mat-option value="withdrawn">Withdrawn</mat-option>
@@ -164,6 +211,12 @@ import {
             }
           </mat-select>
         </mat-form-field>
+
+        <div style="display: flex; align-items: center;">
+          <mat-checkbox [(ngModel)]="hideExpired" (ngModelChange)="applyFilter()">
+            Hide expired items
+          </mat-checkbox>
+        </div>
       </div>
     </mat-card>
 
@@ -193,6 +246,25 @@ import {
                     <span class="badge neutral">Rev {{ art.revisionCount }}</span>
                   }
                   <span class="badge neutral">Image Rights: {{ art.imageRightsStatus }}</span>
+                  @if (art.expiresAt) {
+                    <span class="badge" [class]="isExpired(art.expiresAt) ? 'withdrawn' : 'status-corrected'">
+                      {{ isExpired(art.expiresAt) ? 'EXPIRED · Hidden since ' + formatTime(art.expiresAt) : 'Hides after ' + formatTime(art.expiresAt) }}
+                    </span>
+                  }
+                  @if (getAlertForArticle(art.id); as linkedAlert) {
+                    @if (!linkedAlert.active) {
+                      <span class="badge neutral">Alert Deactivated</span>
+                    } @else if (isExpired(linkedAlert.expiresAt)) {
+                      <span class="badge withdrawn">Alert Expired (Hidden)</span>
+                    } @else {
+                      <span class="badge verified">
+                        Alert: {{ linkedAlert.severity | uppercase }}
+                        @if (linkedAlert.expiresAt) {
+                          (until {{ formatTime(linkedAlert.expiresAt) }})
+                        }
+                      </span>
+                    }
+                  }
                 </div>
                 <div class="muted small-meta">
                   Original pub: {{ formatTime(art.originalPublishedAt) }} ·
@@ -258,6 +330,16 @@ import {
                     </mat-select>
                   </mat-form-field>
 
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide after Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="editDraft.expiresDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide at Time (default 23:59)</mat-label>
+                    <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
+                  </mat-form-field>
+
                   <mat-form-field appearance="outline" class="span-2">
                     <mat-label>Correction / Audit Note</mat-label>
                     <input matInput [(ngModel)]="editDraft.note" />
@@ -287,7 +369,85 @@ import {
               </div>
             }
 
+            @if (alertingId === art.id) {
+              <div class="editor-box">
+                <h3 style="margin: 0 0 10px; font-size: 15px;">
+                  {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from Published Story' }}
+                </h3>
+                <div class="grid-form">
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Alert Title (5-140 chars)</mat-label>
+                    <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Advisory Details (10-1000 chars)</mat-label>
+                    <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Severity</mat-label>
+                    <mat-select [(ngModel)]="alertDraft.severity">
+                      <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
+                      <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
+                      <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Target Goa Locality</mat-label>
+                    <mat-select [(ngModel)]="alertDraft.localityId">
+                      @for (loc of goaLocalities; track loc.id) {
+                        <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide after Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="alertDraft.expiresDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide at Time (default 23:59)</mat-label>
+                    <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
+                  </mat-form-field>
+                </div>
+
+                <div class="btn-row">
+                  <button
+                    mat-flat-button
+                    color="warn"
+                    type="button"
+                    [disabled]="busy"
+                    (click)="publishAsAlert(art)"
+                  >
+                    <mat-icon>campaign</mat-icon>
+                    Publish / Update Advisory Alert
+                  </button>
+                  @if (getAlertForArticle(art.id)?.active) {
+                    <button mat-stroked-button type="button" [disabled]="busy" (click)="hideLinkedAlert(art)">
+                      Hide Alert Now
+                    </button>
+                  }
+                  <button mat-button type="button" [disabled]="busy" (click)="alertingId = null">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            }
+
             <div class="card-actions">
+              <button
+                mat-stroked-button
+                color="warn"
+                type="button"
+                [disabled]="busy"
+                (click)="toggleAlertPanel(art)"
+              >
+                <mat-icon>notifications_active</mat-icon>
+                {{ getAlertForArticle(art.id)?.active ? 'Edit Advisory Alert' : 'Create Alert / Advisory' }}
+              </button>
               @if (art.publishingStatus === 'published') {
                 <button mat-button type="button" [disabled]="busy" (click)="applyAction(art, 'unpublish', false)">
                   Unpublish
@@ -332,7 +492,11 @@ import {
                 <strong>{{ item.headline }}</strong>
                 <div class="muted small-meta">
                   {{ item.publisherSnapshot.name }} · {{ item.localitySnapshot.name }} ·
-                  status: {{ item.status }} · {{ formatTime(item.sourcePublishedAt) }}
+                  status: {{ item.status }}
+                  @if (item.expiresAt) {
+                    · {{ isExpired(item.expiresAt) ? 'EXPIRED (Hidden)' : 'Hides ' + formatTime(item.expiresAt) }}
+                  }
+                  · {{ formatTime(item.sourcePublishedAt) }}
                 </div>
               </div>
               <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
@@ -425,10 +589,12 @@ export class PublishedNewsPageComponent implements OnInit {
   filteredArticles: NewsArticle[] = [];
   legacyPublicItems: NewsItem[] = [];
   publishers: Publisher[] = [];
+  linkedAlerts: Record<string, LocalityAlert> = {};
 
   searchText = '';
   statusFilter = 'ACTIVE';
   publisherFilter = 'ALL';
+  hideExpired = false;
 
   editingId: string | null = null;
   editDraft = {
@@ -436,7 +602,19 @@ export class PublishedNewsPageComponent implements OnInit {
     description: '',
     categoryId: 'goa_news' as NewsCategory,
     localityIds: ['loc_in_ga'] as string[],
+    expiresDate: '',
+    expiresTime: '',
     note: '',
+  };
+
+  alertingId: string | null = null;
+  alertDraft = {
+    title: '',
+    body: '',
+    severity: 'advisory' as AlertSeverity,
+    localityId: 'loc_in_ga',
+    expiresDate: '',
+    expiresTime: '',
   };
 
   manualForm = {
@@ -444,9 +622,14 @@ export class PublishedNewsPageComponent implements OnInit {
     excerpt: '',
     category: 'goa_news' as NewsCategory,
     sourceType: 'official' as NewsSourceType,
+    publisherId: '',
     localityId: 'loc_in_ga',
     sourceName: 'Goa Connect Official Desk',
     sourceUrl: 'https://goa.gov.in',
+    expiresDate: '',
+    expiresTime: '',
+    alsoPublishAlert: false,
+    alertSeverity: 'advisory' as AlertSeverity,
   };
 
   async ngOnInit(): Promise<void> {
@@ -457,14 +640,16 @@ export class PublishedNewsPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [articles, publishers, legacy] = await Promise.all([
+      const [articles, publishers, legacy, alerts] = await Promise.all([
         this.newsService.fetchArticles(),
         this.newsService.fetchPublishers(),
         this.newsService.fetchLegacyPublicNews(),
+        this.newsService.fetchPublisherLinkedAlerts().catch(() => ({} as Record<string, LocalityAlert>)),
       ]);
       this.articles = articles;
       this.publishers = publishers;
       this.legacyPublicItems = legacy;
+      this.linkedAlerts = alerts;
       this.applyFilter();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed to load published news', 'Close', {
@@ -478,8 +663,13 @@ export class PublishedNewsPageComponent implements OnInit {
 
   applyFilter(): void {
     const q = this.searchText.trim().toLowerCase();
+    const now = Date.now();
     this.filteredArticles = this.articles.filter((a) => {
-      if (this.statusFilter === 'ACTIVE') {
+      const articleExpired = isExpiredTimestamp(a.expiresAt, now);
+      if (this.hideExpired && articleExpired) return false;
+      if (this.statusFilter === 'expired') {
+        if (!articleExpired) return false;
+      } else if (this.statusFilter === 'ACTIVE') {
         if (a.publishingStatus !== 'published') return false;
       } else if (a.publishingStatus !== this.statusFilter) {
         return false;
@@ -531,6 +721,7 @@ export class PublishedNewsPageComponent implements OnInit {
       this.cdr.detectChanges();
       return;
     }
+    this.alertingId = null;
     this.editingId = art.id;
     this.editDraft = {
       title: art.title ?? '',
@@ -541,9 +732,107 @@ export class PublishedNewsPageComponent implements OnInit {
           ? art.localityIds
           : ['loc_in_ga']),
       ],
+      expiresDate: formatEpochToLocalDateInput(art.expiresAt),
+      expiresTime: formatEpochToLocalTimeInput(art.expiresAt),
       note: '',
     };
     this.cdr.detectChanges();
+  }
+
+  isExpired(ms: number | null | undefined): boolean {
+    return isExpiredTimestamp(ms);
+  }
+
+  getAlertForArticle(articleId: string): LocalityAlert | null {
+    return this.linkedAlerts[getDeterministicPublisherAlertId(articleId)] ?? null;
+  }
+
+  onManualPublisherChange(pubId: string): void {
+    const pub = this.publishers.find((p) => p.id === pubId);
+    if (!pub) return;
+    this.manualForm.sourceName = pub.name;
+    if (pub.websiteUrl) this.manualForm.sourceUrl = pub.websiteUrl;
+    if (pub.allowedLocalities?.length) this.manualForm.localityId = pub.allowedLocalities[0];
+    if (pub.type === 'government_department' || pub.type === 'local_authority' || pub.type === 'official') {
+      this.manualForm.sourceType = 'official';
+    } else {
+      this.manualForm.sourceType = 'publisher';
+    }
+  }
+
+  toggleAlertPanel(art: NewsArticle): void {
+    if (this.alertingId === art.id) {
+      this.alertingId = null;
+      this.cdr.detectChanges();
+      return;
+    }
+    this.editingId = null;
+    this.alertingId = art.id;
+    const existingAlert = this.getAlertForArticle(art.id);
+    const baseExpiry = existingAlert?.expiresAt ?? art.expiresAt ?? null;
+    this.alertDraft = {
+      title: existingAlert?.title ?? art.title.slice(0, 140),
+      body: existingAlert?.body ?? (art.description || art.title),
+      severity:
+        existingAlert?.severity ??
+        inferAlertSeverityFromText(`${art.title} ${art.description}`),
+      localityId: existingAlert?.localityId ?? art.localityIds?.[0] ?? 'loc_in_ga',
+      expiresDate: formatEpochToLocalDateInput(baseExpiry),
+      expiresTime: formatEpochToLocalTimeInput(baseExpiry),
+    };
+    this.cdr.detectChanges();
+  }
+
+  async publishAsAlert(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const expiresAt = resolveExpiryTimestampFromDate(
+        this.alertDraft.expiresDate,
+        this.alertDraft.expiresTime
+      );
+      const res = await this.newsService.publishArticleAsAlert(art.id, {
+        title: this.alertDraft.title,
+        body: this.alertDraft.body,
+        severity: this.alertDraft.severity,
+        localityId: this.alertDraft.localityId,
+        expiresAt,
+        newsExpiresAt: expiresAt,
+      });
+      this.linkedAlerts = { ...this.linkedAlerts, [res.alert.id]: res.alert };
+      this.articles = this.articles.map((item) =>
+        item.id === res.article.id ? res.article : item
+      );
+      this.applyFilter();
+      this.alertingId = null;
+      this.snack.open('Published to Alerts & Civic Advisories.', 'OK', { duration: 3500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Alert publish failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async hideLinkedAlert(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const deactivated = await this.newsService.deactivateArticleAlert(art.id);
+      if (deactivated) {
+        this.linkedAlerts = { ...this.linkedAlerts, [deactivated.id]: deactivated };
+      }
+      this.snack.open('Alert hidden from Alerts & Civic Advisories.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not hide alert', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async applyAction(
@@ -570,6 +859,10 @@ export class PublishedNewsPageComponent implements OnInit {
               categoryId: this.editDraft.categoryId,
               categoryLabel: catOpt?.label ?? art.categoryLabel,
               localityIds: this.editDraft.localityIds,
+              expiresAt: resolveExpiryTimestampFromDate(
+                this.editDraft.expiresDate,
+                this.editDraft.expiresTime
+              ),
               note: this.editDraft.note || undefined,
             }
           : {}),
@@ -577,9 +870,12 @@ export class PublishedNewsPageComponent implements OnInit {
       this.articles = this.articles.map((item) => (item.id === updated.id ? updated : item));
       this.applyFilter();
       this.editingId = null;
-      this.legacyPublicItems = await this.newsService
-        .fetchLegacyPublicNews()
-        .catch(() => this.legacyPublicItems);
+      const [legacy, alerts] = await Promise.all([
+        this.newsService.fetchLegacyPublicNews().catch(() => this.legacyPublicItems),
+        this.newsService.fetchPublisherLinkedAlerts().catch(() => this.linkedAlerts),
+      ]);
+      this.legacyPublicItems = legacy;
+      this.linkedAlerts = alerts;
       this.snack.open(`Story updated (${action}).`, 'OK', { duration: 3000 });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Operation failed', 'Close', {
@@ -595,6 +891,10 @@ export class PublishedNewsPageComponent implements OnInit {
     this.busy = true;
     this.cdr.detectChanges();
     try {
+      const expiresAt = resolveExpiryTimestampFromDate(
+        this.manualForm.expiresDate,
+        this.manualForm.expiresTime
+      );
       await this.adminData.publishNewsItem({
         headline: this.manualForm.headline.trim(),
         excerpt: this.manualForm.excerpt.trim(),
@@ -604,16 +904,30 @@ export class PublishedNewsPageComponent implements OnInit {
             ? 'official_update'
             : 'verified_news',
         sourceType: this.manualForm.sourceType,
-        publisherId: null,
+        publisherId: this.manualForm.publisherId || null,
         localityId: this.manualForm.localityId,
         sourceName: this.manualForm.sourceName.trim(),
         sourceUrl: this.manualForm.sourceUrl.trim(),
         thumbnailUrl: null,
+        expiresAt,
+        alsoPublishAlert: this.manualForm.alsoPublishAlert
+          ? {
+              severity: this.manualForm.alertSeverity,
+              expiresAt,
+            }
+          : null,
       });
       this.manualForm.headline = '';
       this.manualForm.excerpt = '';
+      this.manualForm.expiresDate = '';
+      this.manualForm.expiresTime = '';
+      this.manualForm.alsoPublishAlert = false;
       this.showManualForm = false;
-      this.snack.open('Manual story published.', 'OK', { duration: 3000 });
+      this.snack.open(
+        this.manualForm.alsoPublishAlert ? 'Story & Advisory Alert published.' : 'Manual story published.',
+        'OK',
+        { duration: 3000 }
+      );
       await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Manual publish failed', 'Close', {

@@ -31,6 +31,7 @@ import {
 import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
+  isExpiredTimestamp,
   type LocalitySnapshot,
   type NewsCategory,
 } from '../../shared';
@@ -85,6 +86,7 @@ export interface WebNewsItem {
   localityAncestors?: string[];
   localitySnapshot?: LocalitySnapshot;
   sourcePublishedAt: number;
+  expiresAt?: number | null;
   status?: string;
   isWithdrawn?: boolean;
   engagement?: { likeCount?: number; commentCount?: number; shareCount?: number };
@@ -163,7 +165,9 @@ export class WebDataService {
 
   getCachedNews(localityId: string, category?: string): WebNewsItem[] {
     const scopeKey = `${localityId}:${category ?? 'all'}`;
-    return this.store.selectSignal(selectNewsCacheForScope(scopeKey))()?.items ?? [];
+    const items = this.store.selectSignal(selectNewsCacheForScope(scopeKey))()?.items ?? [];
+    const now = Date.now();
+    return items.filter((item) => !isExpiredTimestamp(item.expiresAt, now));
   }
 
   getCachedEvents(): WebEventItem[] {
@@ -318,7 +322,12 @@ export class WebDataService {
     if (!params.cursor && !params.forceRefresh) {
       const cached = this.store.selectSignal(selectNewsCacheForScope(scopeKey))();
       if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.news) {
-        return { items: cached.items, cursor: null, hasMore: false };
+        const now = Date.now();
+        return {
+          items: cached.items.filter((item) => !isExpiredTimestamp(item.expiresAt, now)),
+          cursor: null,
+          hasMore: false,
+        };
       }
     }
 
@@ -350,10 +359,12 @@ export class WebDataService {
       .replace(/\btown\b|\btaluka\b/g, '')
       .trim();
 
+    const now = Date.now();
     const baseItems = docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
       .filter((item) => {
         if (item.isWithdrawn) return false;
+        if (isExpiredTimestamp(item.expiresAt, now)) return false;
         if (item.status && item.status !== 'published' && item.status !== 'corrected') return false;
         if (params.category && params.category !== 'all') {
           if (params.category === 'local_news') {
@@ -407,12 +418,13 @@ export class WebDataService {
   async fetchNewsById(newsId: string): Promise<WebNewsItem | null> {
     const cached = this.store.selectSignal(selectNewsDetailById(newsId))();
     if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.detail) {
-      return cached.item;
+      return isExpiredTimestamp(cached.item.expiresAt) ? null : cached.item;
     }
     await this.auth.ensureSignedInOrGuest();
     const snap = await getDoc(adminDoc(this.firebase.db, 'news', newsId));
     if (!snap.exists()) return null;
     const item = { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
+    if (isExpiredTimestamp(item.expiresAt)) return null;
     this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
     return item;
   }

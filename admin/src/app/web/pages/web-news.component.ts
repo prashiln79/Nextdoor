@@ -3,7 +3,7 @@ import { Component, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { NEWS_CATEGORIES } from '../../shared';
+import { NEWS_CATEGORIES, isExpiredTimestamp } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebDataService, type WebComment, type WebNewsItem } from '../services/web-data.service';
 
@@ -166,8 +166,10 @@ export class WebNewsComponent implements OnInit {
       'editorial original',
       'event',
     ]);
+    const now = Date.now();
     this.items.set(
       list.filter((item) => {
+        if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
         const catLabel = String(
           (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
         )

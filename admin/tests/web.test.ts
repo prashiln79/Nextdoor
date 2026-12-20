@@ -21,6 +21,12 @@ import {
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
+  buildLocalityAlertFromNewsInput,
+  buildLocalitySnapshot,
+  getDeterministicPublisherAlertId,
+  inferAlertSeverityFromText,
+  isExpiredTimestamp,
+  resolveExpiryTimestampFromDate,
 } from '../src/app/shared';
 
 console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
@@ -175,4 +181,37 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.ok(sitemap.includes('/marketplace'));
   assert.ok(sitemap.includes('/public-agencies'));
   console.log('PASS 4: SEO robots.txt and sitemap.xml verified');
+}
+
+// 5. Publisher-created Alerts & Expiry Date filtering
+{
+  const expiresAt = resolveExpiryTimestampFromDate('2026-12-20');
+  assert.ok(expiresAt !== null);
+  const duringSameDay = new Date(2026, 11, 20, 20, 0, 0).getTime();
+  const afterDatePassed = new Date(2026, 11, 21, 0, 0, 1).getTime();
+  assert.equal(isExpiredTimestamp(expiresAt, duringSameDay), false);
+  assert.equal(isExpiredTimestamp(expiresAt, afterDatePassed), true);
+  assert.equal(isExpiredTimestamp(null, afterDatePassed), false);
+
+  const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+  const ponda = seedById.get('loc_in_ga_sg_ponda')!;
+  const alertId = getDeterministicPublisherAlertId('art_test_ponda_water');
+  assert.equal(alertId, 'pubalert_art_test_ponda_water');
+  const alert = buildLocalityAlertFromNewsInput({
+    alertId,
+    title: 'Scheduled Water Supply Shutdown in Ponda',
+    body: 'PWD maintenance affecting Ponda wards until evening.',
+    publisherName: 'Digital Goa',
+    severity: inferAlertSeverityFromText('Scheduled Water Supply Shutdown in Ponda'),
+    localityNode: ponda,
+    snapshot: buildLocalitySnapshot(ponda, seedById),
+    expiresAt,
+    createdBy: 'staff_1',
+    nowMs: duringSameDay,
+  });
+  assert.equal(alert.severity, 'warning');
+  assert.equal(alert.active, true);
+  assert.ok(alert.body.includes('Source: Digital Goa'));
+  assert.equal(alert.expiresAt, expiresAt);
+  console.log('PASS 5: Publisher alert builder & expiry date filtering verified');
 }

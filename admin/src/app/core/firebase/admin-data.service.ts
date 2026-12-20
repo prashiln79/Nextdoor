@@ -13,7 +13,10 @@ import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
   REMOTE_CONFIG_DEFAULTS,
+  buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
+  getDeterministicPublisherAlertId,
+  isExpiredTimestamp,
   isValidCitizenReportTransition,
   normalizeGuestAccessConfig,
   type AlertSeverity,
@@ -381,6 +384,13 @@ export class AdminDataService {
     sourceUrl: string;
     thumbnailUrl: string | null;
     localityId: string;
+    expiresAt?: number | null;
+    alsoPublishAlert?: {
+      severity: AlertSeverity;
+      expiresAt?: number | null;
+      title?: string;
+      body?: string;
+    } | null;
   }): Promise<NewsItem> {
     const now = Date.now();
     const uid = this.fb.auth.currentUser?.uid ?? 'admin';
@@ -388,6 +398,7 @@ export class AdminDataService {
     const node = seedById.get(input.localityId) ?? seedById.get('loc_in_ga')!;
     const snapshot = buildLocalitySnapshot(node, seedById);
     const newsId = `news_${now}_${Math.floor(Math.random() * 1000)}`;
+    const newsExpiresAt = input.expiresAt ?? null;
 
     const item: NewsItem = {
       id: newsId,
@@ -411,14 +422,44 @@ export class AdminDataService {
       localitySnapshot: snapshot,
       sourcePublishedAt: now,
       ingestedAt: now,
+      ...(newsExpiresAt !== null ? { expiresAt: newsExpiresAt } : {}),
       status: 'published',
       engagement: { likeCount: 0, commentCount: 0, shareCount: 0, bookmarkCount: 0 },
       createdAt: now,
       updatedAt: now,
     };
 
-    await setDoc(adminDoc(this.fb.db, 'news', newsId), item);
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'news', newsId), item);
+    if (input.alsoPublishAlert) {
+      const alertId = getDeterministicPublisherAlertId(newsId);
+      const alert = buildLocalityAlertFromNewsInput({
+        alertId,
+        title: input.alsoPublishAlert.title ?? item.headline,
+        body: input.alsoPublishAlert.body ?? item.excerpt,
+        publisherName: item.sourceName,
+        severity: input.alsoPublishAlert.severity,
+        localityNode: node,
+        snapshot,
+        expiresAt:
+          input.alsoPublishAlert.expiresAt !== undefined
+            ? input.alsoPublishAlert.expiresAt
+            : newsExpiresAt,
+        createdBy: uid,
+        nowMs: now,
+      });
+      batch.set(adminDoc(this.fb.db, 'localityAlerts', alertId), alert);
+    }
+    await batch.commit();
     await this.writeAuditLog('news_published', 'news', newsId, item.headline);
+    if (input.alsoPublishAlert) {
+      await this.writeAuditLog(
+        'locality_alert_published',
+        'localityAlert',
+        getDeterministicPublisherAlertId(newsId),
+        item.headline
+      );
+    }
     return item;
   }
 
@@ -1175,41 +1216,69 @@ export class AdminDataService {
   }
 
   async publishLocalityAlert(input: {
+    alertId?: string;
     localityId: string;
     title: string;
     body: string;
     severity: AlertSeverity;
-    expiresInHours: number | null;
+    expiresInHours?: number | null;
+    expiresAt?: number | null;
   }): Promise<LocalityAlert> {
     const now = Date.now();
     const uid = this.fb.auth.currentUser?.uid ?? 'admin';
     const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
     const node = seedById.get(input.localityId) ?? seedById.get('loc_in_ga')!;
     const snapshot = buildLocalitySnapshot(node, seedById);
-    const id = `alert_${now}`;
+    const id = input.alertId?.trim() || `alert_${now}`;
+    const resolvedExpiresAt =
+      input.expiresAt !== undefined
+        ? input.expiresAt
+        : input.expiresInHours
+          ? now + input.expiresInHours * 3600_000
+          : null;
 
-    const alert: LocalityAlert = {
-      id,
-      localityId: node.id,
-      localityAncestors: [...node.ancestors],
-      localitySnapshot: snapshot,
-      title: input.title.trim(),
-      body: input.body.trim(),
+    const alert = buildLocalityAlertFromNewsInput({
+      alertId: id,
+      title: input.title,
+      body: input.body,
       severity: input.severity,
-      active: true,
-      expiresAt: input.expiresInHours ? now + input.expiresInHours * 3600_000 : null,
+      localityNode: node,
+      snapshot,
+      expiresAt: resolvedExpiresAt,
       createdBy: uid,
-      createdAt: now,
-    };
+      nowMs: now,
+    });
 
-    await setDoc(adminDoc(this.fb.db, 'localityAlerts', id), alert);
-    await this.writeAuditLog('locality_alert_published', 'localityAlert', id, alert.title);
+    await setDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), alert);
+    await this.writeAuditLog('locality_alert_published', 'localityAlert', alert.id, alert.title);
     return alert;
   }
 
   async deactivateLocalityAlert(alert: LocalityAlert): Promise<void> {
     await updateDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
     await this.writeAuditLog('locality_alert_deactivated', 'localityAlert', alert.id, alert.title);
+  }
+
+  async deactivateExpiredLocalityAlerts(): Promise<number> {
+    const alerts = await this.fetchLocalityAlerts();
+    const now = Date.now();
+    const expiredActive = alerts.filter(
+      (a) => a.active && isExpiredTimestamp(a.expiresAt, now)
+    );
+    if (expiredActive.length === 0) return 0;
+
+    const batch = writeBatch(this.fb.db);
+    for (const alert of expiredActive) {
+      batch.update(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
+    }
+    await batch.commit();
+    await this.writeAuditLog(
+      'locality_alerts_expired_cleanup',
+      'localityAlert',
+      expiredActive[0].id,
+      `Deactivated ${expiredActive.length} expired alert(s)`
+    );
+    return expiredActive.length;
   }
 
   // ── Localities & App Settings ───────────────────────────────────────────

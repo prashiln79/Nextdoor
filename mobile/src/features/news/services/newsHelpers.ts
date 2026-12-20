@@ -1,4 +1,5 @@
 import {
+  isExpiredTimestamp,
   resolveCanonicalLocalityId,
   type NewsCategory,
   type NewsItem,
@@ -71,9 +72,14 @@ export const NEWS_SOURCE_TYPE_LABELS: Record<NewsSourceType, string> = {
 };
 
 export function shouldShowNewsInPublicFeed(
-  article: Pick<NewsItem, 'status' | 'isWithdrawn'>
+  article: Pick<NewsItem, 'status' | 'isWithdrawn' | 'expiresAt'>,
+  nowMs = Date.now()
 ): boolean {
-  return !article.isWithdrawn && (article.status === 'published' || article.status === 'corrected');
+  return (
+    !article.isWithdrawn &&
+    !isExpiredTimestamp(article.expiresAt, nowMs) &&
+    (article.status === 'published' || article.status === 'corrected')
+  );
 }
 
 export function sortNewsArticles(items: readonly NewsItem[]): NewsItem[] {

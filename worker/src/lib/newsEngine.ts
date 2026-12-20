@@ -194,6 +194,25 @@ export function isNewsOnlyPublisherSource(
   );
 }
 
+export function isSyncableNewsOrAlertSource(
+  source: Pick<PublisherSourceRecord, 'contentClassification' | 'contentTypes'>
+): boolean {
+  return (
+    source.contentClassification === 'news_article' &&
+    (!source.contentTypes ||
+      source.contentTypes.length === 0 ||
+      source.contentTypes.every(
+        (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+      ))
+  );
+}
+
+export function isPublicAlertPublisherSource(
+  source: Pick<PublisherSourceRecord, 'contentTypes'>
+): boolean {
+  return Array.isArray(source.contentTypes) && source.contentTypes.includes('public_alert');
+}
+
 export interface GoaLocalityHint {
   id: string;
   name: string;
@@ -594,6 +613,7 @@ export interface NewsArticleRecord {
   originalPublishedAt: number;
   importedAt: number;
   publishedAt: number | null;
+  expiresAt?: number | null;
   updatedAt: number;
   contentFingerprint: string;
   validationStatus: 'valid' | 'warning' | 'failed' | 'duplicate';
@@ -1408,6 +1428,7 @@ export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Reco
     },
     sourcePublishedAt: article.originalPublishedAt,
     ingestedAt: article.importedAt,
+    ...(article.expiresAt !== undefined ? { expiresAt: article.expiresAt } : {}),
     status: 'published',
     isWithdrawn: article.isWithdrawn,
     engagement: {
@@ -1418,6 +1439,89 @@ export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Reco
     },
     createdAt: article.publishedAt ?? article.importedAt,
     updatedAt: article.updatedAt,
+  };
+}
+
+export function getDeterministicPublisherAlertId(articleId: string): string {
+  const safe = articleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+  return `pubalert_${safe || 'item'}`;
+}
+
+export function inferAlertSeverityFromNewsText(
+  text: string
+): 'advisory' | 'warning' | 'emergency' {
+  const lower = text.toLowerCase();
+  if (
+    /\b(red alert|cyclone|evacuat|flood|landslide|curfew|emergency|wildfire|explosion|major accident)\b/.test(
+      lower
+    )
+  ) {
+    return 'emergency';
+  }
+  if (
+    /\b(power outage|power cut|electricity|shutdown|water supply|road closed|diversion|orange alert|yellow alert|heavy rain|warning|alert|advisory|disruption|closure)\b/.test(
+      lower
+    )
+  ) {
+    return 'warning';
+  }
+  return 'advisory';
+}
+
+export function buildLocalityAlertFromNewsArticle(
+  article: NewsArticleRecord,
+  options?: {
+    localityId?: string;
+    severity?: 'advisory' | 'warning' | 'emergency';
+    title?: string;
+    body?: string;
+    expiresAt?: number | null;
+    actorUid?: string;
+    nowMs?: number;
+  }
+): Record<string, unknown> {
+  const now = options?.nowMs ?? Date.now();
+  const targetLocId = options?.localityId || article.localityIds[0] || GOA_STATE_LOC.id;
+  const matchedLoc = resolveLocalityHintById(targetLocId);
+  let cleanTitle = (options?.title?.trim() || article.title).slice(0, 140);
+  if (cleanTitle.length < 5) {
+    cleanTitle = `${cleanTitle || 'Alert'} Advisory`.slice(0, 140);
+  }
+  let cleanBody = (options?.body?.trim() || article.description || article.title).trim();
+  const pubName = article.publisherName.trim();
+  if (pubName && !cleanBody.toLowerCase().includes(pubName.toLowerCase())) {
+    const suffix = ` — Source: ${pubName}`;
+    if (cleanBody.length + suffix.length <= 1000) {
+      cleanBody = `${cleanBody}${suffix}`;
+    }
+  }
+  if (cleanBody.length < 10) {
+    cleanBody = `${cleanTitle} (${pubName || 'Goa Connect Advisory'})`.trim();
+  }
+  if (cleanBody.length < 10) {
+    cleanBody = cleanBody.padEnd(10, '.');
+  }
+  const severity =
+    options?.severity ?? inferAlertSeverityFromNewsText(`${cleanTitle} ${cleanBody}`);
+  return {
+    id: getDeterministicPublisherAlertId(article.id),
+    localityId: matchedLoc.id,
+    localityAncestors: matchedLoc.ancestors.slice(0, 6),
+    localitySnapshot: {
+      id: matchedLoc.id,
+      name: matchedLoc.name,
+      level: matchedLoc.level,
+      ...(matchedLoc.talukaName ? { talukaName: matchedLoc.talukaName } : {}),
+      ...(matchedLoc.districtName ? { districtName: matchedLoc.districtName } : {}),
+      stateName: 'Goa',
+    },
+    title: cleanTitle,
+    body: cleanBody.slice(0, 1000),
+    severity,
+    active: true,
+    expiresAt: options?.expiresAt !== undefined ? options.expiresAt : article.expiresAt ?? null,
+    createdBy: options?.actorUid ?? `publisher:${article.publisherId}`.slice(0, 128),
+    createdAt: article.publishedAt ?? now,
   };
 }
 
@@ -1724,6 +1828,15 @@ export async function syncPublisherSource(params: {
             articleId,
             buildPublicNewsItemFromArticle(articleDoc)
           );
+          if (isPublicAlertPublisherSource(params.source)) {
+            const alertDoc = buildLocalityAlertFromNewsArticle(articleDoc);
+            await firestoreSetDoc(
+              params.saJson,
+              'localityAlerts',
+              String(alertDoc['id']),
+              alertDoc
+            );
+          }
           published += 1;
         } else if (decision.publishingStatus === 'queued') {
           queued += 1;
@@ -1952,7 +2065,7 @@ export async function runScheduledNewsSyncCycle(params: {
   for (const source of orderedSources) {
     if (sourcesSynced >= maxSources) break;
     if (!source.isActive || !source.autoSyncEnabled) continue;
-    if (!isNewsOnlyPublisherSource(source)) continue;
+    if (!isSyncableNewsOrAlertSource(source)) continue;
     if (params.triggerType === 'cron') {
       if (source.backoffUntil && now < source.backoffUntil) continue;
       if (source.nextSyncAt && now < source.nextSyncAt) continue;
@@ -1997,6 +2110,63 @@ export async function runScheduledNewsSyncCycle(params: {
     totalPublished,
     totalQueued,
   };
+}
+
+export async function expireStaleAlertsAndNews(
+  saJson: string,
+  now = Date.now()
+): Promise<{ expiredAlerts: number; expiredNews: number }> {
+  const [alerts, newsItems] = await Promise.all([
+    firestoreListCollection<{ id?: string; active?: boolean; expiresAt?: number | null }>(
+      saJson,
+      'localityAlerts',
+      60
+    ).catch(() => []),
+    firestoreListCollection<{
+      id?: string;
+      status?: string;
+      expiresAt?: number | null;
+    }>(saJson, 'news', 80).catch(() => []),
+  ]);
+
+  let expiredAlerts = 0;
+  for (const alert of alerts) {
+    if (
+      alert.id &&
+      alert.active === true &&
+      typeof alert.expiresAt === 'number' &&
+      alert.expiresAt > 0 &&
+      alert.expiresAt <= now
+    ) {
+      await firestorePatchDoc(saJson, 'localityAlerts', alert.id, { active: false }).catch(
+        () => undefined
+      );
+      expiredAlerts += 1;
+    }
+  }
+
+  let expiredNews = 0;
+  for (const item of newsItems) {
+    if (
+      item.id &&
+      (item.status === 'published' || item.status === 'corrected') &&
+      typeof item.expiresAt === 'number' &&
+      item.expiresAt > 0 &&
+      item.expiresAt <= now
+    ) {
+      await firestorePatchDoc(saJson, 'news', item.id, {
+        status: 'removed',
+        updatedAt: now,
+      }).catch(() => undefined);
+      await firestorePatchDoc(saJson, 'newsArticles', item.id, {
+        publishingStatus: 'archived',
+        updatedAt: now,
+      }).catch(() => undefined);
+      expiredNews += 1;
+    }
+  }
+
+  return { expiredAlerts, expiredNews };
 }
 
 export function clampCronWork(maxSources: number, maxArticlesPerSource: number): {

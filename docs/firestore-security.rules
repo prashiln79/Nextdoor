@@ -329,6 +329,48 @@ service cloud.firestore {
         (list.size() < 10 || isValidString(list[9], minLen, maxLen));
     }
 
+    function isValidStringList20(list, minSize, maxSize, minLen, maxLen) {
+      return list is list &&
+        list.size() >= minSize &&
+        list.size() <= maxSize &&
+        (list.size() < 1 || isValidString(list[0], minLen, maxLen)) &&
+        (list.size() < 2 || isValidString(list[1], minLen, maxLen)) &&
+        (list.size() < 3 || isValidString(list[2], minLen, maxLen)) &&
+        (list.size() < 4 || isValidString(list[3], minLen, maxLen)) &&
+        (list.size() < 5 || isValidString(list[4], minLen, maxLen)) &&
+        (list.size() < 6 || isValidString(list[5], minLen, maxLen)) &&
+        (list.size() < 7 || isValidString(list[6], minLen, maxLen)) &&
+        (list.size() < 8 || isValidString(list[7], minLen, maxLen)) &&
+        (list.size() < 9 || isValidString(list[8], minLen, maxLen)) &&
+        (list.size() < 10 || isValidString(list[9], minLen, maxLen)) &&
+        (list.size() < 11 || isValidString(list[10], minLen, maxLen)) &&
+        (list.size() < 12 || isValidString(list[11], minLen, maxLen)) &&
+        (list.size() < 13 || isValidString(list[12], minLen, maxLen)) &&
+        (list.size() < 14 || isValidString(list[13], minLen, maxLen)) &&
+        (list.size() < 15 || isValidString(list[14], minLen, maxLen)) &&
+        (list.size() < 16 || isValidString(list[15], minLen, maxLen)) &&
+        (list.size() < 17 || isValidString(list[16], minLen, maxLen)) &&
+        (list.size() < 18 || isValidString(list[17], minLen, maxLen)) &&
+        (list.size() < 19 || isValidString(list[18], minLen, maxLen)) &&
+        (list.size() < 20 || isValidString(list[19], minLen, maxLen));
+    }
+
+    function isValidUrlList10(list, minSize, maxSize) {
+      return list is list &&
+        list.size() >= minSize &&
+        list.size() <= maxSize &&
+        (list.size() < 1 || isValidUrl(list[0])) &&
+        (list.size() < 2 || isValidUrl(list[1])) &&
+        (list.size() < 3 || isValidUrl(list[2])) &&
+        (list.size() < 4 || isValidUrl(list[3])) &&
+        (list.size() < 5 || isValidUrl(list[4])) &&
+        (list.size() < 6 || isValidUrl(list[5])) &&
+        (list.size() < 7 || isValidUrl(list[6])) &&
+        (list.size() < 8 || isValidUrl(list[7])) &&
+        (list.size() < 9 || isValidUrl(list[8])) &&
+        (list.size() < 10 || isValidUrl(list[9]));
+    }
+
     // ===============================================================
     // Live App Settings & Feature Flag Helpers
     // ===============================================================
@@ -819,7 +861,9 @@ service cloud.firestore {
           'approvedLocalityIds', 'ownerUserIds', 'rssFeedUrl', 'rssApproved',
           'isVerified', 'status', 'verificationStatus', 'trustLevel', 'trustScore',
           'publishingMode', 'autoPublishEnabled', 'maxArticlesPerSync',
-          'allowedCategories', 'allowedLocalities', 'connectedSourcesCount',
+          'allowedCategories', 'allowedLocalities', 'languages',
+          'supportedContentTypes', 'supportedContentFormats',
+          'verificationEvidenceUrls', 'connectedSourcesCount',
           'importedArticleCount', 'publishedArticleCount',
           'lastSuccessfulSyncAt', 'lastAttemptedSyncAt', 'qualityMetrics',
           'approvedBy', 'approvedAt', 'lastReviewedAt', 'isActive',
@@ -828,7 +872,7 @@ service cloud.firestore {
         data.id == pubId &&
         isValidString(data.id, 2, 120) &&
         isValidString(data.name, 2, 120) &&
-        data.type in ['organization', 'journalist', 'official', 'news_agency', 'community_media'] &&
+        isValidString(data.type, 1, 80) &&
         isValidNullableUrl(data.logoUrl) &&
         isValidString(data.bio, 0, 500) &&
         (!('description' in data) || isValidString(data.description, 0, 1000)) &&
@@ -845,7 +889,7 @@ service cloud.firestore {
         data.rssApproved is bool &&
         data.isVerified is bool &&
         data.status in ['pending', 'active', 'suspended'] &&
-        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']) &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'in_progress', 'verified', 'rejected', 'suspended']) &&
         (!('trustLevel' in data) || data.trustLevel in ['UNVERIFIED', 'VERIFIED', 'TRUSTED', 'SUSPENDED']) &&
         (!('trustScore' in data) || (data.trustScore is number && data.trustScore >= 0 && data.trustScore <= 100)) &&
         (!('publishingMode' in data) || data.publishingMode in ['AUTO_PUBLISH', 'REVIEW_REQUIRED', 'IMPORT_ONLY']) &&
@@ -853,6 +897,10 @@ service cloud.firestore {
         (!('maxArticlesPerSync' in data) || (data.maxArticlesPerSync is int && data.maxArticlesPerSync >= 1 && data.maxArticlesPerSync <= 100)) &&
         (!('allowedCategories' in data) || (data.allowedCategories is list && data.allowedCategories.size() <= 30)) &&
         (!('allowedLocalities' in data) || (data.allowedLocalities is list && data.allowedLocalities.size() <= 50)) &&
+        (!('languages' in data) || isValidStringList10(data.languages, 0, 10, 1, 40)) &&
+        (!('supportedContentTypes' in data) || isValidStringList20(data.supportedContentTypes, 0, 20, 1, 80)) &&
+        (!('supportedContentFormats' in data) || isValidStringList20(data.supportedContentFormats, 0, 20, 1, 80)) &&
+        (!('verificationEvidenceUrls' in data) || isValidUrlList10(data.verificationEvidenceUrls, 0, 10)) &&
         (!('connectedSourcesCount' in data) || isNonNegativeInt(data.connectedSourcesCount)) &&
         (!('importedArticleCount' in data) || isNonNegativeInt(data.importedArticleCount)) &&
         (!('publishedArticleCount' in data) || isNonNegativeInt(data.publishedArticleCount)) &&
@@ -897,7 +945,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'publisherId', 'publisherName', 'sourceUrl', 'feedUrl', 'sourceType',
-          'contentClassification', 'title', 'description', 'discoveryStatus',
+          'contentClassification', 'contentTypes', 'verificationStatus',
+          'verificationEvidenceUrl', 'title', 'description', 'discoveryStatus',
           'isActive', 'autoSyncEnabled', 'syncFrequencyMinutes', 'robotsAllowed',
           'adapterConfig', 'lastTestedAt', 'lastAttemptedSyncAt', 'lastSuccessfulSyncAt',
           'nextSyncAt', 'consecutiveFailures', 'backoffUntil', 'lastError',
@@ -911,6 +960,9 @@ service cloud.firestore {
         isValidUrl(data.feedUrl) &&
         data.sourceType in ['rss', 'atom', 'api', 'sitemap', 'manual_url', 'podcast_rss'] &&
         data.contentClassification in ['news_article', 'podcast_audio', 'video', 'unknown'] &&
+        (!('contentTypes' in data) || isValidStringList10(data.contentTypes, 0, 10, 1, 80)) &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'in_progress', 'verified', 'rejected', 'suspended']) &&
+        (!('verificationEvidenceUrl' in data) || isValidNullableUrl(data.verificationEvidenceUrl)) &&
         isValidString(data.title, 1, 160) &&
         isValidString(data.description, 0, 500) &&
         data.discoveryStatus in ['detected', 'tested', 'confirmed', 'error'] &&
@@ -944,7 +996,7 @@ service cloud.firestore {
           'sourceType', 'publisherId', 'publisherSnapshot', 'authorId',
           'sourceName', 'sourceUrl', 'canonicalUrl', 'thumbnailUrl',
           'imageRightsStatus', 'localityId', 'localityAncestors', 'localitySnapshot',
-          'sourcePublishedAt', 'ingestedAt', 'status', 'isWithdrawn',
+          'sourcePublishedAt', 'ingestedAt', 'expiresAt', 'status', 'isWithdrawn',
           'engagement', 'createdAt', 'updatedAt'
         ]) &&
         data.id == newsId &&
@@ -977,6 +1029,7 @@ service cloud.firestore {
         isValidLocalitySnapshot(data.localitySnapshot) &&
         isValidMillis(data.sourcePublishedAt) &&
         isValidMillis(data.ingestedAt) &&
+        (!('expiresAt' in data) || isValidNullableMillis(data.expiresAt)) &&
         data.status in ['pending_review', 'published', 'rejected', 'removed', 'corrected'] &&
         (!('isWithdrawn' in data) || data.isWithdrawn is bool) &&
         // Withdrawn stories cannot remain published/corrected in public feed
@@ -1012,7 +1065,7 @@ service cloud.firestore {
           'sourceId', 'sourceType', 'externalArticleId', 'canonicalUrl', 'canonicalUrlHash',
           'originalUrl', 'title', 'description', 'thumbnailUrl', 'imageRightsStatus',
           'author', 'categoryId', 'categoryLabel', 'localityIds', 'localitySnapshots',
-          'originalPublishedAt', 'importedAt', 'publishedAt', 'updatedAt',
+          'originalPublishedAt', 'importedAt', 'publishedAt', 'expiresAt', 'updatedAt',
           'contentFingerprint', 'validationStatus', 'validationErrors', 'publishingStatus',
           'reviewRequired', 'rejectionReason', 'isWithdrawn', 'duplicateOfArticleId', 'revisionCount'
         ]) &&
@@ -1043,6 +1096,7 @@ service cloud.firestore {
         isValidMillis(data.originalPublishedAt) &&
         isValidMillis(data.importedAt) &&
         isValidNullableMillis(data.publishedAt) &&
+        (!('expiresAt' in data) || isValidNullableMillis(data.expiresAt)) &&
         isValidMillis(data.updatedAt) &&
         isValidString(data.contentFingerprint, 16, 128) &&
         data.validationStatus in ['valid', 'warning', 'failed', 'duplicate'] &&

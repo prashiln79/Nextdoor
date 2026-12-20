@@ -5,6 +5,8 @@ import {
   CITIZEN_REPORT_CATEGORIES,
   CITIZEN_REPORT_STATUSES,
   NOTIFICATION_TYPES,
+  isExpiredTimestamp,
+  resolveExpiryTimestampFromDate,
   type NotificationItem,
   type NewsItem,
 } from '../src/shared';
@@ -48,6 +50,15 @@ assert.equal(shouldShowNewsInPublicFeed({ status: 'published', isWithdrawn: true
 assert.equal(shouldShowNewsInPublicFeed({ status: 'corrected', isWithdrawn: true }), false);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'pending_review' }), false);
 assert.equal(shouldShowNewsInPublicFeed({ status: 'removed' }), false);
+{
+  const now = new Date(2026, 11, 21, 0, 5, 0).getTime();
+  const expiredDateTs = resolveExpiryTimestampFromDate('2026-12-20')!;
+  const futureDateTs = resolveExpiryTimestampFromDate('2026-12-21')!;
+  assert.equal(isExpiredTimestamp(expiredDateTs, now), true);
+  assert.equal(isExpiredTimestamp(futureDateTs, now), false);
+  assert.equal(shouldShowNewsInPublicFeed({ status: 'published', expiresAt: expiredDateTs }, now), false);
+  assert.equal(shouldShowNewsInPublicFeed({ status: 'published', expiresAt: futureDateTs }, now), true);
+}
 
 const samplePanajiNews: NewsItem = {
   id: 'news_1',

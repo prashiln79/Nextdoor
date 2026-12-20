@@ -386,6 +386,7 @@ export interface NewsArticle {
   originalPublishedAt: TimestampMillis;
   importedAt: TimestampMillis;
   publishedAt: TimestampMillis | null;
+  expiresAt?: TimestampMillis | null;
   updatedAt: TimestampMillis;
   contentFingerprint: string;
   validationStatus: ArticleValidationStatus;
@@ -519,6 +520,7 @@ export interface NewsItem {
   localitySnapshot: LocalitySnapshot;
   sourcePublishedAt: TimestampMillis;
   ingestedAt: TimestampMillis;
+  expiresAt?: TimestampMillis | null;
   status: NewsStatus;
   isWithdrawn?: boolean;
   engagement: EngagementCounters;

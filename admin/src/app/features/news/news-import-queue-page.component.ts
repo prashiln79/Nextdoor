@@ -10,10 +10,18 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import type {
-  NewsArticle,
-  NewsCategory,
-  Publisher,
+import {
+  formatEpochToLocalDateInput,
+  formatEpochToLocalTimeInput,
+  getDeterministicPublisherAlertId,
+  inferAlertSeverityFromText,
+  isExpiredTimestamp,
+  resolveExpiryTimestampFromDate,
+  type AlertSeverity,
+  type LocalityAlert,
+  type NewsArticle,
+  type NewsCategory,
+  type Publisher,
 } from '../../shared';
 import { AdminNewsService } from './admin-news.service';
 import {
@@ -192,6 +200,25 @@ import {
                     <span class="badge" [class]="'val-' + art.validationStatus">
                       validation: {{ art.validationStatus }}
                     </span>
+                    @if (getAlertForArticle(art.id); as linkedAlert) {
+                      @if (!linkedAlert.active) {
+                        <span class="badge neutral">Alert Deactivated</span>
+                      } @else if (isExpired(linkedAlert.expiresAt)) {
+                        <span class="badge status-rejected">Alert Expired (Hidden)</span>
+                      } @else {
+                        <span class="badge verified">
+                          Alert: {{ linkedAlert.severity | uppercase }}
+                          @if (linkedAlert.expiresAt) {
+                            (until {{ formatTime(linkedAlert.expiresAt) }})
+                          }
+                        </span>
+                      }
+                    }
+                    @if (art.expiresAt) {
+                      <span class="badge" [class]="isExpired(art.expiresAt) ? 'status-rejected' : 'status-draft'">
+                        {{ isExpired(art.expiresAt) ? 'Expired (Hidden)' : 'Hides ' + formatTime(art.expiresAt) }}
+                      </span>
+                    }
                   </div>
                   <div class="muted small-meta">
                     Published at source: {{ formatTime(art.originalPublishedAt) }} ·
@@ -271,6 +298,16 @@ import {
                     </mat-select>
                   </mat-form-field>
 
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide after Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="editDraft.expiresDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide at Time (optional, default 23:59)</mat-label>
+                    <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
+                  </mat-form-field>
+
                   <mat-form-field appearance="outline" class="span-2">
                     <mat-label>Editorial / Moderation Note</mat-label>
                     <input matInput [(ngModel)]="editDraft.note" />
@@ -300,6 +337,76 @@ import {
               </div>
             }
 
+            <!-- Inline Alert / Civic Advisory Publisher Panel -->
+            @if (alertingId === art.id) {
+              <div class="editor-box">
+                <h3 style="margin: 0 0 10px; font-size: 15px;">
+                  {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from News' }}
+                </h3>
+                <div class="editor-grid">
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Alert Title (5-140 chars)</mat-label>
+                    <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Advisory Details (10-1000 chars)</mat-label>
+                    <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Severity</mat-label>
+                    <mat-select [(ngModel)]="alertDraft.severity">
+                      <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
+                      <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
+                      <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Target Goa Locality</mat-label>
+                    <mat-select [(ngModel)]="alertDraft.localityId">
+                      @for (loc of goaLocalities; track loc.id) {
+                        <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide after Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="alertDraft.expiresDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Hide at Time (default 23:59)</mat-label>
+                    <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
+                  </mat-form-field>
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                  <mat-checkbox [(ngModel)]="alertDraft.approveArticle">
+                    Also approve &amp; publish this story to Local News feed
+                  </mat-checkbox>
+                </div>
+
+                <div class="btn-row">
+                  <button
+                    mat-flat-button
+                    color="warn"
+                    type="button"
+                    [disabled]="busy"
+                    (click)="publishAsAlert(art)"
+                  >
+                    <mat-icon>campaign</mat-icon>
+                    Publish to Alerts &amp; Civic Advisories
+                  </button>
+                  <button mat-stroked-button type="button" [disabled]="busy" (click)="alertingId = null">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            }
+
             <!-- Quick Row Actions -->
             <div class="card-actions">
               <button
@@ -311,6 +418,21 @@ import {
               >
                 Approve & Publish
               </button>
+              <button
+                mat-stroked-button
+                color="warn"
+                type="button"
+                [disabled]="busy"
+                (click)="toggleAlertPanel(art)"
+              >
+                <mat-icon>notifications_active</mat-icon>
+                {{ getAlertForArticle(art.id)?.active ? 'Edit Alert' : 'Create Alert / Advisory' }}
+              </button>
+              @if (getAlertForArticle(art.id)?.active) {
+                <button mat-button type="button" [disabled]="busy" (click)="hideLinkedAlert(art)">
+                  Hide Alert
+                </button>
+              }
               <button
                 mat-stroked-button
                 color="warn"
@@ -467,6 +589,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   articles: NewsArticle[] = [];
   filtered: NewsArticle[] = [];
   publishers: Publisher[] = [];
+  linkedAlerts: Record<string, LocalityAlert> = {};
 
   searchText = '';
   statusFilter = 'queued';
@@ -482,7 +605,20 @@ export class NewsImportQueuePageComponent implements OnInit {
     description: '',
     categoryId: 'local_news' as NewsCategory,
     localityIds: ['loc_in_ga'] as string[],
+    expiresDate: '',
+    expiresTime: '',
     note: '',
+  };
+
+  alertingId: string | null = null;
+  alertDraft = {
+    title: '',
+    body: '',
+    severity: 'advisory' as AlertSeverity,
+    localityId: 'loc_in_ga',
+    expiresDate: '',
+    expiresTime: '',
+    approveArticle: true,
   };
 
   async ngOnInit(): Promise<void> {
@@ -493,12 +629,14 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [articles, publishers] = await Promise.all([
+      const [articles, publishers, alerts] = await Promise.all([
         this.newsService.fetchArticles(),
         this.newsService.fetchPublishers(),
+        this.newsService.fetchPublisherLinkedAlerts().catch(() => ({} as Record<string, LocalityAlert>)),
       ]);
       this.articles = articles;
       this.publishers = publishers;
+      this.linkedAlerts = alerts;
       this.selectedMap = {};
       this.applyFilter();
     } catch (err) {
@@ -629,14 +767,100 @@ export class NewsImportQueuePageComponent implements OnInit {
       this.editingId = null;
       return;
     }
+    this.alertingId = null;
     this.editingId = art.id;
     this.editDraft = {
       title: art.title,
       description: art.description,
       categoryId: art.categoryId,
       localityIds: [...(art.localityIds?.length ? art.localityIds : ['loc_in_ga'])],
+      expiresDate: formatEpochToLocalDateInput(art.expiresAt),
+      expiresTime: formatEpochToLocalTimeInput(art.expiresAt),
       note: art.rejectionReason ?? '',
     };
+  }
+
+  getAlertForArticle(articleId: string): LocalityAlert | null {
+    return this.linkedAlerts[getDeterministicPublisherAlertId(articleId)] ?? null;
+  }
+
+  isExpired(ms: number | null | undefined): boolean {
+    return isExpiredTimestamp(ms);
+  }
+
+  toggleAlertPanel(art: NewsArticle): void {
+    if (this.alertingId === art.id) {
+      this.alertingId = null;
+      return;
+    }
+    this.editingId = null;
+    this.alertingId = art.id;
+    const existingAlert = this.getAlertForArticle(art.id);
+    const baseExpiry = existingAlert?.expiresAt ?? art.expiresAt ?? null;
+    this.alertDraft = {
+      title: existingAlert?.title ?? art.title.slice(0, 140),
+      body: existingAlert?.body ?? (art.description || art.title),
+      severity:
+        existingAlert?.severity ??
+        inferAlertSeverityFromText(`${art.title} ${art.description}`),
+      localityId: existingAlert?.localityId ?? art.localityIds?.[0] ?? 'loc_in_ga',
+      expiresDate: formatEpochToLocalDateInput(baseExpiry),
+      expiresTime: formatEpochToLocalTimeInput(baseExpiry),
+      approveArticle: true,
+    };
+  }
+
+  async publishAsAlert(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const expiresAt = resolveExpiryTimestampFromDate(
+        this.alertDraft.expiresDate,
+        this.alertDraft.expiresTime
+      );
+      const res = await this.newsService.publishArticleAsAlert(art.id, {
+        approveArticle: this.alertDraft.approveArticle,
+        title: this.alertDraft.title,
+        body: this.alertDraft.body,
+        severity: this.alertDraft.severity,
+        localityId: this.alertDraft.localityId,
+        expiresAt,
+        newsExpiresAt: expiresAt,
+      });
+      this.linkedAlerts = { ...this.linkedAlerts, [res.alert.id]: res.alert };
+      this.articles = this.articles.map((item) =>
+        item.id === res.article.id ? res.article : item
+      );
+      this.applyFilter();
+      this.alertingId = null;
+      this.snack.open('Published to Alerts & Civic Advisories.', 'OK', { duration: 3500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Alert publish failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async hideLinkedAlert(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const deactivated = await this.newsService.deactivateArticleAlert(art.id);
+      if (deactivated) {
+        this.linkedAlerts = { ...this.linkedAlerts, [deactivated.id]: deactivated };
+      }
+      this.snack.open('Alert hidden from Alerts & Civic Advisories.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not hide alert', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async saveMetadata(art: NewsArticle): Promise<void> {
@@ -667,6 +891,10 @@ export class NewsImportQueuePageComponent implements OnInit {
               categoryId: this.editDraft.categoryId,
               categoryLabel: catOpt?.label ?? art.categoryLabel,
               localityIds: this.editDraft.localityIds,
+              expiresAt: resolveExpiryTimestampFromDate(
+                this.editDraft.expiresDate,
+                this.editDraft.expiresTime
+              ),
               note: this.editDraft.note || undefined,
             }
           : {}),

@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
-import type { LocalityAlert } from '../../shared';
+import { isExpiredTimestamp, type LocalityAlert } from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebCommunityService } from '../services/web-community.service';
@@ -454,14 +454,14 @@ export class WebHomeFeedComponent implements OnInit {
           pageSize: 12,
           forceRefresh,
         }),
-        this.community.fetchActiveAlerts(4).catch(() => []),
+        this.community.fetchActiveAlerts(4, locId).catch(() => []),
         this.data.fetchUpcomingEvents(4).catch(() => []),
       ]);
       this.posts.set(postPage.items);
       this.cursor = postPage.cursor;
       this.hasMore.set(postPage.hasMore);
       this.news.set(newsPage.items);
-      this.activeAlerts.set(alerts);
+      this.activeAlerts.set(alerts.filter((a) => a.active && !isExpiredTimestamp(a.expiresAt)));
       this.upcomingEvents.set(events);
     } finally {
       this.loading.set(false);

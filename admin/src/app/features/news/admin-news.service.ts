@@ -21,10 +21,14 @@ import {
 } from '../../core/services/cms-seed-constants';
 import {
   GOA_LOCALITIES_SEED,
+  buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
+  getDeterministicPublisherAlertId,
   resolveCanonicalLocalityId,
 } from '../../shared';
 import type {
+  AlertSeverity,
+  LocalityAlert,
   NewsArticle,
   NewsCategory,
   NewsCategoryConfig,
@@ -948,9 +952,12 @@ export class AdminNewsService {
     ).slice(0, 10);
     const classification: SourceContentClassification =
       input.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article');
-    const newsOnlySource =
+    const syncableSource =
       classification === 'news_article' &&
-      (contentTypes.length === 0 || (contentTypes.length === 1 && contentTypes[0] === 'news'));
+      (contentTypes.length === 0 ||
+        contentTypes.every(
+          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+        ));
 
     const now = Date.now();
     const hash = await sha256HexBrowser(`${publisherId}::${feedUrl}`);
@@ -971,7 +978,7 @@ export class AdminNewsService {
       description: (input.description || '').trim().slice(0, 500),
       discoveryStatus: input.discoveryStatus ?? 'confirmed',
       isActive: Boolean(input.isActive ?? true),
-      autoSyncEnabled: newsOnlySource && Boolean(input.autoSyncEnabled ?? true),
+      autoSyncEnabled: syncableSource && Boolean(input.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(input.syncFrequencyMinutes ?? 30))),
       robotsAllowed: true,
       ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
@@ -1030,13 +1037,15 @@ export class AdminNewsService {
       throw new Error('Source not found.');
     }
     const source = snap.data() as PublisherSource;
-    const newsOnlySource =
+    const syncableSource =
       source.contentClassification === 'news_article' &&
       (!source.contentTypes ||
-        (source.contentTypes.length === 1 && source.contentTypes[0] === 'news'));
-    if (!newsOnlySource && patch.autoSyncEnabled === true) {
+        source.contentTypes.every(
+          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+        ));
+    if (!syncableSource && patch.autoSyncEnabled === true) {
       throw new Error(
-        'Only news-only sources can be enabled for automated news publishing.'
+        'Only written news, government notice, and public alert sources can be enabled for automated sync.'
       );
     }
     const now = Date.now();
@@ -1160,6 +1169,7 @@ export class AdminNewsService {
       localitySnapshot: snapshot,
       sourcePublishedAt: article.originalPublishedAt,
       ingestedAt: article.importedAt,
+      ...(article.expiresAt !== undefined ? { expiresAt: article.expiresAt } : {}),
       status: statusOverride ?? 'published',
       isWithdrawn: article.isWithdrawn,
       engagement: {
@@ -1192,6 +1202,7 @@ export class AdminNewsService {
       categoryId?: NewsCategory;
       categoryLabel?: string;
       localityIds?: string[];
+      expiresAt?: number | null;
       note?: string;
       duplicateOfArticleId?: string;
     }
@@ -1271,6 +1282,10 @@ export class AdminNewsService {
       reviewRequired,
       isWithdrawn,
       publishedAt,
+      expiresAt:
+        payload.expiresAt !== undefined
+          ? payload.expiresAt
+          : existing.expiresAt ?? null,
       rejectionReason,
       duplicateOfArticleId: duplicateOf,
       validationStatus,
@@ -1316,6 +1331,13 @@ export class AdminNewsService {
         { status: 'removed', isWithdrawn: updated.isWithdrawn, updatedAt: now },
         { merge: true }
       );
+      const linkedAlertId = getDeterministicPublisherAlertId(articleId);
+      const linkedAlertSnap = await getDoc(
+        adminDoc(this.fb.db, 'localityAlerts', linkedAlertId)
+      ).catch(() => null);
+      if (linkedAlertSnap?.exists() && (linkedAlertSnap.data() as LocalityAlert).active) {
+        batch.update(adminDoc(this.fb.db, 'localityAlerts', linkedAlertId), { active: false });
+      }
     }
 
     if (payload.action === 'correct') {
@@ -1351,6 +1373,135 @@ export class AdminNewsService {
       createdAt: now,
     });
 
+    await batch.commit();
+    return updated;
+  }
+
+  async fetchPublisherLinkedAlerts(): Promise<Record<string, LocalityAlert>> {
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'localityAlerts'), orderBy('createdAt', 'desc'), limit(120))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'localityAlerts'), limit(120))));
+    const out: Record<string, LocalityAlert> = {};
+    for (const d of snap.docs) {
+      const alert = { id: d.id, ...(d.data() as Omit<LocalityAlert, 'id'>) };
+      out[alert.id] = alert;
+    }
+    return out;
+  }
+
+  async publishArticleAsAlert(
+    articleId: string,
+    payload: {
+      approveArticle?: boolean;
+      title?: string;
+      body?: string;
+      severity: AlertSeverity;
+      localityId: string;
+      expiresAt: number | null;
+      newsExpiresAt?: number | null;
+      note?: string;
+    }
+  ): Promise<{ alert: LocalityAlert; article: NewsArticle }> {
+    const staff = await requireStaffContext(this.fb);
+    const artSnap = await getDoc(adminDoc(this.fb.db, 'newsArticles', articleId));
+    if (!artSnap.exists()) {
+      throw new Error(`Article "${articleId}" not found.`);
+    }
+    const existing = artSnap.data() as NewsArticle;
+    const now = Date.now();
+    const canonicalLocId = resolveCanonicalLocalityId(payload.localityId || existing.localityIds[0] || 'loc_in_ga');
+    const node = this.seedById.get(canonicalLocId) ?? this.seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(node, this.seedById);
+    const alertId = getDeterministicPublisherAlertId(articleId);
+
+    const alert = buildLocalityAlertFromNewsInput({
+      alertId,
+      title: payload.title?.trim() || existing.title,
+      body: payload.body?.trim() || existing.description || existing.title,
+      publisherName: existing.publisherName,
+      severity: payload.severity,
+      localityNode: node,
+      snapshot,
+      expiresAt: payload.expiresAt ?? null,
+      createdBy: staff.uid,
+      nowMs: now,
+    });
+
+    let updatedArticle: NewsArticle = existing;
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'localityAlerts', alert.id), alert);
+
+    const shouldPublishNews = Boolean(payload.approveArticle) || existing.publishingStatus === 'published';
+    if (shouldPublishNews || payload.newsExpiresAt !== undefined) {
+      updatedArticle = {
+        ...existing,
+        ...(payload.approveArticle
+          ? {
+              publishingStatus: 'published',
+              reviewRequired: false,
+              isWithdrawn: false,
+              publishedAt: existing.publishedAt ?? now,
+              rejectionReason: null,
+              validationStatus: 'valid',
+            }
+          : {}),
+        ...(payload.newsExpiresAt !== undefined ? { expiresAt: payload.newsExpiresAt } : {}),
+        updatedAt: now,
+      };
+      batch.set(adminDoc(this.fb.db, 'newsArticles', articleId), updatedArticle);
+
+      if (updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn) {
+        const existingNewsSnap = await getDoc(adminDoc(this.fb.db, 'news', articleId));
+        const existingNewsData = existingNewsSnap.exists()
+          ? (existingNewsSnap.data() as Partial<NewsItem>)
+          : null;
+        const publicNews = this.buildPublicNewsItemFromArticle(updatedArticle);
+        if (existingNewsData) {
+          if (existingNewsData.createdAt !== undefined) {
+            publicNews.createdAt = existingNewsData.createdAt;
+          }
+          if (existingNewsData.engagement) {
+            publicNews.engagement = existingNewsData.engagement;
+          }
+        }
+        batch.set(adminDoc(this.fb.db, 'news', articleId), publicNews);
+      }
+    }
+
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'article_alert_published',
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: existing.publisherId,
+      details: `Published alert "${alert.title}" (${alert.severity}${alert.expiresAt ? `, expires=${alert.expiresAt}` : ''}). ${payload.note ?? ''}`.trim(),
+      nowMs: now,
+    });
+    await batch.commit();
+
+    return { alert, article: updatedArticle };
+  }
+
+  async deactivateArticleAlert(articleId: string): Promise<LocalityAlert | null> {
+    const staff = await requireStaffContext(this.fb);
+    const alertId = getDeterministicPublisherAlertId(articleId);
+    const alertRef = adminDoc(this.fb.db, 'localityAlerts', alertId);
+    const snap = await getDoc(alertRef);
+    if (!snap.exists()) return null;
+    const current = { id: snap.id, ...(snap.data() as Omit<LocalityAlert, 'id'>) };
+    const updated: LocalityAlert = { ...current, active: false };
+    const batch = writeBatch(this.fb.db);
+    batch.set(alertRef, updated);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'article_alert_deactivated',
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: null,
+      details: `Deactivated publisher alert "${current.title}"`,
+      nowMs: Date.now(),
+    });
     await batch.commit();
     return updated;
   }

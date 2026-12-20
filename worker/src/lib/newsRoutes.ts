@@ -17,6 +17,7 @@ import {
 } from './feedDiscoveryAndParser';
 import { PolicyError } from './mediaPolicy';
 import {
+  buildLocalityAlertFromNewsArticle,
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   createPublisherAdminAlert,
@@ -27,8 +28,9 @@ import {
   detectGoaLocalitiesForNews,
   detectNewsCategoryForNews,
   evaluateArticleValidationAndDecision,
+  getDeterministicPublisherAlertId,
   getPublishingSettings,
-  isNewsOnlyPublisherSource,
+  isSyncableNewsOrAlertSource,
   mapRawCategoryToFeedCategory,
   recordPublisherAuditLog,
   runScheduledNewsSyncCycle,
@@ -150,6 +152,7 @@ async function applySingleArticleDecision(params: {
   categoryId?: NewsFeedCategory;
   categoryLabel?: string;
   localityIds?: string[];
+  expiresAt?: number | null;
   note?: string;
   duplicateOfArticleId?: string;
 }): Promise<NewsArticleRecord> {
@@ -227,6 +230,8 @@ async function applySingleArticleDecision(params: {
     reviewRequired,
     isWithdrawn,
     publishedAt,
+    expiresAt:
+      params.expiresAt !== undefined ? params.expiresAt : existing.expiresAt ?? null,
     rejectionReason,
     duplicateOfArticleId: duplicateOf,
     validationStatus,
@@ -298,6 +303,12 @@ async function applySingleArticleDecision(params: {
       isWithdrawn: updated.isWithdrawn,
       updatedAt: now,
     }).catch(() => undefined);
+    await firestorePatchDoc(
+      params.saJson,
+      'localityAlerts',
+      getDeterministicPublisherAlertId(updated.id),
+      { active: false }
+    ).catch(() => undefined);
   }
 
   if (params.action === 'withdraw' || params.action === 'flag_source') {
@@ -1149,7 +1160,7 @@ export async function handleNewsAdminRoutes(params: {
           .filter(Boolean)
       )
     ).slice(0, 10);
-    const newsOnlySource = isNewsOnlyPublisherSource({
+    const newsOnlySource = isSyncableNewsOrAlertSource({
       contentTypes,
       contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
     });
@@ -1223,7 +1234,7 @@ export async function handleNewsAdminRoutes(params: {
     const sourceId = decodeURIComponent(sourceSyncMatch[1]!);
     const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
     if (!source || !source.id) throw new PolicyError(404, 'Publisher source not found.');
-    if (!isNewsOnlyPublisherSource(source)) {
+    if (!isSyncableNewsOrAlertSource(source)) {
       throw new PolicyError(400, 'This source is registered for non-news content and cannot be imported into the news feed.');
     }
     const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
@@ -1257,11 +1268,11 @@ export async function handleNewsAdminRoutes(params: {
       adapterConfig?: SourceAdapterConfigInput;
     }>(request);
 
-    const newsOnlySource = isNewsOnlyPublisherSource(source);
+    const newsOnlySource = isSyncableNewsOrAlertSource(source);
     if (!newsOnlySource && body.autoSyncEnabled === true) {
       throw new PolicyError(
         400,
-        'Only news-only sources can be enabled for automated news publishing.'
+        'Only written news, government notice, and public alert sources can be enabled for automated sync.'
       );
     }
 
@@ -1549,8 +1560,15 @@ export async function handleNewsAdminRoutes(params: {
       categoryId?: NewsFeedCategory;
       categoryLabel?: string;
       localityIds?: string[];
+      expiresAt?: number | null;
       note?: string;
       duplicateOfArticleId?: string;
+      createAlert?: boolean;
+      alertSeverity?: 'advisory' | 'warning' | 'emergency';
+      alertLocalityId?: string;
+      alertTitle?: string;
+      alertBody?: string;
+      alertExpiresAt?: number | null;
     }>(request);
 
     if (!body.action) {
@@ -1567,9 +1585,21 @@ export async function handleNewsAdminRoutes(params: {
       categoryId: body.categoryId,
       categoryLabel: body.categoryLabel,
       localityIds: body.localityIds,
+      expiresAt: body.expiresAt,
       note: body.note,
       duplicateOfArticleId: body.duplicateOfArticleId,
     });
+    if (body.createAlert) {
+      const alertDoc = buildLocalityAlertFromNewsArticle(updated, {
+        localityId: body.alertLocalityId ?? body.localityIds?.[0],
+        severity: body.alertSeverity,
+        title: body.alertTitle,
+        body: body.alertBody,
+        expiresAt: body.alertExpiresAt !== undefined ? body.alertExpiresAt : body.expiresAt,
+        actorUid: user.uid,
+      });
+      await firestoreSetDoc(saJson, 'localityAlerts', String(alertDoc['id']), alertDoc);
+    }
     return respond(200, { article: updated });
   }
 

@@ -23,7 +23,7 @@ import {
 } from './lib/mediaPolicy';
 import { handleNewsAdminRoutes } from './lib/newsRoutes';
 import { ExecutionBudgetTracker, acquireCronExecutionLock } from './lib/freeTierGuard';
-import { runScheduledNewsSyncCycle } from './lib/newsEngine';
+import { expireStaleAlertsAndNews, runScheduledNewsSyncCycle } from './lib/newsEngine';
 import { createR2PresignedUrl } from './lib/r2SigV4';
 import type {
   R2BucketBinding,
@@ -650,6 +650,18 @@ export default {
     }).catch((err) => {
       controller.noRetry();
       console.error(JSON.stringify({ event: 'community_post_schedule_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
+    }));
+    tasks.push(expireStaleAlertsAndNews(
+      env.FIREBASE_SERVICE_ACCOUNT_JSON
+    ).then((result) => {
+      console.log(JSON.stringify({
+        event: 'expiry_cleanup_completed',
+        cron: controller.cron,
+        elapsedMs: budget.elapsedMs(),
+        ...result,
+      }));
+    }).catch((err) => {
+      console.error(JSON.stringify({ event: 'expiry_cleanup_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
     }));
     ctx.waitUntil(Promise.all(tasks));
   },

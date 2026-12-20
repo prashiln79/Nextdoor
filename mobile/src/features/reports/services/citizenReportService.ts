@@ -17,6 +17,7 @@ import {
   CONTENT_LIMITS,
   createCitizenReportSchema,
   createCommentSchema,
+  isExpiredTimestamp,
   type AuthorSnapshot,
   type CitizenReport,
   type CitizenReportCategory,
@@ -356,7 +357,7 @@ export async function fetchActiveLocalityAlerts(
 
   return docs
     .map((d) => d.data() as LocalityAlert)
-    .filter((a) => a.active && (!a.expiresAt || a.expiresAt > now))
+    .filter((a) => a.active && !isExpiredTimestamp(a.expiresAt, now))
     .filter(
       (a) =>
         localityAncestors.includes(a.localityId) ||

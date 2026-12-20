@@ -1,10 +1,11 @@
 import {
   CITIZEN_REPORT_TRANSITIONS,
+  type AlertSeverity,
   type CitizenReportStatus,
   type NotificationType,
 } from '../constants/enums';
 import type { LocalitySeedNode } from '../constants/goaLocalitiesSeed';
-import type { LocalitySnapshot } from '../types/models';
+import type { LocalityAlert, LocalitySnapshot } from '../types/models';
 
 const inrFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -100,5 +101,150 @@ export function buildLocalitySnapshot(
     ...(talukaName ? { talukaName } : {}),
     ...(districtName ? { districtName } : {}),
     ...(stateName ? { stateName } : {}),
+  };
+}
+
+export function formatEpochToLocalDateInput(ms?: number | null): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function formatEpochToLocalTimeInput(ms?: number | null): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  const h = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${min}`;
+}
+
+export function isExpiredTimestamp(
+  expiresAt: number | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  return (
+    typeof expiresAt === 'number' &&
+    Number.isFinite(expiresAt) &&
+    expiresAt > 0 &&
+    expiresAt <= nowMs
+  );
+}
+
+/**
+ * Resolves a local YYYY-MM-DD expiry date (and optional HH:mm time) to an epoch timestamp.
+ * When no time is supplied, defaults to 23:59:59.999 local time so items remain visible
+ * throughout the specified date and hide automatically once that date has passed.
+ */
+export function resolveExpiryTimestampFromDate(
+  dateStr?: string | null,
+  timeStr?: string | null
+): number | null {
+  const cleanDate = dateStr?.trim() ?? '';
+  if (!cleanDate) return null;
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleanDate);
+  if (!dateMatch) return null;
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  let hour = 23;
+  let minute = 59;
+  const cleanTime = timeStr?.trim() ?? '';
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(cleanTime);
+  if (timeMatch) {
+    hour = Math.min(23, Math.max(0, Number(timeMatch[1])));
+    minute = Math.min(59, Math.max(0, Number(timeMatch[2])));
+  }
+  const dt = new Date(year, month - 1, day, hour, minute, 59, 999);
+  const ms = dt.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function inferAlertSeverityFromText(text: string): AlertSeverity {
+  const lower = text.toLowerCase();
+  if (
+    /\b(red alert|cyclone|evacuat|flood|landslide|curfew|emergency|wildfire|explosion|major accident)\b/.test(
+      lower
+    )
+  ) {
+    return 'emergency';
+  }
+  if (
+    /\b(power outage|power cut|electricity|shutdown|water supply|road closed|diversion|orange alert|yellow alert|heavy rain|warning|alert|advisory|disruption|closure)\b/.test(
+      lower
+    )
+  ) {
+    return 'warning';
+  }
+  return 'advisory';
+}
+
+export function getDeterministicPublisherAlertId(articleId: string): string {
+  const safe = articleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+  return `pubalert_${safe || 'item'}`;
+}
+
+export function formatAlertBodyWithSource(
+  rawBody: string,
+  title: string,
+  publisherName?: string | null
+): string {
+  let text = (rawBody || title).trim();
+  const cleanPub = publisherName?.trim();
+  if (cleanPub && !text.toLowerCase().includes(cleanPub.toLowerCase())) {
+    const suffix = ` — Source: ${cleanPub}`;
+    if (text.length + suffix.length <= 1000) {
+      text = `${text}${suffix}`;
+    }
+  }
+  if (text.length < 10) {
+    text = `${title.trim()} (${cleanPub || 'Goa Connect Advisory'})`.trim();
+  }
+  if (text.length < 10) {
+    text = text.padEnd(10, '.');
+  }
+  return text.slice(0, 1000);
+}
+
+export function buildLocalityAlertFromNewsInput(params: {
+  alertId: string;
+  title: string;
+  body: string;
+  publisherName?: string | null;
+  severity: AlertSeverity;
+  localityNode: Pick<LocalitySeedNode, 'id' | 'name' | 'level' | 'ancestors'>;
+  snapshot: LocalitySnapshot;
+  expiresAt: number | null;
+  createdBy: string;
+  nowMs?: number;
+}): LocalityAlert {
+  const now = params.nowMs ?? Date.now();
+  let cleanTitle = params.title.trim().slice(0, 140);
+  if (cleanTitle.length < 5) {
+    cleanTitle = `${cleanTitle || 'Alert'} Advisory`.slice(0, 140);
+  }
+  const cleanBody = formatAlertBodyWithSource(params.body, cleanTitle, params.publisherName);
+  const ancestors = Array.from(
+    new Set(
+      (params.localityNode.ancestors.length > 0
+        ? params.localityNode.ancestors
+        : ['loc_in', 'loc_in_ga', params.localityNode.id]
+      ).slice(0, 6)
+    )
+  );
+  return {
+    id: params.alertId.slice(0, 120),
+    localityId: params.localityNode.id,
+    localityAncestors: ancestors,
+    localitySnapshot: params.snapshot,
+    title: cleanTitle,
+    body: cleanBody,
+    severity: params.severity,
+    active: true,
+    expiresAt: params.expiresAt,
+    createdBy: params.createdBy,
+    createdAt: now,
   };
 }

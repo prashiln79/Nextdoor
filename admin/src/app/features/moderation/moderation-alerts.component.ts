@@ -3,6 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
@@ -12,6 +13,8 @@ import {
   ALERT_SEVERITIES,
   GOA_LOCALITIES_SEED,
   formatIndianDateTime,
+  isExpiredTimestamp,
+  resolveExpiryTimestampFromDate,
   type AlertSeverity,
   type ContentReport,
   type LocalityAlert,
@@ -29,6 +32,7 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
     CommonModule,
     FormsModule,
     MatCardModule,
+    MatCheckboxModule,
     MatTabsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -312,8 +316,18 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
               </mat-form-field>
 
               <mat-form-field appearance="outline">
-                <mat-label>Expires in (hours, optional)</mat-label>
-                <input matInput type="number" [(ngModel)]="alertHours" />
+                <mat-label>Hide after Date (optional)</mat-label>
+                <input matInput type="date" [(ngModel)]="alertExpiresDate" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Hide at Time (optional, default 23:59)</mat-label>
+                <input matInput type="time" [(ngModel)]="alertExpiresTime" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Or Expires in Hours (if no date set)</mat-label>
+                <input matInput type="number" min="1" [(ngModel)]="alertHours" />
               </mat-form-field>
 
               <mat-form-field appearance="outline" class="span-2">
@@ -321,29 +335,54 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                 <textarea matInput rows="3" [(ngModel)]="alertBody"></textarea>
               </mat-form-field>
             </div>
-            <button mat-flat-button color="warn" type="button" (click)="broadcastAlert()">
-              Publish Locality Alert
-            </button>
+            <div class="action-row" style="border-top: none; padding-top: 0;">
+              <button mat-flat-button color="warn" type="button" (click)="broadcastAlert()">
+                Publish Locality Alert
+              </button>
+              <mat-checkbox [(ngModel)]="hideExpiredAlerts">
+                Hide expired / inactive alerts ({{ expiredOrInactiveAlertsCount }})
+              </mat-checkbox>
+              @if (expiredActiveAlertsCount > 0) {
+                <button mat-stroked-button type="button" (click)="deactivateAllExpired()">
+                  Deactivate Expired ({{ expiredActiveAlertsCount }})
+                </button>
+              }
+            </div>
           </mat-card>
 
-          @for (alert of alerts; track alert.id) {
+          @for (alert of visibleAlerts; track alert.id) {
             <mat-card class="panel">
               <div class="row-between">
                 <div>
                   <span class="pill">{{ alert.severity | uppercase }}</span>
-                  <span class="pill">{{ alert.active ? 'ACTIVE' : 'INACTIVE' }}</span>
+                  @if (!alert.active) {
+                    <span class="pill">INACTIVE · Hidden</span>
+                  } @else if (isAlertExpired(alert)) {
+                    <span class="pill" style="background: #fee2e2; color: #991b1b;">EXPIRED · Auto-Hidden</span>
+                  } @else {
+                    <span class="pill" style="background: #dcfce7; color: #166534;">ACTIVE</span>
+                  }
                   <span class="pill">{{ alert.localitySnapshot.name }}</span>
                   <h3>{{ alert.title }}</h3>
                   <p>{{ alert.body }}</p>
-                  <div class="muted">Created {{ formatTime(alert.createdAt) }}</div>
+                  <div class="muted">
+                    Created {{ formatTime(alert.createdAt) }}
+                    @if (alert.expiresAt) {
+                      · {{ isAlertExpired(alert) ? 'Hidden since' : 'Visible until' }} {{ formatTime(alert.expiresAt) }}
+                    } @else {
+                      · No expiry date
+                    }
+                  </div>
                 </div>
                 @if (alert.active) {
                   <button mat-stroked-button type="button" (click)="deactivate(alert)">
-                    Deactivate Alert
+                    Hide / Deactivate Alert
                   </button>
                 }
               </div>
             </mat-card>
+          } @empty {
+            <mat-card class="panel">No alerts match the current filter.</mat-card>
           }
         </div>
       </mat-tab>
@@ -504,7 +543,30 @@ export class ModerationAlertsComponent implements OnInit {
   alertSeverity: AlertSeverity = 'warning';
   alertTitle = '';
   alertBody = '';
+  alertExpiresDate = '';
+  alertExpiresTime = '';
   alertHours: number | null = 24;
+  hideExpiredAlerts = false;
+
+  get visibleAlerts(): LocalityAlert[] {
+    if (!this.hideExpiredAlerts) return this.alerts;
+    const now = Date.now();
+    return this.alerts.filter((a) => a.active && !isExpiredTimestamp(a.expiresAt, now));
+  }
+
+  get expiredActiveAlertsCount(): number {
+    const now = Date.now();
+    return this.alerts.filter((a) => a.active && isExpiredTimestamp(a.expiresAt, now)).length;
+  }
+
+  get expiredOrInactiveAlertsCount(): number {
+    const now = Date.now();
+    return this.alerts.filter((a) => !a.active || isExpiredTimestamp(a.expiresAt, now)).length;
+  }
+
+  isAlertExpired(alert: LocalityAlert): boolean {
+    return isExpiredTimestamp(alert.expiresAt);
+  }
 
   get pendingReportsCount(): number {
     return this.contentReports.filter(
@@ -847,15 +909,23 @@ export class ModerationAlertsComponent implements OnInit {
       });
       return;
     }
+    const explicitExpiresAt = resolveExpiryTimestampFromDate(
+      this.alertExpiresDate,
+      this.alertExpiresTime
+    );
     await this.adminData.publishLocalityAlert({
       localityId: this.alertLocalityId,
       title: this.alertTitle,
       body: this.alertBody,
       severity: this.alertSeverity,
-      expiresInHours: this.alertHours,
+      ...(explicitExpiresAt !== null
+        ? { expiresAt: explicitExpiresAt }
+        : { expiresInHours: this.alertHours }),
     });
     this.alertTitle = '';
     this.alertBody = '';
+    this.alertExpiresDate = '';
+    this.alertExpiresTime = '';
     this.snack.open('Locality alert published!', 'OK', { duration: 3000 });
     await this.load();
   }
@@ -863,6 +933,16 @@ export class ModerationAlertsComponent implements OnInit {
   async deactivate(alert: LocalityAlert): Promise<void> {
     await this.adminData.deactivateLocalityAlert(alert);
     this.snack.open('Alert deactivated.', 'OK', { duration: 2500 });
+    await this.load();
+  }
+
+  async deactivateAllExpired(): Promise<void> {
+    const count = await this.adminData.deactivateExpiredLocalityAlerts();
+    this.snack.open(
+      count > 0 ? `Deactivated ${count} expired alert(s).` : 'No active expired alerts found.',
+      'OK',
+      { duration: 3000 }
+    );
     await this.load();
   }
 

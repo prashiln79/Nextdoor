@@ -18,6 +18,8 @@ import {
   MARKETPLACE_CATEGORIES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
   buildLocalitySnapshot,
+  isExpiredTimestamp,
+  resolveCanonicalLocalityId,
   type BusinessCategory,
   type EventCategory,
   type LocalityAlert,
@@ -444,19 +446,51 @@ export class WebCommunityService {
 
   // ===================== ALERTS & CITIZEN REPORTS =====================
 
-  async fetchActiveAlerts(maxItems = 40): Promise<LocalityAlert[]> {
+  async fetchActiveAlerts(maxItems = 40, localityId?: string): Promise<LocalityAlert[]> {
     await this.auth.ensureSignedInOrGuest();
     const now = Date.now();
+    const alertsRef = adminCollection(this.firebase.db, 'localityAlerts');
+    const fetchLimit = Math.max(maxItems * 2, 50);
+    let docs: Array<{ id: string; data: () => unknown }> = [];
     try {
       const snap = await getDocs(
-        query(adminCollection(this.firebase.db, 'localityAlerts'), orderBy('createdAt', 'desc'), limit(maxItems))
+        query(alertsRef, where('active', '==', true), orderBy('createdAt', 'desc'), limit(fetchLimit))
       );
-      return snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<LocalityAlert, 'id'>) }))
-        .filter((a) => a.active && (a.expiresAt === null || a.expiresAt > now));
+      docs = snap.docs;
     } catch {
-      return [];
+      try {
+        const fallbackSnap = await getDocs(
+          query(alertsRef, where('active', '==', true), limit(fetchLimit))
+        );
+        docs = fallbackSnap.docs;
+      } catch {
+        return [];
+      }
     }
+
+    const activeItems = docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LocalityAlert, 'id'>) }))
+      .filter((a) => a.active && !isExpiredTimestamp(a.expiresAt, now));
+
+    const canonicalLoc = localityId ? resolveCanonicalLocalityId(localityId) : null;
+    const filtered =
+      canonicalLoc && canonicalLoc !== 'loc_in_ga'
+        ? (() => {
+            const locNode = GOA_LOCALITIES_SEED.find((l) => l.id === canonicalLoc);
+            const activeAncestors = new Set(locNode?.ancestors ?? ['loc_in', 'loc_in_ga', canonicalLoc]);
+            return activeItems.filter(
+              (a) =>
+                a.localityId === 'loc_in_ga' ||
+                a.localityId === canonicalLoc ||
+                (a.localityAncestors ?? []).includes(canonicalLoc) ||
+                activeAncestors.has(a.localityId)
+            );
+          })()
+        : activeItems;
+
+    return filtered
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+      .slice(0, maxItems);
   }
 
   async fetchRecentCitizenReports(maxItems = 30): Promise<WebCitizenReportSummary[]> {

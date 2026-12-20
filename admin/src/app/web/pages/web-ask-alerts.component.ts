@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import type { LocalityAlert } from '../../shared';
+import { formatIndianDateTime, isExpiredTimestamp, type LocalityAlert } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   WebCommunityService,
@@ -177,7 +177,7 @@ export class WebAskComponent implements OnInit {
             <p class="m-0 text-sm text-[#374151]">{{ a.body }}</p>
             @if (a.expiresAt) {
               <div class="text-xs text-[var(--gc-text-secondary)]">
-                Active until {{ formatDate(a.expiresAt) }}
+                Active until {{ formatDateTime(a.expiresAt) }}
               </div>
             }
           </article>
@@ -218,21 +218,37 @@ export class WebAlertsComponent implements OnInit {
 
   readonly alerts = signal<LocalityAlert[]>([]);
   readonly reports = signal<WebCitizenReportSummary[]>([]);
+  private initialized = false;
+
+  constructor() {
+    effect(() => {
+      const locId = this.data.activeLocalityId();
+      if (this.initialized) {
+        void this.loadAlerts(locId);
+      }
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     this.data.updatePageMeta(
       'Alerts',
       'Official civic alerts, road/power/water advisories, and community reports for Goa.'
     );
+    this.initialized = true;
     const [a, r] = await Promise.all([
-      this.community.fetchActiveAlerts(40),
+      this.community.fetchActiveAlerts(40, this.data.activeLocalityId()),
       this.community.fetchRecentCitizenReports(25),
     ]);
-    this.alerts.set(a);
+    this.alerts.set(a.filter((item) => item.active && !isExpiredTimestamp(item.expiresAt)));
     this.reports.set(r);
   }
 
-  formatDate(ms: number): string {
-    return new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  private async loadAlerts(localityId: string): Promise<void> {
+    const a = await this.community.fetchActiveAlerts(40, localityId);
+    this.alerts.set(a.filter((item) => item.active && !isExpiredTimestamp(item.expiresAt)));
+  }
+
+  formatDateTime(ms: number): string {
+    return formatIndianDateTime(ms);
   }
 }
