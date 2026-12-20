@@ -12,6 +12,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { Store } from '@ngrx/store';
 import type { MarketplaceCategory } from '../../shared';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   MARKETPLACE_CATEGORIES,
@@ -66,11 +67,14 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
         </div>
       </div>
 
-      @if (!featureEnabled()) {
-        <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm mb-4">
-          Marketplace posting is currently gated by platform feature flags in <code>appSettings/global</code>. Public browsing remains available.
+      @if (!appSettings.featureFlags().marketplaceEnabled) {
+        <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)] bg-white">
+          <h2 class="m-0 text-lg font-bold">For Sale &amp; Free Marketplace is currently disabled</h2>
+          <p class="text-sm text-[var(--gc-text-secondary)] mt-1">
+            Enable <code>marketplaceEnabled</code> in Admin Application Settings &amp; Feature Flags to unlock listings across Mobile and Web.
+          </p>
         </div>
-      }
+      } @else {
 
       <!-- Inline Create Listing Drawer -->
       @if (showCreate()) {
@@ -322,6 +326,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
           </div>
         }
       }
+      }
     </div>
   `,
   styles: [
@@ -366,6 +371,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
 })
 export class WebMarketplaceComponent implements OnInit {
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   readonly community = inject(WebCommunityService);
   private readonly store = inject(Store);
@@ -379,7 +385,6 @@ export class WebMarketplaceComponent implements OnInit {
   readonly showCreate = signal(false);
   readonly loading = signal(true);
   readonly creating = signal(false);
-  readonly featureEnabled = signal(true);
   readonly listings = signal<WebMarketplaceListing[]>([]);
   readonly statusFeedback = signal('');
   readonly createMsg = signal('');
@@ -463,12 +468,12 @@ export class WebMarketplaceComponent implements OnInit {
       'For Sale & Free Marketplace',
       `Buy, sell, and find free items near ${this.data.activeLocality().name}, Goa.`
     );
-    const [flags, items] = await Promise.all([
-      this.community.fetchFeatureFlags(),
-      this.community.fetchMarketplaceListings(80).catch(() => []),
-    ]);
-    this.featureEnabled.set(flags.marketplaceEnabled);
-    this.listings.set(items);
+    await this.appSettings.refresh();
+    if (!this.appSettings.featureFlags().marketplaceEnabled) {
+      this.loading.set(false);
+      return;
+    }
+    this.listings.set(await this.community.fetchMarketplaceListings(80).catch(() => []));
     this.loading.set(false);
   }
 

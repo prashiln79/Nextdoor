@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { Store } from '@ngrx/store';
 import type { BusinessCategory } from '../../shared';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   BUSINESS_CATEGORIES,
@@ -22,6 +23,14 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
   imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
   template: `
     <div class="flex flex-col gap-4 max-w-6xl">
+      @if (!appSettings.featureFlags().businessesEnabled) {
+        <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)] bg-white">
+          <h1 class="m-0 text-lg font-bold">Local Faves Directory is currently disabled</h1>
+          <p class="text-sm text-[var(--gc-text-secondary)] mt-1">
+            Enable <code>businessesEnabled</code> in Admin Application Settings &amp; Feature Flags to unlock it across Mobile and Web.
+          </p>
+        </div>
+      } @else {
       <div class="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 class="m-0 text-2xl font-bold">Local Faves &amp; Businesses</h1>
@@ -136,6 +145,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
           }
         </div>
       }
+      }
     </div>
   `,
   styles: [
@@ -149,6 +159,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
 })
 export class WebLocalFavesComponent implements OnInit {
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   private readonly community = inject(WebCommunityService);
   private readonly store = inject(Store);
@@ -199,6 +210,11 @@ export class WebLocalFavesComponent implements OnInit {
       'Local Faves & Businesses',
       'Discover trusted Goa local businesses, services, restaurants, and professionals.'
     );
+    await this.appSettings.refresh();
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      this.loading.set(false);
+      return;
+    }
     try {
       this.businesses.set(await this.community.fetchBusinesses(60));
     } finally {

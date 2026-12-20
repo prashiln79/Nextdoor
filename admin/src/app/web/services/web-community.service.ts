@@ -26,6 +26,7 @@ import {
 } from '../../shared';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
+import { WebAppSettingsService } from './web-app-settings.service';
 import { WebAuthService } from './web-auth.service';
 import { WebDataService, type WebEventItem, type WebPost } from './web-data.service';
 
@@ -147,6 +148,7 @@ const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
 export class WebCommunityService {
   private readonly firebase = inject(FirebaseService);
   private readonly auth = inject(WebAuthService);
+  private readonly appSettings = inject(WebAppSettingsService);
   private readonly data = inject(WebDataService);
 
   formatInr(priceInr: number, isFree = false): string {
@@ -200,6 +202,7 @@ export class WebCommunityService {
     scope: 'post_image' | 'business_image' | 'event_image' | 'avatar',
     entityId: string
   ): Promise<MediaAttachment> {
+    this.appSettings.assertPermission('upload_media');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Create or sign in to a registered account to upload photos.');
@@ -248,24 +251,8 @@ export class WebCommunityService {
   }
 
   async fetchFeatureFlags(): Promise<WebFeatureFlags> {
-    try {
-      await this.auth.ensureSignedInOrGuest();
-      const snap = await getDoc(adminDoc(this.firebase.db, 'appSettings', 'global'));
-      const flags = (snap.data()?.['featureFlags'] ?? {}) as Partial<WebFeatureFlags>;
-      return {
-        marketplaceEnabled: flags.marketplaceEnabled ?? true,
-        groupsEnabled: flags.groupsEnabled ?? true,
-        eventsEnabled: flags.eventsEnabled ?? true,
-        businessesEnabled: flags.businessesEnabled ?? true,
-      };
-    } catch {
-      return {
-        marketplaceEnabled: true,
-        groupsEnabled: true,
-        eventsEnabled: true,
-        businessesEnabled: true,
-      };
-    }
+    await this.appSettings.refresh();
+    return this.appSettings.featureFlags();
   }
 
   // ===================== MARKETPLACE =====================
@@ -310,6 +297,10 @@ export class WebCommunityService {
     localityId: string;
     files?: File[];
   }): Promise<string> {
+    if (!this.appSettings.featureFlags().marketplaceEnabled) {
+      throw new Error('Marketplace is currently disabled in Application Settings.');
+    }
+    this.appSettings.assertPermission('marketplace');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Create or sign in to a registered account to post a listing.');
@@ -402,6 +393,9 @@ export class WebCommunityService {
     websiteUrl?: string;
     openingHours?: string;
   }): Promise<string> {
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      throw new Error('Local Business Directory is currently disabled in Application Settings.');
+    }
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in with a registered account to submit a local business.');
@@ -506,6 +500,7 @@ export class WebCommunityService {
   }
 
   async askQuestion(input: { body: string; categoryTag: string; localityId: string }): Promise<string> {
+    this.appSettings.assertPermission('create_post');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in with a registered account to ask a community question.');
@@ -571,6 +566,10 @@ export class WebCommunityService {
   }
 
   async joinGroup(groupId: string): Promise<void> {
+    if (!this.appSettings.featureFlags().groupsEnabled) {
+      throw new Error('Neighbourhood Groups are currently disabled in Application Settings.');
+    }
+    this.appSettings.assertPermission('create_event_or_group');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in with a registered account to join groups.');
@@ -596,6 +595,10 @@ export class WebCommunityService {
     visibility: 'public' | 'private';
     localityId: string;
   }): Promise<string> {
+    if (!this.appSettings.featureFlags().groupsEnabled) {
+      throw new Error('Neighbourhood Groups are currently disabled in Application Settings.');
+    }
+    this.appSettings.assertPermission('create_event_or_group');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in with a registered account to create a group.');
@@ -666,6 +669,10 @@ export class WebCommunityService {
     startAt: number;
     localityId: string;
   }): Promise<string> {
+    if (!this.appSettings.featureFlags().eventsEnabled) {
+      throw new Error('Events are currently disabled in Application Settings.');
+    }
+    this.appSettings.assertPermission('create_event_or_group');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in with a registered account to post an event.');
@@ -697,6 +704,10 @@ export class WebCommunityService {
   }
 
   async rsvpEvent(eventId: string, status: 'going' | 'interested'): Promise<void> {
+    if (!this.appSettings.featureFlags().eventsEnabled) {
+      throw new Error('Events are currently disabled in Application Settings.');
+    }
+    this.appSettings.assertPermission('create_event_or_group');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Sign in to RSVP to events.');
@@ -716,6 +727,7 @@ export class WebCommunityService {
     titleSnapshot: string,
     localityName: string
   ): Promise<boolean> {
+    this.appSettings.assertPermission('bookmark');
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in to save items.');
     const bmId = `${targetType}_${targetId}`;
@@ -748,6 +760,7 @@ export class WebCommunityService {
     reason: 'spam' | 'harassment' | 'hate_speech' | 'misinformation' | 'scam' | 'inappropriate' | 'other';
     details: string;
   }): Promise<void> {
+    this.appSettings.assertPermission('report_content');
     const user = this.auth.user();
     if (!user) throw new Error('Sign in or continue as guest to report content.');
     const ref = doc(adminCollection(this.firebase.db, 'contentReports'));

@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebDataService } from '../services/web-data.service';
 
@@ -106,7 +107,10 @@ export class WebProfileComponent implements OnInit {
         </p>
         <p class="muted">
           Account Status:
-          <strong>{{ auth.isRegistered() ? 'Registered' : auth.isGuest() ? 'Guest (Anonymous)' : 'Signed Out' }}</strong>
+          <strong>
+            {{ auth.isRegistered() ? 'Registered' : auth.isGuest() ? 'Guest (Anonymous)' : 'Signed Out' }}
+          </strong>
+          ({{ appSettings.accountState() }})
         </p>
 
         @if (auth.isGuest()) {
@@ -132,7 +136,12 @@ export class WebProfileComponent implements OnInit {
 
       <div class="card">
         <h2 class="sub">Followed Localities ({{ data.followedLocalityIds().length }})</h2>
-        <p class="muted">Manage which Goa talukas and villages appear in your web feed.</p>
+        <p class="muted">
+          Manage which Goa talukas and villages appear in your web feed.
+          @if (auth.isGuest()) {
+            Guests can follow up to {{ appSettings.guestAccess().maxGuestFollowedLocalities }} localities.
+          }
+        </p>
         <a routerLink="/localities" class="link">Browse localities →</a>
       </div>
     </div>
@@ -156,10 +165,11 @@ export class WebProfileComponent implements OnInit {
 export class WebSettingsComponent implements OnInit {
   readonly auth = inject(WebAuthService);
   readonly data = inject(WebDataService);
+  readonly appSettings = inject(WebAppSettingsService);
   private readonly router = inject(Router);
 
   ngOnInit(): void {
-    this.data.updatePageMeta('Settings', 'Manage your Goa Connect web account and locality preferences.');
+    this.data.updatePageMeta('Settings', `Manage your ${this.appSettings.appDisplayName()} web account and locality preferences.`);
   }
 
   async logout(): Promise<void> {
@@ -216,7 +226,7 @@ export class WebAboutComponent implements OnInit {
   template: `
     <div class="auth-page">
       <div class="card stack">
-        <h1 class="title">Join Goa Connect</h1>
+        <h1 class="title">Join {{ appSettings.appDisplayName() }}</h1>
         <p class="muted">Create your free account to post, comment, like, and follow your Goa locality.</p>
 
         <input class="input" [(ngModel)]="displayName" placeholder="Full name" />
@@ -233,9 +243,11 @@ export class WebAboutComponent implements OnInit {
         <button type="button" class="btn-outline full" [disabled]="busy()" (click)="google()">
           Continue with Google
         </button>
-        <button type="button" class="btn-outline full" [disabled]="busy()" (click)="guest()">
-          Continue as Guest
-        </button>
+        @if (appSettings.guestAccess().guestAccessEnabled) {
+          <button type="button" class="btn-outline full" [disabled]="busy()" (click)="guest()">
+            Continue as Guest
+          </button>
+        }
 
         <p class="muted center">
           Already have an account? <a routerLink="/login" class="link">Sign in</a> ·
@@ -265,6 +277,7 @@ export class WebRegisterComponent implements OnInit {
   private readonly auth = inject(WebAuthService);
   private readonly data = inject(WebDataService);
   private readonly router = inject(Router);
+  readonly appSettings = inject(WebAppSettingsService);
 
   displayName = '';
   email = '';
@@ -273,7 +286,11 @@ export class WebRegisterComponent implements OnInit {
   readonly error = signal('');
 
   ngOnInit(): void {
-    this.data.updatePageMeta('Create Account', 'Join Goa Connect to connect with your locality in Goa.');
+    void this.appSettings.syncIfAuthenticated();
+    this.data.updatePageMeta(
+      'Create Account',
+      `Join ${this.appSettings.appDisplayName()} to connect with your locality in Goa.`
+    );
   }
 
   async register(): Promise<void> {
@@ -303,6 +320,10 @@ export class WebRegisterComponent implements OnInit {
   }
 
   async guest(): Promise<void> {
+    if (!this.appSettings.guestAccess().guestAccessEnabled) {
+      this.error.set('Guest access is currently disabled by the administrator.');
+      return;
+    }
     this.busy.set(true);
     this.error.set('');
     try {

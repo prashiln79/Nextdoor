@@ -1,4 +1,5 @@
 import { createActionGroup, emptyProps, props } from '@ngrx/store';
+import type { AppSettings } from '../../shared';
 import type { WebEventItem, WebNewsItem, WebPost } from '../services/web-data.service';
 
 export interface SavedSearchEntry {
@@ -20,6 +21,7 @@ export const WebCacheActions = createActionGroup({
   source: 'WebCache',
   events: {
     'Set Active Locality': props<{ localityId: string }>(),
+    'Set App Settings': props<{ appSettings: AppSettings }>(),
     'Toggle Follow Locality': props<{ localityId: string }>(),
     'Toggle Saved Listing': props<{ listingId: string }>(),
     'Toggle Saved Business': props<{ businessId: string }>(),

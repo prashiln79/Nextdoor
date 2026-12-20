@@ -133,3 +133,115 @@ export function resolveUserCapabilities(
     follow_locality: true,
   };
 }
+
+export interface AccountPermissionDecision {
+  allowed: boolean;
+  action: RestrictedActionKind;
+  accountState: AuthAccountState;
+  promptTitle: string;
+  promptMessage: string;
+  requiresUpgrade: boolean;
+}
+
+const CONTEXTUAL_PROMPT_COPY: Record<
+  RestrictedActionKind,
+  { title: string; message: string }
+> = {
+  create_post: {
+    title: 'Share with neighbours',
+    message: 'Create your free account to share with your neighbourhood.',
+  },
+  comment: {
+    title: 'Join the discussion',
+    message: 'Sign up to join the conversation.',
+  },
+  upload_media: {
+    title: 'Share photos & videos',
+    message: 'Create an account to share photos.',
+  },
+  join_locality: {
+    title: 'Verify your neighbourhood',
+    message: 'Create an account to verify your neighbourhood.',
+  },
+  verify_resident: {
+    title: 'Verify your neighbourhood',
+    message: 'Create an account to verify your neighbourhood.',
+  },
+  like: {
+    title: 'Show appreciation',
+    message: 'Create a free account to like posts and local stories.',
+  },
+  bookmark: {
+    title: 'Save updates',
+    message: 'Create a free account to bookmark posts and local news across devices.',
+  },
+  follow_user: {
+    title: 'Follow neighbours & publishers',
+    message: 'Create an account to follow neighbours and trusted Goa publishers.',
+  },
+  create_citizen_report: {
+    title: 'Submit a civic issue',
+    message: 'Create your free account to submit local civic reports with photos.',
+  },
+  create_event_or_group: {
+    title: 'Neighbourhood groups & events',
+    message: 'Create a free account to participate in neighbourhood groups and events.',
+  },
+  marketplace: {
+    title: 'Goa Connect Marketplace',
+    message: 'Create an account to buy, sell, or give away items in your locality.',
+  },
+  report_content: {
+    title: 'Sign up to report',
+    message: 'Guest reporting is currently disabled by administrators. Create an account to continue.',
+  },
+  select_locality: {
+    title: 'Select locality',
+    message: 'Create an account to manage your locality preferences.',
+  },
+  follow_locality: {
+    title: 'Follow localities',
+    message: 'Create an account to save and follow additional Goa localities.',
+  },
+};
+
+export function checkAccountActionPermission(
+  action: RestrictedActionKind,
+  accountState: AuthAccountState,
+  rawConfig?: Partial<GuestAccessConfig> | null
+): AccountPermissionDecision {
+  const caps = resolveUserCapabilities(accountState, rawConfig);
+  const allowed = caps[action];
+
+  if (allowed) {
+    return {
+      allowed: true,
+      action,
+      accountState,
+      promptTitle: '',
+      promptMessage: '',
+      requiresUpgrade: false,
+    };
+  }
+
+  if (accountState === 'SUSPENDED') {
+    return {
+      allowed: false,
+      action,
+      accountState,
+      promptTitle: 'Account suspended',
+      promptMessage: 'Your account is currently suspended under community moderation policy.',
+      requiresUpgrade: false,
+    };
+  }
+
+  const copy = CONTEXTUAL_PROMPT_COPY[action];
+  return {
+    allowed: false,
+    action,
+    accountState,
+    promptTitle: copy.title,
+    promptMessage: copy.message,
+    requiresUpgrade: accountState === 'GUEST',
+  };
+}

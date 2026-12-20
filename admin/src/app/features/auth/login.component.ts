@@ -29,6 +29,7 @@ import {
 } from 'firebase/auth';
 import { environment } from '../../../environments/environment';
 import { FirebaseService } from '../../core/firebase/firebase.service';
+import { WebAppSettingsService } from '../../web/services/web-app-settings.service';
 
 interface GoogleCredentialResponse {
   credential?: string;
@@ -83,7 +84,7 @@ declare global {
         <div class="top-spacer"></div>
         <a routerLink="/" class="top-brand">
           <mat-icon class="brand-house">home</mat-icon>
-          <span>Goa Connect</span>
+          <span>{{ appSettings.appDisplayName() }}</span>
         </a>
         <div class="top-right">
           <a routerLink="/register" class="top-signup">Sign up</a>
@@ -93,7 +94,7 @@ declare global {
       <main class="login-main">
         <div class="login-container">
           <h1 class="welcome-title">
-            {{ isAdminIntent ? 'Goa Connect Admin' : 'Welcome back' }}
+            {{ isAdminIntent ? appSettings.appDisplayName() + ' Admin' : 'Welcome back' }}
           </h1>
           @if (isAdminIntent) {
             <p class="admin-sub">Moderation, verification &amp; civic operations portal</p>
@@ -191,7 +192,7 @@ declare global {
               <span>Continue with Google</span>
             </button>
 
-            @if (!isAdminIntent) {
+            @if (!isAdminIntent && appSettings.guestAccess().guestAccessEnabled) {
               <button
                 type="button"
                 class="pill-btn gray-pill"
@@ -208,7 +209,7 @@ declare global {
             @if (isAdminIntent) {
               Admin CMS requires Firebase Custom Claims. <a routerLink="/" class="inline-link">Go to public feed</a>
             } @else {
-              <a routerLink="/" class="inline-link">Back to Goa Connect Feed</a>
+              <a routerLink="/" class="inline-link">Back to {{ appSettings.appDisplayName() }} Feed</a>
             }
           </p>
         </div>
@@ -447,6 +448,7 @@ export class LoginComponent implements OnInit, AfterViewInit {
   private readonly router = inject(Router);
   private readonly ngZone = inject(NgZone);
   private readonly cdr = inject(ChangeDetectorRef);
+  readonly appSettings = inject(WebAppSettingsService);
 
   @ViewChild('gisContainer') gisContainer?: ElementRef<HTMLDivElement>;
 
@@ -468,6 +470,7 @@ export class LoginComponent implements OnInit, AfterViewInit {
 
   async ngOnInit(): Promise<void> {
     this.loading = true;
+    void this.appSettings.syncIfAuthenticated();
     try {
       const redirectCred = await getRedirectResult(this.fb.auth).catch((err) => {
         this.errorMsg = this.formatAuthError(err);
@@ -592,6 +595,11 @@ export class LoginComponent implements OnInit, AfterViewInit {
   }
 
   async continueAsGuest(): Promise<void> {
+    if (!this.appSettings.guestAccess().guestAccessEnabled) {
+      this.errorMsg = 'Guest access is currently disabled by the administrator.';
+      this.cdr.detectChanges();
+      return;
+    }
     this.loading = true;
     this.errorMsg = '';
     try {

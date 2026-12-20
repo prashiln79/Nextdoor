@@ -1,4 +1,10 @@
 import { createReducer, on } from '@ngrx/store';
+import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
+  REMOTE_CONFIG_DEFAULTS,
+  normalizeGuestAccessConfig,
+  type AppSettings,
+} from '../../shared';
 import type { WebEventItem, WebNewsItem, WebPost } from '../services/web-data.service';
 import { WebCacheActions, type SavedSearchEntry } from './web-cache.actions';
 
@@ -14,6 +20,7 @@ export interface CachedDetail<T> {
 
 export interface WebCacheState {
   activeLocalityId: string;
+  appSettings: AppSettings;
   followedLocalityIds: string[];
   savedListingIds: string[];
   savedBusinessIds: string[];
@@ -36,9 +43,23 @@ export const CACHE_STALE_MS = {
 const NGRX_CACHE_STORAGE_KEY = 'goa-connect-ngrx-cache-v1';
 const DEFAULT_LOCALITY_ID = 'loc_in_ga_sg_ponda_ponda_town';
 
+export const DEFAULT_WEB_APP_SETTINGS: AppSettings = {
+  id: 'global',
+  appDisplayName: REMOTE_CONFIG_DEFAULTS.app_display_name,
+  featureFlags: {
+    marketplaceEnabled: REMOTE_CONFIG_DEFAULTS.marketplace_enabled,
+    groupsEnabled: REMOTE_CONFIG_DEFAULTS.groups_enabled,
+    eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
+    businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
+  },
+  guestAccess: { ...DEFAULT_GUEST_ACCESS_CONFIG },
+  updatedAt: 0,
+};
+
 function loadPersistedState(): WebCacheState {
   const fallback: WebCacheState = {
     activeLocalityId: DEFAULT_LOCALITY_ID,
+    appSettings: DEFAULT_WEB_APP_SETTINGS,
     followedLocalityIds: [],
     savedListingIds: [],
     savedBusinessIds: [],
@@ -60,6 +81,29 @@ function loadPersistedState(): WebCacheState {
         typeof parsed.activeLocalityId === 'string' && parsed.activeLocalityId
           ? parsed.activeLocalityId
           : DEFAULT_LOCALITY_ID,
+      appSettings: parsed.appSettings?.featureFlags
+        ? {
+            id: 'global',
+            appDisplayName:
+              parsed.appSettings.appDisplayName || REMOTE_CONFIG_DEFAULTS.app_display_name,
+            featureFlags: {
+              marketplaceEnabled:
+                parsed.appSettings.featureFlags.marketplaceEnabled ??
+                REMOTE_CONFIG_DEFAULTS.marketplace_enabled,
+              groupsEnabled:
+                parsed.appSettings.featureFlags.groupsEnabled ??
+                REMOTE_CONFIG_DEFAULTS.groups_enabled,
+              eventsEnabled:
+                parsed.appSettings.featureFlags.eventsEnabled ??
+                REMOTE_CONFIG_DEFAULTS.events_enabled,
+              businessesEnabled:
+                parsed.appSettings.featureFlags.businessesEnabled ??
+                REMOTE_CONFIG_DEFAULTS.businesses_enabled,
+            },
+            guestAccess: normalizeGuestAccessConfig(parsed.appSettings.guestAccess),
+            updatedAt: parsed.appSettings.updatedAt ?? 0,
+          }
+        : DEFAULT_WEB_APP_SETTINGS,
       followedLocalityIds: Array.isArray(parsed.followedLocalityIds)
         ? parsed.followedLocalityIds
         : [],
@@ -123,6 +167,9 @@ export const webCacheReducer = createReducer(
   initialWebCacheState,
   on(WebCacheActions.setActiveLocality, (state, { localityId }) =>
     persistState({ ...state, activeLocalityId: localityId })
+  ),
+  on(WebCacheActions.setAppSettings, (state, { appSettings }) =>
+    persistState({ ...state, appSettings })
   ),
   on(WebCacheActions.toggleFollowLocality, (state, { localityId }) => {
     const exists = state.followedLocalityIds.includes(localityId);

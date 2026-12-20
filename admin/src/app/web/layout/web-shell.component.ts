@@ -8,6 +8,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Store } from '@ngrx/store';
 import { GlobalComposerDialogComponent } from '../components/global-composer-dialog.component';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebDataService } from '../services/web-data.service';
 import { WebCacheActions } from '../store/web-cache.actions';
@@ -43,10 +44,11 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
           </button>
           <a routerLink="/" class="nd-brand">
             <mat-icon class="house-icon">home</mat-icon>
-            <span class="brand-wordmark">Goa Connect</span>
+            <span class="brand-wordmark">{{ appSettings.appDisplayName() }}</span>
           </a>
           <select
             class="loc-chip-select"
+            [disabled]="!appSettings.checkPermission('select_locality').allowed"
             [ngModel]="data.activeLocalityId()"
             (ngModelChange)="data.setActiveLocality($event)"
             aria-label="Active Goa locality"
@@ -153,14 +155,18 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
               <mat-icon>home</mat-icon>
               <span>Home</span>
             </a>
-            <a routerLink="/marketplace" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
-              <mat-icon>shopping_bag</mat-icon>
-              <span>For Sale &amp; Free</span>
-            </a>
-            <a routerLink="/local-faves" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
-              <mat-icon>favorite_border</mat-icon>
-              <span>Local Faves</span>
-            </a>
+            @if (appSettings.featureFlags().marketplaceEnabled) {
+              <a routerLink="/marketplace" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+                <mat-icon>shopping_bag</mat-icon>
+                <span>For Sale &amp; Free</span>
+              </a>
+            }
+            @if (appSettings.featureFlags().businessesEnabled) {
+              <a routerLink="/local-faves" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+                <mat-icon>favorite_border</mat-icon>
+                <span>Local Faves</span>
+              </a>
+            }
             <a routerLink="/news" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
               <mat-icon>newspaper</mat-icon>
               <span>Local News</span>
@@ -177,14 +183,18 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
               <mat-icon>warning_amber</mat-icon>
               <span>Alerts</span>
             </a>
-            <a routerLink="/groups" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
-              <mat-icon>groups</mat-icon>
-              <span>Groups</span>
-            </a>
-            <a routerLink="/events" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
-              <mat-icon>event</mat-icon>
-              <span>Events</span>
-            </a>
+            @if (appSettings.featureFlags().groupsEnabled) {
+              <a routerLink="/groups" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+                <mat-icon>groups</mat-icon>
+                <span>Groups</span>
+              </a>
+            }
+            @if (appSettings.featureFlags().eventsEnabled) {
+              <a routerLink="/events" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+                <mat-icon>event</mat-icon>
+                <span>Events</span>
+              </a>
+            }
           </nav>
 
           <button type="button" class="post-fab-pill" (click)="openGlobalComposer()">
@@ -207,39 +217,41 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
       </div>
 
       <!-- Desktop Bottom-Right Floating Chat Widget (Matching Screenshot) -->
-      <div class="chat-dock">
-        <div class="chat-bar" (click)="toggleMessagesWidget()" role="button" tabindex="0">
-          <div class="chat-bar-left">
-            <span class="font-semibold text-sm">For Sale &amp; Free chats</span>
-            @if (unreadCount() > 0) {
-              <span class="chat-badge">{{ unreadCount() }}</span>
-            }
+      @if (appSettings.featureFlags().marketplaceEnabled) {
+        <div class="chat-dock">
+          <div class="chat-bar" (click)="toggleMessagesWidget()" role="button" tabindex="0">
+            <div class="chat-bar-left">
+              <span class="font-semibold text-sm">For Sale &amp; Free chats</span>
+              @if (unreadCount() > 0) {
+                <span class="chat-badge">{{ unreadCount() }}</span>
+              }
+            </div>
+            <div class="chat-bar-right">
+              <a routerLink="/messages" (click)="$event.stopPropagation()" aria-label="Open full messages">
+                <mat-icon>open_in_new</mat-icon>
+              </a>
+              <mat-icon>{{ messagesOpen() ? 'keyboard_arrow_down' : 'keyboard_arrow_up' }}</mat-icon>
+            </div>
           </div>
-          <div class="chat-bar-right">
-            <a routerLink="/messages" (click)="$event.stopPropagation()" aria-label="Open full messages">
-              <mat-icon>open_in_new</mat-icon>
-            </a>
-            <mat-icon>{{ messagesOpen() ? 'keyboard_arrow_down' : 'keyboard_arrow_up' }}</mat-icon>
-          </div>
+          @if (messagesOpen()) {
+            <div class="chat-drawer">
+              <div class="text-xs text-[var(--gc-text-secondary)] mb-2">
+                Real-time 1:1 seller messaging requires dedicated Firestore <code>conversations</code> / <code>messages</code> collections (currently unprovisioned in security rules).
+              </div>
+              <div class="flex flex-col gap-2">
+                <a routerLink="/notifications" class="chat-row">
+                  <mat-icon>notifications</mat-icon>
+                  <span>View listing &amp; post notifications</span>
+                </a>
+                <a routerLink="/messages" class="chat-row">
+                  <mat-icon>forum</mat-icon>
+                  <span>Open full Messages center →</span>
+                </a>
+              </div>
+            </div>
+          }
         </div>
-        @if (messagesOpen()) {
-          <div class="chat-drawer">
-            <div class="text-xs text-[var(--gc-text-secondary)] mb-2">
-              Real-time 1:1 seller messaging requires dedicated Firestore <code>conversations</code> / <code>messages</code> collections (currently unprovisioned in security rules).
-            </div>
-            <div class="flex flex-col gap-2">
-              <a routerLink="/notifications" class="chat-row">
-                <mat-icon>notifications</mat-icon>
-                <span>View listing &amp; post notifications</span>
-              </a>
-              <a routerLink="/messages" class="chat-row">
-                <mat-icon>forum</mat-icon>
-                <span>Open full Messages center →</span>
-              </a>
-            </div>
-          </div>
-        }
-      </div>
+      }
 
       <!-- Mobile Bottom Bar -->
       <nav class="nd-mobile-nav" aria-label="Mobile navigation">
@@ -247,10 +259,12 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
           <mat-icon>home</mat-icon>
           <span>Home</span>
         </a>
-        <a routerLink="/marketplace" routerLinkActive="active" class="mb-tab">
-          <mat-icon>shopping_bag</mat-icon>
-          <span>For Sale</span>
-        </a>
+        @if (appSettings.featureFlags().marketplaceEnabled) {
+          <a routerLink="/marketplace" routerLinkActive="active" class="mb-tab">
+            <mat-icon>shopping_bag</mat-icon>
+            <span>For Sale</span>
+          </a>
+        }
         <button type="button" class="mb-tab mb-post" (click)="openGlobalComposer()">
           <mat-icon>add_circle</mat-icon>
           <span>Post</span>
@@ -340,6 +354,7 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
 })
 export class WebShellComponent implements OnInit {
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   private readonly store = inject(Store);
   private readonly dialog = inject(MatDialog);
@@ -355,6 +370,7 @@ export class WebShellComponent implements OnInit {
   globalQuery = '';
 
   async ngOnInit(): Promise<void> {
+    this.appSettings.startSync();
     const uid = this.auth.user()?.uid;
     if (uid && !this.auth.isGuest()) {
       const notifs = await this.data.fetchNotifications(uid).catch(() => []);

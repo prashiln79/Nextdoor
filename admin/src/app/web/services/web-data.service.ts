@@ -37,6 +37,7 @@ import {
 import { FirebaseService } from '../../core/firebase/firebase.service';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 import { WebAuthService } from './web-auth.service';
+import { WebAppSettingsService } from './web-app-settings.service';
 
 export const WEB_POST_CATEGORIES = [
   'local_updates',
@@ -118,6 +119,7 @@ const seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 export class WebDataService {
   private readonly firebase = inject(FirebaseService);
   private readonly auth = inject(WebAuthService);
+  private readonly appSettings = inject(WebAppSettingsService);
   private readonly store = inject(Store);
   private readonly titleService = inject(Title);
   private readonly metaService = inject(Meta);
@@ -133,11 +135,24 @@ export class WebDataService {
   );
 
   setActiveLocality(localityId: string): void {
+    this.appSettings.assertPermission('select_locality');
     const resolved = seedById.has(localityId) ? localityId : 'loc_in_ga';
     this.store.dispatch(WebCacheActions.setActiveLocality({ localityId: resolved }));
   }
 
   toggleFollowLocality(localityId: string): void {
+    this.appSettings.assertPermission('follow_locality');
+    const current = this.followedLocalityIds();
+    const exists = current.includes(localityId);
+    if (
+      !exists &&
+      this.auth.isGuest() &&
+      current.length >= this.appSettings.guestAccess().maxGuestFollowedLocalities
+    ) {
+      throw new Error(
+        `Guests can follow up to ${this.appSettings.guestAccess().maxGuestFollowedLocalities} localities. Sign up for more.`
+      );
+    }
     this.store.dispatch(WebCacheActions.toggleFollowLocality({ localityId }));
   }
 
@@ -183,9 +198,10 @@ export class WebDataService {
   }
 
   updatePageMeta(title: string, description: string): void {
-    this.titleService.setTitle(`${title} · Goa Connect`);
+    const brand = this.appSettings.appDisplayName();
+    this.titleService.setTitle(`${title} · ${brand}`);
     this.metaService.updateTag({ name: 'description', content: description });
-    this.metaService.updateTag({ property: 'og:title', content: `${title} · Goa Connect` });
+    this.metaService.updateTag({ property: 'og:title', content: `${title} · ${brand}` });
     this.metaService.updateTag({ property: 'og:description', content: description });
   }
 
@@ -531,9 +547,10 @@ export class WebDataService {
     categoryTag: WebPostCategory;
     localityId: string;
   }): Promise<string> {
+    this.appSettings.assertPermission('create_post');
     const user = this.auth.user();
-    if (!user || user.isAnonymous) {
-      throw new Error('Please sign in with a registered account to post.');
+    if (!user) {
+      throw new Error('Please sign in to create a post.');
     }
     const cleanBody = input.body.trim();
     if (!cleanBody) {
@@ -574,6 +591,7 @@ export class WebDataService {
     if (post.type === 'cms_feed') {
       return this.toggleNewsLike(post.id);
     }
+    this.appSettings.assertPermission('like');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to like posts.');
@@ -589,6 +607,7 @@ export class WebDataService {
   }
 
   async toggleNewsLike(newsId: string): Promise<boolean> {
+    this.appSettings.assertPermission('like');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to like.');
@@ -627,6 +646,7 @@ export class WebDataService {
     parentId: string,
     body: string
   ): Promise<void> {
+    this.appSettings.assertPermission('comment');
     const user = this.auth.user();
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to comment.');
@@ -657,6 +677,7 @@ export class WebDataService {
   }
 
   async reportContent(targetType: 'post' | 'news', targetId: string, reason: string): Promise<void> {
+    this.appSettings.assertPermission('report_content');
     const user = this.auth.user();
     if (!user) throw new Error('Please sign in or continue as guest to report content.');
     await addDoc(adminCollection(this.firebase.db, 'moderationReports'), {

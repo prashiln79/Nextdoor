@@ -10,10 +10,12 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
   REMOTE_CONFIG_DEFAULTS,
   buildLocalitySnapshot,
   isValidCitizenReportTransition,
+  normalizeGuestAccessConfig,
   type AlertSeverity,
   type AppSettings,
   type CitizenReport,
@@ -1293,7 +1295,23 @@ export class AdminDataService {
   async fetchAppSettings(): Promise<AppSettings> {
     const snap = await getDoc(adminDoc(this.fb.db, 'appSettings', 'global'));
     if (snap.exists()) {
-      return snap.data() as AppSettings;
+      const data = snap.data() as Partial<AppSettings>;
+      return {
+        id: 'global',
+        appDisplayName: data.appDisplayName || REMOTE_CONFIG_DEFAULTS.app_display_name,
+        featureFlags: {
+          marketplaceEnabled:
+            data.featureFlags?.marketplaceEnabled ?? REMOTE_CONFIG_DEFAULTS.marketplace_enabled,
+          groupsEnabled:
+            data.featureFlags?.groupsEnabled ?? REMOTE_CONFIG_DEFAULTS.groups_enabled,
+          eventsEnabled:
+            data.featureFlags?.eventsEnabled ?? REMOTE_CONFIG_DEFAULTS.events_enabled,
+          businessesEnabled:
+            data.featureFlags?.businessesEnabled ?? REMOTE_CONFIG_DEFAULTS.businesses_enabled,
+        },
+        guestAccess: normalizeGuestAccessConfig(data.guestAccess),
+        updatedAt: data.updatedAt ?? Date.now(),
+      };
     }
     return {
       id: 'global',
@@ -1304,14 +1322,22 @@ export class AdminDataService {
         eventsEnabled: REMOTE_CONFIG_DEFAULTS.events_enabled,
         businessesEnabled: REMOTE_CONFIG_DEFAULTS.businesses_enabled,
       },
+      guestAccess: { ...DEFAULT_GUEST_ACCESS_CONFIG },
       updatedAt: Date.now(),
     };
   }
 
   async saveAppSettings(settings: AppSettings): Promise<void> {
     const payload: AppSettings = {
-      ...settings,
       id: 'global',
+      appDisplayName: settings.appDisplayName.trim() || REMOTE_CONFIG_DEFAULTS.app_display_name,
+      featureFlags: {
+        marketplaceEnabled: Boolean(settings.featureFlags.marketplaceEnabled),
+        groupsEnabled: Boolean(settings.featureFlags.groupsEnabled),
+        eventsEnabled: Boolean(settings.featureFlags.eventsEnabled),
+        businessesEnabled: Boolean(settings.featureFlags.businessesEnabled),
+      },
+      guestAccess: normalizeGuestAccessConfig(settings.guestAccess),
       updatedAt: Date.now(),
     };
     await setDoc(adminDoc(this.fb.db, 'appSettings', 'global'), payload, { merge: true });

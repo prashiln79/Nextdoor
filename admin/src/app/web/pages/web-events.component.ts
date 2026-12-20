@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { EVENT_CATEGORIES, type EventCategory } from '../../shared';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebCommunityService } from '../services/web-community.service';
 import { WebDataService, type WebEventItem } from '../services/web-data.service';
@@ -15,6 +16,14 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
   imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
   template: `
     <div class="max-w-5xl flex flex-col gap-4">
+      @if (!appSettings.featureFlags().eventsEnabled) {
+        <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)] bg-white">
+          <h1 class="m-0 text-lg font-bold">Local Events &amp; Festivals are currently disabled</h1>
+          <p class="text-sm text-[var(--gc-text-secondary)] mt-1">
+            Enable <code>eventsEnabled</code> in Admin Application Settings &amp; Feature Flags to unlock Events across Mobile and Web.
+          </p>
+        </div>
+      } @else {
       <div class="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 class="m-0 text-2xl font-bold">Local Events &amp; Festivals</h1>
@@ -121,6 +130,7 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
           }
         </div>
       }
+      }
     </div>
   `,
   styles: [
@@ -135,6 +145,7 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
 })
 export class WebEventsComponent implements OnInit {
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   private readonly community = inject(WebCommunityService);
 
@@ -181,6 +192,11 @@ export class WebEventsComponent implements OnInit {
   async load(): Promise<void> {
     this.loading.set(true);
     try {
+      await this.appSettings.refresh();
+      if (!this.appSettings.featureFlags().eventsEnabled) {
+        this.events.set([]);
+        return;
+      }
       this.events.set(await this.community.fetchAllEvents(50));
     } finally {
       this.loading.set(false);

@@ -133,6 +133,12 @@ export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
           nextFlags.businessesEnabled = data.featureFlags.businessesEnabled;
         }
       }
+      if (data.guestAccess) {
+        nextFlags.guestAccess = normalizeGuestAccessConfig({
+          ...nextFlags.guestAccess,
+          ...data.guestAccess,
+        });
+      }
     }
   } catch {
     // Ignore when offline or unauthenticated

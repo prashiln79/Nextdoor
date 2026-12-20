@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import type { LocalityAlert } from '../../shared';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebCommunityService } from '../services/web-community.service';
 import {
@@ -38,7 +39,7 @@ import {
         </div>
 
         <div class="filter-bar">
-          @for (f of filters; track f.id) {
+          @for (f of visibleFilters(); track f.id) {
             <button
               type="button"
               class="filter-chip"
@@ -53,7 +54,7 @@ import {
 
       <!-- Post composer entry -->
       <div class="card composer-card">
-        @if (auth.isRegistered()) {
+        @if (appSettings.checkPermission('create_post').allowed) {
           <textarea
             class="composer-input"
             rows="3"
@@ -207,20 +208,22 @@ import {
           </div>
         }
 
-        <div class="card stack">
-          <div class="section-head">
-            <h2 class="section-title">Upcoming Events</h2>
-            <a routerLink="/events" class="link">See all →</a>
+        @if (appSettings.featureFlags().eventsEnabled) {
+          <div class="card stack">
+            <div class="section-head">
+              <h2 class="section-title">Upcoming Events</h2>
+              <a routerLink="/events" class="link">See all →</a>
+            </div>
+            @for (ev of upcomingEvents(); track ev.id) {
+              <a routerLink="/events" class="no-underline text-inherit border-b border-[#f1f3f1] pb-2">
+                <div class="text-sm font-semibold">{{ ev.title }}</div>
+                <div class="text-xs text-[var(--gc-text-secondary)]">{{ ev.venue || 'Goa' }}</div>
+              </a>
+            } @empty {
+              <p class="muted">No upcoming events listed yet.</p>
+            }
           </div>
-          @for (ev of upcomingEvents(); track ev.id) {
-            <a routerLink="/events" class="no-underline text-inherit border-b border-[#f1f3f1] pb-2">
-              <div class="text-sm font-semibold">{{ ev.title }}</div>
-              <div class="text-xs text-[var(--gc-text-secondary)]">{{ ev.venue || 'Goa' }}</div>
-            </a>
-          } @empty {
-            <p class="muted">No upcoming events listed yet.</p>
-          }
-        </div>
+        }
 
         <div class="card stack">
           <div class="section-head">
@@ -299,6 +302,7 @@ import {
 export class WebHomeFeedComponent implements OnInit {
   readonly data = inject(WebDataService);
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   private readonly community = inject(WebCommunityService);
   private readonly route = inject(ActivatedRoute);
 
@@ -316,6 +320,11 @@ export class WebHomeFeedComponent implements OnInit {
     { id: 'public_info', label: 'Public Info', tag: 'public_information' },
     { id: 'infrastructure', label: 'Infrastructure', tag: 'infrastructure_issues' },
   ];
+  readonly visibleFilters = computed(() =>
+    this.appSettings.featureFlags().eventsEnabled
+      ? this.filters
+      : this.filters.filter((f) => f.id !== 'events')
+  );
 
   readonly activeAlerts = signal<LocalityAlert[]>([]);
   readonly upcomingEvents = signal<WebEventItem[]>([]);

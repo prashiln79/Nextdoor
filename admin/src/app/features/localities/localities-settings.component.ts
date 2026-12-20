@@ -187,10 +187,10 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         <div class="tab-body">
           @if (settings) {
             <mat-card class="panel stack">
-              <h2>Application Settings & Feature Flag Mirror</h2>
+              <h2>Application Settings &amp; Feature Flags (App &amp; Web)</h2>
               <p class="muted">
-                Syncs <code>nextdoor/data/appSettings/global</code>. Remember to update the
-                matching Firebase Remote Config parameters in Firebase Console for mobile rollout.
+                Syncs live with both the <strong>Goa Connect Mobile App</strong> and <strong>Web App</strong> via
+                <code>nextdoor/data/appSettings/global</code>. Remember to keep Firebase Remote Config defaults aligned for mobile cold start.
               </p>
 
               <mat-form-field appearance="outline" class="search-field">
@@ -250,6 +250,18 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
                   </mat-slide-toggle>
                   <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestFollowUsers">
                     Guests can follow neighbours &amp; publishers
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestJoinNeighbourhood">
+                    Guests can verify / join neighbourhoods
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestCreateCitizenReport">
+                    Guests can submit civic citizen reports
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestEventsAndGroups">
+                    Guests can RSVP to events &amp; join groups
+                  </mat-slide-toggle>
+                  <mat-slide-toggle [(ngModel)]="guestCfg.allowGuestMarketplace">
+                    Guests can create or enquire on Marketplace listings
                   </mat-slide-toggle>
                 </div>
                 <div class="form-grid">

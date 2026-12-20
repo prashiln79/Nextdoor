@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import {
   WebCommunityService,
   type WebAgencyDirectoryItem,
@@ -32,7 +33,7 @@ import {
           placeholder="Search listings, news, posts, events, groups, agencies, or villages..."
         />
         <div class="chips">
-          @for (tab of scopes; track tab.id) {
+          @for (tab of visibleScopes(); track tab.id) {
             <button type="button" class="chip" [class.active]="scopeFilter() === tab.id" (click)="scopeFilter.set(tab.id)">
               {{ tab.label }}
             </button>
@@ -172,6 +173,7 @@ import {
 })
 export class WebSearchComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   readonly community = inject(WebCommunityService);
 
@@ -186,6 +188,16 @@ export class WebSearchComponent implements OnInit {
     { id: 'events', label: 'Events' },
     { id: 'localities', label: 'Localities' },
   ];
+  readonly visibleScopes = computed(() => {
+    const f = this.appSettings.featureFlags();
+    return this.scopes.filter((s) => {
+      if (s.id === 'marketplace' && !f.marketplaceEnabled) return false;
+      if (s.id === 'businesses' && !f.businessesEnabled) return false;
+      if (s.id === 'groups' && !f.groupsEnabled) return false;
+      if (s.id === 'events' && !f.eventsEnabled) return false;
+      return true;
+    });
+  });
 
   readonly query = signal('');
   readonly scopeFilter = signal('all');
@@ -277,6 +289,11 @@ export class WebSearchComponent implements OnInit {
   );
 
   showSection(name: string): boolean {
+    const f = this.appSettings.featureFlags();
+    if (name === 'marketplace' && !f.marketplaceEnabled) return false;
+    if (name === 'businesses' && !f.businessesEnabled) return false;
+    if (name === 'groups' && !f.groupsEnabled) return false;
+    if (name === 'events' && !f.eventsEnabled) return false;
     return this.scopeFilter() === 'all' || this.scopeFilter() === name;
   }
 

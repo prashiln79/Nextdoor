@@ -1,6 +1,7 @@
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   REMOTE_CONFIG_DEFAULTS,
+  normalizeGuestAccessConfig,
   type AppSettings,
 } from '../shared';
 import { getFirebaseDb } from './firebase';
@@ -69,6 +70,12 @@ export async function refreshRemoteConfigFlags(): Promise<AppFeatureFlags> {
         if (typeof data.featureFlags.businessesEnabled === 'boolean') {
           nextFlags.businessesEnabled = data.featureFlags.businessesEnabled;
         }
+      }
+      if (data.guestAccess) {
+        nextFlags.guestAccess = normalizeGuestAccessConfig({
+          ...nextFlags.guestAccess,
+          ...data.guestAccess,
+        });
       }
     }
   } catch {

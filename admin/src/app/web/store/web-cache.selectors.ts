@@ -8,6 +8,11 @@ export const selectActiveLocalityId = createSelector(
   (state) => state.activeLocalityId
 );
 
+export const selectAppSettings = createSelector(
+  selectWebCacheState,
+  (state) => state.appSettings
+);
+
 export const selectFollowedLocalityIds = createSelector(
   selectWebCacheState,
   (state) => state.followedLocalityIds

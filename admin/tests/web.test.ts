@@ -9,6 +9,7 @@ import {
 } from '../src/app/web/store/web-cache.reducer';
 import {
   selectActiveLocalityId,
+  selectAppSettings,
   selectFollowedLocalityIds,
   selectPostsCacheForScope,
   selectSavedListingIds,
@@ -16,6 +17,7 @@ import {
 } from '../src/app/web/store/web-cache.selectors';
 import { appRoutes } from '../src/app/app.routes';
 import {
+  DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
@@ -89,7 +91,34 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   state = webCacheReducer(state, WebCacheActions.clearUserCache());
   assert.deepEqual(selectSavedListingIds.projector(state), []);
   assert.deepEqual(selectSavedSearches.projector(state), []);
-  console.log('PASS 1: NgRx WebCacheStore reducer & selectors verified');
+
+  state = webCacheReducer(
+    state,
+    WebCacheActions.setAppSettings({
+      appSettings: {
+        id: 'global',
+        appDisplayName: 'Goa Connect Beta',
+        featureFlags: {
+          marketplaceEnabled: false,
+          groupsEnabled: true,
+          eventsEnabled: false,
+          businessesEnabled: true,
+        },
+        guestAccess: {
+          ...DEFAULT_GUEST_ACCESS_CONFIG,
+          guestAccessEnabled: false,
+          allowGuestMarketplace: false,
+        },
+        updatedAt: 9999,
+      },
+    })
+  );
+  const updatedSettings = selectAppSettings.projector(state);
+  assert.equal(updatedSettings.appDisplayName, 'Goa Connect Beta');
+  assert.equal(updatedSettings.featureFlags.marketplaceEnabled, false);
+  assert.equal(updatedSettings.featureFlags.eventsEnabled, false);
+  assert.equal(updatedSettings.guestAccess?.guestAccessEnabled, false);
+  console.log('PASS 1: NgRx WebCacheStore reducer, selectors & live appSettings verified');
 }
 
 // 2. All 9 primary Nextdoor-inspired navigation routes + detail/CMS routes present

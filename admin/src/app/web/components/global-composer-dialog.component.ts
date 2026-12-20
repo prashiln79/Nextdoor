@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   EVENT_CATEGORIES,
@@ -29,7 +30,7 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
         </button>
       </div>
 
-      @if (!auth.isRegistered()) {
+      @if (!canCreateSelected()) {
         <div class="p-4 rounded-xl bg-[var(--gc-primary-light)] flex flex-col gap-3">
           <div class="font-semibold text-[var(--gc-primary-dark)]">
             Create your free account to post with {{ data.activeLocality().name }}
@@ -45,7 +46,7 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
       } @else {
         <!-- Kind tabs -->
         <div class="flex flex-wrap gap-2 mb-4">
-          @for (opt of composeKinds; track opt.id) {
+          @for (opt of visibleComposeKinds(); track opt.id) {
             <button
               type="button"
               class="kind-chip"
@@ -201,6 +202,7 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
 })
 export class GlobalComposerDialogComponent {
   readonly auth = inject(WebAuthService);
+  readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
   private readonly community = inject(WebCommunityService);
   private readonly dialogRef = inject(MatDialogRef<GlobalComposerDialogComponent>);
@@ -213,6 +215,26 @@ export class GlobalComposerDialogComponent {
     { id: 'event', label: 'Event', icon: 'event' },
     { id: 'lost_found', label: 'Lost & Found', icon: 'pets' },
   ];
+
+  readonly visibleComposeKinds = computed(() => {
+    const flags = this.appSettings.featureFlags();
+    return this.composeKinds.filter((opt) => {
+      if (opt.id === 'listing' && !flags.marketplaceEnabled) return false;
+      if (opt.id === 'event' && !flags.eventsEnabled) return false;
+      return true;
+    });
+  });
+
+  readonly canCreateSelected = computed(() => {
+    const k = this.kind();
+    const action =
+      k === 'listing'
+        ? 'marketplace'
+        : k === 'event'
+          ? 'create_event_or_group'
+          : 'create_post';
+    return this.appSettings.checkPermission(action).allowed;
+  });
 
   readonly postCategories = WEB_POST_CATEGORIES;
   readonly listingCategories = MARKETPLACE_CATEGORIES;
