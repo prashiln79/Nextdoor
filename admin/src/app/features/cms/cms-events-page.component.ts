@@ -103,7 +103,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         @for (s of series; track s['id']) {
           <div class="row-item series-row">
             @if (s['coverUrl']) {
-              <img [src]="s['coverUrl']" [alt]="String(s['name'] ?? 'Event')" class="row-thumb" />
+              <img [src]="s['coverUrl']" [alt]="s['name'] || 'Event'" class="row-thumb" />
             }
             <div class="series-meta">
               <strong>{{ s['name'] }}</strong>
@@ -154,7 +154,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
       }
       .row-item {
         padding: 8px 0;
-        border-bottom: 1px solid #eceeea;
+        border-bottom: 1px solid var(--gc-border);
       }
       .series-row {
         display: flex;
@@ -195,8 +195,6 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         object-fit: cover;
         border-radius: 8px;
         border: 1px solid #e1e6e1;
-      }
-        border-bottom: 1px solid var(--gc-border);
       }
       .pill {
         display: inline-block;
