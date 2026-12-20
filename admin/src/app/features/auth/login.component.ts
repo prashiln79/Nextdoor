@@ -20,6 +20,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import {
   GoogleAuthProvider,
   getRedirectResult,
+  sendPasswordResetEmail,
   signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
@@ -77,188 +78,309 @@ declare global {
     MatProgressSpinnerModule,
   ],
   template: `
-    <div class="login-page">
-      <mat-card class="login-card">
-        <div class="brand-header">
-          <div class="brand-mark">GC</div>
-          <div>
-            <h1>{{ isAdminIntent ? 'Goa Connect Admin' : 'Sign in to Goa Connect' }}</h1>
-            <p class="subtitle">
-              {{
-                isAdminIntent
-                  ? 'Moderation, verification & civic operations portal'
-                  : 'Connect with your locality across Goa — news, events & community'
-              }}
-            </p>
-          </div>
+    <div class="login-shell">
+      <header class="top-bar">
+        <div class="top-spacer"></div>
+        <a routerLink="/" class="top-brand">
+          <mat-icon class="brand-house">home</mat-icon>
+          <span>Goa Connect</span>
+        </a>
+        <div class="top-right">
+          <a routerLink="/register" class="top-signup">Sign up</a>
         </div>
+      </header>
 
-        <form (ngSubmit)="signInWithEmail()" class="login-form">
-          <mat-form-field appearance="outline" class="full-width">
-            <mat-label>{{ isAdminIntent ? 'Staff Email' : 'Email' }}</mat-label>
+      <main class="login-main">
+        <div class="login-container">
+          <h1 class="welcome-title">
+            {{ isAdminIntent ? 'Goa Connect Admin' : 'Welcome back' }}
+          </h1>
+          @if (isAdminIntent) {
+            <p class="admin-sub">Moderation, verification &amp; civic operations portal</p>
+          }
+
+          <form (ngSubmit)="signInWithEmail()" class="login-form">
             <input
-              matInput
+              class="clean-input"
               type="email"
               [(ngModel)]="email"
               name="email"
+              [placeholder]="isAdminIntent ? 'Staff email address' : 'Email address'"
               required
               autocomplete="email"
             />
-          </mat-form-field>
 
-          <mat-form-field appearance="outline" class="full-width">
-            <mat-label>Password</mat-label>
-            <input
-              matInput
-              type="password"
-              [(ngModel)]="password"
-              name="password"
-              required
-              autocomplete="current-password"
-            />
-          </mat-form-field>
-
-          @if (errorMsg) {
-            <div class="error-banner">
-              <div>{{ errorMsg }}</div>
-              @if (signedInNonAdmin) {
-                <a routerLink="/" class="inline-link" style="display: inline-block; margin-top: 6px;">
-                  Continue to Goa Connect Feed →
-                </a>
-              }
+            <div class="password-wrap">
+              <input
+                class="clean-input password-input"
+                [type]="showPassword ? 'text' : 'password'"
+                [(ngModel)]="password"
+                name="password"
+                placeholder="Password"
+                required
+                autocomplete="current-password"
+              />
+              <button
+                type="button"
+                class="eye-btn"
+                (click)="showPassword = !showPassword"
+                [attr.aria-label]="showPassword ? 'Hide password' : 'Show password'"
+              >
+                <mat-icon>{{ showPassword ? 'visibility' : 'visibility_off' }}</mat-icon>
+              </button>
             </div>
-          }
 
-          <button
-            mat-flat-button
-            color="primary"
-            type="submit"
-            class="full-width submit-btn"
-            [disabled]="loading"
-          >
-            @if (loading) {
-              <mat-spinner diameter="18"></mat-spinner>
-            } @else {
-              Sign in with Email
+            <div class="forgot-row">
+              <button
+                type="button"
+                class="forgot-link"
+                [disabled]="loading"
+                (click)="forgotPassword()"
+              >
+                Forgot my password
+              </button>
+            </div>
+
+            @if (infoMsg) {
+              <div class="info-banner">{{ infoMsg }}</div>
             }
-          </button>
-        </form>
 
-        <div class="divider"><span>or continue with Google</span></div>
+            @if (errorMsg) {
+              <div class="error-banner">
+                <div>{{ errorMsg }}</div>
+                @if (signedInNonAdmin) {
+                  <a routerLink="/" class="inline-link" style="display: inline-block; margin-top: 6px;">
+                    Continue to Goa Connect Feed →
+                  </a>
+                }
+              </div>
+            }
 
-        @if (hasGoogleClientId) {
-          <div #gisContainer class="gis-slot"></div>
-        }
-
-        <div class="google-fallbacks">
-          <button
-            mat-stroked-button
-            type="button"
-            class="full-width submit-btn"
-            [disabled]="loading"
-            (click)="signInWithGoogleRedirect()"
-          >
-            <mat-icon>open_in_new</mat-icon>
-            <span>Sign in with Google (Redirect)</span>
-          </button>
-
-          <button
-            mat-button
-            type="button"
-            class="full-width secondary-btn"
-            [disabled]="loading"
-            (click)="signInWithGooglePopup()"
-          >
-            Try Firebase Google Popup
-          </button>
-
-          @if (!isAdminIntent) {
             <button
-              mat-stroked-button
-              type="button"
-              class="full-width submit-btn"
+              type="submit"
+              class="pill-btn primary-pill"
               [disabled]="loading"
-              (click)="continueAsGuest()"
             >
-              Continue as Guest
+              @if (loading) {
+                <mat-spinner diameter="18"></mat-spinner>
+              } @else {
+                Log in
+              }
             </button>
-          }
-        </div>
+          </form>
 
-        <p class="footnote">
-          @if (isAdminIntent) {
-            Admin CMS access requires Firebase Custom Claims (<code>role: 'admin'</code> or
-            <code>'moderator'</code>). <a routerLink="/" class="inline-link">Go to public feed</a>
-          } @else {
-            New to Goa Connect? <a routerLink="/register" class="inline-link">Create an account</a> ·
-            <a routerLink="/" class="inline-link">Back to Feed</a>
+          <div class="divider"><span>or</span></div>
+
+          @if (hasGoogleClientId) {
+            <div #gisContainer class="gis-slot"></div>
           }
-        </p>
-      </mat-card>
+
+          <div class="social-stack">
+            <button
+              type="button"
+              class="pill-btn gray-pill"
+              [disabled]="loading"
+              (click)="signInWithGooglePopup()"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.05 21.18 7.21 24 12 24Z"/>
+                <path fill="#FBBC05" d="M5.03 14.03c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.17H1.03C.37 7.49 0 8.98 0 10.67c0 1.69.37 3.18 1.03 4.5l4-1.14Z"/>
+                <path fill="#EA4335" d="M12 4.75c1.79 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.82 1.03 6.83l4 3.14c.98-2.95 3.73-5.22 6.97-5.22Z"/>
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+
+            @if (!isAdminIntent) {
+              <button
+                type="button"
+                class="pill-btn gray-pill"
+                [disabled]="loading"
+                (click)="continueAsGuest()"
+              >
+                <mat-icon style="font-size: 18px; width: 18px; height: 18px;">person_outline</mat-icon>
+                <span>Continue as Guest</span>
+              </button>
+            }
+          </div>
+
+          <p class="footnote">
+            @if (isAdminIntent) {
+              Admin CMS requires Firebase Custom Claims. <a routerLink="/" class="inline-link">Go to public feed</a>
+            } @else {
+              <a routerLink="/" class="inline-link">Back to Goa Connect Feed</a>
+            }
+          </p>
+        </div>
+      </main>
     </div>
   `,
   styles: [
     `
-      .login-page {
+      .login-shell {
         min-height: 100vh;
+        background: #ffffff;
         display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-        background: var(--gc-bg);
+        flex-direction: column;
       }
-      .login-card {
-        width: 100%;
-        max-width: 440px;
-        padding: 28px;
-        border-radius: 16px;
-        border: 1px solid var(--gc-border);
-      }
-      .brand-header {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        margin-bottom: 24px;
-      }
-      .brand-mark {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        background: var(--gc-primary);
-        color: #ffffff;
+      .top-bar {
         display: grid;
-        place-items: center;
-        font-weight: 700;
-        font-size: 16px;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        padding: 18px 28px;
       }
-      .brand-header h1 {
-        margin: 0;
+      .top-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        text-decoration: none;
+        color: #16834a;
         font-size: 20px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .brand-house {
+        font-size: 24px;
+        width: 24px;
+        height: 24px;
+        color: #16834a;
+      }
+      .top-right {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .top-signup {
+        text-decoration: none;
+        color: #111827;
+        font-size: 14px;
         font-weight: 600;
       }
-      .subtitle {
-        margin: 2px 0 0;
+      .top-signup:hover {
+        text-decoration: underline;
+      }
+      .login-main {
+        flex: 1;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 36px 20px 48px;
+      }
+      .login-container {
+        width: 100%;
+        max-width: 380px;
+      }
+      .welcome-title {
+        margin: 0 0 18px;
+        font-size: 24px;
+        font-weight: 700;
+        color: #111827;
+        letter-spacing: -0.01em;
+      }
+      .admin-sub {
+        margin: -10px 0 18px;
         font-size: 13px;
-        color: var(--gc-text-secondary);
+        color: #6b7280;
       }
       .login-form {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 10px;
       }
-      .full-width {
+      .clean-input {
         width: 100%;
+        box-sizing: border-box;
+        height: 48px;
+        border: 1px solid #d1d5db;
+        border-radius: 10px;
+        padding: 0 14px;
+        font-size: 15px;
+        font-family: inherit;
+        color: #111827;
+        background: #ffffff;
+        outline: none;
+        transition: border-color 0.15s ease;
       }
-      .submit-btn {
-        height: 44px;
+      .clean-input:focus {
+        border-color: #16834a;
+      }
+      .password-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .password-input {
+        padding-right: 44px;
+      }
+      .eye-btn {
+        position: absolute;
+        right: 10px;
+        background: transparent;
+        border: none;
+        color: #374151;
+        cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 8px;
+        padding: 4px;
       }
-      .secondary-btn {
-        font-size: 12px;
-        color: var(--gc-text-secondary);
+      .eye-btn mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+      }
+      .forgot-row {
+        display: flex;
+        justify-content: flex-start;
+        margin: 2px 0 6px;
+      }
+      .forgot-link {
+        background: transparent;
+        border: none;
+        padding: 0;
+        font-size: 13px;
+        font-weight: 500;
+        color: #1f2937;
+        text-decoration: underline;
+        cursor: pointer;
+      }
+      .pill-btn {
+        width: 100%;
+        height: 46px;
+        border-radius: 999px;
+        border: none;
+        font-size: 15px;
+        font-weight: 600;
+        font-family: inherit;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+      }
+      .pill-btn:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+      }
+      .primary-pill {
+        background: #16834a;
+        color: #ffffff;
+      }
+      .primary-pill:hover:not(:disabled) {
+        background: #126b3c;
+      }
+      .gray-pill {
+        background: #f1f3f5;
+        color: #111827;
+      }
+      .gray-pill:hover:not(:disabled) {
+        background: #e5e7eb;
+      }
+      .subtle-pill {
+        background: transparent;
+        color: #4b5563;
+        font-size: 13px;
+        height: 36px;
       }
       .gis-slot {
         display: flex;
@@ -266,10 +388,18 @@ declare global {
         min-height: 42px;
         margin-bottom: 10px;
       }
-      .google-fallbacks {
+      .social-stack {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 10px;
+      }
+      .info-banner {
+        background: #e6f4eb;
+        color: #0d6538;
+        border: 1px solid #b7e1c7;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 13px;
       }
       .error-banner {
         background: #fdecec;
@@ -279,33 +409,32 @@ declare global {
         padding: 10px 12px;
         font-size: 13px;
         line-height: 1.45;
-        margin-bottom: 8px;
       }
       .divider {
         display: flex;
         align-items: center;
         text-align: center;
-        margin: 18px 0;
-        color: var(--gc-text-secondary);
-        font-size: 12px;
+        margin: 20px 0;
+        color: #6b7280;
+        font-size: 13px;
       }
       .divider::before,
       .divider::after {
         content: '';
         flex: 1;
-        border-bottom: 1px solid var(--gc-border);
+        border-bottom: 1px solid #e5e7eb;
       }
       .divider span {
-        padding: 0 10px;
+        padding: 0 12px;
       }
       .footnote {
-        margin: 16px 0 0;
+        margin: 20px 0 0;
         font-size: 12px;
-        line-height: 1.5;
-        color: var(--gc-text-secondary);
+        text-align: center;
+        color: #6b7280;
       }
       .inline-link {
-        color: var(--gc-primary);
+        color: #16834a;
         font-weight: 600;
         text-decoration: none;
       }
@@ -331,8 +460,10 @@ export class LoginComponent implements OnInit, AfterViewInit {
 
   email = '';
   password = '';
+  showPassword = false;
   loading = false;
   errorMsg = '';
+  infoMsg = '';
   signedInNonAdmin = false;
 
   async ngOnInit(): Promise<void> {
@@ -438,6 +569,26 @@ export class LoginComponent implements OnInit, AfterViewInit {
       return;
     }
     await this.router.navigate([role ? '/dashboard' : '/']);
+  }
+
+  async forgotPassword(): Promise<void> {
+    if (!this.email.trim()) {
+      this.errorMsg = 'Enter your email address above first, then click Forgot my password.';
+      this.infoMsg = '';
+      return;
+    }
+    this.loading = true;
+    this.errorMsg = '';
+    this.infoMsg = '';
+    try {
+      await sendPasswordResetEmail(this.fb.auth, this.email.trim());
+      this.infoMsg = `Password reset link sent to ${this.email.trim()}.`;
+    } catch (err) {
+      this.errorMsg = this.formatAuthError(err);
+    } finally {
+      this.loading = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async continueAsGuest(): Promise<void> {

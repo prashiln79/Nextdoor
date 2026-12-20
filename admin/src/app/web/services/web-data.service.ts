@@ -364,9 +364,50 @@ export class WebDataService {
   async fetchUpcomingEvents(maxItems = 20): Promise<WebEventItem[]> {
     try {
       const snap = await getDocs(
-        query(adminCollection(this.firebase.db, 'cmsEvents'), limit(maxItems))
+        query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))
       );
-      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WebEventItem, 'id'>) }));
+      const currentMonth = new Date().getMonth() + 1;
+      const items = snap.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const localityIds = Array.isArray(raw['localityIds'])
+          ? (raw['localityIds'] as string[])
+          : [];
+        const firstLoc = localityIds.length > 0 ? seedById.get(localityIds[0]) : undefined;
+        const venue =
+          (typeof raw['venue'] === 'string' && raw['venue'].trim()) ||
+          (typeof raw['venueName'] === 'string' && raw['venueName'].trim()) ||
+          firstLoc?.name ||
+          'Goa';
+        const typicalMonth =
+          typeof raw['typicalMonth'] === 'number' ? raw['typicalMonth'] : undefined;
+        return {
+          id: d.id,
+          title:
+            (typeof raw['title'] === 'string' && raw['title'].trim()) ||
+            (typeof raw['name'] === 'string' && raw['name'].trim()) ||
+            (typeof raw['eventName'] === 'string' && raw['eventName'].trim()) ||
+            'Goa Event',
+          description:
+            typeof raw['description'] === 'string' ? raw['description'] : undefined,
+          venue,
+          organizerName:
+            typeof raw['organizerName'] === 'string' ? raw['organizerName'] : undefined,
+          category:
+            typeof raw['category'] === 'string' ? raw['category'] : 'Event',
+          localityIds,
+          confirmationStatus:
+            (typeof raw['confirmationStatus'] === 'string' && raw['confirmationStatus']) ||
+            (typeof raw['defaultConfirmationStatus'] === 'string' &&
+              raw['defaultConfirmationStatus']) ||
+            'listed',
+          _monthSort:
+            typicalMonth !== undefined
+              ? (typicalMonth - currentMonth + 12) % 12
+              : 99,
+        };
+      });
+      items.sort((a, b) => a._monthSort - b._monthSort);
+      return items.slice(0, maxItems).map(({ _monthSort: _, ...rest }) => rest);
     } catch {
       return [];
     }

@@ -33,27 +33,27 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         <div class="tab-body">
           <div class="kpi-grid">
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['totalContent'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['totalContent'] }}</div>
               <div class="muted">Total CMS Items</div>
             </mat-card>
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['publishedCount'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['publishedCount'] }}</div>
               <div class="muted">Published Items</div>
             </mat-card>
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['pondaPilotPublishedCount'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['pondaPilotPublishedCount'] }}</div>
               <div class="muted">Ponda Pilot Published</div>
             </mat-card>
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['pendingApprovalCount'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['pendingApprovalCount'] }}</div>
               <div class="muted">Pending Approval</div>
             </mat-card>
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['moderationQueueCount'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['moderationQueueCount'] }}</div>
               <div class="muted">Open Moderation Cases</div>
             </mat-card>
             <mat-card class="kpi">
-              <div class="kpi-num">{{ analytics['activeSourcesCount'] ?? 0 }}</div>
+              <div class="kpi-num">{{ analytics['activeSourcesCount'] }}</div>
               <div class="muted">Active Sources</div>
             </mat-card>
           </div>
