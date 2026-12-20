@@ -113,6 +113,24 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
             <mat-label>Original Source URL</mat-label>
             <input matInput [(ngModel)]="form.sourceUrl" placeholder="https://..." />
           </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Featured / Cover Image URL</mat-label>
+            <input matInput [(ngModel)]="form.featuredImageUrl" placeholder="https://..." />
+          </mat-form-field>
+        </div>
+
+        <div class="checks" style="align-items: center;">
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            [disabled]="uploadingCover"
+            (change)="onCoverSelected($event)"
+          />
+          @if (form.featuredImageUrl.trim()) {
+            <img [src]="form.featuredImageUrl" alt="Cover preview" style="width: 112px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid #d1d5db;" />
+            <button mat-stroked-button type="button" (click)="form.featuredImageUrl = ''">Remove Cover</button>
+          }
         </div>
 
         @if (form.contentType === 'official_notice' || form.contentType === 'service_update') {
@@ -286,6 +304,7 @@ export class CmsContentStudioPageComponent implements OnInit {
 
   contentId: string | null = null;
   busy = false;
+  uploadingCover = false;
   versions: Record<string, unknown>[] = [];
 
   form: {
@@ -298,6 +317,7 @@ export class CmsContentStudioPageComponent implements OnInit {
     localityIds: string[];
     sourceAttribution: string;
     sourceUrl: string;
+    featuredImageUrl: string;
     department: string;
     referenceNumber: string;
     officialDocumentUrl: string;
@@ -319,6 +339,7 @@ export class CmsContentStudioPageComponent implements OnInit {
     localityIds: ['loc_in_ga_sg_ponda'],
     sourceAttribution: 'Goa Connect Editorial',
     sourceUrl: '',
+    featuredImageUrl: '',
     department: '',
     referenceNumber: '',
     officialDocumentUrl: '',
@@ -379,6 +400,7 @@ export class CmsContentStudioPageComponent implements OnInit {
         localityIds: Array.isArray(item['localityIds']) ? (item['localityIds'] as string[]) : ['loc_in_ga_sg_ponda'],
         sourceAttribution: String(item['sourceAttribution'] ?? ''),
         sourceUrl: String(item['sourceUrl'] ?? ''),
+        featuredImageUrl: String(tpl['featuredImageUrl'] ?? ''),
         department: String(tpl['department'] ?? ''),
         referenceNumber: String(tpl['referenceNumber'] ?? ''),
         officialDocumentUrl: String(tpl['officialDocumentUrl'] ?? ''),
@@ -427,6 +449,7 @@ export class CmsContentStudioPageComponent implements OnInit {
           severity: this.form.severity,
           organizerName: this.form.organizerName || undefined,
           venueName: this.form.venueName || undefined,
+          featuredImageUrl: this.form.featuredImageUrl.trim() || null,
         },
         changeNote: this.form.changeNote || undefined,
       });
@@ -442,6 +465,26 @@ export class CmsContentStudioPageComponent implements OnInit {
       });
     } finally {
       this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async onCoverSelected(evt: Event): Promise<void> {
+    const input = evt.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.uploadingCover = true;
+    try {
+      const entityId = this.contentId || `cmsc_${Date.now().toString(36)}`;
+      const scope = this.form.contentType === 'event' ? 'event_image' : 'news_image';
+      this.form.featuredImageUrl = await this.cms.uploadCmsImageToR2(file, scope, entityId);
+      this.snack.open('Cover image uploaded to Cloudflare R2.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Cover upload failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.uploadingCover = false;
       this.cdr.detectChanges();
     }
   }

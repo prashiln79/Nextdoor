@@ -215,9 +215,19 @@ import {
               <a routerLink="/events" class="link">See all →</a>
             </div>
             @for (ev of upcomingEvents(); track ev.id) {
-              <a routerLink="/events" class="no-underline text-inherit border-b border-[#f1f3f1] pb-2">
-                <div class="text-sm font-semibold">{{ ev.title }}</div>
-                <div class="text-xs text-[var(--gc-text-secondary)]">{{ ev.venue || 'Goa' }}</div>
+              <a routerLink="/events" class="no-underline text-inherit border-b border-[#f1f3f1] pb-2 flex items-center gap-2.5">
+                @if (ev.coverUrl) {
+                  <img
+                    [src]="ev.coverUrl"
+                    [alt]="ev.title"
+                    loading="lazy"
+                    class="w-11 h-11 rounded-lg object-cover shrink-0 border border-[#edf2ed]"
+                  />
+                }
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold truncate">{{ ev.title }}</div>
+                  <div class="text-xs text-[var(--gc-text-secondary)] truncate">{{ ev.venue || 'Goa' }}</div>
+                </div>
               </a>
             } @empty {
               <p class="muted">No upcoming events listed yet.</p>
@@ -455,7 +465,7 @@ export class WebHomeFeedComponent implements OnInit {
           forceRefresh,
         }),
         this.community.fetchActiveAlerts(4, locId).catch(() => []),
-        this.data.fetchUpcomingEvents(4).catch(() => []),
+        this.community.fetchAllEvents(4).catch(() => []),
       ]);
       this.posts.set(postPage.items);
       this.cursor = postPage.cursor;

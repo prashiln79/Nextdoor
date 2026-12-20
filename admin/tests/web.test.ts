@@ -10,6 +10,7 @@ import {
 import {
   selectActiveLocalityId,
   selectAppSettings,
+  selectEventsCache,
   selectFollowedLocalityIds,
   selectPostsCacheForScope,
   selectSavedListingIds,
@@ -249,7 +250,41 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   });
   assert.equal(alert.severity, 'warning');
   assert.equal(alert.active, true);
-  assert.ok(alert.body.includes('Source: Digital Goa'));
+  assert.equal(alert.body.includes('Source: Digital Goa'), true);
   assert.equal(alert.expiresAt, expiresAt);
   console.log('PASS 5: Publisher alert builder & expiry date filtering verified');
+}
+
+// 6. Event coverUrl caching in NgRx WebCacheStore
+{
+  let state = initialWebCacheState;
+  state = webCacheReducer(
+    state,
+    WebCacheActions.cacheEvents({
+      items: [
+        {
+          id: 'evt_ponda_zatra',
+          title: 'Ponda Zatra',
+          venue: 'Ponda',
+          category: 'festivals',
+          coverUrl: 'https://pub-example.r2.dev/events/evt_ponda_zatra/images/cover.jpg',
+        },
+        {
+          id: 'evt_no_image',
+          title: 'Ward Meeting',
+          venue: 'Curti',
+          coverUrl: null,
+        },
+      ],
+      fetchedAt: 1700000005000,
+    })
+  );
+  const cachedEvents = selectEventsCache.projector(state);
+  assert.equal(cachedEvents?.items.length, 2);
+  assert.equal(
+    cachedEvents?.items[0]?.coverUrl,
+    'https://pub-example.r2.dev/events/evt_ponda_zatra/images/cover.jpg'
+  );
+  assert.equal(cachedEvents?.items[1]?.coverUrl, null);
+  console.log('PASS 6: Event coverUrl caching in WebCacheStore verified');
 }

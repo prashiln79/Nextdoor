@@ -16,8 +16,9 @@ import { FirebaseService } from '../firebase/firebase.service';
 import { WebCacheActions } from '../../web/store/web-cache.actions';
 import { adminCollection, adminDoc } from '../firebase/firestore-paths';
 import {
-  addCmsAuditLogToBatch,
   ALLOWED_CMS_WORKFLOW_TRANSITIONS,
+  addCmsAuditLogToBatch,
+  assertSafeExternalHttpUrl,
   buildAiEditorialSuggestionLocal,
   buildMobileAlertProjectionLocal,
   buildMobileNewsProjectionLocal,
@@ -711,10 +712,57 @@ export class CmsFoundationService {
     return { seeded: GOA_ANNUAL_FESTIVALS_SEED.length };
   }
 
+  async uploadCmsImageToR2(
+    file: File,
+    scope: 'event_image' | 'news_image',
+    entityId: string
+  ): Promise<string> {
+    await requireStaffContext(this.fb, {
+      permission: scope === 'event_image' ? 'manage_events' : 'edit_content',
+    });
+    const allowedMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const mimeType = file.type.toLowerCase();
+    if (!allowedMime.includes(mimeType)) {
+      throw new Error('Only JPG, PNG, and WEBP images are supported.');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('Image size must be 10 MB or smaller.');
+    }
+    const safeEntityId = entityId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'cms_media';
+    const presign = await this.fb.callWorker<{
+      uploadUrl: string;
+      publicUrl: string | null;
+      requiredHeaders: Record<string, string>;
+    }>(
+      '/v1/media/presign-upload',
+      {
+        scope,
+        entityId: safeEntityId,
+        mimeType,
+        fileSize: file.size,
+      },
+      'POST'
+    );
+    const putRes = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: presign.requiredHeaders,
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Image upload failed (${putRes.status}).`);
+    }
+    if (!presign.publicUrl) {
+      throw new Error('Uploaded image did not return a public CDN URL.');
+    }
+    return presign.publicUrl;
+  }
+
   async saveEvent(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const staff = await requireStaffContext(this.fb, { permission: 'manage_events' });
     const name = typeof payload['name'] === 'string' ? payload['name'].trim() : '';
     if (!name) throw new Error('Event name is required.');
+    const rawCoverUrl = typeof payload['coverUrl'] === 'string' ? payload['coverUrl'].trim() : '';
+    const coverUrl = rawCoverUrl ? assertSafeExternalHttpUrl(rawCoverUrl) : null;
     const now = Date.now();
     const id =
       typeof payload['id'] === 'string' && payload['id'].trim()
@@ -734,6 +782,7 @@ export class CmsFoundationService {
           ? payload['localityIds']
           : ['loc_in_ga_sg_ponda'],
       description: typeof payload['description'] === 'string' ? payload['description'].trim() : '',
+      coverUrl,
       createdBy: staff.uid,
       updatedAt: now,
     };
@@ -749,6 +798,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { event: record };
   }
 

@@ -115,6 +115,42 @@ function runTests(): void {
   assert.equal(alertProj['active'], true);
   assert.equal(alertProj['severity'], 'emergency');
   console.log('PASS 3: Mobile news & localityAlerts projections verified');
+
+  // 4. Event template featuredImageUrl sanitization & rejection of unsafe URLs
+  const eventDraft = sanitizeCmsContentInput({
+    input: {
+      contentType: 'event',
+      title: 'Ponda Heritage Walk',
+      summary: 'Guided walk through historic Ponda sites.',
+      body: 'Starts at Ponda Municipal Garden.',
+      localityIds: ['loc_in_ga_sg_ponda_ponda_town'],
+      templateFields: {
+        organizerName: 'Ponda Heritage Circle',
+        venueName: 'Ponda Municipal Garden',
+        featuredImageUrl: 'https://pub-example.r2.dev/events/ponda-walk.jpg',
+      },
+    },
+    uid: 'uid_content_editor',
+  });
+  const eventNewsProj = buildMobileNewsProjection({
+    ...eventDraft,
+    workflowState: 'published',
+    publishedAt: 1700000003000,
+  });
+  assert.equal(eventNewsProj['thumbnailUrl'], 'https://pub-example.r2.dev/events/ponda-walk.jpg');
+  assert.throws(
+    () =>
+      sanitizeCmsContentInput({
+        input: {
+          contentType: 'event',
+          title: 'Unsafe Event Cover',
+          templateFields: { featuredImageUrl: 'javascript:alert(1)' },
+        },
+        uid: 'uid_content_editor',
+      }),
+    /HTTP|URL|protocol/i
+  );
+  console.log('PASS 4: Event featuredImageUrl validation & projection verified');
 }
 
 runTests();

@@ -887,9 +887,14 @@ export async function handleCmsFoundationRoutes(params: {
       typicalMonth?: number;
       localityIds?: string[];
       description?: string;
+      coverUrl?: string | null;
     }>(request);
     const name = body.name?.trim();
     if (!name) throw new PolicyError(400, 'Event name is required.');
+    const coverUrl =
+      typeof body.coverUrl === 'string' && body.coverUrl.trim()
+        ? assertSafeExternalUrl(body.coverUrl.trim()).toString()
+        : null;
     const now = Date.now();
     const id = body.id?.trim() || `evt_${now.toString(36)}_${crypto.randomUUID().slice(0, 5)}`;
     const record = {
@@ -902,6 +907,7 @@ export async function handleCmsFoundationRoutes(params: {
         ? body.localityIds
         : ['loc_in_ga_sg_ponda'],
       description: body.description?.trim() ?? '',
+      coverUrl,
       createdBy: user.uid,
       updatedAt: now,
     };
@@ -928,9 +934,14 @@ export async function handleCmsFoundationRoutes(params: {
       startDateIso?: string;
       confirmationStatus?: 'confirmed' | 'tentative' | 'organizer_confirmed';
       localityIds?: string[];
+      coverUrl?: string | null;
     }>(request);
     const year = Number(body.year ?? new Date().getUTCFullYear());
     const id = `${eventId}_${year}`;
+    const coverUrl =
+      typeof body.coverUrl === 'string' && body.coverUrl.trim()
+        ? assertSafeExternalUrl(body.coverUrl.trim()).toString()
+        : null;
     const record = {
       id,
       eventId,
@@ -939,6 +950,7 @@ export async function handleCmsFoundationRoutes(params: {
       startDateIso: body.startDateIso ?? `${year}-01-01`,
       confirmationStatus: body.confirmationStatus ?? 'tentative',
       localityIds: Array.isArray(body.localityIds) ? body.localityIds : ['loc_in_ga_sg_ponda'],
+      coverUrl,
       updatedBy: user.uid,
       updatedAt: Date.now(),
     };

@@ -90,6 +90,51 @@ export async function fetchGroupsForLocality(
   );
 }
 
+export function mapCmsOccurrenceToEventItem(
+  occId: string,
+  occ: Record<string, unknown>,
+  series: Record<string, unknown>,
+  fallbackNowMs = Date.now()
+): EventItem {
+  const locIds = Array.isArray(occ['localityIds'])
+    ? (occ['localityIds'] as string[])
+    : Array.isArray(series['localityIds'])
+      ? (series['localityIds'] as string[])
+      : ['loc_in_ga'];
+  const primaryLocId = resolveCanonicalLocalityId(locIds[0] ?? 'loc_in_ga');
+  const seedLoc = seedById.get(primaryLocId) ?? seedById.get('loc_in_ga')!;
+  const iso = typeof occ['startDateIso'] === 'string' ? occ['startDateIso'] : '';
+  const parsedStart = iso ? Date.parse(iso) : NaN;
+  const startAt = Number.isFinite(parsedStart)
+    ? parsedStart
+    : Number(occ['updatedAt'] ?? fallbackNowMs);
+  const coverUrl =
+    (typeof occ['coverUrl'] === 'string' && occ['coverUrl'].trim()) ||
+    (typeof series['coverUrl'] === 'string' && series['coverUrl'].trim()) ||
+    null;
+
+  return {
+    id: occId,
+    title: String(occ['eventName'] ?? series['name'] ?? 'Goa Local Event'),
+    description: String(series['description'] ?? 'Community event in Goa.'),
+    category: (series['category'] as EventItem['category'] | undefined) ?? 'festivals',
+    startAt,
+    endAt: null,
+    venue: seedLoc.name,
+    localityId: seedLoc.id,
+    localityAncestors: [...seedLoc.ancestors],
+    localitySnapshot: buildLocalitySnapshot(seedLoc, seedById),
+    coverUrl,
+    organizerId: 'goa_connect',
+    organizerName: 'Goa Connect Events',
+    groupId: null,
+    status: 'upcoming',
+    rsvpCount: 0,
+    createdAt: Number(occ['updatedAt'] ?? startAt),
+    updatedAt: Number(occ['updatedAt'] ?? startAt),
+  };
+}
+
 export async function fetchEventsForLocality(
   localityId: string,
   ancestors: readonly string[]
@@ -121,34 +166,7 @@ export async function fetchEventsForLocality(
       const occId = String(occ['id'] ?? d.id);
       if (existingIds.has(occId)) continue;
       const series = seriesById.get(String(occ['eventId'] ?? '')) ?? {};
-      const locIds = Array.isArray(occ['localityIds'])
-        ? (occ['localityIds'] as string[])
-        : ['loc_in_ga'];
-      const primaryLocId = resolveCanonicalLocalityId(locIds[0] ?? 'loc_in_ga');
-      const seedLoc = seedById.get(primaryLocId) ?? seedById.get('loc_in_ga')!;
-      const iso = typeof occ['startDateIso'] === 'string' ? occ['startDateIso'] : '';
-      const parsedStart = iso ? Date.parse(iso) : NaN;
-      const startAt = Number.isFinite(parsedStart) ? parsedStart : Number(occ['updatedAt'] ?? Date.now());
-      items.push({
-        id: occId,
-        title: String(occ['eventName'] ?? series['name'] ?? 'Goa Local Event'),
-        description: String(series['description'] ?? 'Community event in Goa.'),
-        category: (series['category'] as EventItem['category'] | undefined) ?? 'festivals',
-        startAt,
-        endAt: null,
-        venue: seedLoc.name,
-        localityId: seedLoc.id,
-        localityAncestors: [...seedLoc.ancestors],
-        localitySnapshot: buildLocalitySnapshot(seedLoc, seedById),
-        coverUrl: null,
-        organizerId: 'goa_connect',
-        organizerName: 'Goa Connect Events',
-        groupId: null,
-        status: 'upcoming',
-        rsvpCount: 0,
-        createdAt: Number(occ['updatedAt'] ?? startAt),
-        updatedAt: Number(occ['updatedAt'] ?? startAt),
-      });
+      items.push(mapCmsOccurrenceToEventItem(occId, occ, series));
     }
   }
 

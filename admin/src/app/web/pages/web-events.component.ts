@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
@@ -61,6 +61,36 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
               </select>
             </div>
             <textarea class="ctrl" rows="2" [(ngModel)]="newDesc" placeholder="Description..."></textarea>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+              <div>
+                <label class="block text-xs font-semibold text-[#374151] mb-1">
+                  Event Cover Image (uploaded via Cloudflare R2)
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  (change)="onCoverSelected($event)"
+                  class="text-xs"
+                />
+              </div>
+              <input
+                class="ctrl"
+                [(ngModel)]="newCoverUrl"
+                placeholder="Or paste cover image URL (https://...)"
+              />
+            </div>
+            @if (coverPreviewUrl || newCoverUrl.trim()) {
+              <div class="flex items-center gap-3">
+                <img
+                  [src]="coverPreviewUrl || newCoverUrl.trim()"
+                  alt="Event cover preview"
+                  class="w-28 h-16 object-cover rounded-lg border border-[var(--gc-border)]"
+                />
+                <button type="button" class="gc-pill-outline" (click)="clearSelectedCover()">
+                  Remove Image
+                </button>
+              </div>
+            }
             <div class="flex justify-end">
               <button type="button" class="gc-pill-primary" [disabled]="creating()" (click)="submitEvent()">
                 {{ creating() ? 'Saving...' : 'Publish Event' }}
@@ -95,31 +125,41 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
       } @else {
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           @for (ev of filteredEvents(); track ev.id) {
-            <article class="p-4 rounded-2xl border border-[var(--gc-border)] bg-white flex flex-col gap-2">
-              <div class="flex items-center justify-between gap-2">
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
-                  {{ formatLabel(ev.category || 'event') }}
-                </span>
-                <span class="text-xs text-[var(--gc-text-secondary)]">{{ ev.confirmationStatus || 'listed' }}</span>
-              </div>
-              <h2 class="m-0 text-base font-bold">{{ ev.title }}</h2>
-              @if (ev.description) {
-                <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ ev.description }}</p>
+            <article class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden flex flex-col">
+              @if (ev.coverUrl) {
+                <img
+                  [src]="ev.coverUrl"
+                  [alt]="ev.title"
+                  loading="lazy"
+                  class="w-full h-44 object-cover border-b border-[#f1f3f1]"
+                />
               }
-              <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
-                <mat-icon style="font-size: 15px; width: 15px; height: 15px;">place</mat-icon>
-                <span>{{ ev.venue || 'Goa' }}</span>
-              </div>
-              @if (ev.startAt) {
-                <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
-                  <mat-icon style="font-size: 15px; width: 15px; height: 15px;">schedule</mat-icon>
-                  <span>{{ formatDate(ev.startAt) }}</span>
+              <div class="p-4 flex flex-col gap-2 flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
+                    {{ formatLabel(ev.category || 'event') }}
+                  </span>
+                  <span class="text-xs text-[var(--gc-text-secondary)]">{{ ev.confirmationStatus || 'listed' }}</span>
                 </div>
-              }
-              <div class="mt-auto pt-2 border-t border-[#f1f3f1] flex gap-2">
-                <button type="button" class="gc-pill-outline" (click)="rsvp(ev.id, 'going')">Going</button>
-                <button type="button" class="gc-pill-outline" (click)="saveEvent(ev)">Save</button>
-                <button type="button" class="gc-pill-outline" (click)="shareEvent(ev)">Share</button>
+                <h2 class="m-0 text-base font-bold">{{ ev.title }}</h2>
+                @if (ev.description) {
+                  <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ ev.description }}</p>
+                }
+                <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
+                  <mat-icon style="font-size: 15px; width: 15px; height: 15px;">place</mat-icon>
+                  <span>{{ ev.venue || 'Goa' }}</span>
+                </div>
+                @if (ev.startAt) {
+                  <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
+                    <mat-icon style="font-size: 15px; width: 15px; height: 15px;">schedule</mat-icon>
+                    <span>{{ formatDate(ev.startAt) }}</span>
+                  </div>
+                }
+                <div class="mt-auto pt-2 border-t border-[#f1f3f1] flex gap-2">
+                  <button type="button" class="gc-pill-outline" (click)="rsvp(ev.id, 'going')">Going</button>
+                  <button type="button" class="gc-pill-outline" (click)="saveEvent(ev)">Save</button>
+                  <button type="button" class="gc-pill-outline" (click)="shareEvent(ev)">Share</button>
+                </div>
               </div>
             </article>
           } @empty {
@@ -143,7 +183,7 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
     `,
   ],
 })
-export class WebEventsComponent implements OnInit {
+export class WebEventsComponent implements OnInit, OnDestroy {
   readonly auth = inject(WebAuthService);
   readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
@@ -168,6 +208,9 @@ export class WebEventsComponent implements OnInit {
   newVenue = '';
   newLocalityId = this.data.activeLocalityId();
   newDesc = '';
+  newCoverUrl = '';
+  selectedCoverFile: File | null = null;
+  coverPreviewUrl: string | null = null;
 
   readonly filteredEvents = computed(() => {
     const q = this.searchText().trim().toLowerCase();
@@ -203,6 +246,31 @@ export class WebEventsComponent implements OnInit {
     }
   }
 
+  ngOnDestroy(): void {
+    this.revokePreviewUrl();
+  }
+
+  private revokePreviewUrl(): void {
+    if (this.coverPreviewUrl) {
+      URL.revokeObjectURL(this.coverPreviewUrl);
+      this.coverPreviewUrl = null;
+    }
+  }
+
+  onCoverSelected(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    const file = input?.files?.[0] ?? null;
+    this.revokePreviewUrl();
+    this.selectedCoverFile = file;
+    this.coverPreviewUrl = file ? URL.createObjectURL(file) : null;
+  }
+
+  clearSelectedCover(): void {
+    this.revokePreviewUrl();
+    this.selectedCoverFile = null;
+    this.newCoverUrl = '';
+  }
+
   async submitEvent(): Promise<void> {
     this.creating.set(true);
     this.feedback.set('');
@@ -215,10 +283,13 @@ export class WebEventsComponent implements OnInit {
         venue: this.newVenue,
         startAt,
         localityId: this.newLocalityId,
+        coverUrl: this.newCoverUrl.trim() || null,
+        files: this.selectedCoverFile ? [this.selectedCoverFile] : undefined,
       });
       this.newTitle = '';
       this.newDesc = '';
       this.newVenue = '';
+      this.clearSelectedCover();
       this.showCreate.set(false);
       await this.load();
     } catch (err) {

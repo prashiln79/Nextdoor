@@ -199,6 +199,18 @@ export class WebCommunityService {
     return { ancestors, snapshot };
   }
 
+  private normalizeOptionalEventCoverUrl(rawUrl?: string | null): string | null {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!trimmed) return null;
+    if (trimmed.length < 10 || trimmed.length > 600) {
+      throw new Error('Cover image URL must be between 10 and 600 characters.');
+    }
+    if (!/^https?:\/\//i.test(trimmed)) {
+      throw new Error('Cover image URL must start with https:// or http://.');
+    }
+    return trimmed;
+  }
+
   async uploadImageToR2(
     file: File,
     scope: 'post_image' | 'business_image' | 'event_image' | 'avatar',
@@ -689,6 +701,10 @@ export class WebCommunityService {
         startAt: typeof raw['startAt'] === 'number' ? raw['startAt'] : undefined,
         endAt: typeof raw['endAt'] === 'number' ? raw['endAt'] : undefined,
         confirmationStatus: String(raw['status'] ?? 'upcoming'),
+        coverUrl:
+          (typeof raw['coverUrl'] === 'string' && raw['coverUrl'].trim()) ||
+          (typeof raw['imageUrl'] === 'string' && raw['imageUrl'].trim()) ||
+          null,
       };
     });
     const seen = new Set(communityEvents.map((e) => e.id));
@@ -702,6 +718,8 @@ export class WebCommunityService {
     venue: string;
     startAt: number;
     localityId: string;
+    coverUrl?: string | null;
+    files?: File[];
   }): Promise<string> {
     if (!this.appSettings.featureFlags().eventsEnabled) {
       throw new Error('Events are currently disabled in Application Settings.');
@@ -713,6 +731,11 @@ export class WebCommunityService {
     }
     const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
     const ref = doc(adminCollection(this.firebase.db, 'events'));
+    let resolvedCoverUrl = this.normalizeOptionalEventCoverUrl(input.coverUrl);
+    if (input.files && input.files.length > 0) {
+      const uploaded = await this.uploadImageToR2(input.files[0], 'event_image', ref.id);
+      resolvedCoverUrl = uploaded.url;
+    }
     const now = Date.now();
     await setDoc(ref, {
       id: ref.id,
@@ -725,7 +748,7 @@ export class WebCommunityService {
       localityId: snapshot.id,
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
-      coverUrl: null,
+      coverUrl: resolvedCoverUrl,
       organizerId: user.uid,
       organizerName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
       groupId: null,
@@ -734,6 +757,7 @@ export class WebCommunityService {
       createdAt: now,
       updatedAt: now,
     });
+    this.data.invalidateFeedCaches();
     return ref.id;
   }
 

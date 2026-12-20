@@ -35,6 +35,7 @@ import {
   parseDeepLinkDataToRoute,
   resolveNotificationRoute,
 } from '../src/features/notifications/services/notificationHelpers';
+import { mapCmsOccurrenceToEventItem } from '../src/features/explore/services/exploreService';
 
 console.log('--- RUNNING STEP 6 COMMUNITY MODULES TESTS ---');
 
@@ -210,3 +211,45 @@ assert.deepEqual(
 );
 assert.deepEqual(parseDeepLinkDataToRoute(undefined), { screen: 'Notifications' });
 console.log('PASS 3: Notification preferences, unread counter & deep-link routing verified');
+
+// 4. CMS event occurrence mapping preserves coverUrl from occurrence or series
+{
+  const fromOcc = mapCmsOccurrenceToEventItem(
+    'evt_shigmo_2026',
+    {
+      eventId: 'evt_goa_shigmo',
+      eventName: 'Ponda Shigmo Parade',
+      startDateIso: '2026-03-14',
+      localityIds: ['loc_in_ga_sg_ponda'],
+      coverUrl: 'https://pub.example.r2.dev/events/shigmo.jpg',
+    },
+    {
+      name: 'Shigmo',
+      category: 'festivals',
+      description: 'Annual spring festival parade.',
+      coverUrl: 'https://pub.example.r2.dev/events/fallback.jpg',
+    }
+  );
+  assert.equal(fromOcc.coverUrl, 'https://pub.example.r2.dev/events/shigmo.jpg');
+  assert.equal(fromOcc.title, 'Ponda Shigmo Parade');
+
+  const fromSeries = mapCmsOccurrenceToEventItem(
+    'evt_carnival_2026',
+    {
+      eventId: 'evt_goa_carnival',
+      eventName: 'Goa Carnival Float',
+      startDateIso: '2026-02-15',
+    },
+    {
+      name: 'Goa Carnival',
+      category: 'cultural',
+      localityIds: ['loc_in_ga'],
+      coverUrl: 'https://pub.example.r2.dev/events/carnival.jpg',
+    }
+  );
+  assert.equal(fromSeries.coverUrl, 'https://pub.example.r2.dev/events/carnival.jpg');
+
+  const withoutCover = mapCmsOccurrenceToEventItem('evt_plain', {}, {});
+  assert.equal(withoutCover.coverUrl, null);
+  console.log('PASS 4: CMS event coverUrl preservation verified');
+}

@@ -214,6 +214,9 @@ export function sanitizeCmsContentInput(params: {
   if (input.templateFields?.registrationUrl && input.templateFields.registrationUrl.trim()) {
     assertSafeExternalUrl(input.templateFields.registrationUrl.trim());
   }
+  if (input.templateFields?.featuredImageUrl && input.templateFields.featuredImageUrl.trim()) {
+    assertSafeExternalUrl(input.templateFields.featuredImageUrl.trim());
+  }
 
   const localityIds =
     Array.isArray(input.localityIds) && input.localityIds.length > 0

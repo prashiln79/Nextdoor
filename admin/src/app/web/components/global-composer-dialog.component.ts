@@ -172,6 +172,22 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
             [(ngModel)]="body"
             placeholder="Schedule, organizer info, entry details..."
           ></textarea>
+
+          <label class="field-label">Event Cover Photo (uploaded via Cloudflare R2)</label>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            (change)="onEventCoverSelected($event)"
+            class="text-xs mb-2"
+          />
+          @if (eventCoverFile) {
+            <div class="text-xs text-[var(--gc-text-secondary)] mb-2">{{ eventCoverFile.name }}</div>
+          }
+          <input
+            class="field-ctrl mb-3"
+            [(ngModel)]="eventCoverUrl"
+            placeholder="Or paste cover image URL (https://...)"
+          />
         }
 
         @if (errorMsg()) {
@@ -259,10 +275,17 @@ export class GlobalComposerDialogComponent {
   eventCategory: EventCategory = 'community_meetings';
   eventVenue = '';
   eventStartLocal = '';
+  eventCoverUrl = '';
+  eventCoverFile: File | null = null;
 
   onFilesSelected(evt: Event): void {
     const input = evt.target as HTMLInputElement | null;
     this.selectedFiles = input?.files ? Array.from(input.files).slice(0, 6) : [];
+  }
+
+  onEventCoverSelected(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    this.eventCoverFile = input?.files?.[0] ?? null;
   }
 
   formatLabel(val: string): string {
@@ -317,6 +340,8 @@ export class GlobalComposerDialogComponent {
           venue: this.eventVenue,
           startAt,
           localityId: this.localityId,
+          coverUrl: this.eventCoverUrl.trim() || null,
+          files: this.eventCoverFile ? [this.eventCoverFile] : undefined,
         });
         this.dialogRef.close({ created: true });
         void this.router.navigate(['/events']);

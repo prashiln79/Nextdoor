@@ -103,6 +103,7 @@ export interface WebEventItem {
   startAt?: number | string;
   endAt?: number | string;
   confirmationStatus?: string;
+  coverUrl?: string | null;
 }
 
 export interface WebComment {
@@ -527,6 +528,11 @@ export class WebDataService {
             (typeof raw['defaultConfirmationStatus'] === 'string' &&
               raw['defaultConfirmationStatus']) ||
             'listed',
+          coverUrl:
+            (typeof raw['coverUrl'] === 'string' && raw['coverUrl'].trim()) ||
+            (typeof raw['imageUrl'] === 'string' && raw['imageUrl'].trim()) ||
+            (typeof raw['featuredImageUrl'] === 'string' && raw['featuredImageUrl'].trim()) ||
+            null,
           _monthSort:
             typicalMonth !== undefined
               ? (typicalMonth - currentMonth + 12) % 12
@@ -543,6 +549,7 @@ export class WebDataService {
         category: 'Event',
         localityIds: n.localityId ? [n.localityId] : [],
         confirmationStatus: 'confirmed',
+        coverUrl: n.thumbnailUrl ?? null,
       }));
       const seen = new Set(cmsList.map((e) => e.id));
       const merged = [
@@ -725,6 +732,10 @@ export class WebDataService {
       status: 'open',
       createdAt: Date.now(),
     });
+  }
+
+  invalidateFeedCaches(): void {
+    this.store.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
   formatRelativeTime(ms?: number): string {

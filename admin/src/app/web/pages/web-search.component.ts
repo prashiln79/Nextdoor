@@ -126,9 +126,19 @@ import {
         <div class="card stack">
           <h2 class="sub">Events ({{ matchedEvents().length }})</h2>
           @for (ev of matchedEvents(); track ev.id) {
-            <a routerLink="/events" class="result-row">
-              <strong>{{ ev.title }}</strong>
-              <span class="muted small">{{ ev.venue || 'Goa' }}</span>
+            <a routerLink="/events" class="result-row result-row-media">
+              @if (ev.coverUrl) {
+                <img
+                  [src]="ev.coverUrl"
+                  [alt]="ev.title"
+                  loading="lazy"
+                  class="event-thumb"
+                />
+              }
+              <div class="event-meta">
+                <strong>{{ ev.title }}</strong>
+                <span class="muted small">{{ ev.venue || 'Goa' }}</span>
+              </div>
             </a>
           }
         </div>
@@ -167,6 +177,9 @@ import {
       .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; text-decoration: none; color: inherit; }
       .chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
       .result-row { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; border-bottom: 1px solid #f1f4f1; text-decoration: none; color: inherit; }
+      .result-row-media { flex-direction: row; align-items: center; gap: 12px; }
+      .event-thumb { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; flex-shrink: 0; border: 1px solid #edf2ed; }
+      .event-meta { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
       .empty { text-align: center; padding: 28px; }
     `,
   ],

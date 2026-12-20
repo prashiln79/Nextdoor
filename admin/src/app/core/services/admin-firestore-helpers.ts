@@ -802,6 +802,9 @@ export function sanitizeCmsContentInputLocal(params: {
   if (typeof tf['registrationUrl'] === 'string' && tf['registrationUrl'].trim()) {
     assertSafeExternalHttpUrl(tf['registrationUrl'].trim());
   }
+  if (typeof tf['featuredImageUrl'] === 'string' && tf['featuredImageUrl'].trim()) {
+    assertSafeExternalHttpUrl(tf['featuredImageUrl'].trim());
+  }
 
   const localityIds =
     Array.isArray(input.localityIds) && input.localityIds.length > 0
