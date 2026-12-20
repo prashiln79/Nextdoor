@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -113,11 +113,22 @@ export class WebNewsComponent implements OnInit {
   readonly category = signal('all');
   readonly items = signal<WebNewsItem[]>([]);
   readonly loading = signal(true);
+  private initialized = false;
+
+  constructor() {
+    effect(() => {
+      this.data.activeLocalityId();
+      if (this.initialized) {
+        void this.loadNews();
+      }
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     const initialCat = this.route.snapshot.queryParamMap.get('category');
     if (initialCat) this.category.set(initialCat);
     this.data.updatePageMeta('Local News', 'Latest Goa local news, government notices, and civic updates.');
+    this.initialized = true;
     await this.loadNews();
   }
 
@@ -132,7 +143,7 @@ export class WebNewsComponent implements OnInit {
       const page = await this.data.fetchNewsPage({
         category: this.category(),
         localityId: this.data.activeLocalityId(),
-        pageSize: 40,
+        pageSize: 80,
       });
       const nonNewsLabels = new Set([
         'community update',

@@ -232,6 +232,7 @@ export class WebDataService {
     cursor: QueryDocumentSnapshot<DocumentData> | null;
     hasMore: boolean;
   }> {
+    await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
     const ref = adminCollection(this.firebase.db, 'posts');
     const localityId = params.localityId ?? 'loc_in_ga';
@@ -293,6 +294,7 @@ export class WebDataService {
     cursor: QueryDocumentSnapshot<DocumentData> | null;
     hasMore: boolean;
   }> {
+    await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
     const ref = adminCollection(this.firebase.db, 'news');
     let docs: QueryDocumentSnapshot<DocumentData>[] = [];
@@ -302,13 +304,13 @@ export class WebDataService {
         where('status', 'in', ['published', 'corrected']),
         orderBy('sourcePublishedAt', 'desc'),
         ...(params.cursor ? [startAfter(params.cursor)] : []),
-        limit(Math.max(pageSize * 2, 30)),
+        limit(Math.max(pageSize * 3, 100)),
       ];
       const snap = await getDocs(query(ref, ...constraints));
       docs = snap.docs;
     } catch {
       const fallback = await getDocs(
-        query(ref, orderBy('sourcePublishedAt', 'desc'), limit(60))
+        query(ref, orderBy('sourcePublishedAt', 'desc'), limit(120))
       );
       docs = fallback.docs;
     }
@@ -316,30 +318,51 @@ export class WebDataService {
     const localityId = params.localityId ?? 'loc_in_ga';
     const activeNode = seedById.get(localityId);
     const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
-    const items = docs
+    const localityNeedle = (activeNode?.name ?? '')
+      .toLowerCase()
+      .replace(/\btown\b|\btaluka\b/g, '')
+      .trim();
+
+    const baseItems = docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
       .filter((item) => {
         if (item.isWithdrawn) return false;
         if (item.status && item.status !== 'published' && item.status !== 'corrected') return false;
-        if (params.category && params.category !== 'all' && item.category !== params.category) {
-          return false;
-        }
-        if (localityId !== 'loc_in_ga') {
-          const ancestors = item.localityAncestors ?? [];
-          const itemLocId = item.localityId ?? '';
-          const matchesLoc =
-            itemLocId === localityId ||
-            itemLocId === 'loc_in_ga' ||
-            ancestors.includes(localityId) ||
-            activeAncestors.has(itemLocId) ||
-            itemLocId.startsWith(`${localityId}_`);
-          if (!matchesLoc) {
-            return false;
+        if (params.category && params.category !== 'all') {
+          if (params.category === 'local_news') {
+            return (
+              item.category === 'local_news' ||
+              (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+            );
           }
+          if (item.category !== params.category) return false;
         }
         return true;
-      })
-      .slice(0, pageSize);
+      });
+
+    let items = baseItems;
+    if (localityId !== 'loc_in_ga') {
+      const localMatches = baseItems.filter((item) => {
+        const ancestors = item.localityAncestors ?? [];
+        const itemLocId = item.localityId ?? '';
+        const matchesId =
+          itemLocId === localityId ||
+          itemLocId === 'loc_in_ga' ||
+          ancestors.includes(localityId) ||
+          activeAncestors.has(itemLocId) ||
+          itemLocId.startsWith(`${localityId}_`);
+        if (matchesId) return true;
+        if (localityNeedle && localityNeedle.length >= 3) {
+          const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
+          return text.includes(localityNeedle);
+        }
+        return false;
+      });
+      if (localMatches.length > 0) {
+        items = localMatches;
+      }
+    }
+    items = items.slice(0, pageSize);
 
     return {
       items,
@@ -373,6 +396,7 @@ export class WebDataService {
 
   async fetchUpcomingEvents(maxItems = 20): Promise<WebEventItem[]> {
     try {
+      await this.auth.ensureSignedInOrGuest();
       const [eventsSnap, newsEvents] = await Promise.all([
         getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))),
         this.fetchNewsPage({ category: 'events', localityId: 'loc_in_ga', pageSize: 15 }).catch(() => ({

@@ -54,6 +54,31 @@ export class WebAuthService {
     });
   }
 
+  private guestInitPromise: Promise<User | null> | null = null;
+
+  async ensureSignedInOrGuest(): Promise<User | null> {
+    if (this.firebase.auth.currentUser) {
+      return this.firebase.auth.currentUser;
+    }
+    const existing = await this.firebase.waitForAuthState();
+    if (existing) {
+      this._user.set(existing);
+      return existing;
+    }
+    if (!this.guestInitPromise) {
+      this.guestInitPromise = signInAnonymously(this.firebase.auth)
+        .then((cred) => {
+          this._user.set(cred.user);
+          return cred.user;
+        })
+        .catch(() => null)
+        .finally(() => {
+          this.guestInitPromise = null;
+        });
+    }
+    return this.guestInitPromise;
+  }
+
   async continueAsGuest(): Promise<User> {
     const cred = await signInAnonymously(this.firebase.auth);
     this._user.set(cred.user);
