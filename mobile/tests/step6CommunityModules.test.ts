@@ -35,7 +35,7 @@ import {
   parseDeepLinkDataToRoute,
   resolveNotificationRoute,
 } from '../src/features/notifications/services/notificationHelpers';
-import { mapCmsOccurrenceToEventItem } from '../src/features/explore/services/exploreService';
+import { mapCmsOccurrenceToEventItem } from '../src/features/explore/services/exploreHelpers';
 
 console.log('--- RUNNING STEP 6 COMMUNITY MODULES TESTS ---');
 
