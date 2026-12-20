@@ -705,7 +705,8 @@ export class WebListingDetailComponent implements OnInit {
   readonly selectedPhotoIndex = signal(0);
   readonly feedback = signal('');
 
-  readonly savedSet = computed(() => new Set(this.store.selectSignal(selectSavedListingIds)()));
+  private readonly savedListingIds = this.store.selectSignal(selectSavedListingIds);
+  readonly savedSet = computed(() => new Set(this.savedListingIds()));
   readonly activePhoto = computed(() => {
     const l = this.listing();
     if (!l || !l.media.length) return null;

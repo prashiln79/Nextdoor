@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -393,16 +393,19 @@ export class WebHomeFeedComponent implements OnInit {
 
   private cursor: QueryDocumentSnapshot<DocumentData> | null = null;
   private initialized = false;
+  private loadedLocalityId: string | null = null;
   draftBody = '';
   draftCategory: WebPostCategory = 'local_updates';
 
   constructor() {
     effect(() => {
-      this.data.activeLocalityId();
-      if (this.initialized) {
+      const locId = this.data.activeLocalityId();
+      if (!this.initialized || locId === this.loadedLocalityId) return;
+      this.loadedLocalityId = locId;
+      untracked(() => {
         window.scrollTo({ top: 0 });
         void this.refresh(true);
-      }
+      });
     });
   }
 
@@ -423,6 +426,7 @@ export class WebHomeFeedComponent implements OnInit {
       this.heading(),
       `Discover local news, discussions, and public updates in ${this.data.activeLocality().name}, Goa.`
     );
+    this.loadedLocalityId = this.data.activeLocalityId();
     this.initialized = true;
     await this.refresh(true);
   }

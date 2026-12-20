@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, effect, inject, signal } from '@angular/core';
+import { Component, OnInit, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -114,13 +114,16 @@ export class WebNewsComponent implements OnInit {
   readonly items = signal<WebNewsItem[]>([]);
   readonly loading = signal(true);
   private initialized = false;
+  private loadedLocalityId: string | null = null;
 
   constructor() {
     effect(() => {
-      this.data.activeLocalityId();
-      if (this.initialized) {
+      const locId = this.data.activeLocalityId();
+      if (!this.initialized || locId === this.loadedLocalityId) return;
+      this.loadedLocalityId = locId;
+      untracked(() => {
         void this.loadNews(true);
-      }
+      });
     });
   }
 
@@ -128,6 +131,7 @@ export class WebNewsComponent implements OnInit {
     const initialCat = this.route.snapshot.queryParamMap.get('category');
     if (initialCat) this.category.set(initialCat);
     this.data.updatePageMeta('Local News', 'Latest Goa local news, government notices, and civic updates.');
+    this.loadedLocalityId = this.data.activeLocalityId();
     this.initialized = true;
     await this.loadNews(true);
   }

@@ -1,16 +1,12 @@
-import { Injectable, computed, inject } from '@angular/core';
+import { Injectable, computed, inject, untracked } from '@angular/core';
 import { Title, Meta } from '@angular/platform-browser';
 import { Store } from '@ngrx/store';
 import { WebCacheActions } from '../store/web-cache.actions';
 import { CACHE_STALE_MS } from '../store/web-cache.reducer';
 import {
   selectActiveLocalityId,
-  selectEventsCache,
   selectFollowedLocalityIds,
-  selectNewsCacheForScope,
-  selectNewsDetailById,
-  selectPostDetailById,
-  selectPostsCacheForScope,
+  selectWebCacheState,
 } from '../store/web-cache.selectors';
 import {
   addDoc,
@@ -131,6 +127,7 @@ export class WebDataService {
   readonly districts = this.allLocalities.filter((loc) => loc.level === 'district');
   readonly talukas = this.allLocalities.filter((loc) => loc.level === 'taluka');
 
+  private readonly cacheState = this.store.selectSignal(selectWebCacheState);
   readonly activeLocalityId = this.store.selectSignal(selectActiveLocalityId);
   readonly followedLocalityIds = this.store.selectSignal(selectFollowedLocalityIds);
   readonly activeLocality = computed<LocalitySnapshot>(() =>
@@ -161,12 +158,12 @@ export class WebDataService {
 
   getCachedPosts(localityId: string, categoryTag?: string | null): WebPost[] {
     const scopeKey = `${localityId}:${categoryTag ?? 'all'}`;
-    return this.store.selectSignal(selectPostsCacheForScope(scopeKey))()?.items ?? [];
+    return untracked(() => this.cacheState().postsByScope[scopeKey]?.items ?? []);
   }
 
   getCachedNews(localityId: string, category?: string): WebNewsItem[] {
     const scopeKey = `${localityId}:${category ?? 'all'}`;
-    const items = this.store.selectSignal(selectNewsCacheForScope(scopeKey))()?.items ?? [];
+    const items = untracked(() => this.cacheState().newsByScope[scopeKey]?.items ?? []);
     const now = Date.now();
     return items.filter(
       (item) =>
@@ -177,7 +174,7 @@ export class WebDataService {
   }
 
   getCachedEvents(): WebEventItem[] {
-    return this.store.selectSignal(selectEventsCache)()?.items ?? [];
+    return untracked(() => this.cacheState().eventsCache?.items ?? []);
   }
 
   getLocalitySnapshot(localityId: string): LocalitySnapshot {
@@ -250,7 +247,7 @@ export class WebDataService {
     const localityId = params.localityId ?? 'loc_in_ga';
     const scopeKey = `${localityId}:${params.categoryTag ?? 'all'}`;
     if (!params.cursor && !params.forceRefresh) {
-      const cached = this.store.selectSignal(selectPostsCacheForScope(scopeKey))();
+      const cached = untracked(() => this.cacheState().postsByScope[scopeKey]);
       if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.feed) {
         return { items: cached.items, cursor: null, hasMore: false };
       }
@@ -326,7 +323,7 @@ export class WebDataService {
     const localityId = params.localityId ?? 'loc_in_ga';
     const scopeKey = `${localityId}:${params.category ?? 'all'}`;
     if (!params.cursor && !params.forceRefresh) {
-      const cached = this.store.selectSignal(selectNewsCacheForScope(scopeKey))();
+      const cached = untracked(() => this.cacheState().newsByScope[scopeKey]);
       if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.news) {
         const now = Date.now();
         return {
@@ -441,7 +438,7 @@ export class WebDataService {
       this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
       return item;
     }
-    const cached = this.store.selectSignal(selectNewsDetailById(newsId))();
+    const cached = untracked(() => this.cacheState().newsDetailsById[newsId]);
     if (cached && isVisibleNews(cached.item)) {
       return cached.item;
     }
@@ -461,7 +458,7 @@ export class WebDataService {
       this.store.dispatch(WebCacheActions.cachePostDetail({ post, fetchedAt: Date.now() }));
       return post;
     }
-    const cached = this.store.selectSignal(selectPostDetailById(postId))();
+    const cached = untracked(() => this.cacheState().postDetailsById[postId]);
     if (cached && isVisiblePost(cached.item)) {
       return cached.item;
     }
@@ -482,7 +479,7 @@ export class WebDataService {
   async fetchUpcomingEvents(maxItems = 20, forceRefresh = false): Promise<WebEventItem[]> {
     try {
       if (!forceRefresh) {
-        const cached = this.store.selectSignal(selectEventsCache)();
+        const cached = untracked(() => this.cacheState().eventsCache);
         if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.events) {
           return cached.items.slice(0, maxItems);
         }

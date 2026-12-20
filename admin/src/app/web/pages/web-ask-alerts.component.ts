@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -219,13 +219,16 @@ export class WebAlertsComponent implements OnInit {
   readonly alerts = signal<LocalityAlert[]>([]);
   readonly reports = signal<WebCitizenReportSummary[]>([]);
   private initialized = false;
+  private loadedLocalityId: string | null = null;
 
   constructor() {
     effect(() => {
       const locId = this.data.activeLocalityId();
-      if (this.initialized) {
+      if (!this.initialized || locId === this.loadedLocalityId) return;
+      this.loadedLocalityId = locId;
+      untracked(() => {
         void this.loadAlerts(locId);
-      }
+      });
     });
   }
 
@@ -234,9 +237,11 @@ export class WebAlertsComponent implements OnInit {
       'Alerts',
       'Official civic alerts, road/power/water advisories, and community reports for Goa.'
     );
+    const locId = this.data.activeLocalityId();
+    this.loadedLocalityId = locId;
     this.initialized = true;
     const [a, r] = await Promise.all([
-      this.community.fetchActiveAlerts(40, this.data.activeLocalityId()),
+      this.community.fetchActiveAlerts(40, locId),
       this.community.fetchRecentCitizenReports(25),
     ]);
     this.alerts.set(a.filter((item) => item.active && !isExpiredTimestamp(item.expiresAt)));
