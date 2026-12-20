@@ -1,4 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { Store } from '@ngrx/store';
+import { WebCacheActions } from '../store/web-cache.actions';
 import {
   EmailAuthProvider,
   GoogleAuthProvider,
@@ -19,6 +21,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
 @Injectable({ providedIn: 'root' })
 export class WebAuthService {
   private readonly firebase = inject(FirebaseService);
+  private readonly store = inject(Store);
 
   private readonly _user = signal<User | null>(this.firebase.auth.currentUser);
   private readonly _loading = signal<boolean>(true);
@@ -151,5 +154,6 @@ export class WebAuthService {
     await signOut(this.firebase.auth);
     this._user.set(null);
     this._isStaff.set(false);
+    this.store.dispatch(WebCacheActions.clearUserCache());
   }
 }

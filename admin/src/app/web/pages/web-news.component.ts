@@ -22,7 +22,7 @@ import { WebDataService, type WebComment, type WebNewsItem } from '../services/w
               Full articles remain on the original publisher's site.
             </p>
           </div>
-          <button type="button" class="btn-outline" (click)="loadNews()">
+          <button type="button" class="btn-outline" (click)="loadNews(true)">
             <mat-icon>refresh</mat-icon>
             Refresh
           </button>
@@ -137,33 +137,45 @@ export class WebNewsComponent implements OnInit {
     await this.loadNews();
   }
 
-  async loadNews(): Promise<void> {
-    this.loading.set(true);
+  async loadNews(forceRefresh = false): Promise<void> {
+    const locId = this.data.activeLocalityId();
+    const cached = this.data.getCachedNews(locId, this.category());
+    if (!forceRefresh && cached.length > 0) {
+      this.applyNewsFilter(cached);
+      this.loading.set(false);
+    } else {
+      this.loading.set(true);
+    }
     try {
       const page = await this.data.fetchNewsPage({
         category: this.category(),
-        localityId: this.data.activeLocalityId(),
+        localityId: locId,
         pageSize: 80,
+        forceRefresh,
       });
-      const nonNewsLabels = new Set([
-        'community update',
-        'local guide',
-        'editorial original',
-        'event',
-      ]);
-      this.items.set(
-        page.items.filter((item) => {
-          const catLabel = String(
-            (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
-          )
-            .trim()
-            .toLowerCase();
-          return !nonNewsLabels.has(catLabel);
-        })
-      );
+      this.applyNewsFilter(page.items);
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private applyNewsFilter(list: WebNewsItem[]): void {
+    const nonNewsLabels = new Set([
+      'community update',
+      'local guide',
+      'editorial original',
+      'event',
+    ]);
+    this.items.set(
+      list.filter((item) => {
+        const catLabel = String(
+          (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
+        )
+          .trim()
+          .toLowerCase();
+        return !nonNewsLabels.has(catLabel);
+      })
+    );
   }
 
   formatLabel(v: string): string {

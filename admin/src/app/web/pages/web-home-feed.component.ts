@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -27,7 +27,7 @@ import {
               Local news, community discussions, and verified civic updates for {{ data.activeLocality().name }}.
             </p>
           </div>
-          <button type="button" class="btn-outline" (click)="refresh()" [disabled]="loading()">
+          <button type="button" class="btn-outline" (click)="refresh(true)" [disabled]="loading()">
             <mat-icon>refresh</mat-icon>
             Refresh
           </button>
@@ -297,10 +297,22 @@ export class WebHomeFeedComponent implements OnInit {
   readonly feedback = signal('');
 
   private cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+  private initialized = false;
   draftBody = '';
   draftCategory: WebPostCategory = 'local_updates';
 
+  constructor() {
+    effect(() => {
+      this.data.activeLocalityId();
+      if (this.initialized) {
+        window.scrollTo({ top: 0 });
+        void this.refresh();
+      }
+    });
+  }
+
   async ngOnInit(): Promise<void> {
+    window.scrollTo({ top: 0 });
     const slug = this.route.snapshot.paramMap.get('slug');
     if (slug) {
       const matched = this.data.findLocalityBySlugOrId(slug);
@@ -316,11 +328,13 @@ export class WebHomeFeedComponent implements OnInit {
       this.heading(),
       `Discover local news, discussions, and public updates in ${this.data.activeLocality().name}, Goa.`
     );
+    this.initialized = true;
     await this.refresh();
   }
 
   async selectFilter(id: string): Promise<void> {
     this.activeFilter.set(id);
+    window.scrollTo({ top: 0 });
     await this.refresh();
   }
 
@@ -329,20 +343,31 @@ export class WebHomeFeedComponent implements OnInit {
     await this.refresh();
   }
 
-  async refresh(): Promise<void> {
-    this.loading.set(true);
+  async refresh(forceRefresh = false): Promise<void> {
+    const filterObj = this.filters.find((f) => f.id === this.activeFilter());
+    const locId = this.data.activeLocalityId();
+    const cachedPosts = this.data.getCachedPosts(locId, filterObj?.tag ?? null);
+    const cachedNews = this.data.getCachedNews(locId, 'all');
+    if (!forceRefresh && (cachedPosts.length > 0 || cachedNews.length > 0)) {
+      this.posts.set(cachedPosts);
+      this.news.set(cachedNews);
+      this.loading.set(false);
+    } else {
+      this.loading.set(true);
+    }
     this.cursor = null;
     try {
-      const filterObj = this.filters.find((f) => f.id === this.activeFilter());
       const [postPage, newsPage] = await Promise.all([
         this.data.fetchPostsPage({
-          localityId: this.data.activeLocalityId(),
+          localityId: locId,
           categoryTag: filterObj?.tag ?? null,
           pageSize: 15,
+          forceRefresh,
         }),
         this.data.fetchNewsPage({
-          localityId: this.data.activeLocalityId(),
+          localityId: locId,
           pageSize: 12,
+          forceRefresh,
         }),
       ]);
       this.posts.set(postPage.items);

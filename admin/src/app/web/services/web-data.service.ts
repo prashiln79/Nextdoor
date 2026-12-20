@@ -1,5 +1,17 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, inject } from '@angular/core';
 import { Title, Meta } from '@angular/platform-browser';
+import { Store } from '@ngrx/store';
+import { WebCacheActions } from '../store/web-cache.actions';
+import { CACHE_STALE_MS } from '../store/web-cache.reducer';
+import {
+  selectActiveLocalityId,
+  selectEventsCache,
+  selectFollowedLocalityIds,
+  selectNewsCacheForScope,
+  selectNewsDetailById,
+  selectPostDetailById,
+  selectPostsCacheForScope,
+} from '../store/web-cache.selectors';
 import {
   addDoc,
   deleteDoc,
@@ -98,10 +110,7 @@ export interface WebComment {
   createdAt: number;
 }
 
-const ACTIVE_LOCALITY_STORAGE_KEY = 'goa-connect-web-active-locality';
-const FOLLOWED_LOCALITIES_STORAGE_KEY = 'goa-connect-web-followed-localities';
 const RECENT_SEARCHES_STORAGE_KEY = 'goa-connect-web-recent-searches';
-const DEFAULT_LOCALITY_ID = 'loc_in_ga_sg_ponda_ponda_town';
 
 const seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 
@@ -109,6 +118,7 @@ const seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 export class WebDataService {
   private readonly firebase = inject(FirebaseService);
   private readonly auth = inject(WebAuthService);
+  private readonly store = inject(Store);
   private readonly titleService = inject(Title);
   private readonly metaService = inject(Meta);
 
@@ -116,55 +126,33 @@ export class WebDataService {
   readonly districts = this.allLocalities.filter((loc) => loc.level === 'district');
   readonly talukas = this.allLocalities.filter((loc) => loc.level === 'taluka');
 
-  private readonly _activeLocalityId = signal<string>(this.readStoredLocalityId());
-  private readonly _followedLocalityIds = signal<string[]>(this.readStoredFollowed());
-
-  readonly activeLocalityId = this._activeLocalityId.asReadonly();
-  readonly followedLocalityIds = this._followedLocalityIds.asReadonly();
+  readonly activeLocalityId = this.store.selectSignal(selectActiveLocalityId);
+  readonly followedLocalityIds = this.store.selectSignal(selectFollowedLocalityIds);
   readonly activeLocality = computed<LocalitySnapshot>(() =>
-    this.getLocalitySnapshot(this._activeLocalityId())
+    this.getLocalitySnapshot(this.activeLocalityId())
   );
-
-  private readStoredLocalityId(): string {
-    try {
-      const saved = localStorage.getItem(ACTIVE_LOCALITY_STORAGE_KEY);
-      if (saved && seedById.has(saved)) return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    return seedById.has(DEFAULT_LOCALITY_ID) ? DEFAULT_LOCALITY_ID : 'loc_in_ga';
-  }
-
-  private readStoredFollowed(): string[] {
-    try {
-      const raw = localStorage.getItem(FOLLOWED_LOCALITIES_STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as string[]) : [];
-      return Array.isArray(parsed) ? parsed.filter((id) => seedById.has(id)) : [];
-    } catch {
-      return [];
-    }
-  }
 
   setActiveLocality(localityId: string): void {
     const resolved = seedById.has(localityId) ? localityId : 'loc_in_ga';
-    this._activeLocalityId.set(resolved);
-    try {
-      localStorage.setItem(ACTIVE_LOCALITY_STORAGE_KEY, resolved);
-    } catch {
-      // Ignore
-    }
+    this.store.dispatch(WebCacheActions.setActiveLocality({ localityId: resolved }));
   }
 
   toggleFollowLocality(localityId: string): void {
-    const current = this._followedLocalityIds();
-    const exists = current.includes(localityId);
-    const next = exists ? current.filter((id) => id !== localityId) : [...current, localityId];
-    this._followedLocalityIds.set(next);
-    try {
-      localStorage.setItem(FOLLOWED_LOCALITIES_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore
-    }
+    this.store.dispatch(WebCacheActions.toggleFollowLocality({ localityId }));
+  }
+
+  getCachedPosts(localityId: string, categoryTag?: string | null): WebPost[] {
+    const scopeKey = `${localityId}:${categoryTag ?? 'all'}`;
+    return this.store.selectSignal(selectPostsCacheForScope(scopeKey))()?.items ?? [];
+  }
+
+  getCachedNews(localityId: string, category?: string): WebNewsItem[] {
+    const scopeKey = `${localityId}:${category ?? 'all'}`;
+    return this.store.selectSignal(selectNewsCacheForScope(scopeKey))()?.items ?? [];
+  }
+
+  getCachedEvents(): WebEventItem[] {
+    return this.store.selectSignal(selectEventsCache)()?.items ?? [];
   }
 
   getLocalitySnapshot(localityId: string): LocalitySnapshot {
@@ -227,15 +215,24 @@ export class WebDataService {
     categoryTag?: string | null;
     pageSize?: number;
     cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    forceRefresh?: boolean;
   }): Promise<{
     items: WebPost[];
     cursor: QueryDocumentSnapshot<DocumentData> | null;
     hasMore: boolean;
   }> {
+    const localityId = params.localityId ?? 'loc_in_ga';
+    const scopeKey = `${localityId}:${params.categoryTag ?? 'all'}`;
+    if (!params.cursor && !params.forceRefresh) {
+      const cached = this.store.selectSignal(selectPostsCacheForScope(scopeKey))();
+      if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.feed) {
+        return { items: cached.items, cursor: null, hasMore: false };
+      }
+    }
+
     await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
     const ref = adminCollection(this.firebase.db, 'posts');
-    const localityId = params.localityId ?? 'loc_in_ga';
     let docs: QueryDocumentSnapshot<DocumentData>[] = [];
 
     try {
@@ -277,6 +274,11 @@ export class WebDataService {
       .slice(0, pageSize);
 
     const lastDoc = docs.length > 0 ? docs[docs.length - 1] : null;
+    if (!params.cursor) {
+      this.store.dispatch(
+        WebCacheActions.cachePostsFeed({ scopeKey, items, fetchedAt: Date.now() })
+      );
+    }
     return {
       items,
       cursor: lastDoc,
@@ -289,11 +291,21 @@ export class WebDataService {
     localityId?: string;
     pageSize?: number;
     cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    forceRefresh?: boolean;
   }): Promise<{
     items: WebNewsItem[];
     cursor: QueryDocumentSnapshot<DocumentData> | null;
     hasMore: boolean;
   }> {
+    const localityId = params.localityId ?? 'loc_in_ga';
+    const scopeKey = `${localityId}:${params.category ?? 'all'}`;
+    if (!params.cursor && !params.forceRefresh) {
+      const cached = this.store.selectSignal(selectNewsCacheForScope(scopeKey))();
+      if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.news) {
+        return { items: cached.items, cursor: null, hasMore: false };
+      }
+    }
+
     await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
     const ref = adminCollection(this.firebase.db, 'news');
@@ -315,7 +327,6 @@ export class WebDataService {
       docs = fallback.docs;
     }
 
-    const localityId = params.localityId ?? 'loc_in_ga';
     const activeNode = seedById.get(localityId);
     const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
     const localityNeedle = (activeNode?.name ?? '')
@@ -364,6 +375,12 @@ export class WebDataService {
     }
     items = items.slice(0, pageSize);
 
+    if (!params.cursor) {
+      this.store.dispatch(
+        WebCacheActions.cacheNewsFeed({ scopeKey, items, fetchedAt: Date.now() })
+      );
+    }
+
     return {
       items,
       cursor: docs.length > 0 ? docs[docs.length - 1] : null,
@@ -372,15 +389,29 @@ export class WebDataService {
   }
 
   async fetchNewsById(newsId: string): Promise<WebNewsItem | null> {
+    const cached = this.store.selectSignal(selectNewsDetailById(newsId))();
+    if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.detail) {
+      return cached.item;
+    }
+    await this.auth.ensureSignedInOrGuest();
     const snap = await getDoc(adminDoc(this.firebase.db, 'news', newsId));
     if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
+    const item = { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
+    this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
+    return item;
   }
 
   async fetchPostById(postId: string): Promise<WebPost | null> {
+    const cached = this.store.selectSignal(selectPostDetailById(postId))();
+    if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.detail) {
+      return cached.item;
+    }
+    await this.auth.ensureSignedInOrGuest();
     const snap = await getDoc(adminDoc(this.firebase.db, 'posts', postId));
     if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<WebPost, 'id'>) };
+    const post = { id: snap.id, ...(snap.data() as Omit<WebPost, 'id'>) };
+    this.store.dispatch(WebCacheActions.cachePostDetail({ post, fetchedAt: Date.now() }));
+    return post;
   }
 
   async fetchPostComments(postId: string): Promise<WebComment[]> {
@@ -394,8 +425,14 @@ export class WebDataService {
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WebComment, 'id'>) }));
   }
 
-  async fetchUpcomingEvents(maxItems = 20): Promise<WebEventItem[]> {
+  async fetchUpcomingEvents(maxItems = 20, forceRefresh = false): Promise<WebEventItem[]> {
     try {
+      if (!forceRefresh) {
+        const cached = this.store.selectSignal(selectEventsCache)();
+        if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.events) {
+          return cached.items.slice(0, maxItems);
+        }
+      }
       await this.auth.ensureSignedInOrGuest();
       const [eventsSnap, newsEvents] = await Promise.all([
         getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))),
@@ -455,10 +492,14 @@ export class WebDataService {
         confirmationStatus: 'confirmed',
       }));
       const seen = new Set(cmsList.map((e) => e.id));
-      return [
+      const merged = [
         ...cmsList.map(({ _monthSort: _, ...rest }) => rest),
         ...fromNews.filter((e) => !seen.has(e.id)),
-      ].slice(0, maxItems);
+      ];
+      this.store.dispatch(
+        WebCacheActions.cacheEvents({ items: merged, fetchedAt: Date.now() })
+      );
+      return merged.slice(0, maxItems);
     } catch {
       return [];
     }
@@ -525,6 +566,7 @@ export class WebDataService {
       createdAt: now,
       updatedAt: now,
     });
+    this.store.dispatch(WebCacheActions.invalidateFeedCaches());
     return docRef.id;
   }
 
