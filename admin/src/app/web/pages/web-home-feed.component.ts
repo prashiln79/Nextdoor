@@ -88,21 +88,21 @@ import {
         }
       </div>
 
-      <!-- Latest local news strip -->
-      @if ((activeFilter() === 'for_you' || activeFilter() === 'local_news') && news().length > 0) {
+      <!-- Latest local news & CMS content strip -->
+      @if (news().length > 0 && (activeFilter() === 'for_you' || activeFilter() === 'latest' || activeFilter() === 'local_news' || activeFilter() === 'public_info' || activeFilter() === 'infrastructure')) {
         <section class="card stack">
           <div class="section-head">
-            <h2 class="section-title">Local News &amp; Notices</h2>
+            <h2 class="section-title">Local News, Guides &amp; Notices</h2>
             <a routerLink="/news" class="link">See all →</a>
           </div>
           <div class="news-strip">
-            @for (item of news().slice(0, activeFilter() === 'local_news' ? 12 : 3); track item.id) {
+            @for (item of news().slice(0, activeFilter() === 'local_news' ? 12 : 6); track item.id) {
               <a [routerLink]="['/news', item.id]" class="news-mini-card">
                 @if (item.thumbnailUrl) {
                   <img [src]="item.thumbnailUrl" [alt]="item.headline" loading="lazy" class="news-thumb" />
                 }
                 <div class="news-body">
-                  <span class="badge">{{ item.category }}</span>
+                  <span class="badge">{{ formatCategory(item.label || item.category) }}</span>
                   <div class="news-headline">{{ item.headline }}</div>
                   <div class="meta">
                     {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
@@ -119,7 +119,7 @@ import {
       @if (loading()) {
         <div class="card skeleton"></div>
         <div class="card skeleton"></div>
-      } @else if (posts().length === 0 && activeFilter() !== 'local_news') {
+      } @else if (posts().length === 0 && news().length === 0 && activeFilter() !== 'local_news') {
         <div class="card empty">
           <h3>No posts in {{ data.activeLocality().name }} yet</h3>
           <p class="muted">Switch to All Goa or be the first neighbour to share a local update.</p>

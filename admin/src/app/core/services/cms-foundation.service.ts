@@ -17,6 +17,7 @@ import {
   buildAiEditorialSuggestionLocal,
   buildMobileAlertProjectionLocal,
   buildMobileNewsProjectionLocal,
+  buildMobilePostProjectionLocal,
   buildStoryClustersLocal,
   hasCmsPermission,
   randomShortId,
@@ -546,6 +547,17 @@ export class CmsFoundationService {
       } else {
         const newsProj = buildMobileNewsProjectionLocal(updated, now);
         batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+        if (
+          updated.contentType === 'community_update' ||
+          updated.contentType === 'local_guide' ||
+          updated.contentType === 'editorial_original' ||
+          updated.contentType === 'official_notice' ||
+          updated.contentType === 'service_update' ||
+          updated.contentType === 'event'
+        ) {
+          const postProj = buildMobilePostProjectionLocal(updated, now);
+          batch.set(adminDoc(this.fb.db, 'posts', String(postProj['id'])), postProj);
+        }
       }
     }
 

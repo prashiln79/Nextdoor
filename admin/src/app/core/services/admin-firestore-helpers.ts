@@ -952,6 +952,66 @@ export function buildMobileNewsProjectionLocal(
   };
 }
 
+export function buildMobilePostProjectionLocal(
+  doc: CmsContentDoc,
+  nowMs = Date.now()
+): Record<string, unknown> {
+  const loc = matchConservativeGoaLocalityLocal({
+    title: doc.title,
+    description: doc.summary,
+  });
+  const localityId = doc.primaryLocalityId || loc.id;
+  const postType =
+    doc.contentType === 'official_notice' || doc.contentType === 'service_update'
+      ? 'announcement'
+      : doc.contentType === 'local_guide'
+        ? 'recommendation'
+        : 'text';
+  const moderationStatus =
+    doc.workflowState === 'published' ? 'active' : 'hidden';
+  const body = doc.body?.trim()
+    ? `${doc.title}\n\n${doc.body.trim()}`
+    : doc.summary?.trim()
+      ? `${doc.title}\n\n${doc.summary.trim()}`
+      : doc.title;
+
+  return {
+    id: `cms_${doc.id}`,
+    authorId: doc.authorUid,
+    authorSnapshot: {
+      displayName: doc.sourceAttribution || 'Goa Connect Editorial',
+      avatarUrl: null,
+      badges: {
+        verifiedResident: false,
+        verifiedPublisher: doc.contentType === 'news' || doc.contentType === 'official_notice',
+        verifiedBusiness: false,
+      },
+    },
+    type: postType,
+    body: body.slice(0, 4000),
+    media: [],
+    localityId,
+    localityAncestors: Array.from(
+      new Set(['loc_in', 'loc_in_ga', ...doc.localityIds])
+    ),
+    localitySnapshot: {
+      id: localityId,
+      name: loc.name,
+      level: 'city_village',
+    },
+    visibility: 'public',
+    groupId: null,
+    groupVisibility: null,
+    categoryTag: doc.mappedFeedCategory || 'local_updates',
+    moderationStatus,
+    engagement: { likeCount: 0, commentCount: 0, shareCount: 0 },
+    isEdited: false,
+    editedAt: null,
+    createdAt: doc.publishedAt ?? doc.createdAt ?? nowMs,
+    updatedAt: nowMs,
+  };
+}
+
 export function buildMobileAlertProjectionLocal(
   doc: CmsContentDoc,
   nowMs = Date.now()

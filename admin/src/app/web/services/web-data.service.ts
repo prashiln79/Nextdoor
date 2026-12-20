@@ -252,6 +252,9 @@ export class WebDataService {
       docs = fallback.docs;
     }
 
+    const activeNode = seedById.get(localityId);
+    const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
+
     const items = docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<WebPost, 'id'>) }))
       .filter((p) => {
@@ -262,6 +265,7 @@ export class WebDataService {
           const matchesLoc =
             p.localityId === localityId ||
             ancestors.includes(localityId) ||
+            activeAncestors.has(p.localityId) ||
             (p.localityId ?? '').startsWith(`${localityId}_`);
           if (!matchesLoc) return false;
         }
@@ -309,6 +313,8 @@ export class WebDataService {
     }
 
     const localityId = params.localityId ?? 'loc_in_ga';
+    const activeNode = seedById.get(localityId);
+    const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
     const items = docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
       .filter((item) => {
@@ -319,11 +325,14 @@ export class WebDataService {
         }
         if (localityId !== 'loc_in_ga') {
           const ancestors = item.localityAncestors ?? [];
-          if (
-            item.localityId !== localityId &&
-            !ancestors.includes(localityId) &&
-            item.localityId !== 'loc_in_ga'
-          ) {
+          const itemLocId = item.localityId ?? '';
+          const matchesLoc =
+            itemLocId === localityId ||
+            itemLocId === 'loc_in_ga' ||
+            ancestors.includes(localityId) ||
+            activeAncestors.has(itemLocId) ||
+            itemLocId.startsWith(`${localityId}_`);
+          if (!matchesLoc) {
             return false;
           }
         }
