@@ -1,6 +1,5 @@
 @use '@angular/material' as mat;
-@import 'tailwindcss/theme.css' layer(theme);
-@import 'tailwindcss/utilities.css' layer(utilities);
+@tailwind utilities;
 
 html {
   color-scheme: light;
