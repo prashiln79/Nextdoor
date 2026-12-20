@@ -1,4 +1,6 @@
 @use '@angular/material' as mat;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
 
 html {
   color-scheme: light;
@@ -15,11 +17,12 @@ html {
   --gc-primary: #16834a;
   --gc-primary-dark: #0d6538;
   --gc-primary-light: #e6f4eb;
-  --gc-bg: #f6f8f6;
+  --gc-bg: #ffffff;
+  --gc-bg-subtle: #f6f8f6;
   --gc-surface: #ffffff;
-  --gc-text: #202720;
-  --gc-text-secondary: #68736b;
-  --gc-border: #e8ece8;
+  --gc-text: #1b241d;
+  --gc-text-secondary: #5c6860;
+  --gc-border: #e5e8e5;
 }
 
 html,

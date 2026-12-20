@@ -4,10 +4,13 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
+import type { LocalityAlert } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
+import { WebCommunityService } from '../services/web-community.service';
 import {
   WEB_POST_CATEGORIES,
   WebDataService,
+  type WebEventItem,
   type WebNewsItem,
   type WebPost,
   type WebPostCategory,
@@ -18,8 +21,9 @@ import {
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
   template: `
-    <div class="feed-wrap">
-      <div class="card hero-card">
+    <div class="home-grid">
+      <div class="feed-wrap">
+        <div class="card hero-card">
         <div class="hero-top">
           <div>
             <h1 class="page-title">{{ heading() }}</h1>
@@ -160,9 +164,17 @@ import {
                 <mat-icon>chat_bubble_outline</mat-icon>
                 <span>{{ post.engagement?.commentCount || 0 }} Comment</span>
               </a>
+              <button type="button" class="action-btn" (click)="savePost(post)">
+                <mat-icon>bookmark_border</mat-icon>
+                <span>Save</span>
+              </button>
               <button type="button" class="action-btn" (click)="sharePost(post)">
                 <mat-icon>share</mat-icon>
                 <span>Share</span>
+              </button>
+              <button type="button" class="action-btn" (click)="reportPost(post)">
+                <mat-icon>flag</mat-icon>
+                <span>Report</span>
               </button>
             </div>
           </article>
@@ -176,10 +188,66 @@ import {
           </div>
         }
       }
+      </div>
+
+      <!-- Complementary Right Highlights Column -->
+      <aside class="right-rail">
+        @if (activeAlerts().length > 0) {
+          <div class="card stack">
+            <div class="section-head">
+              <h2 class="section-title">Active Alerts</h2>
+              <a routerLink="/alerts" class="link">All alerts →</a>
+            </div>
+            @for (a of activeAlerts().slice(0, 2); track a.id) {
+              <div class="text-xs border-b border-[#f1f3f1] pb-2">
+                <div class="font-bold text-amber-900">{{ a.title }}</div>
+                <div class="text-[var(--gc-text-secondary)]">{{ a.localitySnapshot.name }} · {{ a.severity }}</div>
+              </div>
+            }
+          </div>
+        }
+
+        <div class="card stack">
+          <div class="section-head">
+            <h2 class="section-title">Upcoming Events</h2>
+            <a routerLink="/events" class="link">See all →</a>
+          </div>
+          @for (ev of upcomingEvents(); track ev.id) {
+            <a routerLink="/events" class="no-underline text-inherit border-b border-[#f1f3f1] pb-2">
+              <div class="text-sm font-semibold">{{ ev.title }}</div>
+              <div class="text-xs text-[var(--gc-text-secondary)]">{{ ev.venue || 'Goa' }}</div>
+            </a>
+          } @empty {
+            <p class="muted">No upcoming events listed yet.</p>
+          }
+        </div>
+
+        <div class="card stack">
+          <div class="section-head">
+            <h2 class="section-title">Explore Localities</h2>
+            <a routerLink="/localities" class="link">All →</a>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            @for (loc of recommendedLocalities; track loc.id) {
+              <button
+                type="button"
+                class="filter-chip"
+                [class.active]="data.activeLocalityId() === loc.id"
+                (click)="data.setActiveLocality(loc.id)"
+              >
+                {{ loc.name }}
+              </button>
+            }
+          </div>
+        </div>
+      </aside>
     </div>
   `,
   styles: [
     `
+      .home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 295px; gap: 20px; max-width: 1120px; }
+      .right-rail { display: flex; flex-direction: column; gap: 14px; }
+      @media (max-width: 1160px) { .home-grid { grid-template-columns: minmax(0, 1fr); } .right-rail { display: none; } }
       .feed-wrap { display: flex; flex-direction: column; gap: 14px; }
       .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
       .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
@@ -231,18 +299,26 @@ import {
 export class WebHomeFeedComponent implements OnInit {
   readonly data = inject(WebDataService);
   readonly auth = inject(WebAuthService);
+  private readonly community = inject(WebCommunityService);
   private readonly route = inject(ActivatedRoute);
 
   readonly postCategories = WEB_POST_CATEGORIES;
+  readonly recommendedLocalities = this.data.allLocalities
+    .filter((l) => l.level === 'taluka')
+    .slice(0, 8);
   readonly filters = [
     { id: 'for_you', label: 'For You', tag: null },
     { id: 'latest', label: 'Latest', tag: null },
-    { id: 'local_news', label: 'Local News', tag: null },
+    { id: 'nearby', label: 'Nearby', tag: null },
     { id: 'community', label: 'Community', tag: 'general_community' },
-    { id: 'public_info', label: 'Public Info', tag: 'public_information' },
+    { id: 'local_news', label: 'News', tag: null },
     { id: 'events', label: 'Events', tag: 'events' },
+    { id: 'public_info', label: 'Public Info', tag: 'public_information' },
     { id: 'infrastructure', label: 'Infrastructure', tag: 'infrastructure_issues' },
   ];
+
+  readonly activeAlerts = signal<LocalityAlert[]>([]);
+  readonly upcomingEvents = signal<WebEventItem[]>([]);
 
   readonly heading = signal('Home Feed');
   readonly activeFilter = signal('for_you');
@@ -357,7 +433,7 @@ export class WebHomeFeedComponent implements OnInit {
     }
     this.cursor = null;
     try {
-      const [postPage, newsPage] = await Promise.all([
+      const [postPage, newsPage, alerts, events] = await Promise.all([
         this.data.fetchPostsPage({
           localityId: locId,
           categoryTag: filterObj?.tag ?? null,
@@ -369,11 +445,15 @@ export class WebHomeFeedComponent implements OnInit {
           pageSize: 12,
           forceRefresh,
         }),
+        this.community.fetchActiveAlerts(4).catch(() => []),
+        this.data.fetchUpcomingEvents(4).catch(() => []),
       ]);
       this.posts.set(postPage.items);
       this.cursor = postPage.cursor;
       this.hasMore.set(postPage.hasMore);
       this.news.set(newsPage.items);
+      this.activeAlerts.set(alerts);
+      this.upcomingEvents.set(events);
     } finally {
       this.loading.set(false);
     }
@@ -455,6 +535,34 @@ export class WebHomeFeedComponent implements OnInit {
       this.feedback.set(liked ? 'Liked!' : 'Like removed.');
     } catch (err) {
       this.feedback.set(err instanceof Error ? err.message : 'Sign in to like posts.');
+    }
+  }
+
+  async savePost(post: WebPost): Promise<void> {
+    try {
+      const saved = await this.community.toggleBookmark(
+        post.type === 'cms_feed' ? 'news' : 'post',
+        post.id,
+        post.body.slice(0, 140),
+        post.localitySnapshot?.name || 'Goa'
+      );
+      this.feedback.set(saved ? 'Saved to bookmarks.' : 'Removed from bookmarks.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Sign in to save items.');
+    }
+  }
+
+  async reportPost(post: WebPost): Promise<void> {
+    try {
+      await this.community.submitContentReport({
+        targetType: post.type === 'cms_feed' ? 'news' : 'post',
+        targetId: post.id,
+        reason: 'inappropriate',
+        details: 'Reported from Home Feed',
+      });
+      this.feedback.set('Content reported for moderation review.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Could not submit report.');
     }
   }
 

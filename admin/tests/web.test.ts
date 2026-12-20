@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { WebCacheActions } from '../src/app/web/store/web-cache.actions';
+import {
+  initialWebCacheState,
+  webCacheReducer,
+} from '../src/app/web/store/web-cache.reducer';
+import {
+  selectActiveLocalityId,
+  selectFollowedLocalityIds,
+  selectPostsCacheForScope,
+  selectSavedListingIds,
+  selectSavedSearches,
+} from '../src/app/web/store/web-cache.selectors';
+import { appRoutes } from '../src/app/app.routes';
+import {
+  GOA_LOCALITIES_SEED,
+  MARKETPLACE_CATEGORIES,
+  VERIFIED_GOA_SOURCE_DIRECTORY,
+} from '../src/app/shared';
+
+console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
+
+// 1. NgRx Store Reducer & Selectors
+{
+  let state = initialWebCacheState;
+  state = webCacheReducer(
+    state,
+    WebCacheActions.setActiveLocality({ localityId: 'loc_in_ga_sg_ponda' })
+  );
+  assert.equal(selectActiveLocalityId.projector(state), 'loc_in_ga_sg_ponda');
+
+  state = webCacheReducer(
+    state,
+    WebCacheActions.toggleFollowLocality({ localityId: 'loc_in_ga_ng_tiswadi' })
+  );
+  assert.deepEqual(selectFollowedLocalityIds.projector(state), ['loc_in_ga_ng_tiswadi']);
+
+  state = webCacheReducer(
+    state,
+    WebCacheActions.toggleSavedListing({ listingId: 'listing_123' })
+  );
+  assert.deepEqual(selectSavedListingIds.projector(state), ['listing_123']);
+
+  state = webCacheReducer(
+    state,
+    WebCacheActions.saveMarketplaceSearch({
+      entry: {
+        id: 'ss_1',
+        label: 'Used furniture in Ponda',
+        query: 'furniture',
+        category: 'furniture',
+        freeOnly: false,
+        discountedOnly: false,
+        distanceKm: 10,
+        sortBy: 'newest',
+        minPriceInr: null,
+        maxPriceInr: 5000,
+        localityId: 'loc_in_ga_sg_ponda',
+        createdAt: 1000,
+      },
+    })
+  );
+  assert.equal(selectSavedSearches.projector(state).length, 1);
+
+  state = webCacheReducer(
+    state,
+    WebCacheActions.cachePostsFeed({
+      scopeKey: 'loc_in_ga_sg_ponda:all',
+      items: [
+        {
+          id: 'p1',
+          authorId: 'u1',
+          body: 'Test post',
+          localityId: 'loc_in_ga_sg_ponda',
+          createdAt: 1000,
+        },
+      ],
+      fetchedAt: 5000,
+    })
+  );
+  assert.equal(
+    selectPostsCacheForScope('loc_in_ga_sg_ponda:all').projector(state)?.items.length,
+    1
+  );
+
+  state = webCacheReducer(state, WebCacheActions.clearUserCache());
+  assert.deepEqual(selectSavedListingIds.projector(state), []);
+  assert.deepEqual(selectSavedSearches.projector(state), []);
+  console.log('PASS 1: NgRx WebCacheStore reducer & selectors verified');
+}
+
+// 2. All 9 primary Nextdoor-inspired navigation routes + detail/CMS routes present
+{
+  const rootWebRoute = appRoutes.find((r) => r.path === '');
+  assert.ok(rootWebRoute?.children, 'Root public web shell children should exist');
+  const childPaths = new Set(rootWebRoute!.children!.map((c) => c.path));
+  for (const required of [
+    '',
+    'marketplace',
+    'marketplace/listing/:listingId',
+    'local-faves',
+    'news',
+    'news/:newsId',
+    'public-agencies',
+    'ask',
+    'alerts',
+    'groups',
+    'events',
+    'localities',
+    'locality/:slug',
+    'post/:postId',
+    'search',
+    'notifications',
+    'messages',
+    'help',
+    'settings',
+    'about',
+  ]) {
+    assert.ok(childPaths.has(required), `Missing required web route: ${required}`);
+  }
+  assert.ok(
+    appRoutes.some((r) => r.path === 'dashboard' && (r.canActivate?.length ?? 0) > 0),
+    'Admin CMS /dashboard route must remain guard-protected'
+  );
+  console.log('PASS 2: Combined Web + Admin routing coverage verified');
+}
+
+// 3. Goa locality seed, Marketplace categories & Public Agencies reuse shared contracts
+{
+  assert.ok(GOA_LOCALITIES_SEED.some((l) => l.id === 'loc_in_ga_sg_ponda'));
+  assert.ok(MARKETPLACE_CATEGORIES.includes('free_items'));
+  assert.ok(VERIFIED_GOA_SOURCE_DIRECTORY.length > 0);
+  console.log('PASS 3: Shared Goa seed, Marketplace categories & Agencies verified');
+}
+
+// 4. SEO robots.txt & sitemap.xml disallow private routes & index public sections
+{
+  const publicDir = path.resolve(import.meta.dirname ?? '.', '../public');
+  const robots = fs.readFileSync(path.join(publicDir, 'robots.txt'), 'utf8');
+  const sitemap = fs.readFileSync(path.join(publicDir, 'sitemap.xml'), 'utf8');
+  assert.ok(robots.includes('Disallow: /dashboard'));
+  assert.ok(robots.includes('Disallow: /settings'));
+  assert.ok(sitemap.includes('/marketplace'));
+  assert.ok(sitemap.includes('/public-agencies'));
+  console.log('PASS 4: SEO robots.txt and sitemap.xml verified');
+}

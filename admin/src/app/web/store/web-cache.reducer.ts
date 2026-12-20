@@ -1,6 +1,6 @@
 import { createReducer, on } from '@ngrx/store';
 import type { WebEventItem, WebNewsItem, WebPost } from '../services/web-data.service';
-import { WebCacheActions } from './web-cache.actions';
+import { WebCacheActions, type SavedSearchEntry } from './web-cache.actions';
 
 export interface CachedSlice<T> {
   items: T[];
@@ -15,6 +15,10 @@ export interface CachedDetail<T> {
 export interface WebCacheState {
   activeLocalityId: string;
   followedLocalityIds: string[];
+  savedListingIds: string[];
+  savedBusinessIds: string[];
+  savedSearches: SavedSearchEntry[];
+  messagesWidgetOpen: boolean;
   postsByScope: Record<string, CachedSlice<WebPost>>;
   newsByScope: Record<string, CachedSlice<WebNewsItem>>;
   eventsCache: CachedSlice<WebEventItem> | null;
@@ -36,6 +40,10 @@ function loadPersistedState(): WebCacheState {
   const fallback: WebCacheState = {
     activeLocalityId: DEFAULT_LOCALITY_ID,
     followedLocalityIds: [],
+    savedListingIds: [],
+    savedBusinessIds: [],
+    savedSearches: [],
+    messagesWidgetOpen: false,
     postsByScope: {},
     newsByScope: {},
     eventsCache: null,
@@ -43,6 +51,7 @@ function loadPersistedState(): WebCacheState {
     newsDetailsById: {},
   };
   try {
+    if (typeof localStorage === 'undefined') return fallback;
     const raw = localStorage.getItem(NGRX_CACHE_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<WebCacheState>;
@@ -54,19 +63,27 @@ function loadPersistedState(): WebCacheState {
       followedLocalityIds: Array.isArray(parsed.followedLocalityIds)
         ? parsed.followedLocalityIds
         : [],
-      postsByScope: parsed.postsByScope && typeof parsed.postsByScope === 'object'
-        ? parsed.postsByScope
-        : {},
-      newsByScope: parsed.newsByScope && typeof parsed.newsByScope === 'object'
-        ? parsed.newsByScope
-        : {},
+      savedListingIds: Array.isArray(parsed.savedListingIds) ? parsed.savedListingIds : [],
+      savedBusinessIds: Array.isArray(parsed.savedBusinessIds) ? parsed.savedBusinessIds : [],
+      savedSearches: Array.isArray(parsed.savedSearches) ? parsed.savedSearches : [],
+      messagesWidgetOpen: false,
+      postsByScope:
+        parsed.postsByScope && typeof parsed.postsByScope === 'object'
+          ? parsed.postsByScope
+          : {},
+      newsByScope:
+        parsed.newsByScope && typeof parsed.newsByScope === 'object'
+          ? parsed.newsByScope
+          : {},
       eventsCache: parsed.eventsCache ?? null,
-      postDetailsById: parsed.postDetailsById && typeof parsed.postDetailsById === 'object'
-        ? parsed.postDetailsById
-        : {},
-      newsDetailsById: parsed.newsDetailsById && typeof parsed.newsDetailsById === 'object'
-        ? parsed.newsDetailsById
-        : {},
+      postDetailsById:
+        parsed.postDetailsById && typeof parsed.postDetailsById === 'object'
+          ? parsed.postDetailsById
+          : {},
+      newsDetailsById:
+        parsed.newsDetailsById && typeof parsed.newsDetailsById === 'object'
+          ? parsed.newsDetailsById
+          : {},
     };
   } catch {
     return fallback;
@@ -85,6 +102,7 @@ function pruneMap<T extends { fetchedAt: number }>(
 
 function persistState(state: WebCacheState): WebCacheState {
   try {
+    if (typeof localStorage === 'undefined') return state;
     const trimmed: WebCacheState = {
       ...state,
       postsByScope: pruneMap(state.postsByScope, 8),
@@ -113,6 +131,39 @@ export const webCacheReducer = createReducer(
       : [...state.followedLocalityIds, localityId];
     return persistState({ ...state, followedLocalityIds: next });
   }),
+  on(WebCacheActions.toggleSavedListing, (state, { listingId }) => {
+    const exists = state.savedListingIds.includes(listingId);
+    const next = exists
+      ? state.savedListingIds.filter((id) => id !== listingId)
+      : [...state.savedListingIds, listingId];
+    return persistState({ ...state, savedListingIds: next });
+  }),
+  on(WebCacheActions.toggleSavedBusiness, (state, { businessId }) => {
+    const exists = state.savedBusinessIds.includes(businessId);
+    const next = exists
+      ? state.savedBusinessIds.filter((id) => id !== businessId)
+      : [...state.savedBusinessIds, businessId];
+    return persistState({ ...state, savedBusinessIds: next });
+  }),
+  on(WebCacheActions.saveMarketplaceSearch, (state, { entry }) =>
+    persistState({
+      ...state,
+      savedSearches: [entry, ...state.savedSearches.filter((s) => s.id !== entry.id)].slice(
+        0,
+        20
+      ),
+    })
+  ),
+  on(WebCacheActions.deleteMarketplaceSearch, (state, { id }) =>
+    persistState({
+      ...state,
+      savedSearches: state.savedSearches.filter((s) => s.id !== id),
+    })
+  ),
+  on(WebCacheActions.setMessagesWidgetOpen, (state, { open }) => ({
+    ...state,
+    messagesWidgetOpen: open,
+  })),
   on(WebCacheActions.cachePostsFeed, (state, { scopeKey, items, fetchedAt }) =>
     persistState({
       ...state,
@@ -166,6 +217,9 @@ export const webCacheReducer = createReducer(
     persistState({
       ...state,
       followedLocalityIds: [],
+      savedListingIds: [],
+      savedBusinessIds: [],
+      savedSearches: [],
       postsByScope: {},
       postDetailsById: {},
     })

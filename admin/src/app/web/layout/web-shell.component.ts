@@ -1,14 +1,22 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { Store } from '@ngrx/store';
+import { GlobalComposerDialogComponent } from '../components/global-composer-dialog.component';
 import { WebAuthService } from '../services/web-auth.service';
-import { WebDataService, type WebEventItem } from '../services/web-data.service';
+import { WebDataService } from '../services/web-data.service';
+import { WebCacheActions } from '../store/web-cache.actions';
+import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
 
 @Component({
   selector: 'app-web-shell',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     CommonModule,
     FormsModule,
@@ -16,279 +24,316 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
     RouterLink,
     RouterLinkActive,
     MatIconModule,
+    MatMenuModule,
+    MatDialogModule,
+    MatSnackBarModule,
   ],
   template: `
-    <div class="web-app">
-      <!-- Compact mobile / tablet top header -->
-      <header class="mobile-header">
-        <a routerLink="/" class="brand">
-          <span class="brand-mark">GC</span>
-          <span class="brand-name">Goa Connect</span>
-        </a>
-        <div class="mobile-header-actions">
+    <div class="nd-shell">
+      <!-- Sticky Top Header -->
+      <header class="nd-header">
+        <div class="header-left">
+          <button
+            type="button"
+            class="tablet-menu-btn"
+            (click)="drawerOpen.set(!drawerOpen())"
+            aria-label="Toggle navigation"
+          >
+            <mat-icon>menu</mat-icon>
+          </button>
+          <a routerLink="/" class="nd-brand">
+            <mat-icon class="house-icon">home</mat-icon>
+            <span class="brand-wordmark">Goa Connect</span>
+          </a>
           <select
-            class="loc-pill-select"
+            class="loc-chip-select"
             [ngModel]="data.activeLocalityId()"
             (ngModelChange)="data.setActiveLocality($event)"
-            aria-label="Select locality"
+            aria-label="Active Goa locality"
           >
             <option value="loc_in_ga">All Goa</option>
             @for (loc of localityChoices; track loc.id) {
               <option [value]="loc.id">{{ loc.name }}</option>
             }
           </select>
-          <a routerLink="/search" class="icon-btn" aria-label="Search">
-            <mat-icon>search</mat-icon>
+        </div>
+
+        <form class="header-search" (ngSubmit)="submitGlobalSearch()">
+          <mat-icon class="search-icon">search</mat-icon>
+          <input
+            class="search-field"
+            type="search"
+            [(ngModel)]="globalQuery"
+            name="globalQuery"
+            placeholder="Search Goa Connect — listings, news, agencies..."
+            aria-label="Global search"
+          />
+        </form>
+
+        <div class="header-right">
+          <a routerLink="/notifications" class="hdr-icon-btn" aria-label="Notifications">
+            <mat-icon>notifications_none</mat-icon>
+            @if (unreadCount() > 0) {
+              <span class="unread-dot">{{ unreadCount() }}</span>
+            }
           </a>
+
+          <button
+            type="button"
+            class="hdr-icon-btn"
+            (click)="toggleMessagesWidget()"
+            aria-label="Messages"
+          >
+            <mat-icon>chat_bubble_outline</mat-icon>
+          </button>
+
+          <button
+            type="button"
+            class="avatar-menu-btn"
+            [matMenuTriggerFor]="accountMenu"
+            aria-label="Account menu"
+          >
+            <span class="hdr-avatar">{{ auth.displayName().slice(0, 1).toUpperCase() }}</span>
+            <mat-icon class="chev-icon">expand_more</mat-icon>
+          </button>
+
+          <mat-menu #accountMenu="matMenu">
+            @if (auth.isRegistered()) {
+              <a mat-menu-item [routerLink]="['/profile', auth.user()?.uid]">
+                <mat-icon>person</mat-icon>
+                <span>View Profile</span>
+              </a>
+              <a mat-menu-item routerLink="/settings">
+                <mat-icon>settings</mat-icon>
+                <span>Settings &amp; Privacy</span>
+              </a>
+            } @else {
+              <a mat-menu-item routerLink="/login">
+                <mat-icon>login</mat-icon>
+                <span>Log in</span>
+              </a>
+              <a mat-menu-item routerLink="/register">
+                <mat-icon>person_add</mat-icon>
+                <span>Sign up</span>
+              </a>
+            }
+            <a mat-menu-item routerLink="/localities">
+              <mat-icon>location_on</mat-icon>
+              <span>Browse Localities</span>
+            </a>
+            <a mat-menu-item routerLink="/help">
+              <mat-icon>help_outline</mat-icon>
+              <span>Help Center</span>
+            </a>
+            @if (auth.isStaff()) {
+              <a mat-menu-item routerLink="/dashboard">
+                <mat-icon>admin_panel_settings</mat-icon>
+                <span>Admin CMS</span>
+              </a>
+            }
+            @if (auth.isRegistered()) {
+              <button mat-menu-item type="button" (click)="logout()">
+                <mat-icon>logout</mat-icon>
+                <span>Sign out</span>
+              </button>
+            }
+          </mat-menu>
         </div>
       </header>
 
-      <div class="web-grid">
-        <!-- Left Sidebar (Desktop) -->
-        <aside class="left-rail">
-          <div class="left-sticky">
-            <a routerLink="/" class="brand brand-lg">
-              <span class="brand-mark">GC</span>
-              <div>
-                <div class="brand-name">Goa Connect</div>
-                <div class="brand-sub">Hyperlocal Goa</div>
-              </div>
+      <!-- Body Layout: Persistent Left Sidebar + Fluid Main Area -->
+      <div class="nd-body">
+        @if (drawerOpen()) {
+          <div class="drawer-backdrop" (click)="drawerOpen.set(false)"></div>
+        }
+
+        <aside class="nd-sidebar" [class.open]="drawerOpen()">
+          <nav class="side-nav" aria-label="Main sections">
+            <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>home</mat-icon>
+              <span>Home</span>
             </a>
+            <a routerLink="/marketplace" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>shopping_bag</mat-icon>
+              <span>For Sale &amp; Free</span>
+            </a>
+            <a routerLink="/local-faves" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>favorite_border</mat-icon>
+              <span>Local Faves</span>
+            </a>
+            <a routerLink="/news" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>newspaper</mat-icon>
+              <span>Local News</span>
+            </a>
+            <a routerLink="/public-agencies" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>account_balance</mat-icon>
+              <span>Public Agencies</span>
+            </a>
+            <a routerLink="/ask" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>auto_awesome</mat-icon>
+              <span>Ask</span>
+            </a>
+            <a routerLink="/alerts" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>warning_amber</mat-icon>
+              <span>Alerts</span>
+            </a>
+            <a routerLink="/groups" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>groups</mat-icon>
+              <span>Groups</span>
+            </a>
+            <a routerLink="/events" routerLinkActive="active" class="side-item" (click)="drawerOpen.set(false)">
+              <mat-icon>event</mat-icon>
+              <span>Events</span>
+            </a>
+          </nav>
 
-            <nav class="nav-list" aria-label="Main navigation">
-              <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="nav-item">
-                <mat-icon>home</mat-icon>
-                <span>Home Feed</span>
-              </a>
-              <a routerLink="/explore" routerLinkActive="active" class="nav-item">
-                <mat-icon>explore</mat-icon>
-                <span>Explore</span>
-              </a>
-              <a routerLink="/news" routerLinkActive="active" class="nav-item">
-                <mat-icon>newspaper</mat-icon>
-                <span>Local News</span>
-              </a>
-              <a routerLink="/events" routerLinkActive="active" class="nav-item">
-                <mat-icon>event</mat-icon>
-                <span>Events</span>
-              </a>
-              <a routerLink="/community" routerLinkActive="active" class="nav-item">
-                <mat-icon>forum</mat-icon>
-                <span>Community</span>
-              </a>
-              <a routerLink="/localities" routerLinkActive="active" class="nav-item">
-                <mat-icon>location_on</mat-icon>
-                <span>Localities</span>
-              </a>
-              <a routerLink="/search" routerLinkActive="active" class="nav-item">
-                <mat-icon>search</mat-icon>
-                <span>Search</span>
-              </a>
-              <a routerLink="/notifications" routerLinkActive="active" class="nav-item">
-                <mat-icon>notifications</mat-icon>
-                <span>Notifications</span>
-              </a>
-              <a routerLink="/settings" routerLinkActive="active" class="nav-item">
-                <mat-icon>settings</mat-icon>
-                <span>Settings</span>
-              </a>
-              <a routerLink="/about" routerLinkActive="active" class="nav-item">
-                <mat-icon>info</mat-icon>
-                <span>About</span>
-              </a>
+          <button type="button" class="post-fab-pill" (click)="openGlobalComposer()">
+            Post
+          </button>
 
-              @if (auth.isStaff()) {
-                <a routerLink="/dashboard" class="nav-item admin-link">
-                  <mat-icon>admin_panel_settings</mat-icon>
-                  <span>Admin CMS</span>
-                </a>
-              }
-            </nav>
-
-            <div class="auth-box">
-              @if (auth.isRegistered()) {
-                <div class="user-row">
-                  <div class="avatar">{{ auth.displayName().slice(0, 1).toUpperCase() }}</div>
-                  <div class="user-meta">
-                    <div class="user-name">{{ auth.displayName() }}</div>
-                    <div class="user-sub">Member</div>
-                  </div>
-                </div>
-                <button type="button" class="btn-outline full" (click)="logout()">Sign out</button>
-              } @else if (auth.isGuest()) {
-                <div class="user-sub">Browsing as Guest</div>
-                <a routerLink="/register" class="btn-primary full">Create account</a>
-              } @else {
-                <a routerLink="/register" class="btn-primary full">Join Goa Connect</a>
-                <a routerLink="/login" class="btn-outline full">Sign in</a>
-              }
-            </div>
+          <div class="side-footer">
+            <a routerLink="/settings" routerLinkActive="active" class="footer-link" (click)="drawerOpen.set(false)">Settings</a>
+            <a routerLink="/help" routerLinkActive="active" class="footer-link" (click)="drawerOpen.set(false)">Help Center</a>
+            <button type="button" class="footer-link" (click)="inviteNeighbors()">Invite neighbors</button>
+            @if (auth.isStaff()) {
+              <a routerLink="/dashboard" class="footer-link staff-link">Open Admin CMS ↗</a>
+            }
           </div>
         </aside>
 
-        <!-- Main Content -->
-        <main class="main-col">
+        <main class="nd-main">
           <router-outlet />
         </main>
-
-        <!-- Right Sidebar (Desktop) -->
-        <aside class="right-rail">
-          <div class="right-sticky">
-            <div class="side-card">
-              <div class="side-title">Your Locality</div>
-              <select
-                class="field-select"
-                [ngModel]="data.activeLocalityId()"
-                (ngModelChange)="data.setActiveLocality($event)"
-              >
-                <option value="loc_in_ga">All Goa</option>
-                @for (loc of localityChoices; track loc.id) {
-                  <option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</option>
-                }
-              </select>
-              <a [routerLink]="['/locality', data.localitySlug(data.activeLocality().name)]" class="side-link">
-                Open {{ data.activeLocality().name }} feed →
-              </a>
-            </div>
-
-            <div class="side-card">
-              <div class="side-title">Upcoming Events</div>
-              @for (ev of upcomingEvents(); track ev.id) {
-                <a routerLink="/events" class="event-mini">
-                  <div class="event-mini-title">{{ ev.title }}</div>
-                  <div class="event-mini-sub">{{ ev.venue || 'Goa' }}</div>
-                </a>
-              } @empty {
-                <p class="side-muted">No upcoming events published yet.</p>
-              }
-              <a routerLink="/events" class="side-link">View all events →</a>
-            </div>
-
-            <div class="side-card">
-              <div class="side-title">Explore Localities</div>
-              <div class="chip-wrap">
-                @for (loc of recommendedLocalities; track loc.id) {
-                  <button
-                    type="button"
-                    class="loc-chip"
-                    [class.active]="data.activeLocalityId() === loc.id"
-                    (click)="data.setActiveLocality(loc.id)"
-                  >
-                    {{ loc.name }}
-                  </button>
-                }
-              </div>
-              <a routerLink="/localities" class="side-link">Browse 3 districts →</a>
-            </div>
-
-            <div class="side-card">
-              <div class="side-title">Public Information</div>
-              <p class="side-muted">
-                Verified notices from Goa departments, municipal councils, panchayats, and local publishers.
-              </p>
-              <div class="side-links-col">
-                <a routerLink="/news" [queryParams]="{ category: 'government' }" class="side-link">Government notices</a>
-                <a routerLink="/news" [queryParams]="{ category: 'infrastructure' }" class="side-link">Roads &amp; utilities</a>
-                <a routerLink="/about" class="side-link">About Goa Connect</a>
-                <a routerLink="/dashboard" class="side-link">Editorial &amp; Admin CMS</a>
-              </div>
-            </div>
-          </div>
-        </aside>
       </div>
 
-      <!-- Bottom Navigation (Mobile) -->
-      <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
-        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="mb-item">
+      <!-- Desktop Bottom-Right Floating Chat Widget (Matching Screenshot) -->
+      <div class="chat-dock">
+        <div class="chat-bar" (click)="toggleMessagesWidget()" role="button" tabindex="0">
+          <div class="chat-bar-left">
+            <span class="font-semibold text-sm">For Sale &amp; Free chats</span>
+            @if (unreadCount() > 0) {
+              <span class="chat-badge">{{ unreadCount() }}</span>
+            }
+          </div>
+          <div class="chat-bar-right">
+            <a routerLink="/messages" (click)="$event.stopPropagation()" aria-label="Open full messages">
+              <mat-icon>open_in_new</mat-icon>
+            </a>
+            <mat-icon>{{ messagesOpen() ? 'keyboard_arrow_down' : 'keyboard_arrow_up' }}</mat-icon>
+          </div>
+        </div>
+        @if (messagesOpen()) {
+          <div class="chat-drawer">
+            <div class="text-xs text-[var(--gc-text-secondary)] mb-2">
+              Real-time 1:1 seller messaging requires dedicated Firestore <code>conversations</code> / <code>messages</code> collections (currently unprovisioned in security rules).
+            </div>
+            <div class="flex flex-col gap-2">
+              <a routerLink="/notifications" class="chat-row">
+                <mat-icon>notifications</mat-icon>
+                <span>View listing &amp; post notifications</span>
+              </a>
+              <a routerLink="/messages" class="chat-row">
+                <mat-icon>forum</mat-icon>
+                <span>Open full Messages center →</span>
+              </a>
+            </div>
+          </div>
+        }
+      </div>
+
+      <!-- Mobile Bottom Bar -->
+      <nav class="nd-mobile-nav" aria-label="Mobile navigation">
+        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="mb-tab">
           <mat-icon>home</mat-icon>
           <span>Home</span>
         </a>
-        <a routerLink="/news" routerLinkActive="active" class="mb-item">
+        <a routerLink="/marketplace" routerLinkActive="active" class="mb-tab">
+          <mat-icon>shopping_bag</mat-icon>
+          <span>For Sale</span>
+        </a>
+        <button type="button" class="mb-tab mb-post" (click)="openGlobalComposer()">
+          <mat-icon>add_circle</mat-icon>
+          <span>Post</span>
+        </button>
+        <a routerLink="/news" routerLinkActive="active" class="mb-tab">
           <mat-icon>newspaper</mat-icon>
           <span>News</span>
         </a>
-        <a routerLink="/explore" routerLinkActive="active" class="mb-item">
-          <mat-icon>explore</mat-icon>
-          <span>Explore</span>
-        </a>
-        <a routerLink="/events" routerLinkActive="active" class="mb-item">
-          <mat-icon>event</mat-icon>
-          <span>Events</span>
-        </a>
-        <a routerLink="/settings" routerLinkActive="active" class="mb-item">
-          <mat-icon>person</mat-icon>
-          <span>Account</span>
+        <a routerLink="/ask" routerLinkActive="active" class="mb-tab">
+          <mat-icon>auto_awesome</mat-icon>
+          <span>Ask</span>
         </a>
       </nav>
     </div>
   `,
   styles: [
     `
-      .web-app { min-height: 100vh; background: var(--gc-bg); color: var(--gc-text); }
-      .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
-      .brand-lg { padding: 8px 10px 16px; }
-      .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: var(--gc-primary); color: #fff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-      .brand-name { font-weight: 700; font-size: 16px; line-height: 1.1; }
-      .brand-sub { font-size: 11px; color: var(--gc-text-secondary); }
+      .nd-shell { min-height: 100vh; background: #ffffff; color: var(--gc-text); display: flex; flex-direction: column; }
+      .nd-header { position: sticky; top: 0; z-index: 40; height: 64px; background: #ffffff; border-bottom: 1px solid var(--gc-border); padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      .header-left { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+      .tablet-menu-btn { display: none; background: transparent; border: none; padding: 6px; cursor: pointer; border-radius: 8px; }
+      .nd-brand { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: #16834a; font-weight: 800; font-size: 20px; letter-spacing: -0.02em; }
+      .house-icon { color: #16834a; font-size: 24px; width: 24px; height: 24px; }
+      .loc-chip-select { border: 1px solid var(--gc-border); border-radius: 999px; padding: 5px 10px; font-size: 12px; background: #f6f8f6; color: var(--gc-text); max-width: 150px; }
 
-      .mobile-header { display: none; position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid var(--gc-border); padding: 10px 14px; align-items: center; justify-content: space-between; gap: 10px; }
-      .mobile-header-actions { display: flex; align-items: center; gap: 8px; }
-      .loc-pill-select { border: 1px solid var(--gc-border); border-radius: 999px; padding: 6px 10px; font-size: 12px; background: #f8faf8; color: var(--gc-text); max-width: 150px; }
-      .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 999px; color: var(--gc-text); text-decoration: none; }
+      .header-search { flex: 1; max-width: 520px; position: relative; display: flex; align-items: center; }
+      .search-icon { position: absolute; left: 14px; font-size: 19px; width: 19px; height: 19px; color: #4b5563; pointer-events: none; }
+      .search-field { width: 100%; height: 40px; border-radius: 999px; border: 1px solid var(--gc-border); background: #f6f7f8; padding: 0 16px 0 40px; font-size: 14px; outline: none; }
+      .search-field:focus { background: #ffffff; border-color: #16834a; }
 
-      .web-grid { max-width: 1340px; margin: 0 auto; display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px; gap: 22px; padding: 16px 20px; }
-      .left-sticky, .right-sticky { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 12px; }
+      .header-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+      .hdr-icon-btn { position: relative; width: 38px; height: 38px; border-radius: 999px; background: #f6f7f8; border: none; display: inline-flex; align-items: center; justify-content: center; color: #1f2937; text-decoration: none; cursor: pointer; }
+      .hdr-icon-btn:hover { background: #ebeeef; }
+      .unread-dot { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; border-radius: 999px; background: #e11d48; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; }
+      .avatar-menu-btn { display: inline-flex; align-items: center; gap: 2px; border: none; background: transparent; cursor: pointer; padding: 2px; }
+      .hdr-avatar { width: 36px; height: 36px; border-radius: 999px; background: #334155; color: #fff; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+      .chev-icon { font-size: 18px; width: 18px; height: 18px; color: #4b5563; }
 
-      .nav-list { display: flex; flex-direction: column; gap: 2px; }
-      .nav-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; text-decoration: none; color: #334137; font-size: 14px; font-weight: 500; transition: background 0.15s ease; }
-      .nav-item mat-icon { font-size: 20px; width: 20px; height: 20px; color: #64746a; }
-      .nav-item:hover { background: #edf3ee; }
-      .nav-item.active { background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 600; }
-      .nav-item.active mat-icon { color: var(--gc-primary); }
-      .nav-item.admin-link { margin-top: 8px; border: 1px dashed var(--gc-primary); color: var(--gc-primary-dark); }
+      .nd-body { flex: 1; display: grid; grid-template-columns: 230px minmax(0, 1fr); max-width: 1440px; width: 100%; margin: 0 auto; }
+      .nd-sidebar { position: sticky; top: 64px; height: calc(100vh - 64px); padding: 14px 16px; display: flex; flex-direction: column; overflow-y: auto; border-right: 1px solid #f1f3f1; background: #ffffff; box-sizing: border-box; }
+      .side-nav { display: flex; flex-direction: column; gap: 2px; }
+      .side-item { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 10px; text-decoration: none; color: #262f28; font-size: 15px; font-weight: 500; }
+      .side-item mat-icon { font-size: 21px; width: 21px; height: 21px; color: #374151; }
+      .side-item:hover { background: #f3f5f3; }
+      .side-item.active { font-weight: 700; color: #111827; background: #f1f6f2; }
+      .side-item.active mat-icon { color: #111827; }
 
-      .auth-box { margin-top: 8px; background: #fff; border: 1px solid var(--gc-border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-      .user-row { display: flex; align-items: center; gap: 10px; }
-      .avatar { width: 34px; height: 34px; border-radius: 999px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-      .user-name { font-size: 13px; font-weight: 600; }
-      .user-sub { font-size: 12px; color: var(--gc-text-secondary); }
+      .post-fab-pill { margin: 16px 0 18px; width: 100%; height: 42px; border-radius: 999px; background: #16834a; color: #ffffff; border: none; font-size: 15px; font-weight: 700; cursor: pointer; }
+      .post-fab-pill:hover { background: #0d6538; }
 
-      .btn-primary, .btn-outline { display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; box-sizing: border-box; }
-      .btn-primary { background: var(--gc-primary); color: #fff; border: none; }
-      .btn-primary:hover { background: var(--gc-primary-dark); }
-      .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
-      .full { width: 100%; }
+      .side-footer { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px; margin-top: auto; }
+      .footer-link { background: transparent; border: none; padding: 0; text-align: left; font-size: 14px; color: #374151; text-decoration: none; cursor: pointer; font-family: inherit; }
+      .footer-link:hover { color: #111827; text-decoration: underline; }
+      .staff-link { color: #16834a; font-weight: 600; margin-top: 6px; }
 
-      .main-col { min-width: 0; }
+      .nd-main { min-width: 0; padding: 18px 24px 64px; background: #ffffff; }
 
-      .side-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-      .side-title { font-size: 14px; font-weight: 700; color: var(--gc-text); }
-      .side-muted { margin: 0; font-size: 12px; color: var(--gc-text-secondary); line-height: 1.45; }
-      .side-link { font-size: 12px; font-weight: 600; color: var(--gc-primary); text-decoration: none; }
-      .side-link:hover { text-decoration: underline; }
-      .side-links-col { display: flex; flex-direction: column; gap: 5px; }
-      .field-select { width: 100%; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; background: #fff; }
-      .event-mini { text-decoration: none; color: inherit; padding: 6px 0; border-bottom: 1px solid #f1f4f1; }
-      .event-mini-title { font-size: 13px; font-weight: 600; }
-      .event-mini-sub { font-size: 11px; color: var(--gc-text-secondary); }
-      .chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
-      .loc-chip { border: 1px solid var(--gc-border); background: #f8faf8; color: var(--gc-text); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
-      .loc-chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
+      .chat-dock { position: fixed; right: 24px; bottom: 0; width: 320px; z-index: 35; background: #ffffff; border: 1px solid var(--gc-border); border-bottom: none; border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px rgba(0,0,0,0.08); overflow: hidden; }
+      .chat-bar { padding: 11px 14px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; background: #ffffff; }
+      .chat-bar-left, .chat-bar-right { display: flex; align-items: center; gap: 8px; }
+      .chat-bar-right a { color: #374151; display: inline-flex; }
+      .chat-badge { background: #e11d48; color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; min-width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+      .chat-drawer { padding: 12px 14px; border-top: 1px solid var(--gc-border); background: #fafbfa; }
+      .chat-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #16834a; text-decoration: none; padding: 6px 0; }
 
-      .mobile-bottom-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: #fff; border-top: 1px solid var(--gc-border); padding: 6px 4px calc(10px + env(safe-area-inset-bottom, 0px)); justify-content: space-around; }
-      .mb-item { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; text-decoration: none; color: var(--gc-text-secondary); padding: 4px 0; }
-      .mb-item mat-icon { font-size: 20px; width: 20px; height: 20px; }
-      .mb-item.active { color: var(--gc-primary); font-weight: 600; }
+      .nd-mobile-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #ffffff; border-top: 1px solid var(--gc-border); padding: 6px 4px calc(10px + env(safe-area-inset-bottom, 0px)); justify-content: space-around; }
+      .mb-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: #4b5563; text-decoration: none; background: transparent; border: none; padding: 3px 0; }
+      .mb-tab.active { color: #16834a; font-weight: 600; }
+      .mb-post { color: #16834a; font-weight: 600; }
+      .drawer-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 45; }
 
-      @media (max-width: 1100px) {
-        .web-grid { grid-template-columns: 210px minmax(0, 1fr); }
-        .right-rail { display: none; }
+      @media (max-width: 1024px) {
+        .tablet-menu-btn { display: inline-flex; }
+        .nd-body { grid-template-columns: minmax(0, 1fr); }
+        .nd-sidebar { position: fixed; left: 0; top: 0; height: 100vh; width: 250px; z-index: 50; transform: translateX(-100%); transition: transform 0.2s ease; }
+        .nd-sidebar.open { transform: translateX(0); }
+        .chat-dock { display: none; }
       }
-      @media (max-width: 780px) {
-        .mobile-header { display: flex; }
-        .left-rail, .right-rail { display: none; }
-        .web-grid { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 84px; gap: 12px; }
-        .mobile-bottom-nav { display: flex; }
+      @media (max-width: 720px) {
+        .nd-header { padding: 0 12px; gap: 8px; }
+        .brand-wordmark { display: none; }
+        .nd-main { padding: 14px 12px 84px; }
+        .nd-mobile-nav { display: flex; }
       }
     `,
   ],
@@ -296,19 +341,56 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
 export class WebShellComponent implements OnInit {
   readonly auth = inject(WebAuthService);
   readonly data = inject(WebDataService);
+  private readonly store = inject(Store);
+  private readonly dialog = inject(MatDialog);
+  private readonly snack = inject(MatSnackBar);
   private readonly router = inject(Router);
 
   readonly localityChoices = this.data.allLocalities.filter(
     (l) => l.level === 'taluka' || l.level === 'city_village'
   );
-  readonly recommendedLocalities = this.data.allLocalities
-    .filter((l) => l.level === 'taluka')
-    .slice(0, 8);
-  readonly upcomingEvents = signal<WebEventItem[]>([]);
+  readonly drawerOpen = signal(false);
+  readonly unreadCount = signal(0);
+  readonly messagesOpen = this.store.selectSignal(selectMessagesWidgetOpen);
+  globalQuery = '';
 
   async ngOnInit(): Promise<void> {
-    const events = await this.data.fetchUpcomingEvents(4);
-    this.upcomingEvents.set(events);
+    const uid = this.auth.user()?.uid;
+    if (uid && !this.auth.isGuest()) {
+      const notifs = await this.data.fetchNotifications(uid).catch(() => []);
+      this.unreadCount.set(notifs.filter((n) => !n['readAt']).length);
+    }
+  }
+
+  submitGlobalSearch(): void {
+    const q = this.globalQuery.trim();
+    void this.router.navigate(['/search'], { queryParams: q ? { q } : undefined });
+  }
+
+  openGlobalComposer(): void {
+    this.drawerOpen.set(false);
+    this.dialog.open(GlobalComposerDialogComponent, {
+      width: '94vw',
+      maxWidth: '580px',
+    });
+  }
+
+  toggleMessagesWidget(): void {
+    this.store.dispatch(WebCacheActions.setMessagesWidgetOpen({ open: !this.messagesOpen() }));
+  }
+
+  inviteNeighbors(): void {
+    const url = `${window.location.origin}${window.location.pathname}`;
+    if (navigator.share) {
+      void navigator.share({
+        title: 'Join me on Goa Connect',
+        text: `Discover local news, recommendations, and updates for ${this.data.activeLocality().name} on Goa Connect.`,
+        url,
+      });
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(url);
+      this.snack.open('Invite link copied to clipboard!', 'OK', { duration: 3000 });
+    }
   }
 
   async logout(): Promise<void> {

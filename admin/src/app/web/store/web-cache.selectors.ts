@@ -13,6 +13,26 @@ export const selectFollowedLocalityIds = createSelector(
   (state) => state.followedLocalityIds
 );
 
+export const selectSavedListingIds = createSelector(
+  selectWebCacheState,
+  (state) => state.savedListingIds
+);
+
+export const selectSavedBusinessIds = createSelector(
+  selectWebCacheState,
+  (state) => state.savedBusinessIds
+);
+
+export const selectSavedSearches = createSelector(
+  selectWebCacheState,
+  (state) => state.savedSearches
+);
+
+export const selectMessagesWidgetOpen = createSelector(
+  selectWebCacheState,
+  (state) => state.messagesWidgetOpen
+);
+
 export const selectPostsCacheForScope = (scopeKey: string) =>
   createSelector(selectWebCacheState, (state) => state.postsByScope[scopeKey] ?? null);
 

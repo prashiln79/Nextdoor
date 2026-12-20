@@ -177,6 +177,55 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'marketplace',
+        loadComponent: () =>
+          import('./web/pages/web-marketplace.component').then(
+            (m) => m.WebMarketplaceComponent
+          ),
+      },
+      {
+        path: 'marketplace/listing/:listingId',
+        loadComponent: () =>
+          import('./web/pages/web-marketplace.component').then(
+            (m) => m.WebListingDetailComponent
+          ),
+      },
+      {
+        path: 'local-faves',
+        loadComponent: () =>
+          import('./web/pages/web-local-faves.component').then(
+            (m) => m.WebLocalFavesComponent
+          ),
+      },
+      {
+        path: 'public-agencies',
+        loadComponent: () =>
+          import('./web/pages/web-public-agencies.component').then(
+            (m) => m.WebPublicAgenciesComponent
+          ),
+      },
+      {
+        path: 'ask',
+        loadComponent: () =>
+          import('./web/pages/web-ask-alerts.component').then(
+            (m) => m.WebAskComponent
+          ),
+      },
+      {
+        path: 'alerts',
+        loadComponent: () =>
+          import('./web/pages/web-ask-alerts.component').then(
+            (m) => m.WebAlertsComponent
+          ),
+      },
+      {
+        path: 'groups',
+        loadComponent: () =>
+          import('./web/pages/web-groups.component').then(
+            (m) => m.WebGroupsComponent
+          ),
+      },
+      {
         path: 'explore',
         loadComponent: () =>
           import('./web/pages/web-explore.component').then(
@@ -245,6 +294,20 @@ export const appRoutes: Routes = [
         loadComponent: () =>
           import('./web/pages/web-account-pages.component').then(
             (m) => m.WebNotificationsComponent
+          ),
+      },
+      {
+        path: 'messages',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebMessagesComponent
+          ),
+      },
+      {
+        path: 'help',
+        loadComponent: () =>
+          import('./web/pages/web-account-pages.component').then(
+            (m) => m.WebHelpComponent
           ),
       },
       {

@@ -1,48 +1,122 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
+import { EVENT_CATEGORIES, type EventCategory } from '../../shared';
+import { WebAuthService } from '../services/web-auth.service';
+import { WebCommunityService } from '../services/web-community.service';
 import { WebDataService, type WebEventItem } from '../services/web-data.service';
 
 @Component({
   selector: 'app-web-events',
   standalone: true,
-  imports: [CommonModule, MatIconModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
   template: `
-    <div class="stack">
-      <div class="card">
-        <h1 class="title">Local Events &amp; Festivals</h1>
-        <p class="muted">Verified upcoming events, zatras, feasts, and community gatherings across Goa.</p>
+    <div class="max-w-5xl flex flex-col gap-4">
+      <div class="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <h1 class="m-0 text-2xl font-bold">Local Events &amp; Festivals</h1>
+          <p class="m-0 mt-1 text-sm text-[var(--gc-text-secondary)]">
+            Upcoming community events, zatras, feasts, workshops, and festivals across Goa.
+          </p>
+        </div>
+        <button type="button" class="gc-pill-primary" (click)="showCreate.set(!showCreate())">
+          {{ showCreate() ? 'Close' : 'Add Event' }}
+        </button>
+      </div>
+
+      @if (showCreate()) {
+        <div class="p-4 rounded-2xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-3">
+          @if (!auth.isRegistered()) {
+            <p class="m-0 text-sm">
+              <a routerLink="/register" class="font-semibold text-[var(--gc-primary)]">Create an account</a> to submit a community event.
+            </p>
+          } @else {
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input class="ctrl" [(ngModel)]="newTitle" placeholder="Event title" />
+              <select class="ctrl" [(ngModel)]="newCategory">
+                @for (cat of categories; track cat) {
+                  <option [value]="cat">{{ formatLabel(cat) }}</option>
+                }
+              </select>
+              <input class="ctrl" type="datetime-local" [(ngModel)]="newStartLocal" />
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <input class="ctrl" [(ngModel)]="newVenue" placeholder="Venue" />
+              <select class="ctrl" [(ngModel)]="newLocalityId">
+                @for (loc of localityOptions; track loc.id) {
+                  <option [value]="loc.id">{{ loc.name }}</option>
+                }
+              </select>
+            </div>
+            <textarea class="ctrl" rows="2" [(ngModel)]="newDesc" placeholder="Description..."></textarea>
+            <div class="flex justify-end">
+              <button type="button" class="gc-pill-primary" [disabled]="creating()" (click)="submitEvent()">
+                {{ creating() ? 'Saving...' : 'Publish Event' }}
+              </button>
+            </div>
+          }
+          @if (feedback()) {
+            <div class="text-xs text-[var(--gc-primary-dark)]">{{ feedback() }}</div>
+          }
+        </div>
+      }
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <input
+          class="ctrl max-w-xs"
+          [ngModel]="searchText()"
+          (ngModelChange)="searchText.set($event)"
+          placeholder="Search events or venue..."
+        />
+        <button type="button" class="chip" [class.active]="selectedCategory() === 'all'" (click)="selectedCategory.set('all')">
+          All
+        </button>
+        @for (cat of categories; track cat) {
+          <button type="button" class="chip" [class.active]="selectedCategory() === cat" (click)="selectedCategory.set(cat)">
+            {{ formatLabel(cat) }}
+          </button>
+        }
       </div>
 
       @if (loading()) {
-        <div class="card skeleton"></div>
+        <div class="h-36 rounded-2xl bg-[#eef2ee]"></div>
       } @else {
-        <div class="grid">
-          @for (ev of events(); track ev.id) {
-            <article class="card ev-card">
-              <div class="ev-top">
-                <span class="badge">{{ ev.category || 'Event' }}</span>
-                <span class="muted small">{{ ev.confirmationStatus || 'listed' }}</span>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          @for (ev of filteredEvents(); track ev.id) {
+            <article class="p-4 rounded-2xl border border-[var(--gc-border)] bg-white flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
+                  {{ formatLabel(ev.category || 'event') }}
+                </span>
+                <span class="text-xs text-[var(--gc-text-secondary)]">{{ ev.confirmationStatus || 'listed' }}</span>
               </div>
-              <h2 class="ev-title">{{ ev.title }}</h2>
+              <h2 class="m-0 text-base font-bold">{{ ev.title }}</h2>
               @if (ev.description) {
-                <p class="muted">{{ ev.description }}</p>
+                <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ ev.description }}</p>
               }
-              <div class="ev-meta">
-                <mat-icon>place</mat-icon>
+              <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
+                <mat-icon style="font-size: 15px; width: 15px; height: 15px;">place</mat-icon>
                 <span>{{ ev.venue || 'Goa' }}</span>
               </div>
-              @if (ev.organizerName) {
-                <div class="ev-meta">
-                  <mat-icon>groups</mat-icon>
-                  <span>{{ ev.organizerName }}</span>
+              @if (ev.startAt) {
+                <div class="text-xs text-[var(--gc-text-secondary)] flex items-center gap-1.5">
+                  <mat-icon style="font-size: 15px; width: 15px; height: 15px;">schedule</mat-icon>
+                  <span>{{ formatDate(ev.startAt) }}</span>
                 </div>
               }
+              <div class="mt-auto pt-2 border-t border-[#f1f3f1] flex gap-2">
+                <button type="button" class="gc-pill-outline" (click)="rsvp(ev.id, 'going')">Going</button>
+                <button type="button" class="gc-pill-outline" (click)="saveEvent(ev)">Save</button>
+                <button type="button" class="gc-pill-outline" (click)="shareEvent(ev)">Share</button>
+              </div>
             </article>
           } @empty {
-            <div class="card empty">
-              <h3>No events published yet</h3>
-              <p class="muted">Events confirmed in the Goa Connect CMS will appear here automatically.</p>
+            <div class="col-span-full p-8 text-center rounded-2xl border border-[var(--gc-border)]">
+              <h3 class="m-0 text-base font-bold">No matching events found</h3>
+              <p class="text-sm text-[var(--gc-text-secondary)] mt-1">Clear filters or add a verified community event.</p>
             </div>
           }
         </div>
@@ -51,34 +125,125 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
   `,
   styles: [
     `
-      .stack { display: flex; flex-direction: column; gap: 14px; }
-      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
-      .title { margin: 0; font-size: 22px; }
-      .muted { margin: 4px 0 0; font-size: 13px; color: var(--gc-text-secondary); }
-      .small { font-size: 11px; margin: 0; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-      .ev-card { display: flex; flex-direction: column; gap: 8px; }
-      .ev-top { display: flex; justify-content: space-between; align-items: center; }
-      .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
-      .ev-title { margin: 0; font-size: 16px; }
-      .ev-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--gc-text-secondary); }
-      .ev-meta mat-icon { font-size: 16px; width: 16px; height: 16px; }
-      .skeleton { height: 140px; background: #eef2ee; }
-      .empty { text-align: center; padding: 28px; grid-column: 1 / -1; }
+      .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 11px; font-size: 13px; background: #fff; font-family: inherit; }
+      .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+      .chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
+      .gc-pill-primary { background: var(--gc-primary); color: #fff; border: none; border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .gc-pill-outline { background: #fff; color: #111827; border: 1px solid var(--gc-border); border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
     `,
   ],
 })
 export class WebEventsComponent implements OnInit {
-  private readonly data = inject(WebDataService);
-  readonly events = signal<WebEventItem[]>([]);
+  readonly auth = inject(WebAuthService);
+  readonly data = inject(WebDataService);
+  private readonly community = inject(WebCommunityService);
+
+  readonly categories = EVENT_CATEGORIES;
+  readonly localityOptions = this.data.allLocalities.filter(
+    (l) => l.level === 'taluka' || l.level === 'city_village'
+  );
+
   readonly loading = signal(true);
+  readonly showCreate = signal(false);
+  readonly creating = signal(false);
+  readonly feedback = signal('');
+  readonly events = signal<WebEventItem[]>([]);
+  readonly searchText = signal('');
+  readonly selectedCategory = signal('all');
+
+  newTitle = '';
+  newCategory: EventCategory = 'cultural';
+  newStartLocal = '';
+  newVenue = '';
+  newLocalityId = this.data.activeLocalityId();
+  newDesc = '';
+
+  readonly filteredEvents = computed(() => {
+    const q = this.searchText().trim().toLowerCase();
+    const cat = this.selectedCategory();
+    return this.events().filter((ev) => {
+      if (cat !== 'all' && ev.category?.toLowerCase() !== cat) return false;
+      if (q) {
+        return `${ev.title} ${ev.description ?? ''} ${ev.venue ?? ''} ${ev.organizerName ?? ''}`.toLowerCase().includes(q);
+      }
+      return true;
+    });
+  });
 
   async ngOnInit(): Promise<void> {
-    this.data.updatePageMeta('Events & Festivals', 'Discover upcoming events, zatras, and festivals in Goa.');
+    this.data.updatePageMeta(
+      'Events & Festivals',
+      'Discover upcoming events, zatras, workshops, and festivals in Goa.'
+    );
+    await this.load();
+  }
+
+  async load(): Promise<void> {
+    this.loading.set(true);
     try {
-      this.events.set(await this.data.fetchUpcomingEvents(30));
+      this.events.set(await this.community.fetchAllEvents(50));
     } finally {
       this.loading.set(false);
     }
+  }
+
+  async submitEvent(): Promise<void> {
+    this.creating.set(true);
+    this.feedback.set('');
+    try {
+      const startAt = this.newStartLocal ? new Date(this.newStartLocal).getTime() : Date.now() + 86400_000;
+      await this.community.createCommunityEvent({
+        title: this.newTitle,
+        description: this.newDesc,
+        category: this.newCategory,
+        venue: this.newVenue,
+        startAt,
+        localityId: this.newLocalityId,
+      });
+      this.newTitle = '';
+      this.newDesc = '';
+      this.newVenue = '';
+      this.showCreate.set(false);
+      await this.load();
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Failed to create event.');
+    } finally {
+      this.creating.set(false);
+    }
+  }
+
+  async rsvp(eventId: string, status: 'going' | 'interested'): Promise<void> {
+    try {
+      await this.community.rsvpEvent(eventId, status);
+      this.feedback.set(`RSVP saved (${status}).`);
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Sign in to RSVP.');
+    }
+  }
+
+  async saveEvent(ev: WebEventItem): Promise<void> {
+    try {
+      const saved = await this.community.toggleBookmark('event', ev.id, ev.title, ev.venue || 'Goa');
+      this.feedback.set(saved ? 'Event bookmarked.' : 'Bookmark removed.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Sign in to save events.');
+    }
+  }
+
+  shareEvent(ev: WebEventItem): void {
+    if (navigator.share) {
+      void navigator.share({ title: ev.title, text: ev.venue || 'Goa Event', url: window.location.href });
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(window.location.href);
+      this.feedback.set('Event link copied.');
+    }
+  }
+
+  formatDate(v: number | string): string {
+    return new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  formatLabel(val: string): string {
+    return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
 }

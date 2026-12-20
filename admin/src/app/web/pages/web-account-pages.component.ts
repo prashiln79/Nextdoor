@@ -315,3 +315,91 @@ export class WebRegisterComponent implements OnInit {
     }
   }
 }
+
+@Component({
+  selector: 'app-web-messages',
+  standalone: true,
+  imports: [CommonModule, RouterLink],
+  template: `
+    <div class="stack max-w-3xl">
+      <div class="card stack">
+        <h1 class="title">Messages</h1>
+        <p class="muted">
+          1:1 neighbour and Marketplace chat threads require dedicated backend collections
+          (<code>nextdoor/data/conversations</code> and <code>nextdoor/data/messages</code>) and participant-scoped Firestore rules, which are currently unprovisioned.
+        </p>
+        <p class="muted">
+          Until private messaging rules are enabled, you can track post &amp; listing activity via Notifications and connect on public threads.
+        </p>
+        <div class="btn-row">
+          <a routerLink="/marketplace" class="btn-primary">Browse Marketplace</a>
+          <a routerLink="/notifications" class="btn-outline">View Notifications</a>
+        </div>
+      </div>
+    </div>
+  `,
+  styles: [
+    `
+      .stack { display: flex; flex-direction: column; gap: 12px; }
+      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 18px; }
+      .title { margin: 0; font-size: 22px; }
+      .muted { margin: 0; font-size: 13px; color: var(--gc-text-secondary); line-height: 1.5; }
+      .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .btn-primary, .btn-outline { border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 600; text-decoration: none; }
+      .btn-primary { background: var(--gc-primary); color: #fff; }
+      .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
+    `,
+  ],
+})
+export class WebMessagesComponent implements OnInit {
+  private readonly data = inject(WebDataService);
+  ngOnInit(): void {
+    this.data.updatePageMeta('Messages', 'Goa Connect messages and marketplace chats.');
+  }
+}
+
+@Component({
+  selector: 'app-web-help',
+  standalone: true,
+  imports: [CommonModule, RouterLink],
+  template: `
+    <div class="stack max-w-3xl">
+      <div class="card stack">
+        <h1 class="title">Goa Connect Help Center</h1>
+        <p class="muted">Guides for neighbours, sellers, and local contributors across Goa.</p>
+      </div>
+      <div class="card stack">
+        <h2 class="sub">1. Getting Started &amp; Locality Selection</h2>
+        <p class="muted">Select your taluka, town, or village from the header switcher or <a routerLink="/localities" class="link">Browse Localities</a>. Following a locality customizes your feed without claiming verified residency.</p>
+      </div>
+      <div class="card stack">
+        <h2 class="sub">2. Creating Posts &amp; Marketplace Listings</h2>
+        <p class="muted">Click the green <strong>Post</strong> button in the sidebar to publish a community post, Lost &amp; Found alert, local question, event, or INR (₹) marketplace listing.</p>
+      </div>
+      <div class="card stack">
+        <h2 class="sub">3. Reporting Content &amp; Safety</h2>
+        <p class="muted">Use the <strong>Report</strong> button on any post, news summary, or listing to flag misinformation, spam, or unsafe products for moderation review.</p>
+      </div>
+      <div class="card stack">
+        <h2 class="sub">4. Account &amp; Guest Upgrades</h2>
+        <p class="muted">Guests can browse all public content and upgrade in place under <a routerLink="/settings" class="link">Settings</a> using email or Google while keeping the same Firebase UID.</p>
+      </div>
+    </div>
+  `,
+  styles: [
+    `
+      .stack { display: flex; flex-direction: column; gap: 10px; }
+      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
+      .title { margin: 0; font-size: 22px; }
+      .sub { margin: 0; font-size: 16px; }
+      .muted { margin: 0; font-size: 13px; color: var(--gc-text-secondary); line-height: 1.55; }
+      .link { color: var(--gc-primary); font-weight: 600; text-decoration: none; }
+    `,
+  ],
+})
+export class WebHelpComponent implements OnInit {
+  private readonly data = inject(WebDataService);
+  ngOnInit(): void {
+    this.data.updatePageMeta('Help Center', 'Get help using Goa Connect feeds, marketplace, and privacy tools.');
+  }
+}
