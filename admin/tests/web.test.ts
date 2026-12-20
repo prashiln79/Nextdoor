@@ -17,6 +17,7 @@ import {
   selectSavedSearches,
 } from '../src/app/web/store/web-cache.selectors';
 import { appRoutes } from '../src/app/app.routes';
+import { buildLocalFavBusinessProfileLocal } from '../src/app/core/services/admin-firestore-helpers';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
@@ -287,4 +288,36 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   );
   assert.equal(cachedEvents?.items[1]?.coverUrl, null);
   console.log('PASS 6: Event coverUrl caching in WebCacheStore verified');
+}
+
+// 7. Local Faves BusinessProfile seeding normalizer & rules compatibility
+{
+  const biz = buildLocalFavBusinessProfileLocal({
+    ownerId: 'staff_admin_1',
+    name: 'Ponda Spice Garden',
+    category: 'Restaurants',
+    localityId: 'loc_in_ga_sg_ponda_ponda_town',
+    contactPhone: '0832-2310000',
+    websiteUrl: 'https://example.com/ponda-spice',
+    coverUrl: 'https://pub-example.r2.dev/businesses/b1/images/cover.jpg',
+    status: 'active',
+    isVerified: true,
+    nowMs: 1700000009000,
+  });
+  assert.equal(biz.category, 'restaurants');
+  assert.equal(biz.localityId, 'loc_in_ga_sg_ponda_ponda_town');
+  assert.ok(biz.localityAncestors.length >= 1 && biz.localityAncestors.length <= 6);
+  assert.equal(biz.status, 'active');
+  assert.equal(biz.isVerified, true);
+  assert.equal(biz.recommendationCount, 0);
+  assert.throws(
+    () =>
+      buildLocalFavBusinessProfileLocal({
+        ownerId: 'staff_admin_1',
+        name: 'Bad Business',
+        category: 'unsupported_category',
+      }),
+    /Unsupported Local Fave category/
+  );
+  console.log('PASS 7: Local Faves BusinessProfile seeding normalizer verified');
 }

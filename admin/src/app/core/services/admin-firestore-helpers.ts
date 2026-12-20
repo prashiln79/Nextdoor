@@ -10,8 +10,14 @@ import {
 import { adminCollection, adminDoc } from '../firebase/firestore-paths';
 import type { FirebaseService } from '../firebase/firebase.service';
 import {
+  BUSINESS_CATEGORIES,
+  GOA_LOCALITIES_SEED,
+  buildLocalitySnapshot,
   hasCmsPermission,
+  resolveCanonicalLocalityId,
   resolveEffectiveCmsRole,
+  type BusinessCategory,
+  type BusinessProfile,
   type CmsContentType,
   type CmsPermission,
   type CmsRole,
@@ -1115,4 +1121,123 @@ export function buildStoryClustersLocal(
       };
     })
     .sort((a, b) => b.sourceCount - a.sourceCount);
+}
+
+const seedLocalityById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+
+function normalizeBusinessCategoryValue(rawCategory: unknown): BusinessCategory {
+  const normalized = String(rawCategory ?? 'local_professionals')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if ((BUSINESS_CATEGORIES as readonly string[]).includes(normalized)) {
+    return normalized as BusinessCategory;
+  }
+  throw new Error(
+    `Unsupported Local Fave category "${String(rawCategory ?? '')}". Allowed: ${BUSINESS_CATEGORIES.join(', ')}`
+  );
+}
+
+function assertOptionalNullableUrl(rawValue: unknown, fieldName: string): string | null {
+  if (typeof rawValue !== 'string' || !rawValue.trim()) return null;
+  const normalized = assertSafeExternalHttpUrl(rawValue.trim());
+  if (normalized.length < 10 || normalized.length > 600) {
+    throw new Error(`${fieldName} must be between 10 and 600 characters.`);
+  }
+  return normalized;
+}
+
+/**
+ * Validates and normalizes an Admin/JSON Local Fave entry into a strict `BusinessProfile` record
+ * compatible with Firestore `isValidBusinessProfile` rules.
+ */
+export function buildLocalFavBusinessProfileLocal(params: {
+  id?: string;
+  ownerId: string;
+  name: unknown;
+  category: unknown;
+  description?: unknown;
+  serviceAreaText?: unknown;
+  localityId?: unknown;
+  contactPhone?: unknown;
+  websiteUrl?: unknown;
+  openingHours?: unknown;
+  logoUrl?: unknown;
+  coverUrl?: unknown;
+  isVerified?: unknown;
+  status?: unknown;
+  nowMs?: number;
+}): BusinessProfile {
+  const now = params.nowMs ?? Date.now();
+  const name = typeof params.name === 'string' ? params.name.trim().slice(0, 120) : '';
+  if (name.length < 2) {
+    throw new Error('Business name must be at least 2 characters.');
+  }
+
+  const category = normalizeBusinessCategoryValue(params.category);
+  const requestedLoc =
+    typeof params.localityId === 'string' && params.localityId.trim()
+      ? resolveCanonicalLocalityId(params.localityId.trim())
+      : 'loc_in_ga_sg_ponda';
+  const locNode = seedLocalityById.get(requestedLoc) ?? seedLocalityById.get('loc_in_ga')!;
+  const localityAncestors = Array.from(
+    new Set([...(locNode.ancestors ?? []), locNode.id])
+  ).slice(0, 6);
+  const localitySnapshot = buildLocalitySnapshot(locNode, seedLocalityById);
+
+  const rawServiceArea =
+    typeof params.serviceAreaText === 'string' ? params.serviceAreaText.trim() : '';
+  const serviceAreaText = (rawServiceArea || localitySnapshot.name).slice(0, 200);
+
+  const description =
+    typeof params.description === 'string' ? params.description.trim().slice(0, 1500) : '';
+
+  let contactPhone: string | null = null;
+  if (typeof params.contactPhone === 'string' && params.contactPhone.trim()) {
+    const cleanPhone = params.contactPhone.trim().slice(0, 30);
+    if (cleanPhone.length < 3) {
+      throw new Error('Contact phone must be at least 3 characters when provided.');
+    }
+    contactPhone = cleanPhone;
+  }
+
+  let openingHours: string | null = null;
+  if (typeof params.openingHours === 'string' && params.openingHours.trim()) {
+    openingHours = params.openingHours.trim().slice(0, 120);
+  }
+
+  const websiteUrl = assertOptionalNullableUrl(params.websiteUrl, 'Website URL');
+  const logoUrl = assertOptionalNullableUrl(params.logoUrl, 'Logo URL');
+  const coverUrl = assertOptionalNullableUrl(params.coverUrl, 'Cover URL');
+
+  const id =
+    typeof params.id === 'string' && params.id.trim().length >= 3
+      ? params.id.trim().slice(0, 120)
+      : `biz_${now.toString(36)}_${randomShortId()}`;
+
+  const rawStatus = typeof params.status === 'string' ? params.status : 'pending';
+  const status: BusinessProfile['status'] =
+    rawStatus === 'active' || rawStatus === 'suspended' ? rawStatus : 'pending';
+
+  return {
+    id,
+    ownerId: params.ownerId,
+    name,
+    logoUrl,
+    coverUrl,
+    description,
+    category,
+    serviceAreaText,
+    localityId: localitySnapshot.id,
+    localityAncestors,
+    localitySnapshot,
+    contactPhone,
+    websiteUrl,
+    openingHours,
+    isVerified: Boolean(params.isVerified),
+    recommendationCount: 0,
+    status,
+    createdAt: now,
+    updatedAt: now,
+  };
 }

@@ -12,13 +12,17 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
+  BUSINESS_CATEGORIES,
   CMS_CONTENT_TYPES,
   GOA_LOCALITIES_SEED,
   NEWS_CATEGORIES,
+  type BusinessCategory,
+  type BusinessProfile,
   type CmsContentType,
   type NewsCategory,
   type SupportedLanguage,
 } from '../../shared';
+import { buildLocalFavBusinessProfileLocal } from '../../core/services/admin-firestore-helpers';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 import { AdminNewsService } from '../news/admin-news.service';
 
@@ -128,6 +132,13 @@ interface JsonImportPreviewRow {
   };
 }
 
+interface LocalFavJsonPreviewRow {
+  index: number;
+  valid: boolean;
+  error?: string;
+  profile: BusinessProfile | null;
+}
+
 @Component({
   selector: 'app-initial-content-seeding-page',
   standalone: true,
@@ -158,6 +169,10 @@ interface JsonImportPreviewRow {
         <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
           <mat-icon>refresh</mat-icon>
           Refresh
+        </button>
+        <button mat-stroked-button type="button" (click)="startLocalFavForm()">
+          <mat-icon>storefront</mat-icon>
+          Add Local Fave
         </button>
         <button mat-stroked-button type="button" (click)="toggleJsonImport()">
           <mat-icon>upload_file</mat-icon>
@@ -197,18 +212,32 @@ interface JsonImportPreviewRow {
       <mat-card class="panel stack">
         <div class="header-row" style="margin-bottom: 0;">
           <div>
-            <h2>Upload Launch Content JSON ({{ selectedLocalityName }})</h2>
+            <h2>Upload Launch Content / Local Faves JSON ({{ selectedLocalityName }})</h2>
             <p class="muted small">
-              Upload a <code>.json</code> file (array of items or <code>&#123; "items": [...] &#125;</code>) to bulk-create launch drafts or verified items.
+              Upload a <code>.json</code> file (array of items or <code>&#123; "items": [...] &#125;</code>) to bulk-seed CMS launch items or Local Faves businesses.
             </p>
           </div>
           <div class="btn-row">
             <button mat-stroked-button type="button" (click)="downloadSampleJson()">
               <mat-icon>download</mat-icon>
-              Sample JSON
+              Sample Content JSON
+            </button>
+            <button mat-stroked-button type="button" (click)="downloadSampleLocalFavJson()">
+              <mat-icon>download</mat-icon>
+              Sample Local Faves JSON
             </button>
             <button mat-button type="button" (click)="showJsonImport = false">Close</button>
           </div>
+        </div>
+
+        <div class="form-grid" style="max-width: 340px;">
+          <mat-form-field appearance="outline">
+            <mat-label>Import Target</mat-label>
+            <mat-select [(ngModel)]="jsonImportMode" (selectionChange)="parseJsonInput()">
+              <mat-option value="cms_content">CMS Launch Content (cmsContent)</mat-option>
+              <mat-option value="local_faves">Local Faves Directory (businesses)</mat-option>
+            </mat-select>
+          </mat-form-field>
         </div>
 
         <div class="json-upload-row">
@@ -228,7 +257,9 @@ interface JsonImportPreviewRow {
             matInput
             rows="6"
             [(ngModel)]="jsonRawInput"
-            placeholder='[{"title": "Ponda Municipal Market Guide", "contentType": "local_guide", "mappedFeedCategory": "local_news", "summary": "...", "sourceAttribution": "Goa Connect Editorial"}]'
+            [placeholder]="jsonImportMode === 'local_faves'
+              ? '[&#123;&quot;name&quot;: &quot;Ponda Spice Garden&quot;, &quot;category&quot;: &quot;restaurants&quot;, &quot;serviceAreaText&quot;: &quot;Tisk Ponda&quot;, &quot;contactPhone&quot;: &quot;0832-2310000&quot;&#125;]'
+              : '[&#123;&quot;title&quot;: &quot;Ponda Municipal Market Guide&quot;, &quot;contentType&quot;: &quot;local_guide&quot;, &quot;mappedFeedCategory&quot;: &quot;local_news&quot;, &quot;summary&quot;: &quot;...&quot;&#125;]'"
           ></textarea>
         </mat-form-field>
 
@@ -237,9 +268,9 @@ interface JsonImportPreviewRow {
             <mat-icon>preview</mat-icon>
             Parse &amp; Preview
           </button>
-          @if (jsonPreviewRows.length > 0) {
+          @if (activePreviewCount > 0) {
             <span class="muted small">
-              Valid: <strong>{{ validJsonCount }}</strong> · Invalid: <strong>{{ invalidJsonCount }}</strong>
+              Valid: <strong>{{ activeValidJsonCount }}</strong> · Invalid: <strong>{{ activeInvalidJsonCount }}</strong>
             </span>
           }
         </div>
@@ -248,7 +279,7 @@ interface JsonImportPreviewRow {
           <p class="error-text">{{ jsonParseError }}</p>
         }
 
-        @if (jsonPreviewRows.length > 0) {
+        @if (jsonImportMode === 'cms_content' && jsonPreviewRows.length > 0) {
           <div class="preview-list">
             @for (row of jsonPreviewRows; track row.index) {
               <div class="row-item">
@@ -275,27 +306,82 @@ interface JsonImportPreviewRow {
           </div>
 
           @if (importing) {
-            <mat-progress-bar mode="determinate" [value]="pct(jsonImportedCount, validJsonCount)"></mat-progress-bar>
-            <div class="muted small">Importing {{ jsonImportedCount }} / {{ validJsonCount }} items...</div>
+            <mat-progress-bar mode="determinate" [value]="pct(jsonImportedCount, activeValidJsonCount)"></mat-progress-bar>
+            <div class="muted small">Importing {{ jsonImportedCount }} / {{ activeValidJsonCount }} items...</div>
           }
 
           <div class="btn-row">
             <button
               mat-stroked-button
               type="button"
-              [disabled]="importing || validJsonCount === 0"
+              [disabled]="importing || activeValidJsonCount === 0"
               (click)="importJsonItems(false)"
             >
-              Import {{ validJsonCount }} as Drafts
+              Import {{ activeValidJsonCount }} as Drafts
             </button>
             <button
               mat-flat-button
               color="primary"
               type="button"
-              [disabled]="importing || validJsonCount === 0 || !jsonConfirmVerified"
+              [disabled]="importing || activeValidJsonCount === 0 || !jsonConfirmVerified"
               (click)="importJsonItems(true)"
             >
-              Import, Verify &amp; Publish ({{ validJsonCount }})
+              Import, Verify &amp; Publish ({{ activeValidJsonCount }})
+            </button>
+          </div>
+        }
+
+        @if (jsonImportMode === 'local_faves' && localFavJsonPreviewRows.length > 0) {
+          <div class="preview-list">
+            @for (row of localFavJsonPreviewRows; track row.index) {
+              <div class="row-item">
+                <div>
+                  <strong>#{{ row.index + 1 }} · {{ row.profile?.name || '(invalid entry)' }}</strong>
+                  <div class="muted small">
+                    @if (row.profile) {
+                      {{ formatCategoryLabel(row.profile.category) }} · {{ row.profile.localitySnapshot.name }} · {{ row.profile.serviceAreaText }}
+                      @if (row.profile.contactPhone) { · {{ row.profile.contactPhone }} }
+                    }
+                  </div>
+                  @if (!row.valid && row.error) {
+                    <div class="error-text small">{{ row.error }}</div>
+                  }
+                </div>
+                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
+                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                </span>
+              </div>
+            }
+          </div>
+
+          <div class="checks">
+            <mat-checkbox [(ngModel)]="jsonConfirmVerified">
+              Confirm all businesses are genuine local establishments verified for Goa Connect Local Faves
+            </mat-checkbox>
+          </div>
+
+          @if (importing) {
+            <mat-progress-bar mode="determinate" [value]="pct(jsonImportedCount, activeValidJsonCount)"></mat-progress-bar>
+            <div class="muted small">Importing {{ jsonImportedCount }} / {{ activeValidJsonCount }} Local Faves...</div>
+          }
+
+          <div class="btn-row">
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="importing || activeValidJsonCount === 0"
+              (click)="importLocalFavJsonItems(false)"
+            >
+              Import {{ activeValidJsonCount }} as Pending
+            </button>
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="importing || activeValidJsonCount === 0 || !jsonConfirmVerified"
+              (click)="importLocalFavJsonItems(true)"
+            >
+              Import, Verify &amp; Activate ({{ activeValidJsonCount }})
             </button>
           </div>
         }
@@ -436,6 +522,178 @@ interface JsonImportPreviewRow {
       </mat-card>
     }
 
+    <!-- Local Faves / Businesses Seeding Section -->
+    <mat-card class="panel stack">
+      <div class="header-row" style="margin-bottom: 0;">
+        <div>
+          <h2>Local Faves Directory Seeding ({{ selectedLocalityName }})</h2>
+          <p class="muted small">
+            Seed verified local shops, restaurants, clinics, electricians, plumbers, and services directly into <code>businesses</code> for Web <code>/local-faves</code> &amp; Mobile Local Faves.
+          </p>
+        </div>
+        <div class="btn-row">
+          <span class="count-pill" [class.done]="activeBusinessesCount > 0">
+            {{ activeBusinessesCount }} active · {{ pendingBusinessesCount }} pending
+          </span>
+          <button mat-stroked-button type="button" (click)="openLocalFavJsonImport()">
+            <mat-icon>upload_file</mat-icon>
+            Upload Local Faves JSON
+          </button>
+          <button mat-flat-button color="primary" type="button" (click)="startLocalFavForm()">
+            <mat-icon>add_business</mat-icon>
+            {{ showLocalFavForm ? 'Close Form' : 'Add Local Fave' }}
+          </button>
+        </div>
+      </div>
+
+      @if (!businessesEnabled) {
+        <div class="flag-warning">
+          <span>
+            <strong>Note:</strong> <code>featureFlags.businessesEnabled</code> is currently OFF in Application Settings.
+            Enable it to show seeded Local Faves on Web &amp; Mobile (and allow creation under standard rules).
+          </span>
+          <a mat-stroked-button routerLink="/dashboard/localities/settings">Open Feature Flags</a>
+        </div>
+      }
+
+      @if (showLocalFavForm) {
+        <div class="local-fav-form stack">
+          <div class="form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Business Name</mat-label>
+              <input matInput [(ngModel)]="localFavForm.name" placeholder="e.g. Ponda Spice Garden Cafe" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Category</mat-label>
+              <mat-select [(ngModel)]="localFavForm.category">
+                @for (cat of businessCategories; track cat) {
+                  <mat-option [value]="cat">{{ formatCategoryLabel(cat) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Locality</mat-label>
+              <mat-select [(ngModel)]="localFavForm.localityId">
+                @for (loc of localityOptions; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          </div>
+
+          <div class="form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Service Area / Address</mat-label>
+              <input matInput [(ngModel)]="localFavForm.serviceAreaText" placeholder="e.g. Tisk Ponda, Near Municipal Market" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Contact Phone (Optional)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.contactPhone" placeholder="e.g. 0832-2310000" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Opening Hours (Optional)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.openingHours" placeholder="e.g. 9:00 AM - 9:00 PM" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Website URL (Optional)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.websiteUrl" placeholder="https://..." />
+            </mat-form-field>
+          </div>
+
+          <div class="form-grid">
+            <div class="stack">
+              <mat-form-field appearance="outline">
+                <mat-label>Cover Image URL (Optional)</mat-label>
+                <input matInput [(ngModel)]="localFavForm.coverUrl" placeholder="https://..." />
+              </mat-form-field>
+              <input type="file" accept="image/jpeg,image/png,image/webp" [disabled]="uploadingLocalFavImage" (change)="onLocalFavImageSelected($event, 'coverUrl')" />
+            </div>
+            <div class="stack">
+              <mat-form-field appearance="outline">
+                <mat-label>Logo Image URL (Optional)</mat-label>
+                <input matInput [(ngModel)]="localFavForm.logoUrl" placeholder="https://..." />
+              </mat-form-field>
+              <input type="file" accept="image/jpeg,image/png,image/webp" [disabled]="uploadingLocalFavImage" (change)="onLocalFavImageSelected($event, 'logoUrl')" />
+            </div>
+          </div>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Services Offered / Description</mat-label>
+            <textarea matInput rows="2" [(ngModel)]="localFavForm.description" placeholder="Short factual summary of services or offerings..."></textarea>
+          </mat-form-field>
+
+          <div class="checks">
+            <mat-checkbox [(ngModel)]="localFavForm.isVerified">Mark as Verified Goa Business badge</mat-checkbox>
+          </div>
+
+          <div class="btn-row">
+            <button mat-stroked-button type="button" [disabled]="saving || uploadingLocalFavImage" (click)="saveLocalFav(false)">
+              Save as Pending Review
+            </button>
+            <button mat-flat-button color="primary" type="button" [disabled]="saving || uploadingLocalFavImage" (click)="saveLocalFav(true)">
+              Save &amp; Activate (Live in Local Faves)
+            </button>
+          </div>
+        </div>
+      }
+
+      <div class="header-row" style="margin-bottom: 0;">
+        <span class="muted small">Showing {{ filteredBusinesses.length }} Local Faves in {{ selectedLocalityName }}</span>
+        <mat-form-field appearance="outline" style="width: 180px;">
+          <mat-label>Filter Status</mat-label>
+          <mat-select [(ngModel)]="businessFilterStatus" (selectionChange)="applyBusinessFilter()">
+            <mat-option value="">All Statuses</mat-option>
+            <mat-option value="active">active</mat-option>
+            <mat-option value="pending">pending</mat-option>
+            <mat-option value="suspended">suspended</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+
+      @for (biz of filteredBusinesses; track biz.id) {
+        <div class="row-item">
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            @if (biz.coverUrl || biz.logoUrl) {
+              <img [src]="biz.coverUrl || biz.logoUrl" [alt]="biz.name" class="biz-thumb" />
+            }
+            <div>
+              <strong>{{ biz.name }}</strong>
+              @if (biz.isVerified) {
+                <span class="count-pill done" style="margin-left: 6px;">Verified</span>
+              }
+              <span class="count-pill" style="margin-left: 6px;">{{ biz.status }}</span>
+              <div class="muted small">
+                {{ formatCategoryLabel(biz.category) }} · {{ biz.localitySnapshot.name }} · {{ biz.serviceAreaText }}
+                @if (biz.contactPhone) { · {{ biz.contactPhone }} }
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            @if (biz.status !== 'active') {
+              <button mat-flat-button color="primary" type="button" (click)="setBusinessStatus(biz, 'active', true)">
+                Approve &amp; Verify
+              </button>
+              <button mat-stroked-button type="button" (click)="setBusinessStatus(biz, 'active', false)">
+                Activate
+              </button>
+            } @else {
+              <button mat-stroked-button type="button" (click)="setBusinessStatus(biz, 'active', !biz.isVerified)">
+                {{ biz.isVerified ? 'Unverify' : 'Verify' }}
+              </button>
+              <button mat-stroked-button type="button" (click)="setBusinessStatus(biz, 'suspended', biz.isVerified)">
+                Suspend
+              </button>
+            }
+            <button mat-button color="warn" type="button" (click)="removeBusiness(biz)">Delete</button>
+          </div>
+        </div>
+      } @empty {
+        <p class="muted">
+          No Local Faves seeded or submitted for {{ selectedLocalityName }} yet. Use "Add Local Fave" or "Upload Local Faves JSON" above.
+        </p>
+      }
+    </mat-card>
+
     <!-- Launch Content Inventory for Selected Locality -->
     <mat-card class="panel stack">
       <div class="header-row" style="margin-bottom: 0;">
@@ -521,6 +779,9 @@ interface JsonImportPreviewRow {
       .checks { display: flex; gap: 16px; flex-wrap: wrap; }
       .filter-controls { display: flex; gap: 10px; flex-wrap: wrap; }
       .row-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid #e2e8f0; }
+      .flag-warning { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 8px; background: #fef3c7; border: 1px solid #fcd34d; font-size: 13px; color: #78350f; }
+      .local-fav-form { padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; }
+      .biz-thumb { width: 52px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0; flex-shrink: 0; }
     `,
   ],
 })
@@ -532,6 +793,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   readonly allContentTypes = CMS_CONTENT_TYPES;
   readonly feedCategories = NEWS_CATEGORIES;
+  readonly businessCategories = BUSINESS_CATEGORIES;
   readonly localityOptions = GOA_LOCALITIES_SEED.filter(
     (l) =>
       l.level === 'state' ||
@@ -543,24 +805,59 @@ export class InitialContentSeedingPageComponent implements OnInit {
   selectedLocalityId = 'loc_in_ga_sg_ponda';
   loading = false;
   saving = false;
+  uploadingLocalFavImage = false;
   showQuickForm = false;
+  showLocalFavForm = false;
   showJsonImport = false;
   importing = false;
+  jsonImportMode: 'cms_content' | 'local_faves' = 'cms_content';
   jsonFileName = '';
   jsonRawInput = '';
   jsonParseError = '';
   jsonPreviewRows: JsonImportPreviewRow[] = [];
+  localFavJsonPreviewRows: LocalFavJsonPreviewRow[] = [];
   jsonConfirmVerified = false;
   jsonImportedCount = 0;
 
   filterType = '';
   filterState = '';
+  businessFilterStatus = '';
+  businessesEnabled = false;
 
   cmsItems: Record<string, unknown>[] = [];
+  businesses: BusinessProfile[] = [];
+  scopedBusinesses: BusinessProfile[] = [];
+  filteredBusinesses: BusinessProfile[] = [];
   sourcedNewsCount = 0;
   cmsEventsCount = 0;
   scopedItems: Record<string, unknown>[] = [];
   filteredItems: Record<string, unknown>[] = [];
+
+  localFavForm: {
+    name: string;
+    category: BusinessCategory;
+    localityId: string;
+    serviceAreaText: string;
+    contactPhone: string;
+    openingHours: string;
+    websiteUrl: string;
+    coverUrl: string;
+    logoUrl: string;
+    description: string;
+    isVerified: boolean;
+  } = {
+    name: '',
+    category: 'restaurants',
+    localityId: 'loc_in_ga_sg_ponda',
+    serviceAreaText: '',
+    contactPhone: '',
+    openingHours: '',
+    websiteUrl: '',
+    coverUrl: '',
+    logoUrl: '',
+    description: '',
+    isVerified: true,
+  };
 
   bucketStats: Array<{
     bucket: SeedingTargetBucket;
@@ -616,12 +913,16 @@ export class InitialContentSeedingPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [cmsList, articles, eventsRes] = await Promise.all([
+      const [cmsList, articles, eventsRes, businessesList, bizEnabled] = await Promise.all([
         this.cms.fetchContentList(),
         this.newsService.fetchArticles().catch(() => []),
         this.cms.fetchEvents().catch(() => ({ series: [], occurrences: [] })),
+        this.cms.fetchBusinessesForCms(250).catch(() => []),
+        this.cms.fetchBusinessesEnabledFlag().catch(() => false),
       ]);
       this.cmsItems = cmsList;
+      this.businesses = businessesList;
+      this.businessesEnabled = bizEnabled;
       this.sourcedNewsCount = articles.filter((a) =>
         this.matchesSelectedLocality(a.localityIds ?? [])
       ).length;
@@ -678,7 +979,33 @@ export class InitialContentSeedingPageComponent implements OnInit {
     );
     this.totalPublished = this.bucketStats.reduce((sum, b) => sum + b.published, 0);
     this.overallPct = this.pct(this.totalCurrent, this.totalTarget);
+    this.scopedBusinesses = this.businesses.filter((b) =>
+      this.matchesSelectedLocality(
+        Array.isArray(b.localityAncestors) && b.localityAncestors.length > 0
+          ? b.localityAncestors
+          : [b.localityId]
+      )
+    );
     this.applyListFilter();
+    this.applyBusinessFilter();
+  }
+
+  get activeBusinessesCount(): number {
+    return this.scopedBusinesses.filter((b) => b.status === 'active').length;
+  }
+
+  get pendingBusinessesCount(): number {
+    return this.scopedBusinesses.filter((b) => b.status === 'pending').length;
+  }
+
+  applyBusinessFilter(): void {
+    this.filteredBusinesses = this.scopedBusinesses.filter((b) =>
+      this.businessFilterStatus ? b.status === this.businessFilterStatus : true
+    );
+  }
+
+  formatCategoryLabel(val: string): string {
+    return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
   applyListFilter(): void {
@@ -757,12 +1084,22 @@ export class InitialContentSeedingPageComponent implements OnInit {
     }
   }
 
-  get validJsonCount(): number {
-    return this.jsonPreviewRows.filter((r) => r.valid).length;
+  get activePreviewCount(): number {
+    return this.jsonImportMode === 'local_faves'
+      ? this.localFavJsonPreviewRows.length
+      : this.jsonPreviewRows.length;
   }
 
-  get invalidJsonCount(): number {
-    return this.jsonPreviewRows.filter((r) => !r.valid).length;
+  get activeValidJsonCount(): number {
+    return this.jsonImportMode === 'local_faves'
+      ? this.localFavJsonPreviewRows.filter((r) => r.valid).length
+      : this.jsonPreviewRows.filter((r) => r.valid).length;
+  }
+
+  get activeInvalidJsonCount(): number {
+    return this.jsonImportMode === 'local_faves'
+      ? this.localFavJsonPreviewRows.filter((r) => !r.valid).length
+      : this.jsonPreviewRows.filter((r) => !r.valid).length;
   }
 
   toggleJsonImport(): void {
@@ -770,6 +1107,140 @@ export class InitialContentSeedingPageComponent implements OnInit {
     if (this.showJsonImport) {
       this.jsonParseError = '';
     }
+  }
+
+  openLocalFavJsonImport(): void {
+    this.jsonImportMode = 'local_faves';
+    this.showJsonImport = true;
+    this.jsonParseError = '';
+    this.jsonPreviewRows = [];
+    this.localFavJsonPreviewRows = [];
+  }
+
+  startLocalFavForm(): void {
+    this.showLocalFavForm = !this.showLocalFavForm;
+    if (this.showLocalFavForm) {
+      this.localFavForm = {
+        name: '',
+        category: 'restaurants',
+        localityId: this.selectedLocalityId,
+        serviceAreaText: '',
+        contactPhone: '',
+        openingHours: '',
+        websiteUrl: '',
+        coverUrl: '',
+        logoUrl: '',
+        description: '',
+        isVerified: true,
+      };
+    }
+  }
+
+  async onLocalFavImageSelected(evt: Event, field: 'coverUrl' | 'logoUrl'): Promise<void> {
+    const input = evt.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.uploadingLocalFavImage = true;
+    try {
+      const entityId = `biz_${Date.now().toString(36)}`;
+      this.localFavForm[field] = await this.cms.uploadCmsImageToR2(file, 'business_image', entityId);
+      this.snack.open('Image uploaded to Cloudflare R2.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Upload failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.uploadingLocalFavImage = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async saveLocalFav(activateNow: boolean): Promise<void> {
+    this.saving = true;
+    try {
+      await this.cms.saveLocalFavBusiness({
+        ...this.localFavForm,
+        activateNow,
+        verifyNow: this.localFavForm.isVerified,
+      });
+      this.snack.open(
+        activateNow
+          ? 'Local Fave saved and activated in directory!'
+          : 'Local Fave saved as pending review.',
+        'OK',
+        { duration: 3500 }
+      );
+      this.showLocalFavForm = false;
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed to save Local Fave', 'Close', {
+        duration: 5000,
+      });
+    } finally {
+      this.saving = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async setBusinessStatus(
+    biz: BusinessProfile,
+    status: 'pending' | 'active' | 'suspended',
+    isVerified: boolean
+  ): Promise<void> {
+    try {
+      await this.cms.updateBusinessStatus(biz.id, { status, isVerified });
+      this.snack.open(`Updated ${biz.name} (${status}, verified=${isVerified}).`, 'OK', {
+        duration: 3000,
+      });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
+        duration: 4500,
+      });
+    }
+  }
+
+  async removeBusiness(biz: BusinessProfile): Promise<void> {
+    try {
+      await this.cms.deleteBusiness(biz.id);
+      this.snack.open(`Deleted ${biz.name}.`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', {
+        duration: 4500,
+      });
+    }
+  }
+
+  downloadSampleLocalFavJson(): void {
+    const sample = [
+      {
+        name: `${this.selectedLocalityName} Spice Garden Cafe`,
+        category: 'restaurants',
+        serviceAreaText: `Main Market Road, ${this.selectedLocalityName}`,
+        description: 'Family dining, Goan thalis, and local coastal snacks.',
+        localityId: this.selectedLocalityId,
+        contactPhone: '0832-2310000',
+        websiteUrl: 'https://www.goa.gov.in/',
+        openingHours: '8:30 AM - 10:30 PM',
+      },
+      {
+        name: `${this.selectedLocalityName} Reliable Electricals`,
+        category: 'electricians',
+        serviceAreaText: `${this.selectedLocalityName} & surrounding wards`,
+        description: 'Residential wiring, inverter setup, and emergency repairs.',
+        localityId: this.selectedLocalityId,
+        contactPhone: '9822000000',
+        openingHours: '9:00 AM - 7:30 PM',
+      },
+    ];
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `goa-connect-local-faves-${this.selectedLocalityId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   downloadSampleJson(): void {
@@ -829,6 +1300,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
   parseJsonInput(): void {
     this.jsonParseError = '';
     this.jsonPreviewRows = [];
+    this.localFavJsonPreviewRows = [];
     const raw = this.jsonRawInput.trim();
     if (!raw) {
       this.jsonParseError = 'Paste JSON or select a .json file first.';
@@ -860,7 +1332,119 @@ export class InitialContentSeedingPageComponent implements OnInit {
       return;
     }
 
-    this.jsonPreviewRows = list.map((entry, index) => this.normalizeJsonRow(entry, index));
+    const firstObj =
+      list[0] && typeof list[0] === 'object' ? (list[0] as Record<string, unknown>) : null;
+    const looksLikeLocalFav =
+      firstObj &&
+      ((typeof firstObj['name'] === 'string' && !firstObj['title']) ||
+        firstObj['contentType'] === 'local_fav' ||
+        firstObj['contentType'] === 'business' ||
+        firstObj['type'] === 'local_fav');
+    if (looksLikeLocalFav) {
+      this.jsonImportMode = 'local_faves';
+    }
+
+    if (this.jsonImportMode === 'local_faves') {
+      this.localFavJsonPreviewRows = list.map((entry, index) =>
+        this.normalizeLocalFavJsonRow(entry, index)
+      );
+    } else {
+      this.jsonPreviewRows = list.map((entry, index) => this.normalizeJsonRow(entry, index));
+    }
+  }
+
+  private normalizeLocalFavJsonRow(entry: unknown, index: number): LocalFavJsonPreviewRow {
+    const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const rawLocs = Array.isArray(obj['localityIds'])
+      ? obj['localityIds'].filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+    const localityId =
+      typeof obj['localityId'] === 'string' && obj['localityId'].trim()
+        ? obj['localityId'].trim()
+        : rawLocs[0] ?? this.selectedLocalityId;
+
+    try {
+      const profile = buildLocalFavBusinessProfileLocal({
+        id: typeof obj['id'] === 'string' ? obj['id'] : undefined,
+        ownerId: 'staff_preview',
+        name: obj['name'] ?? obj['title'],
+        category: obj['category'] ?? 'local_professionals',
+        description: obj['description'] ?? obj['summary'],
+        serviceAreaText: obj['serviceAreaText'] ?? obj['address'],
+        localityId,
+        contactPhone: obj['contactPhone'] ?? obj['phone'],
+        websiteUrl: obj['websiteUrl'],
+        openingHours: obj['openingHours'] ?? obj['hours'],
+        logoUrl: obj['logoUrl'],
+        coverUrl: obj['coverUrl'],
+        isVerified: obj['isVerified'],
+        status: obj['status'],
+      });
+      return { index, valid: true, profile };
+    } catch (err) {
+      return {
+        index,
+        valid: false,
+        error: err instanceof Error ? err.message : 'Invalid business entry',
+        profile: null,
+      };
+    }
+  }
+
+  async importLocalFavJsonItems(activateNow: boolean): Promise<void> {
+    const validRows = this.localFavJsonPreviewRows.filter((r) => r.valid && r.profile);
+    if (validRows.length === 0) return;
+
+    this.importing = true;
+    this.jsonImportedCount = 0;
+    let succeeded = 0;
+    let failed = 0;
+    this.cdr.detectChanges();
+
+    try {
+      for (const row of validRows) {
+        const p = row.profile!;
+        try {
+          await this.cms.saveLocalFavBusiness({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            description: p.description,
+            serviceAreaText: p.serviceAreaText,
+            localityId: p.localityId,
+            contactPhone: p.contactPhone,
+            websiteUrl: p.websiteUrl,
+            openingHours: p.openingHours,
+            logoUrl: p.logoUrl,
+            coverUrl: p.coverUrl,
+            activateNow,
+            verifyNow: activateNow,
+          });
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+        this.jsonImportedCount += 1;
+        this.cdr.detectChanges();
+      }
+
+      this.snack.open(
+        `Local Faves JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        'OK',
+        { duration: 4500 }
+      );
+      if (failed === 0) {
+        this.showJsonImport = false;
+        this.jsonRawInput = '';
+        this.jsonFileName = '';
+        this.localFavJsonPreviewRows = [];
+        this.jsonConfirmVerified = false;
+      }
+      await this.loadAll();
+    } finally {
+      this.importing = false;
+      this.cdr.detectChanges();
+    }
   }
 
   private normalizeJsonRow(entry: unknown, index: number): JsonImportPreviewRow {

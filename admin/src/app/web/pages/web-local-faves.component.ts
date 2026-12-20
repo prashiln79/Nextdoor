@@ -108,31 +108,54 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       } @else {
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           @for (b of filteredBusinesses(); track b.id) {
-            <article class="p-4 rounded-2xl border border-[var(--gc-border)] bg-white flex flex-col gap-2">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
-                    {{ formatLabel(b.category) }}
-                  </span>
-                  <h2 class="m-0 mt-1 text-base font-bold">{{ b.name }}</h2>
-                </div>
-                <button type="button" class="bg-transparent border-0 cursor-pointer p-1" (click)="toggleSave(b.id)" aria-label="Save favourite">
-                  <mat-icon>{{ savedSet().has(b.id) ? 'favorite' : 'favorite_border' }}</mat-icon>
-                </button>
-              </div>
-              <p class="m-0 text-xs text-[var(--gc-text-secondary)]">
-                {{ b.localitySnapshot?.name || 'Goa' }} · {{ b.serviceAreaText }}
-                @if (b.isVerified) {
-                  <span> · <strong>Verified</strong></span>
-                }
-              </p>
-              @if (b.description) {
-                <p class="m-0 text-sm text-[#374151]">{{ b.description }}</p>
+            <article class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden flex flex-col">
+              @if (b.coverUrl) {
+                <img
+                  [src]="b.coverUrl"
+                  [alt]="b.name"
+                  loading="lazy"
+                  class="w-full h-40 object-cover border-b border-[#f1f3f1]"
+                />
               }
-              <div class="text-xs text-[var(--gc-text-secondary)] flex flex-wrap gap-3 mt-auto pt-2 border-t border-[#f1f3f1]">
-                @if (b.openingHours) { <span>Hours: {{ b.openingHours }}</span> }
-                @if (b.contactPhone) { <span>Tel: {{ b.contactPhone }}</span> }
-                <span>{{ b.recommendationCount }} recommendations</span>
+              <div class="p-4 flex flex-col gap-2 flex-1">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-start gap-2.5 min-w-0">
+                    @if (b.logoUrl) {
+                      <img
+                        [src]="b.logoUrl"
+                        [alt]="b.name"
+                        loading="lazy"
+                        class="w-10 h-10 rounded-full object-cover border border-[#edf2ed] shrink-0"
+                      />
+                    }
+                    <div class="min-w-0">
+                      <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
+                        {{ formatLabel(b.category) }}
+                      </span>
+                      <h2 class="m-0 mt-1 text-base font-bold">{{ b.name }}</h2>
+                    </div>
+                  </div>
+                  <button type="button" class="bg-transparent border-0 cursor-pointer p-1" (click)="toggleSave(b.id)" aria-label="Save favourite">
+                    <mat-icon>{{ savedSet().has(b.id) ? 'favorite' : 'favorite_border' }}</mat-icon>
+                  </button>
+                </div>
+                <p class="m-0 text-xs text-[var(--gc-text-secondary)]">
+                  {{ b.localitySnapshot?.name || 'Goa' }} · {{ b.serviceAreaText }}
+                  @if (b.isVerified) {
+                    <span> · <strong>Verified</strong></span>
+                  }
+                </p>
+                @if (b.description) {
+                  <p class="m-0 text-sm text-[#374151]">{{ b.description }}</p>
+                }
+                <div class="text-xs text-[var(--gc-text-secondary)] flex flex-wrap gap-3 mt-auto pt-2 border-t border-[#f1f3f1]">
+                  @if (b.openingHours) { <span>Hours: {{ b.openingHours }}</span> }
+                  @if (b.contactPhone) { <span>Tel: {{ b.contactPhone }}</span> }
+                  @if (b.websiteUrl) {
+                    <a [href]="b.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-[var(--gc-primary)] font-semibold no-underline">Website ↗</a>
+                  }
+                  <span>{{ b.recommendationCount }} recommendations</span>
+                </div>
               </div>
             </article>
           } @empty {

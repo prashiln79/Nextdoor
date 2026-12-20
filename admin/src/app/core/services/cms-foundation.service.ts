@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
 import {
+  deleteDoc,
   getDoc,
   getDocs,
   limit,
@@ -20,6 +21,7 @@ import {
   addCmsAuditLogToBatch,
   assertSafeExternalHttpUrl,
   buildAiEditorialSuggestionLocal,
+  buildLocalFavBusinessProfileLocal,
   buildMobileAlertProjectionLocal,
   buildMobileNewsProjectionLocal,
   buildMobilePostProjectionLocal,
@@ -42,6 +44,7 @@ import {
   CMS_ROLE_LABELS,
   CMS_ROLE_PERMISSIONS,
   mapCmsRoleToLegacyUserRole,
+  type BusinessProfile,
   type CmsAdminUserRecord,
   type CmsAuditLogRecord,
   type CmsCategoryRecord,
@@ -714,11 +717,16 @@ export class CmsFoundationService {
 
   async uploadCmsImageToR2(
     file: File,
-    scope: 'event_image' | 'news_image',
+    scope: 'event_image' | 'news_image' | 'business_image',
     entityId: string
   ): Promise<string> {
     await requireStaffContext(this.fb, {
-      permission: scope === 'event_image' ? 'manage_events' : 'edit_content',
+      permission:
+        scope === 'event_image'
+          ? 'manage_events'
+          : scope === 'business_image'
+            ? 'moderate_community'
+            : 'edit_content',
     });
     const allowedMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const mimeType = file.type.toLowerCase();
@@ -887,5 +895,136 @@ export class CmsFoundationService {
 
   async fetchCostStatus(): Promise<Record<string, unknown>> {
     return this.fb.callWorker('/v1/admin/cms/cost-status', undefined, 'GET');
+  }
+
+  async fetchBusinessesEnabledFlag(): Promise<boolean> {
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDoc(adminDoc(this.fb.db, 'appSettings', 'global')).catch(() => null);
+    if (!snap || !snap.exists()) return false;
+    const raw = snap.data() as { featureFlags?: { businessesEnabled?: boolean } };
+    return Boolean(raw.featureFlags?.businessesEnabled);
+  }
+
+  async fetchBusinessesForCms(maxItems = 200): Promise<BusinessProfile[]> {
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'businesses'), orderBy('updatedAt', 'desc'), limit(maxItems))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'businesses'), limit(maxItems))));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }
+
+  async saveLocalFavBusiness(
+    payload: Record<string, unknown> & { activateNow?: boolean; verifyNow?: boolean }
+  ): Promise<BusinessProfile> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    const initialRecord = buildLocalFavBusinessProfileLocal({
+      id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+      ownerId: staff.uid,
+      name: payload['name'],
+      category: payload['category'],
+      description: payload['description'],
+      serviceAreaText: payload['serviceAreaText'],
+      localityId: payload['localityId'],
+      contactPhone: payload['contactPhone'],
+      websiteUrl: payload['websiteUrl'],
+      openingHours: payload['openingHours'],
+      logoUrl: payload['logoUrl'],
+      coverUrl: payload['coverUrl'],
+      isVerified: false,
+      status: 'pending',
+      nowMs: now,
+    });
+
+    const ref = adminDoc(this.fb.db, 'businesses', initialRecord.id);
+    try {
+      await setDoc(ref, initialRecord);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/permission|insufficient/i.test(msg)) {
+        throw new Error(
+          'Firestore denied Local Faves creation. Ensure "businessesEnabled" is enabled in System Settings (and deploy updated Firestore rules to allow pre-launch Admin seeding).'
+        );
+      }
+      throw err;
+    }
+
+    const activateNow = Boolean(payload.activateNow);
+    const verifyNow = Boolean(payload.verifyNow);
+    let finalRecord = initialRecord;
+    if (activateNow || verifyNow) {
+      const updatedAt = Date.now();
+      const targetStatus: BusinessProfile['status'] = activateNow ? 'active' : 'pending';
+      await updateDoc(ref, {
+        status: targetStatus,
+        isVerified: verifyNow,
+        updatedAt,
+      });
+      finalRecord = {
+        ...initialRecord,
+        status: targetStatus,
+        isVerified: verifyNow,
+        updatedAt,
+      };
+    }
+
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_local_fav_saved',
+      targetCollection: 'businesses',
+      targetId: finalRecord.id,
+      summary: `${finalRecord.name} (${finalRecord.category}, status=${finalRecord.status}, verified=${finalRecord.isVerified})`,
+      nowMs: finalRecord.updatedAt,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return finalRecord;
+  }
+
+  async updateBusinessStatus(
+    businessId: string,
+    patch: { status: 'pending' | 'active' | 'suspended'; isVerified: boolean }
+  ): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    await updateDoc(adminDoc(this.fb.db, 'businesses', businessId), {
+      status: patch.status,
+      isVerified: patch.isVerified,
+      updatedAt: now,
+    });
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_local_fav_status_updated',
+      targetCollection: 'businesses',
+      targetId: businessId,
+      summary: `status=${patch.status}, verified=${patch.isVerified}`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async deleteBusiness(businessId: string): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    await deleteDoc(adminDoc(this.fb.db, 'businesses', businessId));
+    const now = Date.now();
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_local_fav_deleted',
+      targetCollection: 'businesses',
+      targetId: businessId,
+      summary: `Deleted business ${businessId}`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 }
