@@ -492,14 +492,39 @@ import {
                 <strong>{{ item.headline }}</strong>
                 <div class="muted small-meta">
                   {{ item.publisherSnapshot.name }} · {{ item.localitySnapshot.name }} ·
-                  status: {{ item.status }}
+                  <span class="badge" [class]="item.status === 'published' || item.status === 'corrected' ? 'status-published' : 'status-unpublished'">
+                    {{ item.status }}
+                  </span>
                   @if (item.expiresAt) {
                     · {{ isExpired(item.expiresAt) ? 'EXPIRED (Hidden)' : 'Hides ' + formatTime(item.expiresAt) }}
                   }
                   · {{ formatTime(item.sourcePublishedAt) }}
                 </div>
               </div>
-              <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+              <div class="btn-row">
+                @if (item.status === 'published' || item.status === 'corrected') {
+                  <button
+                    mat-stroked-button
+                    color="warn"
+                    type="button"
+                    [disabled]="busy"
+                    (click)="setLegacyStatus(item, 'removed')"
+                  >
+                    Unpublish
+                  </button>
+                } @else {
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    [disabled]="busy"
+                    (click)="setLegacyStatus(item, 'published')"
+                  >
+                    Republish
+                  </button>
+                }
+                <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
+              </div>
             </div>
           }
         </mat-card>
@@ -931,6 +956,31 @@ export class PublishedNewsPageComponent implements OnInit {
       await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Manual publish failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async setLegacyStatus(item: NewsItem, nextStatus: NewsItem['status']): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      await this.adminData.updateNewsStatus(
+        item,
+        nextStatus,
+        nextStatus === 'removed' ? 'Unpublished from Published News' : 'Republished from Published News'
+      );
+      this.snack.open(
+        nextStatus === 'removed' ? 'Story unpublished and hidden from feed.' : 'Story republished.',
+        'OK',
+        { duration: 3000 }
+      );
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Status update failed', 'Close', {
         duration: 4000,
       });
     } finally {

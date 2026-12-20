@@ -94,6 +94,44 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     1
   );
 
+  state = webCacheReducer(
+    state,
+    WebCacheActions.cacheNewsFeed({
+      scopeKey: 'loc_in_ga:all',
+      items: [
+        {
+          id: 'n1',
+          headline: 'Unpublished test news',
+          excerpt: 'Should be cleared on invalidation',
+          category: 'goa_news',
+          sourcePublishedAt: 1000,
+          status: 'published',
+        },
+      ],
+      fetchedAt: 5000,
+    })
+  );
+  state = webCacheReducer(
+    state,
+    WebCacheActions.cacheNewsDetail({
+      item: {
+        id: 'n1',
+        headline: 'Unpublished test news',
+        excerpt: 'Should be cleared on invalidation',
+        category: 'goa_news',
+        sourcePublishedAt: 1000,
+        status: 'published',
+      },
+      fetchedAt: 5000,
+    })
+  );
+  state = webCacheReducer(state, WebCacheActions.invalidateFeedCaches());
+  assert.deepEqual(state.postsByScope, {});
+  assert.deepEqual(state.newsByScope, {});
+  assert.deepEqual(state.newsDetailsById, {});
+  assert.deepEqual(state.postDetailsById, {});
+  assert.equal(state.eventsCache, null);
+
   state = webCacheReducer(state, WebCacheActions.clearUserCache());
   assert.deepEqual(selectSavedListingIds.projector(state), []);
   assert.deepEqual(selectSavedSearches.projector(state), []);

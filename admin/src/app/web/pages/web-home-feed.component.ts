@@ -391,7 +391,7 @@ export class WebHomeFeedComponent implements OnInit {
       this.data.activeLocalityId();
       if (this.initialized) {
         window.scrollTo({ top: 0 });
-        void this.refresh();
+        void this.refresh(true);
       }
     });
   }
@@ -414,18 +414,18 @@ export class WebHomeFeedComponent implements OnInit {
       `Discover local news, discussions, and public updates in ${this.data.activeLocality().name}, Goa.`
     );
     this.initialized = true;
-    await this.refresh();
+    await this.refresh(true);
   }
 
   async selectFilter(id: string): Promise<void> {
     this.activeFilter.set(id);
     window.scrollTo({ top: 0 });
-    await this.refresh();
+    await this.refresh(true);
   }
 
   async showAllGoa(): Promise<void> {
     this.data.setActiveLocality('loc_in_ga');
-    await this.refresh();
+    await this.refresh(true);
   }
 
   async refresh(forceRefresh = false): Promise<void> {
@@ -433,7 +433,7 @@ export class WebHomeFeedComponent implements OnInit {
     const locId = this.data.activeLocalityId();
     const cachedPosts = this.data.getCachedPosts(locId, filterObj?.tag ?? null);
     const cachedNews = this.data.getCachedNews(locId, 'all');
-    if (!forceRefresh && (cachedPosts.length > 0 || cachedNews.length > 0)) {
+    if (cachedPosts.length > 0 || cachedNews.length > 0) {
       this.posts.set(cachedPosts);
       this.news.set(cachedNews);
       this.loading.set(false);

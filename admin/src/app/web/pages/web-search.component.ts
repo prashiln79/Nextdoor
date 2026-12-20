@@ -306,8 +306,8 @@ export class WebSearchComponent implements OnInit {
     });
     try {
       const [postPage, newsPage, events, listings, businesses, groups] = await Promise.all([
-        this.data.fetchPostsPage({ localityId: 'loc_in_ga', pageSize: 40 }),
-        this.data.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 40 }),
+        this.data.fetchPostsPage({ localityId: 'loc_in_ga', pageSize: 40, forceRefresh: true }),
+        this.data.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 40, forceRefresh: true }),
         this.community.fetchAllEvents(20).catch(() => []),
         this.community.fetchMarketplaceListings(30).catch(() => []),
         this.community.fetchBusinesses(30).catch(() => []),

@@ -1,6 +1,8 @@
 import { Injectable, inject } from '@angular/core';
+import { Store } from '@ngrx/store';
 import { getDoc, getDocs, limit, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { FirebaseService } from '../../core/firebase/firebase.service';
+import { WebCacheActions } from '../../web/store/web-cache.actions';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 import {
   addPublisherAuditLogToBatch,
@@ -108,6 +110,7 @@ export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = DEFAULT_PUBLI
 export class AdminNewsService {
   private readonly fb = inject(FirebaseService);
   private readonly adminData = inject(AdminDataService);
+  private readonly store = inject(Store, { optional: true });
 
   // ── Publishers ────────────────────────────────────────────────────────────
 
@@ -1326,11 +1329,40 @@ export class AdminNewsService {
       payload.action === 'reject' ||
       payload.action === 'mark_duplicate'
     ) {
-      batch.set(
-        adminDoc(this.fb.db, 'news', articleId),
-        { status: 'removed', isWithdrawn: updated.isWithdrawn, updatedAt: now },
-        { merge: true }
-      );
+      const existingNewsSnap = await getDoc(adminDoc(this.fb.db, 'news', articleId)).catch(() => null);
+      if (existingNewsSnap?.exists()) {
+        const existingNewsData = existingNewsSnap.data() as Partial<NewsItem>;
+        const removedNews = this.buildPublicNewsItemFromArticle(updated);
+        removedNews.status = 'removed';
+        removedNews.isWithdrawn = updated.isWithdrawn;
+        if (existingNewsData.createdAt !== undefined) {
+          removedNews.createdAt = existingNewsData.createdAt;
+        }
+        if (existingNewsData.engagement) {
+          removedNews.engagement = existingNewsData.engagement;
+        }
+        batch.set(adminDoc(this.fb.db, 'news', articleId), removedNews);
+      }
+      if (existing.originalUrl) {
+        const sameUrlSnap = await getDocs(
+          query(
+            adminCollection(this.fb.db, 'news'),
+            where('sourceUrl', '==', existing.originalUrl),
+            limit(10)
+          )
+        ).catch(() => null);
+        for (const dupDoc of sameUrlSnap?.docs ?? []) {
+          if (dupDoc.id === articleId) continue;
+          const dupData = dupDoc.data() as Partial<NewsItem>;
+          if (dupData.status === 'published' || dupData.status === 'corrected') {
+            batch.update(adminDoc(this.fb.db, 'news', dupDoc.id), {
+              status: 'removed',
+              isWithdrawn: updated.isWithdrawn,
+              updatedAt: now,
+            });
+          }
+        }
+      }
       const linkedAlertId = getDeterministicPublisherAlertId(articleId);
       const linkedAlertSnap = await getDoc(
         adminDoc(this.fb.db, 'localityAlerts', linkedAlertId)
@@ -1374,6 +1406,7 @@ export class AdminNewsService {
     });
 
     await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return updated;
   }
 
@@ -1479,6 +1512,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
 
     return { alert, article: updatedArticle };
   }
@@ -1503,6 +1537,7 @@ export class AdminNewsService {
       nowMs: Date.now(),
     });
     await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return updated;
   }
 
@@ -1584,6 +1619,7 @@ export class AdminNewsService {
       }
     }
 
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { count: updatedArticles.length, articles: updatedArticles };
   }
 

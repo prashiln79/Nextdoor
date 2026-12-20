@@ -147,8 +147,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     }
   }, [feedQuery.isFetching, posts.length, scrollKey]);
 
+  const refetchNewsCarousel = newsQuery.refetch;
   useFocusEffect(
     useCallback(() => {
+      if (!isOffline) {
+        void refetchNewsCarousel();
+      }
       const savedOffset = feedScrollOffsets.get(scrollKey) ?? 0;
       if (savedOffset > 0 && posts.length > 0) {
         const timer = setTimeout(() => {
@@ -157,7 +161,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         return () => clearTimeout(timer);
       }
       return undefined;
-    }, [posts.length, scrollKey])
+    }, [isOffline, posts.length, refetchNewsCarousel, scrollKey])
   );
 
   const likedMap = useMemo(() => {

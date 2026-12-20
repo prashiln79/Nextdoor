@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { Store } from '@ngrx/store';
 import {
   getDoc,
   getDocs,
@@ -6,11 +7,13 @@ import {
   orderBy,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
   type WriteBatch,
 } from 'firebase/firestore';
 import { FirebaseService } from '../firebase/firebase.service';
+import { WebCacheActions } from '../../web/store/web-cache.actions';
 import { adminCollection, adminDoc } from '../firebase/firestore-paths';
 import {
   addCmsAuditLogToBatch,
@@ -54,6 +57,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class CmsFoundationService {
   private readonly fb = inject(FirebaseService);
+  private readonly store = inject(Store, { optional: true });
 
   async fetchRolesAndLanguages(): Promise<{
     roles: CmsRoleDefinition[];
@@ -540,6 +544,7 @@ export class CmsFoundationService {
     let postProjToSync: Record<string, unknown> | null = null;
     if (
       targetState === 'published' ||
+      existing.workflowState === 'published' ||
       targetState === 'archived' ||
       targetState === 'expired'
     ) {
@@ -575,14 +580,21 @@ export class CmsFoundationService {
     await batch.commit();
     if (postProjToSync) {
       try {
-        await setDoc(
-          adminDoc(this.fb.db, 'posts', String(postProjToSync['id'])),
-          postProjToSync
-        );
+        const postRef = adminDoc(this.fb.db, 'posts', String(postProjToSync['id']));
+        const existingPost = await getDoc(postRef);
+        if (existingPost.exists()) {
+          await updateDoc(postRef, {
+            moderationStatus: targetState === 'published' ? 'active' : 'hidden',
+            updatedAt: now,
+          });
+        } else if (targetState === 'published') {
+          await setDoc(postRef, postProjToSync);
+        }
       } catch {
         // Non-blocking: posts collection enforces stricter client create schema on some deployments
       }
     }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return updated as unknown as Record<string, unknown>;
   }
 

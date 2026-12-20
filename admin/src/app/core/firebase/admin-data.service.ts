@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { Store } from '@ngrx/store';
 import {
   getDoc,
   getDocs,
@@ -9,6 +10,7 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { WebCacheActions } from '../../web/store/web-cache.actions';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
@@ -76,6 +78,7 @@ export interface CommunityIdentityOption {
 @Injectable({ providedIn: 'root' })
 export class AdminDataService {
   private readonly fb = inject(FirebaseService);
+  private readonly store = inject(Store, { optional: true });
 
   private currentActor(): { actorId: string; actorRole: UserRole } {
     const uid = this.fb.auth.currentUser?.uid ?? 'admin-unknown';
@@ -460,14 +463,49 @@ export class AdminDataService {
         item.headline
       );
     }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return item;
   }
 
   async updateNewsStatus(news: NewsItem, nextStatus: NewsItem['status'], note: string): Promise<void> {
+    const now = Date.now();
     await updateDoc(adminDoc(this.fb.db, 'news', news.id), {
       status: nextStatus,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
+    const artSnap = await getDoc(adminDoc(this.fb.db, 'newsArticles', news.id)).catch(() => null);
+    if (artSnap?.exists()) {
+      await updateDoc(adminDoc(this.fb.db, 'newsArticles', news.id), {
+        publishingStatus:
+          nextStatus === 'removed'
+            ? 'unpublished'
+            : nextStatus === 'published'
+              ? 'published'
+              : nextStatus === 'rejected'
+                ? 'rejected'
+                : 'unpublished',
+        updatedAt: now,
+      }).catch(() => undefined);
+    }
+    if (news.id.startsWith('cms_')) {
+      const cmsId = news.id.slice(4);
+      const nextWorkflow = nextStatus === 'removed' ? 'archived' : 'published';
+      await updateDoc(adminDoc(this.fb.db, 'cmsContent', cmsId), {
+        workflowState: nextWorkflow,
+        updatedAt: now,
+      }).catch(() => undefined);
+      await updateDoc(adminDoc(this.fb.db, 'posts', news.id), {
+        moderationStatus: nextStatus === 'removed' ? 'hidden' : 'active',
+        updatedAt: now,
+      }).catch(() => undefined);
+    }
+    if (nextStatus === 'removed' || nextStatus === 'rejected') {
+      const linkedAlertId = getDeterministicPublisherAlertId(news.id);
+      await updateDoc(adminDoc(this.fb.db, 'localityAlerts', linkedAlertId), {
+        active: false,
+      }).catch(() => undefined);
+    }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog('news_status_updated', 'news', news.id, `${nextStatus}: ${note}`);
   }
 
@@ -1250,12 +1288,14 @@ export class AdminDataService {
     });
 
     await setDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), alert);
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog('locality_alert_published', 'localityAlert', alert.id, alert.title);
     return alert;
   }
 
   async deactivateLocalityAlert(alert: LocalityAlert): Promise<void> {
     await updateDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog('locality_alert_deactivated', 'localityAlert', alert.id, alert.title);
   }
 
@@ -1272,6 +1312,7 @@ export class AdminDataService {
       batch.update(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
     }
     await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog(
       'locality_alerts_expired_cleanup',
       'localityAlert',

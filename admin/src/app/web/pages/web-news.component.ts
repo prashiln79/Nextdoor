@@ -119,7 +119,7 @@ export class WebNewsComponent implements OnInit {
     effect(() => {
       this.data.activeLocalityId();
       if (this.initialized) {
-        void this.loadNews();
+        void this.loadNews(true);
       }
     });
   }
@@ -129,18 +129,18 @@ export class WebNewsComponent implements OnInit {
     if (initialCat) this.category.set(initialCat);
     this.data.updatePageMeta('Local News', 'Latest Goa local news, government notices, and civic updates.');
     this.initialized = true;
-    await this.loadNews();
+    await this.loadNews(true);
   }
 
   async setCategory(cat: string): Promise<void> {
     this.category.set(cat);
-    await this.loadNews();
+    await this.loadNews(true);
   }
 
   async loadNews(forceRefresh = false): Promise<void> {
     const locId = this.data.activeLocalityId();
     const cached = this.data.getCachedNews(locId, this.category());
-    if (!forceRefresh && cached.length > 0) {
+    if (cached.length > 0) {
       this.applyNewsFilter(cached);
       this.loading.set(false);
     } else {

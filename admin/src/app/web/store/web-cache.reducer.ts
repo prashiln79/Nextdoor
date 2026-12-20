@@ -258,6 +258,9 @@ export const webCacheReducer = createReducer(
       ...state,
       postsByScope: {},
       newsByScope: {},
+      eventsCache: null,
+      postDetailsById: {},
+      newsDetailsById: {},
     })
   ),
   on(WebCacheActions.clearUserCache, (state) =>

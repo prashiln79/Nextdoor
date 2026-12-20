@@ -167,7 +167,12 @@ export class WebDataService {
     const scopeKey = `${localityId}:${category ?? 'all'}`;
     const items = this.store.selectSignal(selectNewsCacheForScope(scopeKey))()?.items ?? [];
     const now = Date.now();
-    return items.filter((item) => !isExpiredTimestamp(item.expiresAt, now));
+    return items.filter(
+      (item) =>
+        !item.isWithdrawn &&
+        (item.status === 'published' || item.status === 'corrected') &&
+        !isExpiredTimestamp(item.expiresAt, now)
+    );
   }
 
   getCachedEvents(): WebEventItem[] {
@@ -324,7 +329,12 @@ export class WebDataService {
       if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.news) {
         const now = Date.now();
         return {
-          items: cached.items.filter((item) => !isExpiredTimestamp(item.expiresAt, now)),
+          items: cached.items.filter(
+            (item) =>
+              !item.isWithdrawn &&
+              (item.status === 'published' || item.status === 'corrected') &&
+              !isExpiredTimestamp(item.expiresAt, now)
+          ),
           cursor: null,
           hasMore: false,
         };
@@ -365,7 +375,7 @@ export class WebDataService {
       .filter((item) => {
         if (item.isWithdrawn) return false;
         if (isExpiredTimestamp(item.expiresAt, now)) return false;
-        if (item.status && item.status !== 'published' && item.status !== 'corrected') return false;
+        if (item.status !== 'published' && item.status !== 'corrected') return false;
         if (params.category && params.category !== 'all') {
           if (params.category === 'local_news') {
             return (
@@ -416,30 +426,45 @@ export class WebDataService {
   }
 
   async fetchNewsById(newsId: string): Promise<WebNewsItem | null> {
-    const cached = this.store.selectSignal(selectNewsDetailById(newsId))();
-    if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.detail) {
-      return isExpiredTimestamp(cached.item.expiresAt) ? null : cached.item;
-    }
+    const isVisibleNews = (n: WebNewsItem) =>
+      !n.isWithdrawn &&
+      (n.status === 'published' || n.status === 'corrected') &&
+      !isExpiredTimestamp(n.expiresAt);
+
     await this.auth.ensureSignedInOrGuest();
-    const snap = await getDoc(adminDoc(this.firebase.db, 'news', newsId));
-    if (!snap.exists()) return null;
-    const item = { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
-    if (isExpiredTimestamp(item.expiresAt)) return null;
-    this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
-    return item;
+    const snap = await getDoc(adminDoc(this.firebase.db, 'news', newsId)).catch(() => null);
+    if (snap) {
+      if (!snap.exists()) return null;
+      const item = { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
+      if (!isVisibleNews(item)) return null;
+      this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
+      return item;
+    }
+    const cached = this.store.selectSignal(selectNewsDetailById(newsId))();
+    if (cached && isVisibleNews(cached.item)) {
+      return cached.item;
+    }
+    return null;
   }
 
   async fetchPostById(postId: string): Promise<WebPost | null> {
+    const isVisiblePost = (p: WebPost) =>
+      !p.moderationStatus || p.moderationStatus === 'active';
+
+    await this.auth.ensureSignedInOrGuest();
+    const snap = await getDoc(adminDoc(this.firebase.db, 'posts', postId)).catch(() => null);
+    if (snap) {
+      if (!snap.exists()) return null;
+      const post = { id: snap.id, ...(snap.data() as Omit<WebPost, 'id'>) };
+      if (!isVisiblePost(post)) return null;
+      this.store.dispatch(WebCacheActions.cachePostDetail({ post, fetchedAt: Date.now() }));
+      return post;
+    }
     const cached = this.store.selectSignal(selectPostDetailById(postId))();
-    if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.detail) {
+    if (cached && isVisiblePost(cached.item)) {
       return cached.item;
     }
-    await this.auth.ensureSignedInOrGuest();
-    const snap = await getDoc(adminDoc(this.firebase.db, 'posts', postId));
-    if (!snap.exists()) return null;
-    const post = { id: snap.id, ...(snap.data() as Omit<WebPost, 'id'>) };
-    this.store.dispatch(WebCacheActions.cachePostDetail({ post, fetchedAt: Date.now() }));
-    return post;
+    return null;
   }
 
   async fetchPostComments(postId: string): Promise<WebComment[]> {
