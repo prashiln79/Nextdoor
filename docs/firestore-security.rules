@@ -2699,15 +2699,21 @@ service cloud.firestore {
           isModeratorOrAdmin()
         );
 
-        allow create: if isRegisteredUser() &&
-          isFeatureEnabled('businessesEnabled') &&
-          isValidBusinessProfile(request.resource.data, businessId) &&
-          request.resource.data.ownerId == request.auth.uid &&
-          request.resource.data.isVerified == false &&
-          request.resource.data.status == 'pending' &&
-          request.resource.data.recommendationCount == 0 &&
-          isRecentTime(request.resource.data.createdAt) &&
-          isRecentTime(request.resource.data.updatedAt);
+        allow create: if isValidBusinessProfile(request.resource.data, businessId) && (
+          // Admin / Moderator staff can seed businesses during Initial Content Seeding even when businessesEnabled is false
+          (isModeratorOrAdmin() &&
+            request.resource.data.status in ['pending', 'active'] &&
+            request.resource.data.isVerified is bool) ||
+          // Registered non-staff submissions require businessesEnabled flag & pending unverified initial state
+          (isRegisteredUser() &&
+            isFeatureEnabled('businessesEnabled') &&
+            request.resource.data.ownerId == request.auth.uid &&
+            request.resource.data.isVerified == false &&
+            request.resource.data.status == 'pending' &&
+            request.resource.data.recommendationCount == 0 &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt))
+        );
 
         allow update: if isValidBusinessProfile(request.resource.data, businessId) &&
           areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']) && (
