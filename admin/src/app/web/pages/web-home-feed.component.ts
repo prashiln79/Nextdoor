@@ -32,10 +32,6 @@ import {
               Local news, community discussions, and verified civic updates for {{ data.activeLocality().name }}.
             </p>
           </div>
-          <button type="button" class="btn-outline" (click)="refresh(true)" [disabled]="loading()">
-            <mat-icon>refresh</mat-icon>
-            Refresh
-          </button>
         </div>
 
         <div class="filter-bar">
@@ -278,7 +274,6 @@ import {
       .btn-primary { background: var(--gc-primary); color: #fff; border: none; }
       .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
       .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
-      .btn-outline mat-icon { font-size: 18px; width: 18px; height: 18px; }
       .feedback { margin: 8px 0 0; font-size: 12px; color: var(--gc-primary-dark); }
       .stack { display: flex; flex-direction: column; gap: 10px; }
       .section-head { display: flex; justify-content: space-between; align-items: center; }
