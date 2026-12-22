@@ -1,6 +1,7 @@
 import {
   buildUserTokenFirestoreAuth,
   firestoreBatchDeleteDocs,
+  firestoreDeleteDoc,
   firestoreGetDoc,
   firestoreBatchSetDocs,
   firestoreListCollection,
@@ -1261,14 +1262,61 @@ export async function handleNewsAdminRoutes(params: {
     if (!source || !source.id) throw new PolicyError(404, 'Source not found.');
 
     const body = await parseJson<{
+      publisherId?: string;
+      sourceUrl?: string;
+      feedUrl?: string;
+      sourceType?: WorkerSourceType;
+      contentClassification?: PublisherSourceRecord['contentClassification'];
+      contentTypes?: string[];
+      description?: string;
+      verificationStatus?: PublisherVerificationStatus;
+      verificationEvidenceUrl?: string | null;
+      discoveryStatus?: PublisherSourceRecord['discoveryStatus'];
+      lastTestedAt?: number | null;
       isActive?: boolean;
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
       title?: string;
-      adapterConfig?: SourceAdapterConfigInput;
+      adapterConfig?: SourceAdapterConfigInput | null;
     }>(request);
 
-    const newsOnlySource = isSyncableNewsOrAlertSource(source);
+    const nextPublisherId = body.publisherId?.trim() || source.publisherId;
+    let nextPublisherName = source.publisherName;
+    if (nextPublisherId !== source.publisherId) {
+      const nextPub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', nextPublisherId);
+      if (!nextPub || !nextPub.id) throw new PolicyError(404, 'Target publisher does not exist.');
+      nextPublisherName = nextPub.name;
+    }
+
+    const nextFeedUrl =
+      body.feedUrl !== undefined ? assertSafeExternalUrl(body.feedUrl).toString() : source.feedUrl;
+    const nextSourceUrl =
+      body.sourceUrl !== undefined
+        ? body.sourceUrl.trim()
+          ? assertSafeExternalUrl(body.sourceUrl).toString()
+          : nextFeedUrl
+        : source.sourceUrl;
+    const nextSourceType = body.sourceType ?? source.sourceType;
+    const nextClassification = body.contentClassification ?? source.contentClassification;
+    const nextContentTypes =
+      body.contentTypes !== undefined
+        ? Array.from(new Set(body.contentTypes.map((value) => value.trim()).filter(Boolean))).slice(0, 10)
+        : source.contentTypes;
+
+    if (body.title !== undefined && !body.title.trim()) {
+      throw new PolicyError(400, 'Source title cannot be empty.');
+    }
+    const nextEvidenceUrl =
+      body.verificationEvidenceUrl !== undefined
+        ? body.verificationEvidenceUrl?.trim()
+          ? assertSafeExternalUrl(body.verificationEvidenceUrl).toString()
+          : null
+        : source.verificationEvidenceUrl;
+
+    const newsOnlySource = isSyncableNewsOrAlertSource({
+      contentTypes: nextContentTypes,
+      contentClassification: nextClassification,
+    });
     if (!newsOnlySource && body.autoSyncEnabled === true) {
       throw new PolicyError(
         400,
@@ -1276,29 +1324,112 @@ export async function handleNewsAdminRoutes(params: {
       );
     }
 
-    const patch: Record<string, unknown> = {
-      updatedAt: Date.now(),
-      ...(typeof body.isActive === 'boolean' ? { isActive: body.isActive } : {}),
-      ...(typeof body.autoSyncEnabled === 'boolean' ? { autoSyncEnabled: body.autoSyncEnabled } : {}),
-      ...(typeof body.syncFrequencyMinutes === 'number'
-        ? { syncFrequencyMinutes: Math.min(1440, Math.max(5, body.syncFrequencyMinutes)) }
-        : {}),
-      ...(body.title ? { title: body.title.trim().slice(0, 160) } : {}),
-      ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
+    const { adapterConfig: existingAdapter, ...baseSource } = source;
+    const nextAdapter =
+      body.adapterConfig === null
+        ? undefined
+        : body.adapterConfig !== undefined
+          ? body.adapterConfig
+          : nextSourceType === 'api'
+            ? existingAdapter
+            : undefined;
+
+    const now = Date.now();
+    const updatedDoc: PublisherSourceRecord = {
+      ...baseSource,
+      publisherId: nextPublisherId,
+      ...(nextPublisherName ? { publisherName: nextPublisherName } : {}),
+      sourceUrl: nextSourceUrl,
+      feedUrl: nextFeedUrl,
+      sourceType: nextSourceType,
+      contentClassification: nextClassification,
+      ...(nextContentTypes !== undefined ? { contentTypes: nextContentTypes } : {}),
+      ...(body.verificationStatus !== undefined ? { verificationStatus: body.verificationStatus } : {}),
+      ...(nextEvidenceUrl !== undefined ? { verificationEvidenceUrl: nextEvidenceUrl } : {}),
+      ...(body.discoveryStatus !== undefined ? { discoveryStatus: body.discoveryStatus } : {}),
+      ...(body.lastTestedAt !== undefined ? { lastTestedAt: body.lastTestedAt } : {}),
+      title: body.title !== undefined ? body.title.trim().slice(0, 160) : source.title,
+      description:
+        body.description !== undefined ? body.description.trim().slice(0, 500) : source.description,
+      updatedAt: now,
+      isActive: typeof body.isActive === 'boolean' ? body.isActive : source.isActive,
+      autoSyncEnabled: newsOnlySource
+        ? typeof body.autoSyncEnabled === 'boolean'
+          ? body.autoSyncEnabled
+          : source.autoSyncEnabled
+        : false,
+      syncFrequencyMinutes:
+        typeof body.syncFrequencyMinutes === 'number'
+          ? Math.round(Math.min(1440, Math.max(5, body.syncFrequencyMinutes)))
+          : Math.round(source.syncFrequencyMinutes),
+      ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
 
-    await firestorePatchDoc(saJson, 'publisherSources', sourceId, patch);
+    await firestoreSetDoc(saJson, 'publisherSources', sourceId, updatedDoc);
+    if (nextPublisherId !== source.publisherId) {
+      const [nextPubSources, prevPubSources] = await Promise.all([
+        firestoreQueryByField<PublisherSourceRecord>(saJson, 'publisherSources', 'publisherId', nextPublisherId, 100),
+        firestoreQueryByField<PublisherSourceRecord>(saJson, 'publisherSources', 'publisherId', source.publisherId, 100),
+      ]);
+      await Promise.all([
+        firestorePatchDoc(saJson, 'publishers', nextPublisherId, {
+          connectedSourcesCount: nextPubSources.length,
+          ...(updatedDoc.isActive ? { rssFeedUrl: updatedDoc.feedUrl } : {}),
+          updatedAt: now,
+        }),
+        firestorePatchDoc(saJson, 'publishers', source.publisherId, {
+          connectedSourcesCount: prevPubSources.length,
+          updatedAt: now,
+        }),
+      ]);
+    }
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
       action: 'source_updated',
       targetType: 'source',
       targetId: sourceId,
-      publisherId: source.publisherId,
-      details: `Updated source configuration (${source.feedUrl})`,
+      publisherId: nextPublisherId,
+      details: `Updated source configuration (${updatedDoc.feedUrl})`,
     });
-    const updated = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
-    return respond(200, { source: updated });
+    return respond(200, { source: updatedDoc });
+  }
+
+  if (sourceIdMatch && request.method === 'DELETE') {
+    requireAdmin(user);
+    const sourceId = decodeURIComponent(sourceIdMatch[1]!);
+    const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
+    if (!source || !source.id) throw new PolicyError(404, 'Source not found.');
+
+    await firestoreDeleteDoc(saJson, 'publisherSources', sourceId);
+    const now = Date.now();
+    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
+    if (pub && pub.id) {
+      const remaining = await firestoreQueryByField<PublisherSourceRecord>(
+        saJson,
+        'publisherSources',
+        'publisherId',
+        source.publisherId,
+        100
+      );
+      const nextActiveFeed =
+        remaining.find((s) => s.isActive)?.feedUrl ?? remaining[0]?.feedUrl ?? null;
+      await firestorePatchDoc(saJson, 'publishers', source.publisherId, {
+        connectedSourcesCount: remaining.length,
+        rssFeedUrl: pub.rssFeedUrl === source.feedUrl ? nextActiveFeed : pub.rssFeedUrl,
+        updatedAt: now,
+      });
+    }
+    await recordPublisherAuditLog(saJson, {
+      actorId: user.uid,
+      actorRole: 'admin',
+      action: 'source_deleted',
+      targetType: 'source',
+      targetId: sourceId,
+      publisherId: source.publisherId,
+      details: `Deleted source "${source.title}" (${source.feedUrl})`,
+    });
+    return respond(200, { deleted: true, sourceId });
   }
 
   // ── Manual URL Article Submission, Queue & Published News ─────────────────
