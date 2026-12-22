@@ -17,6 +17,8 @@ import type {
   PublisherSource,
   PublisherSourceAdapterConfig,
   PublisherSourceType,
+  PublisherVerificationStatus,
+  SourceContentClassification,
 } from '../../shared';
 import { AdminNewsService, type SourceTestResponse } from './admin-news.service';
 import {
@@ -259,12 +261,56 @@ import {
       </mat-card>
     </div>
 
+    <!-- Connected Sources Filter & List -->
+    <mat-card class="panel" style="margin-top: 16px;">
+      <div class="row-between">
+        <div>
+          <h2>Connected Sources ({{ filteredSources.length }} / {{ sources.length }})</h2>
+          <p class="muted" style="margin: 0;">
+            Click any source card or press Edit to inspect and update its feed URL, adapter fields,
+            sync schedule, or verification details.
+          </p>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top: 10px;">
+        <mat-form-field appearance="outline">
+          <mat-label>Search Sources</mat-label>
+          <input
+            matInput
+            [(ngModel)]="sourceSearch"
+            placeholder="Title, feed URL, or publisher..."
+          />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Filter by Publisher</mat-label>
+          <mat-select [(ngModel)]="filterPublisherId">
+            <mat-option [value]="'all'">All Publishers</mat-option>
+            @for (p of publishers; track p.id) {
+              <mat-option [value]="p.id">{{ p.name }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Filter by Status</mat-label>
+          <mat-select [(ngModel)]="filterStatus">
+            <mat-option [value]="'all'">All</mat-option>
+            <mat-option [value]="'active'">Active</mat-option>
+            <mat-option [value]="'paused'">Paused</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+    </mat-card>
+
     @if (loading) {
       <div class="center-pad"><mat-spinner diameter="32"></mat-spinner></div>
     } @else {
-      <div class="stack" style="margin-top: 16px;">
-        @for (src of sources; track src.id) {
-          <mat-card class="panel">
+      <div class="stack" style="margin-top: 14px;">
+        @for (src of filteredSources; track src.id) {
+          <mat-card
+            class="panel source-card"
+            [class.selected-card]="selectedSource?.id === src.id"
+            (click)="selectSource(src)"
+          >
             <div class="row-between">
               <div class="flex-1">
                 <span class="pill">{{ src.sourceType }}</span>
@@ -287,12 +333,24 @@ import {
                   Last OK Sync: {{ formatTime(src.lastSuccessfulSyncAt) }} · Failures:
                   {{ src.consecutiveFailures }}
                 </div>
+                @if (src.description) {
+                  <div class="muted">{{ src.description }}</div>
+                }
                 @if (src.lastError) {
                   <div class="err-text">Last error: {{ src.lastError }}</div>
                 }
               </div>
 
-              <div class="btn-row">
+              <div class="btn-row" (click)="$event.stopPropagation()">
+                <button
+                  mat-stroked-button
+                  [color]="selectedSource?.id === src.id ? 'primary' : undefined"
+                  type="button"
+                  (click)="toggleSelectSource(src)"
+                >
+                  <mat-icon>{{ selectedSource?.id === src.id ? 'close' : 'edit' }}</mat-icon>
+                  {{ selectedSource?.id === src.id ? 'Close' : 'Edit' }}
+                </button>
                 <button mat-stroked-button type="button" (click)="syncOne(src)">
                   Sync Now
                 </button>
@@ -309,10 +367,223 @@ import {
                 </button>
               </div>
             </div>
+
+            @if (selectedSource?.id === src.id) {
+              <div class="edit-drawer" (click)="$event.stopPropagation()">
+                <div class="row-between" style="margin-bottom: 10px;">
+                  <h3 style="margin: 0; font-size: 15px;">Edit Source: {{ src.title }}</h3>
+                  <button mat-button type="button" (click)="closeEditor()">Cancel</button>
+                </div>
+
+                <div class="form-grid">
+                  <mat-form-field appearance="outline">
+                    <mat-label>Source Title</mat-label>
+                    <input matInput [(ngModel)]="editTitle" maxlength="160" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Publisher</mat-label>
+                    <mat-select [(ngModel)]="editPublisherId">
+                      @for (p of publishers; track p.id) {
+                        <mat-option [value]="p.id">{{ p.name }}</mat-option>
+                      }
+                      @if (!hasPublisherOption(editPublisherId)) {
+                        <mat-option [value]="editPublisherId">
+                          {{ src.publisherName || editPublisherId }}
+                        </mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Source Type</mat-label>
+                    <mat-select
+                      [(ngModel)]="editSourceType"
+                      (ngModelChange)="onEditSourceTypeChange($event)"
+                    >
+                      <mat-option value="rss">RSS 2.0</mat-option>
+                      <mat-option value="atom">Atom 1.0</mat-option>
+                      <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
+                      <mat-option value="api">JSON API Adapter</mat-option>
+                      <mat-option value="podcast_rss">Podcast RSS (Isolated Audio)</mat-option>
+                      <mat-option value="manual_url">Manual URL</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Content Classification</mat-label>
+                    <mat-select
+                      [(ngModel)]="editContentClassification"
+                      (ngModelChange)="onEditClassificationChange()"
+                    >
+                      <mat-option value="news_article">News Article</mat-option>
+                      <mat-option value="podcast_audio">Podcast Audio (Isolated)</mat-option>
+                      <mat-option value="video">Video</mat-option>
+                      <mat-option value="unknown">Unknown</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Content Types</mat-label>
+                    <mat-select
+                      multiple
+                      [(ngModel)]="editContentTypes"
+                      (ngModelChange)="onEditClassificationChange()"
+                    >
+                      @for (type of editContentTypeOptions; track type.id) {
+                        <mat-option [value]="type.id">{{ type.label }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Sync Frequency (minutes)</mat-label>
+                    <input matInput type="number" min="5" max="1440" [(ngModel)]="editSyncMinutes" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Feed / Sitemap / API Endpoint URL</mat-label>
+                    <input
+                      matInput
+                      [(ngModel)]="editFeedUrl"
+                      (ngModelChange)="editTestPreview = null"
+                      placeholder="https://publisher.example/feed"
+                    />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Source Website URL (defaults to Feed URL)</mat-label>
+                    <input matInput [(ngModel)]="editSourceUrl" placeholder="https://publisher.example" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Description</mat-label>
+                    <input matInput [(ngModel)]="editDescription" maxlength="500" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Verification Status</mat-label>
+                    <mat-select [(ngModel)]="editVerificationStatus">
+                      <mat-option value="unverified">unverified</mat-option>
+                      <mat-option value="pending">pending</mat-option>
+                      <mat-option value="in_progress">in progress</mat-option>
+                      <mat-option value="verified">verified</mat-option>
+                      <mat-option value="rejected">rejected</mat-option>
+                      <mat-option value="suspended">suspended</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Verification Evidence URL (optional)</mat-label>
+                    <input matInput [(ngModel)]="editVerificationEvidenceUrl" placeholder="https://..." />
+                  </mat-form-field>
+
+                  @if (editSourceType === 'api') {
+                    <mat-form-field appearance="outline">
+                      <mat-label>JSON Items Array Path (e.g. data.articles)</mat-label>
+                      <input matInput [(ngModel)]="editApiItemsPath" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Title Field</mat-label>
+                      <input matInput [(ngModel)]="editApiTitleField" placeholder="title" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>URL Field</mat-label>
+                      <input matInput [(ngModel)]="editApiUrlField" placeholder="url" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Published Date Field</mat-label>
+                      <input matInput [(ngModel)]="editApiPubDateField" placeholder="publishedAt" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Summary Field (optional)</mat-label>
+                      <input matInput [(ngModel)]="editApiSummaryField" placeholder="summary" />
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Thumbnail Field (optional)</mat-label>
+                      <input matInput [(ngModel)]="editApiThumbnailField" placeholder="image" />
+                    </mat-form-field>
+                  }
+                </div>
+
+                <div class="check-row">
+                  <mat-checkbox [(ngModel)]="editIsActive">Source Active</mat-checkbox>
+                  <mat-checkbox
+                    [(ngModel)]="editAutoSyncEnabled"
+                    [disabled]="!isEditNewsOnlySource()"
+                  >
+                    Enable Automated Cron Sync
+                  </mat-checkbox>
+                </div>
+
+                @if (editTestPreview; as tr) {
+                  <div class="preview-box">
+                    <div class="row-between">
+                      <div>
+                        <span class="pill">{{ tr.sourceType }}</span>
+                        <span
+                          class="pill"
+                          [class.warn]="tr.contentClassification === 'podcast_audio'"
+                          [class.ok]="tr.validStructure"
+                        >
+                          {{ tr.contentClassification }}
+                        </span>
+                        <strong>{{ tr.feedTitle }}</strong> ({{ tr.samples.length }} items extracted)
+                      </div>
+                      <button mat-stroked-button type="button" (click)="applyEditTestMetadata(tr)">
+                        Apply Detected Info
+                      </button>
+                    </div>
+                    @for (w of tr.warnings; track w) {
+                      <div class="warn-text">{{ w }}</div>
+                    }
+                    @for (e of tr.errors; track e) {
+                      <div class="err-text">{{ e }}</div>
+                    }
+                  </div>
+                }
+
+                <div class="row-between" style="margin-top: 12px;">
+                  <div class="btn-row">
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      (click)="testEditSource()"
+                      [disabled]="testingEdit || !editFeedUrl.trim()"
+                    >
+                      {{ testingEdit ? 'Testing...' : 'Test Connection' }}
+                    </button>
+                    <button
+                      mat-flat-button
+                      color="primary"
+                      type="button"
+                      (click)="saveEditSource()"
+                      [disabled]="savingEdit || !editTitle.trim() || !editFeedUrl.trim()"
+                    >
+                      {{ savingEdit ? 'Saving...' : 'Save Changes' }}
+                    </button>
+                    <button mat-button type="button" (click)="closeEditor()">Cancel</button>
+                  </div>
+                  <button
+                    mat-stroked-button
+                    color="warn"
+                    type="button"
+                    (click)="deleteSelectedSource(src)"
+                    [disabled]="deletingSourceId === src.id"
+                  >
+                    {{ deletingSourceId === src.id ? 'Deleting...' : 'Delete Source' }}
+                  </button>
+                </div>
+              </div>
+            }
           </mat-card>
         } @empty {
           <mat-card class="panel muted">
-            No news sources connected yet. Use the Add Publisher Wizard or the Connect Source form above.
+            {{
+              sources.length === 0
+                ? 'No news sources connected yet. Use the Add Publisher Wizard or the Connect Source form above.'
+                : 'No sources match your current search/filter.'
+            }}
           </mat-card>
         }
       </div>
@@ -325,11 +596,17 @@ import {
       h2 { margin: 0 0 10px; font-size: 17px; }
       .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
       .panel { padding: 18px; border-radius: 12px; border: 1px solid var(--gc-border); }
+      .source-card { cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+      .source-card:hover { border-color: var(--gc-primary); }
+      .selected-card { border: 2px solid var(--gc-primary); box-shadow: 0 2px 10px rgba(22, 131, 74, 0.08); }
+      .edit-drawer { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--gc-border); cursor: default; }
       .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 8px; }
       .span-2 { grid-column: span 2; }
+      @media (max-width: 600px) { .span-2 { grid-column: span 1; } }
       .stack { display: flex; flex-direction: column; gap: 12px; }
       .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .check-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; }
       .flex-1 { flex: 1; min-width: 260px; }
       .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 6px; }
       .pill.ok { background: var(--gc-primary-light); color: var(--gc-primary-dark); }
@@ -362,6 +639,12 @@ export class NewsSourcesPageComponent implements OnInit {
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
 
+  // Source list filters
+  sourceSearch = '';
+  filterPublisherId = 'all';
+  filterStatus: 'all' | 'active' | 'paused' = 'all';
+
+  // New source form
   newPublisherId = '';
   newSourceType: PublisherSourceType = 'rss';
   newContentType = 'news';
@@ -373,10 +656,69 @@ export class NewsSourcesPageComponent implements OnInit {
   apiPubDateField = 'publishedAt';
   newTestPreview: SourceTestResponse | null = null;
 
+  // Manual URL form
   manualPubId = '';
   manualArticleUrl = '';
   manualCatOverride: NewsCategory | '' = '';
   manualLocalityId = '';
+
+  // Selected source editor state
+  selectedSource: PublisherSource | null = null;
+  savingEdit = false;
+  testingEdit = false;
+  deletingSourceId: string | null = null;
+  editPublisherId = '';
+  editTitle = '';
+  editDescription = '';
+  editSourceType: PublisherSourceType = 'rss';
+  editContentClassification: SourceContentClassification = 'news_article';
+  editContentTypes: string[] = ['news'];
+  editFeedUrl = '';
+  editSourceUrl = '';
+  editSyncMinutes = 30;
+  editVerificationStatus: PublisherVerificationStatus = 'pending';
+  editVerificationEvidenceUrl = '';
+  editIsActive = true;
+  editAutoSyncEnabled = false;
+  editApiItemsPath = '';
+  editApiTitleField = 'title';
+  editApiUrlField = 'url';
+  editApiPubDateField = 'publishedAt';
+  editApiSummaryField = '';
+  editApiThumbnailField = '';
+  editTestPreview: SourceTestResponse | null = null;
+
+  get filteredSources(): PublisherSource[] {
+    const q = this.sourceSearch.trim().toLowerCase();
+    return this.sources.filter((src) => {
+      if (this.filterPublisherId !== 'all' && src.publisherId !== this.filterPublisherId) {
+        return false;
+      }
+      if (this.filterStatus === 'active' && !src.isActive) return false;
+      if (this.filterStatus === 'paused' && src.isActive) return false;
+      if (!q) return true;
+      return (
+        src.title.toLowerCase().includes(q) ||
+        src.feedUrl.toLowerCase().includes(q) ||
+        (src.publisherName ?? src.publisherId).toLowerCase().includes(q) ||
+        src.sourceType.toLowerCase().includes(q)
+      );
+    });
+  }
+
+  get editContentTypeOptions(): { id: string; label: string }[] {
+    const map = new Map(this.contentTypes.map((t) => [t.id, { id: t.id, label: t.label }]));
+    for (const id of this.editContentTypes) {
+      if (id && !map.has(id)) {
+        map.set(id, { id, label: id });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  hasPublisherOption(publisherId: string): boolean {
+    return this.publishers.some((p) => p.id === publisherId);
+  }
 
   async ngOnInit(): Promise<void> {
     await this.loadAll();
@@ -396,6 +738,16 @@ export class NewsSourcesPageComponent implements OnInit {
       this.contentTypes = contentTypes;
       if (!this.newPublisherId && pubs[0]) this.newPublisherId = pubs[0].id;
       if (!this.manualPubId && pubs[0]) this.manualPubId = pubs[0].id;
+      if (this.selectedSource) {
+        const refreshed = srcs.find((s) => s.id === this.selectedSource?.id) ?? null;
+        if (!refreshed) {
+          this.selectedSource = null;
+        } else {
+          this.selectedSource = refreshed;
+          this.editIsActive = Boolean(refreshed.isActive);
+          this.editAutoSyncEnabled = Boolean(refreshed.autoSyncEnabled);
+        }
+      }
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed loading sources', 'Close', {
         duration: 4000,
@@ -406,31 +758,146 @@ export class NewsSourcesPageComponent implements OnInit {
     }
   }
 
+  selectSource(src: PublisherSource): void {
+    if (this.selectedSource?.id === src.id) return;
+    this.populateEditor(src);
+  }
+
+  toggleSelectSource(src: PublisherSource): void {
+    if (this.selectedSource?.id === src.id) {
+      this.closeEditor();
+      return;
+    }
+    this.populateEditor(src);
+  }
+
+  closeEditor(): void {
+    this.selectedSource = null;
+    this.editTestPreview = null;
+    this.cdr.detectChanges();
+  }
+
+  private populateEditor(src: PublisherSource): void {
+    this.selectedSource = src;
+    this.editPublisherId = src.publisherId;
+    this.editTitle = src.title;
+    this.editDescription = src.description ?? '';
+    this.editSourceType = src.sourceType;
+    this.editContentClassification = src.contentClassification;
+    this.editContentTypes = [...(src.contentTypes?.length ? src.contentTypes : ['news'])];
+    this.editFeedUrl = src.feedUrl;
+    this.editSourceUrl = src.sourceUrl || src.feedUrl;
+    this.editSyncMinutes = src.syncFrequencyMinutes ?? 30;
+    this.editVerificationStatus = src.verificationStatus ?? 'pending';
+    this.editVerificationEvidenceUrl = src.verificationEvidenceUrl ?? '';
+    this.editIsActive = Boolean(src.isActive);
+    this.editAutoSyncEnabled = Boolean(src.autoSyncEnabled);
+    this.editApiItemsPath = src.adapterConfig?.itemsPath ?? '';
+    this.editApiTitleField = src.adapterConfig?.titleField ?? 'title';
+    this.editApiUrlField = src.adapterConfig?.urlField ?? 'url';
+    this.editApiPubDateField = src.adapterConfig?.publishedAtField ?? 'publishedAt';
+    this.editApiSummaryField = src.adapterConfig?.summaryField ?? '';
+    this.editApiThumbnailField = src.adapterConfig?.thumbnailField ?? '';
+    this.editTestPreview = null;
+    this.cdr.detectChanges();
+  }
+
   onSourceTypeChange(sourceType: PublisherSourceType): void {
     this.newTestPreview = null;
     if (sourceType === 'podcast_rss') this.newContentType = 'podcast';
     else if (this.newContentType === 'podcast') this.newContentType = 'news';
   }
 
-  isNewsOnlySource(source: PublisherSource): boolean {
+  onEditSourceTypeChange(sourceType: PublisherSourceType): void {
+    this.editTestPreview = null;
+    if (sourceType === 'podcast_rss') {
+      this.editContentClassification = 'podcast_audio';
+      this.editContentTypes = ['podcast'];
+      this.editAutoSyncEnabled = false;
+    } else if (this.editContentClassification === 'podcast_audio') {
+      this.editContentClassification = 'news_article';
+      this.editContentTypes = ['news'];
+    }
+  }
+
+  onEditClassificationChange(): void {
+    if (!this.isEditNewsOnlySource()) {
+      this.editAutoSyncEnabled = false;
+    }
+  }
+
+  isNewsOnlySource(source: Pick<PublisherSource, 'contentClassification' | 'contentTypes'>): boolean {
     return (
       source.contentClassification === 'news_article' &&
       (!source.contentTypes ||
+        source.contentTypes.length === 0 ||
         source.contentTypes.every(
           (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
         ))
     );
   }
 
-  private buildAdapterConfig(): PublisherSourceAdapterConfig | undefined {
-    if (this.newSourceType !== 'api') return undefined;
+  isEditNewsOnlySource(): boolean {
+    return this.isNewsOnlySource({
+      contentClassification: this.editContentClassification,
+      contentTypes: this.editContentTypes,
+    });
+  }
+
+  private buildAdapterConfig(fields: {
+    sourceType: PublisherSourceType;
+    itemsPath: string;
+    titleField: string;
+    urlField: string;
+    pubDateField: string;
+    summaryField?: string;
+    thumbnailField?: string;
+    existing?: PublisherSourceAdapterConfig;
+  }): PublisherSourceAdapterConfig | undefined {
+    if (fields.sourceType !== 'api') return undefined;
+    const summaryField = fields.summaryField?.trim();
+    const thumbnailField = fields.thumbnailField?.trim();
+    const itemsPath = fields.itemsPath.trim();
+    const {
+      itemsPath: _oldItemsPath,
+      summaryField: _oldSummary,
+      thumbnailField: _oldThumb,
+      ...preservedExisting
+    } = fields.existing ?? {};
     return {
+      ...preservedExisting,
       kind: 'json_api',
-      ...(this.apiItemsPath.trim() ? { itemsPath: this.apiItemsPath.trim() } : {}),
-      titleField: this.apiTitleField.trim() || 'title',
-      urlField: this.apiUrlField.trim() || 'url',
-      publishedAtField: this.apiPubDateField.trim() || 'publishedAt',
+      ...(itemsPath ? { itemsPath } : {}),
+      titleField: fields.titleField.trim() || 'title',
+      urlField: fields.urlField.trim() || 'url',
+      publishedAtField: fields.pubDateField.trim() || 'publishedAt',
+      ...(summaryField ? { summaryField } : {}),
+      ...(thumbnailField ? { thumbnailField } : {}),
     };
+  }
+
+  private getNewAdapterConfig(): PublisherSourceAdapterConfig | undefined {
+    return this.buildAdapterConfig({
+      sourceType: this.newSourceType,
+      itemsPath: this.apiItemsPath,
+      titleField: this.apiTitleField,
+      urlField: this.apiUrlField,
+      pubDateField: this.apiPubDateField,
+    });
+  }
+
+  private getEditAdapterConfig(): PublisherSourceAdapterConfig | null {
+    const cfg = this.buildAdapterConfig({
+      sourceType: this.editSourceType,
+      itemsPath: this.editApiItemsPath,
+      titleField: this.editApiTitleField,
+      urlField: this.editApiUrlField,
+      pubDateField: this.editApiPubDateField,
+      summaryField: this.editApiSummaryField,
+      thumbnailField: this.editApiThumbnailField,
+      existing: this.selectedSource?.adapterConfig,
+    });
+    return cfg ?? null;
   }
 
   async testNewSource(): Promise<void> {
@@ -439,7 +906,7 @@ export class NewsSourcesPageComponent implements OnInit {
       this.newTestPreview = await this.newsService.testSourceConnection({
         feedUrl: this.newFeedUrl.trim(),
         sourceType: this.newSourceType,
-        adapterConfig: this.buildAdapterConfig(),
+        adapterConfig: this.getNewAdapterConfig(),
       });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Test failed', 'Close', {
@@ -452,12 +919,13 @@ export class NewsSourcesPageComponent implements OnInit {
 
   async saveNewSource(): Promise<void> {
     try {
+      const adapterConfig = this.getNewAdapterConfig();
       const tested =
         this.newTestPreview ??
         (await this.newsService.testSourceConnection({
           feedUrl: this.newFeedUrl.trim(),
           sourceType: this.newSourceType,
-          adapterConfig: this.buildAdapterConfig(),
+          adapterConfig,
         }));
       await this.newsService.registerSource({
         publisherId: this.newPublisherId,
@@ -474,7 +942,7 @@ export class NewsSourcesPageComponent implements OnInit {
           tested.contentClassification === 'news_article',
         isActive: true,
         discoveryStatus: 'confirmed',
-        adapterConfig: this.buildAdapterConfig(),
+        adapterConfig,
       });
       this.newFeedUrl = '';
       this.newContentType = 'news';
@@ -486,6 +954,104 @@ export class NewsSourcesPageComponent implements OnInit {
         duration: 4500,
       });
     } finally {
+      this.cdr.detectChanges();
+    }
+  }
+
+  async testEditSource(): Promise<void> {
+    this.testingEdit = true;
+    this.editTestPreview = null;
+    this.cdr.detectChanges();
+    try {
+      const adapterConfig = this.getEditAdapterConfig() ?? undefined;
+      this.editTestPreview = await this.newsService.testSourceConnection({
+        feedUrl: this.editFeedUrl.trim(),
+        sourceType: this.editSourceType,
+        adapterConfig,
+      });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Test failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.testingEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  applyEditTestMetadata(tr: SourceTestResponse): void {
+    if (tr.feedTitle) this.editTitle = tr.feedTitle.slice(0, 160);
+    if (tr.feedDescription) this.editDescription = tr.feedDescription.slice(0, 500);
+    if (tr.feedUrl) this.editFeedUrl = tr.feedUrl;
+    this.editSourceType = tr.sourceType;
+    this.editContentClassification = tr.contentClassification;
+    this.onEditClassificationChange();
+    this.cdr.detectChanges();
+  }
+
+  async saveEditSource(): Promise<void> {
+    const target = this.selectedSource;
+    if (!target) return;
+    this.savingEdit = true;
+    this.cdr.detectChanges();
+    try {
+      const updated = await this.newsService.updateSource(target.id, {
+        publisherId: this.editPublisherId,
+        title: this.editTitle.trim(),
+        description: this.editDescription.trim(),
+        feedUrl: this.editFeedUrl.trim(),
+        sourceUrl: this.editSourceUrl.trim() || this.editFeedUrl.trim(),
+        sourceType: this.editSourceType,
+        contentClassification: this.editContentClassification,
+        contentTypes: this.editContentTypes.length > 0 ? this.editContentTypes : ['news'],
+        syncFrequencyMinutes: this.editSyncMinutes,
+        verificationStatus: this.editVerificationStatus,
+        verificationEvidenceUrl: this.editVerificationEvidenceUrl.trim() || null,
+        isActive: this.editIsActive,
+        autoSyncEnabled: this.isEditNewsOnlySource() ? this.editAutoSyncEnabled : false,
+        adapterConfig: this.getEditAdapterConfig(),
+        ...(this.editTestPreview?.validStructure
+          ? { discoveryStatus: 'confirmed', lastTestedAt: Date.now() }
+          : {}),
+      });
+      this.sources = this.sources.map((s) => (s.id === updated.id ? updated : s));
+      this.selectedSource = null;
+      this.editTestPreview = null;
+      this.snack.open(`Updated "${updated.title}"!`, 'OK', { duration: 2500 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed updating source', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.savingEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteSelectedSource(src: PublisherSource): Promise<void> {
+    const confirmed = window.confirm(
+      `Delete source "${src.title}" (${src.feedUrl})? Imported articles will be preserved.`
+    );
+    if (!confirmed) return;
+
+    this.deletingSourceId = src.id;
+    this.cdr.detectChanges();
+    try {
+      await this.newsService.deleteSource(src.id);
+      this.sources = this.sources.filter((item) => item.id !== src.id);
+      if (this.selectedSource?.id === src.id) {
+        this.selectedSource = null;
+        this.editTestPreview = null;
+      }
+      this.snack.open(`Deleted source "${src.title}".`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed deleting source', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.deletingSourceId = null;
       this.cdr.detectChanges();
     }
   }

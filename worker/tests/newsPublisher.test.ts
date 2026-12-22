@@ -749,6 +749,26 @@ Sitemap: https://news.example.com/sitemap.xml
     );
     assert.equal(ssrfBlocked.status, 403);
 
+    const modSourceEditBlocked = await handleWorkerRequest(
+      new Request('https://worker.test/v1/admin/news/sources/src_demo_1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Updated Feed' }),
+      }),
+      TEST_ENV,
+      async () => MODERATOR_USER
+    );
+    assert.equal(modSourceEditBlocked.status, 403);
+
+    const modSourceDeleteBlocked = await handleWorkerRequest(
+      new Request('https://worker.test/v1/admin/news/sources/src_demo_1', {
+        method: 'DELETE',
+      }),
+      TEST_ENV,
+      async () => MODERATOR_USER
+    );
+    assert.equal(modSourceDeleteBlocked.status, 403);
+
     const tokenCred = JSON.parse(
       buildUserTokenFirestoreAuth('money-manager-b394e', 'eyJ.fake.token')
     ) as { __firebaseUserToken?: string; projectId?: string };
