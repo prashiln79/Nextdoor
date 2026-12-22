@@ -982,7 +982,9 @@ export class AdminNewsService {
       discoveryStatus: input.discoveryStatus ?? 'confirmed',
       isActive: Boolean(input.isActive ?? true),
       autoSyncEnabled: syncableSource && Boolean(input.autoSyncEnabled ?? true),
-      syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(input.syncFrequencyMinutes ?? 30))),
+      syncFrequencyMinutes: Math.round(
+        Math.min(1440, Math.max(5, Number(input.syncFrequencyMinutes ?? 30)))
+      ),
       robotsAllowed: true,
       ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
       lastTestedAt: now,
@@ -1023,14 +1025,39 @@ export class AdminNewsService {
     return doc;
   }
 
+  private isSyncableSource(
+    contentClassification: SourceContentClassification,
+    contentTypes?: string[]
+  ): boolean {
+    return (
+      contentClassification === 'news_article' &&
+      (!contentTypes ||
+        contentTypes.length === 0 ||
+        contentTypes.every(
+          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+        ))
+    );
+  }
+
   async updateSource(
     sourceId: string,
     patch: {
+      publisherId?: string;
+      sourceUrl?: string;
+      feedUrl?: string;
+      sourceType?: PublisherSourceType;
+      contentClassification?: SourceContentClassification;
+      contentTypes?: string[];
+      description?: string;
+      verificationStatus?: PublisherVerificationStatus;
+      verificationEvidenceUrl?: string | null;
+      discoveryStatus?: PublisherSource['discoveryStatus'];
+      lastTestedAt?: number | null;
       isActive?: boolean;
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
       title?: string;
-      adapterConfig?: PublisherSourceAdapterConfig;
+      adapterConfig?: PublisherSourceAdapterConfig | null;
     }
   ): Promise<PublisherSource> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
@@ -1040,45 +1067,202 @@ export class AdminNewsService {
       throw new Error('Source not found.');
     }
     const source = snap.data() as PublisherSource;
-    const syncableSource =
-      source.contentClassification === 'news_article' &&
-      (!source.contentTypes ||
-        source.contentTypes.every(
-          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
-        ));
+
+    const nextPublisherId = patch.publisherId?.trim() || source.publisherId;
+    let nextPublisherName = source.publisherName;
+    let nextPubDoc: Publisher | null = null;
+    let prevPubDoc: Publisher | null = null;
+    let prevSiblingCount = 0;
+    let nextSiblingCount = 0;
+
+    if (nextPublisherId !== source.publisherId) {
+      const [nextPubSnap, prevPubSnap, nextSiblingsSnap, prevSiblingsSnap] = await Promise.all([
+        getDoc(adminDoc(this.fb.db, 'publishers', nextPublisherId)),
+        getDoc(adminDoc(this.fb.db, 'publishers', source.publisherId)),
+        getDocs(
+          query(
+            adminCollection(this.fb.db, 'publisherSources'),
+            where('publisherId', '==', nextPublisherId),
+            limit(100)
+          )
+        ),
+        getDocs(
+          query(
+            adminCollection(this.fb.db, 'publisherSources'),
+            where('publisherId', '==', source.publisherId),
+            limit(100)
+          )
+        ),
+      ]);
+      if (!nextPubSnap.exists()) {
+        throw new Error('Target publisher does not exist.');
+      }
+      nextPubDoc = nextPubSnap.data() as Publisher;
+      nextPublisherName = nextPubDoc.name;
+      nextSiblingCount = nextSiblingsSnap.docs.filter((d) => d.id !== sourceId).length + 1;
+      if (prevPubSnap.exists()) {
+        prevPubDoc = prevPubSnap.data() as Publisher;
+        prevSiblingCount = prevSiblingsSnap.docs.filter((d) => d.id !== sourceId).length;
+      }
+    }
+
+    const nextFeedUrl =
+      patch.feedUrl !== undefined ? assertSafeExternalHttpUrl(patch.feedUrl) : source.feedUrl;
+    const nextSourceUrl =
+      patch.sourceUrl !== undefined
+        ? patch.sourceUrl.trim()
+          ? assertSafeExternalHttpUrl(patch.sourceUrl)
+          : nextFeedUrl
+        : source.sourceUrl;
+    const nextSourceType = patch.sourceType ?? source.sourceType;
+    const nextClassification = patch.contentClassification ?? source.contentClassification;
+    const nextContentTypes =
+      patch.contentTypes !== undefined
+        ? Array.from(new Set(patch.contentTypes.map((v) => v.trim()).filter(Boolean))).slice(0, 10)
+        : source.contentTypes;
+
+    if (patch.title !== undefined && !patch.title.trim()) {
+      throw new Error('Source title cannot be empty.');
+    }
+    const nextTitle =
+      patch.title !== undefined ? patch.title.trim().slice(0, 160) : source.title;
+    const nextDescription =
+      patch.description !== undefined ? patch.description.trim().slice(0, 500) : source.description;
+    const nextEvidenceUrl =
+      patch.verificationEvidenceUrl !== undefined
+        ? patch.verificationEvidenceUrl?.trim()
+          ? assertSafeExternalHttpUrl(patch.verificationEvidenceUrl)
+          : null
+        : source.verificationEvidenceUrl;
+
+    const syncableSource = this.isSyncableSource(nextClassification, nextContentTypes);
     if (!syncableSource && patch.autoSyncEnabled === true) {
       throw new Error(
         'Only written news, government notice, and public alert sources can be enabled for automated sync.'
       );
     }
+
+    const nextAutoSync = syncableSource
+      ? typeof patch.autoSyncEnabled === 'boolean'
+        ? patch.autoSyncEnabled
+        : source.autoSyncEnabled
+      : false;
+
+    const { adapterConfig: existingAdapter, ...baseSource } = source;
+    const nextAdapter =
+      patch.adapterConfig === null
+        ? undefined
+        : patch.adapterConfig !== undefined
+          ? patch.adapterConfig
+          : nextSourceType === 'api'
+            ? existingAdapter
+            : undefined;
+
     const now = Date.now();
     const updated: PublisherSource = {
-      ...source,
+      ...baseSource,
+      publisherId: nextPublisherId,
+      ...(nextPublisherName ? { publisherName: nextPublisherName } : {}),
+      sourceUrl: nextSourceUrl,
+      feedUrl: nextFeedUrl,
+      sourceType: nextSourceType,
+      contentClassification: nextClassification,
+      ...(nextContentTypes !== undefined ? { contentTypes: nextContentTypes } : {}),
+      ...(patch.verificationStatus !== undefined
+        ? { verificationStatus: patch.verificationStatus }
+        : {}),
+      ...(nextEvidenceUrl !== undefined ? { verificationEvidenceUrl: nextEvidenceUrl } : {}),
+      ...(patch.discoveryStatus !== undefined ? { discoveryStatus: patch.discoveryStatus } : {}),
+      ...(patch.lastTestedAt !== undefined ? { lastTestedAt: patch.lastTestedAt } : {}),
+      title: nextTitle,
+      description: nextDescription,
       updatedAt: now,
-      ...(typeof patch.isActive === 'boolean' ? { isActive: patch.isActive } : {}),
-      ...(typeof patch.autoSyncEnabled === 'boolean'
-        ? { autoSyncEnabled: patch.autoSyncEnabled }
-        : {}),
-      ...(typeof patch.syncFrequencyMinutes === 'number'
-        ? { syncFrequencyMinutes: Math.min(1440, Math.max(5, patch.syncFrequencyMinutes)) }
-        : {}),
-      ...(patch.title ? { title: patch.title.trim().slice(0, 160) } : {}),
-      ...(patch.adapterConfig ? { adapterConfig: patch.adapterConfig } : {}),
+      isActive: typeof patch.isActive === 'boolean' ? patch.isActive : source.isActive,
+      autoSyncEnabled: nextAutoSync,
+      syncFrequencyMinutes:
+        typeof patch.syncFrequencyMinutes === 'number'
+          ? Math.round(Math.min(1440, Math.max(5, patch.syncFrequencyMinutes)))
+          : Math.round(source.syncFrequencyMinutes),
+      ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
 
     const batch = writeBatch(this.fb.db);
     batch.set(srcRef, updated);
+    if (nextPubDoc) {
+      batch.set(adminDoc(this.fb.db, 'publishers', nextPublisherId), {
+        ...nextPubDoc,
+        connectedSourcesCount: nextSiblingCount,
+        ...(updated.isActive ? { rssFeedUrl: updated.feedUrl } : {}),
+        updatedAt: now,
+      });
+    }
+    if (prevPubDoc) {
+      batch.set(adminDoc(this.fb.db, 'publishers', source.publisherId), {
+        ...prevPubDoc,
+        connectedSourcesCount: prevSiblingCount,
+        updatedAt: now,
+      });
+    }
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
       action: 'source_updated',
       targetType: 'source',
       targetId: sourceId,
-      publisherId: source.publisherId,
-      details: `Updated source configuration (${source.feedUrl})`,
+      publisherId: nextPublisherId,
+      details: `Updated source configuration (${updated.feedUrl})`,
       nowMs: now,
     });
     await batch.commit();
     return updated;
+  }
+
+  async deleteSource(sourceId: string): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const srcRef = adminDoc(this.fb.db, 'publisherSources', sourceId);
+    const snap = await getDoc(srcRef);
+    if (!snap.exists()) {
+      throw new Error('Source not found.');
+    }
+    const source = snap.data() as PublisherSource;
+    const pubRef = adminDoc(this.fb.db, 'publishers', source.publisherId);
+    const [pubSnap, pubSourcesSnap] = await Promise.all([
+      getDoc(pubRef),
+      getDocs(
+        query(
+          adminCollection(this.fb.db, 'publisherSources'),
+          where('publisherId', '==', source.publisherId),
+          limit(100)
+        )
+      ),
+    ]);
+    const now = Date.now();
+    const remainingSources = pubSourcesSnap.docs
+      .filter((d) => d.id !== sourceId)
+      .map((d) => d.data() as PublisherSource);
+
+    const batch = writeBatch(this.fb.db);
+    batch.delete(srcRef);
+    if (pubSnap.exists()) {
+      const pub = pubSnap.data() as Publisher;
+      const nextActiveFeed =
+        remainingSources.find((s) => s.isActive)?.feedUrl ?? remainingSources[0]?.feedUrl ?? null;
+      batch.set(pubRef, {
+        ...pub,
+        connectedSourcesCount: remainingSources.length,
+        rssFeedUrl: pub.rssFeedUrl === source.feedUrl ? nextActiveFeed : pub.rssFeedUrl,
+        updatedAt: now,
+      });
+    }
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'source_deleted',
+      targetType: 'source',
+      targetId: sourceId,
+      publisherId: source.publisherId,
+      details: `Deleted source "${source.title}" (${source.feedUrl})`,
+      nowMs: now,
+    });
+    await batch.commit();
   }
 
   async syncSourceNow(sourceId: string): Promise<{
