@@ -1392,9 +1392,36 @@ export function evaluatePublisherReliability(params: {
   };
 }
 
+export function buildNewsLocalityFields(localityId: string): {
+  localityId: string;
+  localityAncestors: string[];
+  localitySnapshot: {
+    id: string;
+    name: string;
+    level: GoaLocalityHint['level'];
+    talukaName?: string;
+    districtName?: string;
+    stateName: string;
+  };
+} {
+  const matchedLoc = resolveLocalityHintById(localityId);
+  return {
+    localityId: matchedLoc.id,
+    localityAncestors: matchedLoc.ancestors,
+    localitySnapshot: {
+      id: matchedLoc.id,
+      name: matchedLoc.name,
+      level: matchedLoc.level,
+      ...(matchedLoc.talukaName ? { talukaName: matchedLoc.talukaName } : {}),
+      ...(matchedLoc.districtName ? { districtName: matchedLoc.districtName } : {}),
+      stateName: 'Goa',
+    },
+  };
+}
+
 export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Record<string, unknown> {
   const firstLocId = article.localityIds[0] ?? GOA_STATE_LOC.id;
-  const matchedLoc = resolveLocalityHintById(firstLocId);
+  const localityFields = buildNewsLocalityFields(firstLocId);
 
   return {
     id: article.id,
@@ -1416,16 +1443,7 @@ export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Reco
     canonicalUrl: article.canonicalUrl,
     thumbnailUrl: article.thumbnailUrl ?? null,
     imageRightsStatus: article.imageRightsStatus,
-    localityId: matchedLoc.id,
-    localityAncestors: matchedLoc.ancestors,
-    localitySnapshot: {
-      id: matchedLoc.id,
-      name: matchedLoc.name,
-      level: matchedLoc.level,
-      ...(matchedLoc.talukaName ? { talukaName: matchedLoc.talukaName } : {}),
-      ...(matchedLoc.districtName ? { districtName: matchedLoc.districtName } : {}),
-      stateName: 'Goa',
-    },
+    ...localityFields,
     sourcePublishedAt: article.originalPublishedAt,
     ingestedAt: article.importedAt,
     ...(article.expiresAt !== undefined ? { expiresAt: article.expiresAt } : {}),
@@ -1706,39 +1724,83 @@ export async function syncPublisherSource(params: {
 
         if (existing) {
           duplicates += 1;
-          // Track title/description updates cleanly without duplicating published entries
-          const titleChanged = sample.title && sample.title !== existing.title;
-          const descChanged = sample.description && sample.description !== existing.description;
-          if ((titleChanged || descChanged) && !existing.isWithdrawn) {
+          if (!existing.isWithdrawn) {
+            const titleChanged = Boolean(sample.title && sample.title !== existing.title);
+            const descChanged = Boolean(
+              sample.description && sample.description !== existing.description
+            );
             const nextTitle = sample.title || existing.title;
             const nextDesc = sample.description || existing.description;
-            const canAutoRefineLocality =
-              existing.localityIds.length === 1 && existing.localityIds[0] === GOA_STATE_LOC.id;
-            const refinedLocs = canAutoRefineLocality
+
+            const hasGenericLocality =
+              existing.localityIds.length === 0 ||
+              (existing.localityIds.length === 1 && existing.localityIds[0] === GOA_STATE_LOC.id);
+            const refinedLocs = hasGenericLocality
               ? detectGoaLocalitiesForNews({
                   title: nextTitle,
                   description: nextDesc,
                   url: canonicalUrl || sample.originalUrl,
-                  categoryRaw: sample.categoryRaw,
+                  categoryRaw: sample.categoryRaw ?? existing.categoryLabel,
                   keywordsRaw: sample.keywordsRaw,
                   allowedLocalities: params.publisher.allowedLocalities,
                   customAliases: locationAliases,
                 })
               : null;
-            const nextRev = (existing.revisionCount ?? 0) + 1;
-            await firestorePatchDoc(params.saJson, 'newsArticles', existing.id, {
-              title: nextTitle,
-              description: nextDesc,
-              ...(refinedLocs ? { localityIds: refinedLocs.localityIds } : {}),
-              updatedAt: Date.now(),
-              revisionCount: nextRev,
-            });
-            if (existing.publishingStatus === 'published') {
-              await firestorePatchDoc(params.saJson, 'news', existing.id, {
-                headline: nextTitle.slice(0, 160),
-                excerpt: (sample.description || nextTitle).slice(0, 500),
-                updatedAt: Date.now(),
-              }).catch(() => undefined);
+            const localityRefined = Boolean(
+              refinedLocs &&
+                (existing.localityIds.length === 0 ||
+                  refinedLocs.localityIds.some((id) => id !== GOA_STATE_LOC.id))
+            );
+            const nextLocalityIds = localityRefined
+              ? refinedLocs!.localityIds
+              : existing.localityIds;
+
+            const hasGenericCategory = !existing.categoryId || existing.categoryId === 'goa_news';
+            const refinedCat = hasGenericCategory
+              ? detectNewsCategoryForNews({
+                  title: nextTitle,
+                  description: nextDesc,
+                  url: canonicalUrl || sample.originalUrl,
+                  categoryRaw: sample.categoryRaw ?? existing.categoryLabel,
+                  keywordsRaw: sample.keywordsRaw,
+                })
+              : null;
+            const categoryRefined = Boolean(refinedCat && refinedCat.categoryId !== 'goa_news');
+            const nextCategoryId = categoryRefined
+              ? refinedCat!.categoryId
+              : existing.categoryId;
+            const nextCategoryLabel = categoryRefined
+              ? refinedCat!.categoryLabel
+              : existing.categoryLabel;
+
+            if (titleChanged || descChanged || localityRefined || categoryRefined) {
+              const nowUpdate = Date.now();
+              const nextRev =
+                titleChanged || descChanged
+                  ? (existing.revisionCount ?? 0) + 1
+                  : existing.revisionCount ?? 0;
+              await firestorePatchDoc(params.saJson, 'newsArticles', existing.id, {
+                title: nextTitle,
+                description: nextDesc,
+                localityIds: nextLocalityIds,
+                categoryId: nextCategoryId,
+                categoryLabel: nextCategoryLabel,
+                updatedAt: nowUpdate,
+                revisionCount: nextRev,
+              });
+              if (existing.publishingStatus === 'published') {
+                const localityFields = buildNewsLocalityFields(
+                  nextLocalityIds[0] ?? GOA_STATE_LOC.id
+                );
+                await firestorePatchDoc(params.saJson, 'news', existing.id, {
+                  headline: nextTitle.slice(0, 160),
+                  excerpt: (nextDesc || nextTitle).slice(0, 500),
+                  category: nextCategoryId,
+                  categoryLabel: nextCategoryLabel,
+                  ...localityFields,
+                  updatedAt: nowUpdate,
+                }).catch(() => undefined);
+              }
             }
           }
           continue;
