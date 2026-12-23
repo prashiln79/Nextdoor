@@ -1,11 +1,16 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, effect, inject, signal, untracked } from '@angular/core';
+import { Component, HostListener, OnInit, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { NEWS_CATEGORIES, isExpiredTimestamp } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
-import { WebDataService, type WebComment, type WebNewsItem } from '../services/web-data.service';
+import {
+  WebDataService,
+  type WebComment,
+  type WebNewsCursor,
+  type WebNewsItem,
+} from '../services/web-data.service';
 
 @Component({
   selector: 'app-web-news',
@@ -70,6 +75,19 @@ import { WebDataService, type WebComment, type WebNewsItem } from '../services/w
             <p class="muted">Try another category or switch locality to All Goa.</p>
           </div>
         }
+
+        @if (hasMore()) {
+          <div class="load-more-row">
+            <button
+              type="button"
+              class="btn-outline"
+              [disabled]="loadingMore()"
+              (click)="loadMore()"
+            >
+              {{ loadingMore() ? 'Loading older news...' : 'Load Older News' }}
+            </button>
+          </div>
+        }
       }
     </div>
   `,
@@ -98,6 +116,7 @@ import { WebDataService, type WebComment, type WebNewsItem } from '../services/w
       .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
       .skeleton { height: 120px; background: #eef2ee; }
       .empty { text-align: center; padding: 28px; }
+      .load-more-row { display: flex; justify-content: center; padding: 6px 0 12px; }
       @media (max-width: 600px) {
         .news-row { flex-direction: column; }
         .thumb { width: 100%; height: 180px; }
@@ -113,8 +132,29 @@ export class WebNewsComponent implements OnInit {
   readonly category = signal('all');
   readonly items = signal<WebNewsItem[]>([]);
   readonly loading = signal(true);
+  readonly hasMore = signal(false);
+  readonly loadingMore = signal(false);
+  private newsCursor: WebNewsCursor | null = null;
   private initialized = false;
   private loadedLocalityId: string | null = null;
+
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    if (
+      typeof window === 'undefined' ||
+      typeof document === 'undefined' ||
+      this.loading() ||
+      this.loadingMore() ||
+      !this.hasMore()
+    ) {
+      return;
+    }
+    const remainingPx =
+      document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+    if (remainingPx <= 320) {
+      void this.loadMore();
+    }
+  }
 
   constructor() {
     effect(() => {
@@ -150,20 +190,50 @@ export class WebNewsComponent implements OnInit {
     } else {
       this.loading.set(true);
     }
+    this.newsCursor = null;
+    this.hasMore.set(false);
     try {
       const page = await this.data.fetchNewsPage({
         category: this.category(),
         localityId: locId,
-        pageSize: 80,
+        pageSize: 30,
         forceRefresh,
       });
-      this.applyNewsFilter(page.items);
+      this.items.set(this.filterVisibleNews(page.items));
+      this.newsCursor = page.cursor;
+      this.hasMore.set(page.hasMore);
     } finally {
       this.loading.set(false);
     }
   }
 
+  async loadMore(): Promise<void> {
+    if (!this.newsCursor || this.loadingMore() || !this.hasMore()) return;
+    this.loadingMore.set(true);
+    try {
+      const page = await this.data.fetchNewsPage({
+        category: this.category(),
+        localityId: this.data.activeLocalityId(),
+        pageSize: 30,
+        cursor: this.newsCursor,
+      });
+      const existing = new Set(this.items().map((item) => item.id));
+      const nextItems = this.filterVisibleNews(page.items).filter(
+        (item) => !existing.has(item.id)
+      );
+      this.items.set([...this.items(), ...nextItems]);
+      this.newsCursor = page.cursor;
+      this.hasMore.set(page.hasMore);
+    } finally {
+      this.loadingMore.set(false);
+    }
+  }
+
   private applyNewsFilter(list: WebNewsItem[]): void {
+    this.items.set(this.filterVisibleNews(list));
+  }
+
+  private filterVisibleNews(list: WebNewsItem[]): WebNewsItem[] {
     const nonNewsLabels = new Set([
       'community update',
       'local guide',
@@ -171,17 +241,15 @@ export class WebNewsComponent implements OnInit {
       'event',
     ]);
     const now = Date.now();
-    this.items.set(
-      list.filter((item) => {
-        if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
-        const catLabel = String(
-          (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
-        )
-          .trim()
-          .toLowerCase();
-        return !nonNewsLabels.has(catLabel);
-      })
-    );
+    return list.filter((item) => {
+      if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
+      const catLabel = String(
+        (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      return !nonNewsLabels.has(catLabel);
+    });
   }
 
   formatLabel(v: string): string {
