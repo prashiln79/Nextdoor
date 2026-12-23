@@ -20,6 +20,7 @@ import {
 import {
   DEFAULT_PUBLISHING_SETTINGS,
   buildLocalityAlertFromNewsArticle,
+  buildNewsLocalityFields,
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
   detectDuplicateArticle,
@@ -658,6 +659,11 @@ Sitemap: https://news.example.com/sitemap.xml
     const publicItem = buildPublicNewsItemFromArticle(existing);
     assert.equal(publicItem.status, 'published');
     assert.equal(publicItem.categoryLabel, 'Infrastructure');
+
+    const refinedLocFields = buildNewsLocalityFields('loc_in_ga_sg_ponda_ponda_town');
+    assert.equal(refinedLocFields.localityId, 'loc_in_ga_sg_ponda_ponda_town');
+    assert.equal(refinedLocFields.localitySnapshot.name, 'Ponda Town');
+    assert.equal(refinedLocFields.localitySnapshot.talukaName, 'Ponda');
     console.log('PASS 5: Dedupe, locality conservation, validation & global pause verified');
   }
 
