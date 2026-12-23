@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
-import { getDoc, getDocs, limit, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Subject } from 'rxjs';
+import { deleteDoc, getDoc, getDocs, limit, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 import { WebCacheActions } from '../../web/store/web-cache.actions';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
@@ -111,14 +112,16 @@ export class AdminNewsService {
   private readonly fb = inject(FirebaseService);
   private readonly adminData = inject(AdminDataService);
   private readonly store = inject(Store, { optional: true });
+  private readonly sourcesChangedSubject = new Subject<void>();
+  readonly sourcesChanged$ = this.sourcesChangedSubject.asObservable();
 
   // ── Publishers ────────────────────────────────────────────────────────────
 
   async fetchPublishers(): Promise<Publisher[]> {
     await requireStaffContext(this.fb);
     const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(200))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))));
+      query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(500))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(500))));
     return snap.docs
       .map((d) => d.data() as Publisher)
       .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
@@ -874,6 +877,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.sourcesChangedSubject.next();
   }
 
   // ── Source Discovery, Testing & Management ────────────────────────────────
@@ -901,8 +905,8 @@ export class AdminNewsService {
   async fetchSources(): Promise<PublisherSource[]> {
     await requireStaffContext(this.fb);
     const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(200))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(200))));
+      query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(500))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(500))));
     return snap.docs
       .map((d) => d.data() as PublisherSource)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
@@ -1022,6 +1026,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.sourcesChangedSubject.next();
     return doc;
   }
 
@@ -1213,6 +1218,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.sourcesChangedSubject.next();
     return updated;
   }
 
@@ -1226,18 +1232,8 @@ export class AdminNewsService {
     const source = snap.data() as PublisherSource;
     const now = Date.now();
 
-    const batch = writeBatch(this.fb.db);
-    batch.delete(srcRef);
-    addPublisherAuditLogToBatch(batch, this.fb.db, {
-      staff,
-      action: 'source_deleted',
-      targetType: 'source',
-      targetId: sourceId,
-      publisherId: source.publisherId,
-      details: `Deleted source "${source.title}" (${source.feedUrl})`,
-      nowMs: now,
-    });
-    await batch.commit();
+    // Delete the source document directly so audit log or publisher metadata rule quirks cannot roll back deletion.
+    await deleteDoc(srcRef);
 
     try {
       const pubRef = adminDoc(this.fb.db, 'publishers', source.publisherId);
@@ -1247,7 +1243,7 @@ export class AdminNewsService {
           query(
             adminCollection(this.fb.db, 'publisherSources'),
             where('publisherId', '==', source.publisherId),
-            limit(100)
+            limit(500)
           )
         ),
       ]);
@@ -1258,15 +1254,56 @@ export class AdminNewsService {
           .map((d) => d.data() as PublisherSource);
         const nextActiveFeed =
           remainingSources.find((s) => s.isActive)?.feedUrl ?? remainingSources[0]?.feedUrl ?? null;
+        const currentFeedExists =
+          Boolean(pub.rssFeedUrl) && remainingSources.some((s) => s.feedUrl === pub.rssFeedUrl);
         await updateDoc(pubRef, {
           connectedSourcesCount: remainingSources.length,
-          ...(pub.rssFeedUrl === source.feedUrl ? { rssFeedUrl: nextActiveFeed } : {}),
+          ...(pub.rssFeedUrl === source.feedUrl || !currentFeedExists
+            ? { rssFeedUrl: nextActiveFeed }
+            : {}),
           updatedAt: now,
         });
       }
     } catch {
-      // Non-blocking: source deletion is already committed; stale publisher metadata must not roll it back.
+      // Non-blocking: source deletion is already committed; stale publisher metadata must not fail the action.
     }
+
+    try {
+      const notifSnap = await getDocs(
+        query(
+          adminCollection(this.fb.db, 'publisherNotifications'),
+          where('sourceId', '==', sourceId),
+          limit(100)
+        )
+      );
+      if (!notifSnap.empty) {
+        const notifBatch = writeBatch(this.fb.db);
+        for (const notifDoc of notifSnap.docs) {
+          notifBatch.delete(notifDoc.ref);
+        }
+        await notifBatch.commit();
+      }
+    } catch {
+      // Non-blocking notification cleanup.
+    }
+
+    try {
+      const auditBatch = writeBatch(this.fb.db);
+      addPublisherAuditLogToBatch(auditBatch, this.fb.db, {
+        staff,
+        action: 'source_deleted',
+        targetType: 'source',
+        targetId: sourceId,
+        publisherId: source.publisherId,
+        details: `Deleted source "${source.title}" (${source.feedUrl})`,
+        nowMs: now,
+      });
+      await auditBatch.commit();
+    } catch {
+      // Non-blocking audit log write.
+    }
+
+    this.sourcesChangedSubject.next();
   }
 
   async syncSourceNow(sourceId: string): Promise<{

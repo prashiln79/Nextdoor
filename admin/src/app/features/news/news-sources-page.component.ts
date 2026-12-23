@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import type { Subscription } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -365,6 +366,16 @@ import {
                 >
                   {{ src.autoSyncEnabled ? 'Disable Cron' : 'Enable Cron' }}
                 </button>
+                <button
+                  mat-stroked-button
+                  color="warn"
+                  type="button"
+                  (click)="deleteSelectedSource(src)"
+                  [disabled]="deletingSourceId === src.id"
+                >
+                  <mat-icon>delete</mat-icon>
+                  {{ deletingSourceId === src.id ? 'Deleting...' : 'Delete' }}
+                </button>
               </div>
             </div>
 
@@ -624,10 +635,12 @@ import {
     `,
   ],
 })
-export class NewsSourcesPageComponent implements OnInit {
+export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   private readonly newsService = inject(AdminNewsService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
+  private sourcesChangedSub: Subscription | null = null;
+  private loadInFlight: Promise<void> | null = null;
 
   readonly categories = NEWS_CATEGORY_OPTIONS;
   readonly localityOptions = GOA_ASSIGNABLE_LOCALITIES;
@@ -721,41 +734,55 @@ export class NewsSourcesPageComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    this.sourcesChangedSub = this.newsService.sourcesChanged$.subscribe(() => {
+      void this.loadAll();
+    });
     await this.loadAll();
   }
 
+  ngOnDestroy(): void {
+    this.sourcesChangedSub?.unsubscribe();
+  }
+
   async loadAll(): Promise<void> {
+    if (this.loadInFlight) {
+      return this.loadInFlight;
+    }
     this.loading = true;
     this.cdr.detectChanges();
-    try {
-      const [pubs, srcs, contentTypes] = await Promise.all([
-        this.newsService.fetchPublishers(),
-        this.newsService.fetchSources(),
-        this.newsService.fetchContentTypes(),
-      ]);
-      this.publishers = pubs;
-      this.sources = srcs;
-      this.contentTypes = contentTypes;
-      if (!this.newPublisherId && pubs[0]) this.newPublisherId = pubs[0].id;
-      if (!this.manualPubId && pubs[0]) this.manualPubId = pubs[0].id;
-      if (this.selectedSource) {
-        const refreshed = srcs.find((s) => s.id === this.selectedSource?.id) ?? null;
-        if (!refreshed) {
-          this.selectedSource = null;
-        } else {
-          this.selectedSource = refreshed;
-          this.editIsActive = Boolean(refreshed.isActive);
-          this.editAutoSyncEnabled = Boolean(refreshed.autoSyncEnabled);
+    this.loadInFlight = (async () => {
+      try {
+        const [pubs, srcs, contentTypes] = await Promise.all([
+          this.newsService.fetchPublishers(),
+          this.newsService.fetchSources(),
+          this.newsService.fetchContentTypes(),
+        ]);
+        this.publishers = pubs;
+        this.sources = srcs;
+        this.contentTypes = contentTypes;
+        if (!this.newPublisherId && pubs[0]) this.newPublisherId = pubs[0].id;
+        if (!this.manualPubId && pubs[0]) this.manualPubId = pubs[0].id;
+        if (this.selectedSource) {
+          const refreshed = srcs.find((s) => s.id === this.selectedSource?.id) ?? null;
+          if (!refreshed) {
+            this.selectedSource = null;
+          } else {
+            this.selectedSource = refreshed;
+            this.editIsActive = Boolean(refreshed.isActive);
+            this.editAutoSyncEnabled = Boolean(refreshed.autoSyncEnabled);
+          }
         }
+      } catch (err) {
+        this.snack.open(err instanceof Error ? err.message : 'Failed loading sources', 'Close', {
+          duration: 4000,
+        });
+      } finally {
+        this.loading = false;
+        this.loadInFlight = null;
+        this.cdr.detectChanges();
       }
-    } catch (err) {
-      this.snack.open(err instanceof Error ? err.message : 'Failed loading sources', 'Close', {
-        duration: 4000,
-      });
-    } finally {
-      this.loading = false;
-      this.cdr.detectChanges();
-    }
+    })();
+    return this.loadInFlight;
   }
 
   selectSource(src: PublisherSource): void {
