@@ -1438,32 +1438,61 @@ export async function handleNewsAdminRoutes(params: {
 
     await firestoreDeleteDoc(saJson, 'publisherSources', sourceId);
     const now = Date.now();
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
-    if (pub && pub.id) {
-      const remaining = await firestoreQueryByField<PublisherSourceRecord>(
+    try {
+      const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
+      if (pub && pub.id) {
+        const remaining = await firestoreQueryByField<PublisherSourceRecord>(
+          saJson,
+          'publisherSources',
+          'publisherId',
+          source.publisherId,
+          500
+        );
+        const nextActiveFeed =
+          remaining.find((s) => s.isActive)?.feedUrl ?? remaining[0]?.feedUrl ?? null;
+        const currentFeedExists =
+          Boolean(pub.rssFeedUrl) && remaining.some((s) => s.feedUrl === pub.rssFeedUrl);
+        await firestorePatchDoc(saJson, 'publishers', source.publisherId, {
+          connectedSourcesCount: remaining.length,
+          ...(pub.rssFeedUrl === source.feedUrl || !currentFeedExists
+            ? { rssFeedUrl: nextActiveFeed }
+            : {}),
+          updatedAt: now,
+        });
+      }
+    } catch {
+      // Non-blocking: source deletion already succeeded.
+    }
+    try {
+      const notifs = await firestoreQueryByField<{ id: string }>(
         saJson,
-        'publisherSources',
-        'publisherId',
-        source.publisherId,
+        'publisherNotifications',
+        'sourceId',
+        sourceId,
         100
       );
-      const nextActiveFeed =
-        remaining.find((s) => s.isActive)?.feedUrl ?? remaining[0]?.feedUrl ?? null;
-      await firestorePatchDoc(saJson, 'publishers', source.publisherId, {
-        connectedSourcesCount: remaining.length,
-        rssFeedUrl: pub.rssFeedUrl === source.feedUrl ? nextActiveFeed : pub.rssFeedUrl,
-        updatedAt: now,
-      });
+      if (notifs.length > 0) {
+        await firestoreBatchDeleteDocs(
+          saJson,
+          notifs.map((n) => ({ collectionPath: 'publisherNotifications', docId: n.id }))
+        );
+      }
+    } catch {
+      // Non-blocking notification cleanup.
     }
-    await recordPublisherAuditLog(saJson, {
-      actorId: user.uid,
-      actorRole: 'admin',
-      action: 'source_deleted',
-      targetType: 'source',
-      targetId: sourceId,
-      publisherId: source.publisherId,
-      details: `Deleted source "${source.title}" (${source.feedUrl})`,
-    });
+    try {
+      await recordPublisherAuditLog(saJson, {
+        actorId: user.uid,
+        actorRole: 'admin',
+        action: 'source_deleted',
+        targetType: 'source',
+        targetId: sourceId,
+        publisherId: source.publisherId,
+        details: `Deleted source "${source.title}" (${source.feedUrl})`,
+      });
+    } catch {
+      // Non-blocking audit log write.
+    }
     return respond(200, { deleted: true, sourceId });
   }
 

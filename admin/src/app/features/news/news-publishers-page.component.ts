@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import type { Subscription } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -1095,10 +1096,12 @@ import {
     `,
   ],
 })
-export class NewsPublishersPageComponent implements OnInit {
+export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   private readonly newsService = inject(AdminNewsService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
+  private sourcesChangedSub: Subscription | null = null;
+  private loadInFlight: Promise<void> | null = null;
 
   publisherContentTypes: PublisherTypeOption[] = [];
   readonly publisherContentFormats = [
@@ -1237,40 +1240,58 @@ export class NewsPublishersPageComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    this.sourcesChangedSub = this.newsService.sourcesChanged$.subscribe(() => {
+      void this.loadAll();
+    });
     await this.loadAll();
   }
 
+  ngOnDestroy(): void {
+    this.sourcesChangedSub?.unsubscribe();
+  }
+
   async loadAll(): Promise<void> {
+    if (this.loadInFlight) {
+      return this.loadInFlight;
+    }
     this.loading = true;
     this.cdr.detectChanges();
-    try {
-      const [pubs, srcs, articles, settings, types, contentTypes] = await Promise.all([
-        this.newsService.fetchPublishers(),
-        this.newsService.fetchSources(),
-        this.newsService.fetchArticles(this.articleFetchLimit).catch(() => [] as NewsArticle[]),
-        this.newsService.fetchPublishingSettings(),
-        this.newsService.fetchPublisherTypes(),
-        this.newsService.fetchContentTypes(),
-      ]);
-      this.publishers = pubs;
-      this.sources = srcs;
-      this.articles = articles;
-      this.rebuildArticleStats();
-      this.globalPaused = settings.pauseAllAutoPublishing;
-      this.publisherTypes = types;
-      this.publisherContentTypes = contentTypes;
-      if (!this.publisherTypes.some((type) => type.id === this.wizType)) {
-        this.wizType = this.publisherTypes[0]?.id ?? 'other';
+    this.loadInFlight = (async () => {
+      try {
+        const [pubs, srcs, articles, settings, types, contentTypes] = await Promise.all([
+          this.newsService.fetchPublishers(),
+          this.newsService.fetchSources(),
+          this.newsService.fetchArticles(this.articleFetchLimit).catch(() => [] as NewsArticle[]),
+          this.newsService.fetchPublishingSettings(),
+          this.newsService.fetchPublisherTypes(),
+          this.newsService.fetchContentTypes(),
+        ]);
+        this.publishers = pubs;
+        this.sources = srcs;
+        this.articles = articles;
+        this.rebuildArticleStats();
+        this.globalPaused = settings.pauseAllAutoPublishing;
+        this.publisherTypes = types;
+        this.publisherContentTypes = contentTypes;
+        if (this.selectedPublisher) {
+          this.selectedPublisher =
+            pubs.find((p) => p.id === this.selectedPublisher!.id) ?? null;
+        }
+        if (!this.publisherTypes.some((type) => type.id === this.wizType)) {
+          this.wizType = this.publisherTypes[0]?.id ?? 'other';
+        }
+        this.applyFilters();
+      } catch (err) {
+        this.snack.open(err instanceof Error ? err.message : 'Failed loading publishers', 'Close', {
+          duration: 4000,
+        });
+      } finally {
+        this.loading = false;
+        this.loadInFlight = null;
+        this.cdr.detectChanges();
       }
-      this.applyFilters();
-    } catch (err) {
-      this.snack.open(err instanceof Error ? err.message : 'Failed loading publishers', 'Close', {
-        duration: 4000,
-      });
-    } finally {
-      this.loading = false;
-      this.cdr.detectChanges();
-    }
+    })();
+    return this.loadInFlight;
   }
 
   applyFilters(): void {
