@@ -745,9 +745,9 @@ import {
                       <div class="ok-text">Auto-publish ON</div>
                     }
                   </td>
-                  <td>{{ sourceCountFor(pub.id, pub.connectedSourcesCount) }}</td>
+                  <td>{{ sourceCountFor(pub.id) }}</td>
                   <td class="muted">{{ formatTime(pub.lastSuccessfulSyncAt) }}</td>
-                  <td>{{ pub.importedArticleCount ?? 0 }} / {{ pub.publishedArticleCount ?? 0 }}</td>
+                  <td>{{ importedCountFor(pub) }} / {{ publishedCountFor(pub) }}</td>
                   <td>
                     <span class="pill" [class.ok]="pub.isActive !== false && pub.status === 'active'" [class.warn]="pub.status === 'suspended'">
                       {{ pub.isActive === false ? 'disconnected' : pub.status }}
@@ -952,11 +952,22 @@ import {
         <mat-card class="sub-card stack">
           <h3>Connected Sources ({{ sourcesFor(sp.id).length }})</h3>
           @for (source of sourcesFor(sp.id); track source.id) {
-            <div class="row-item">
-              <strong>{{ source.title }}</strong>
-              <span class="pill">{{ (source.contentTypes ?? ['news']).join(', ') }}</span>
-              <span class="pill">{{ source.verificationStatus ?? 'pending' }}</span>
-              <div class="muted"><a [href]="source.feedUrl" target="_blank" rel="noopener noreferrer">{{ source.feedUrl }}</a> · {{ source.isActive ? 'Active' : 'Inactive' }}</div>
+            <div class="row-item row-between">
+              <div class="flex-1">
+                <strong>{{ source.title }}</strong>
+                <span class="pill">{{ (source.contentTypes ?? ['news']).join(', ') }}</span>
+                <span class="pill">{{ source.verificationStatus ?? 'pending' }}</span>
+                <div class="muted"><a [href]="source.feedUrl" target="_blank" rel="noopener noreferrer">{{ source.feedUrl }}</a> · {{ source.isActive ? 'Active' : 'Inactive' }}</div>
+              </div>
+              <button
+                mat-stroked-button
+                color="warn"
+                type="button"
+                (click)="deleteConnectedSource(source)"
+                [disabled]="deletingSourceId === source.id"
+              >
+                {{ deletingSourceId === source.id ? 'Deleting...' : 'Delete Source' }}
+              </button>
             </div>
           } @empty {
             <p class="muted">No sources connected yet. Manage integrations in Sources & Feeds.</p>
@@ -1121,8 +1132,12 @@ export class NewsPublishersPageComponent implements OnInit {
   savingContentType = false;
   newContentTypeLabel = '';
   deletingPublisherId: string | null = null;
+  deletingSourceId: string | null = null;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
+  articles: NewsArticle[] = [];
+  readonly articleFetchLimit = 500;
+  private articleStatsByPublisher = new Map<string, { imported: number; published: number }>();
   filteredPublishers: Publisher[] = [];
   pagedPublishers: Publisher[] = [];
 
@@ -1229,15 +1244,18 @@ export class NewsPublishersPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [pubs, srcs, settings, types, contentTypes] = await Promise.all([
+      const [pubs, srcs, articles, settings, types, contentTypes] = await Promise.all([
         this.newsService.fetchPublishers(),
         this.newsService.fetchSources(),
+        this.newsService.fetchArticles(this.articleFetchLimit).catch(() => [] as NewsArticle[]),
         this.newsService.fetchPublishingSettings(),
         this.newsService.fetchPublisherTypes(),
         this.newsService.fetchContentTypes(),
       ]);
       this.publishers = pubs;
       this.sources = srcs;
+      this.articles = articles;
+      this.rebuildArticleStats();
       this.globalPaused = settings.pauseAllAutoPublishing;
       this.publisherTypes = types;
       this.publisherContentTypes = contentTypes;
@@ -1335,13 +1353,60 @@ export class NewsPublishersPageComponent implements OnInit {
     this.pagedPublishers = this.filteredPublishers.slice(start, start + this.pageSize);
   }
 
-  sourceCountFor(pubId: string, fallback?: number): number {
-    const counted = this.sources.filter((s) => s.publisherId === pubId).length;
-    return counted || fallback || 0;
+  private rebuildArticleStats(): void {
+    const next = new Map<string, { imported: number; published: number }>();
+    for (const art of this.articles) {
+      if (!art.publisherId) continue;
+      const entry = next.get(art.publisherId) ?? { imported: 0, published: 0 };
+      entry.imported += 1;
+      if (art.publishingStatus === 'published' && !art.isWithdrawn) {
+        entry.published += 1;
+      }
+      next.set(art.publisherId, entry);
+    }
+    this.articleStatsByPublisher = next;
+  }
+
+  importedCountFor(pub: Publisher): number {
+    const live = this.articleStatsByPublisher.get(pub.id)?.imported ?? 0;
+    if (this.articles.length < this.articleFetchLimit) return live;
+    return Math.max(pub.importedArticleCount ?? 0, live);
+  }
+
+  publishedCountFor(pub: Publisher): number {
+    const live = this.articleStatsByPublisher.get(pub.id)?.published ?? 0;
+    if (this.articles.length < this.articleFetchLimit) return live;
+    return Math.max(pub.publishedArticleCount ?? 0, live);
+  }
+
+  sourceCountFor(pubId: string): number {
+    return this.sources.filter((s) => s.publisherId === pubId).length;
   }
 
   sourcesFor(pubId: string): PublisherSource[] {
     return this.sources.filter((source) => source.publisherId === pubId);
+  }
+
+  async deleteConnectedSource(source: PublisherSource): Promise<void> {
+    const confirmed = window.confirm(
+      `Delete source "${source.title}" (${source.feedUrl})? Imported articles will be preserved.`
+    );
+    if (!confirmed) return;
+    this.deletingSourceId = source.id;
+    this.cdr.detectChanges();
+    try {
+      await this.newsService.deleteSource(source.id);
+      this.sources = this.sources.filter((s) => s.id !== source.id);
+      this.snack.open(`Deleted source "${source.title}".`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed deleting source', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.deletingSourceId = null;
+      this.cdr.detectChanges();
+    }
   }
 
   step1Complete(): boolean {
