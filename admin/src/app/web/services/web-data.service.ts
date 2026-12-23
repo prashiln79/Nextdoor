@@ -89,6 +89,11 @@ export interface WebNewsItem {
   engagement?: { likeCount?: number; commentCount?: number; shareCount?: number };
 }
 
+export interface WebNewsCursor {
+  firestoreCursor: QueryDocumentSnapshot<DocumentData> | null;
+  queuedItems: WebNewsItem[];
+}
+
 export interface WebEventItem {
   id: string;
   title: string;
@@ -356,16 +361,23 @@ export class WebDataService {
     category?: string;
     localityId?: string;
     pageSize?: number;
-    cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    cursor?: WebNewsCursor | QueryDocumentSnapshot<DocumentData> | null;
     forceRefresh?: boolean;
   }): Promise<{
     items: WebNewsItem[];
-    cursor: QueryDocumentSnapshot<DocumentData> | null;
+    cursor: WebNewsCursor | null;
     hasMore: boolean;
   }> {
     const localityId = params.localityId ?? 'loc_in_ga';
     const scopeKey = `${localityId}:${params.category ?? 'all'}`;
-    if (!params.cursor && !params.forceRefresh) {
+    const cursorObj: WebNewsCursor | null =
+      params.cursor && 'queuedItems' in params.cursor
+        ? params.cursor
+        : params.cursor
+          ? { firestoreCursor: params.cursor, queuedItems: [] }
+          : null;
+
+    if (!cursorObj && !params.forceRefresh) {
       const cached = untracked(() => this.cacheState().newsByScope[scopeKey]);
       if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.news) {
         const now = Date.now();
@@ -384,25 +396,21 @@ export class WebDataService {
 
     await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
-    const ref = adminCollection(this.firebase.db, 'news');
-    let docs: QueryDocumentSnapshot<DocumentData>[] = [];
-
-    try {
-      const constraints = [
-        where('status', 'in', ['published', 'corrected']),
-        orderBy('sourcePublishedAt', 'desc'),
-        ...(params.cursor ? [startAfter(params.cursor)] : []),
-        limit(Math.max(pageSize * 3, 150)),
-      ];
-      const snap = await getDocs(query(ref, ...constraints));
-      docs = snap.docs;
-    } catch {
-      const fallback = await getDocs(
-        query(ref, orderBy('sourcePublishedAt', 'desc'), limit(180))
-      );
-      docs = fallback.docs;
+    if (cursorObj && cursorObj.queuedItems.length >= pageSize) {
+      const items = cursorObj.queuedItems.slice(0, pageSize);
+      const remaining = cursorObj.queuedItems.slice(pageSize);
+      const hasMore = remaining.length > 0 || cursorObj.firestoreCursor !== null;
+      return {
+        items,
+        cursor: hasMore
+          ? { firestoreCursor: cursorObj.firestoreCursor, queuedItems: remaining }
+          : null,
+        hasMore,
+      };
     }
 
+    const ref = adminCollection(this.firebase.db, 'news');
+    const fetchLimit = Math.max(pageSize * 3, 150);
     const activeNode = seedById.get(localityId);
     const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
     const localityNeedle = (activeNode?.name ?? '')
@@ -410,50 +418,94 @@ export class WebDataService {
       .replace(/\btown\b|\btaluka\b/g, '')
       .trim();
 
-    const now = Date.now();
-    const baseItems = docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
-      .filter((item) => {
-        if (item.isWithdrawn) return false;
-        if (isExpiredTimestamp(item.expiresAt, now)) return false;
-        if (item.status !== 'published' && item.status !== 'corrected') return false;
-        if (params.category && params.category !== 'all') {
-          if (params.category === 'local_news') {
-            return (
-              item.category === 'local_news' ||
-              (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
-            );
-          }
-          if (item.category !== params.category) return false;
-        }
-        return true;
-      });
+    let combinedPool = [...(cursorObj?.queuedItems ?? [])];
+    const seenIds = new Set(combinedPool.map((item) => item.id));
+    let nextFirestoreCursor = cursorObj?.firestoreCursor ?? null;
 
-    let items = baseItems;
-    if (localityId !== 'loc_in_ga') {
-      const localMatches = baseItems.filter((item) => {
-        const ancestors = item.localityAncestors ?? [];
-        const itemLocId = item.localityId ?? '';
-        const matchesId =
-          itemLocId === localityId ||
-          itemLocId === 'loc_in_ga' ||
-          ancestors.includes(localityId) ||
-          activeAncestors.has(itemLocId) ||
-          itemLocId.startsWith(`${localityId}_`);
-        if (matchesId) return true;
-        if (localityNeedle && localityNeedle.length >= 3) {
-          const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
-          return text.includes(localityNeedle);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let docs: QueryDocumentSnapshot<DocumentData>[] = [];
+      let hasMoreRemote = false;
+
+      try {
+        const constraints = [
+          where('status', 'in', ['published', 'corrected']),
+          orderBy('sourcePublishedAt', 'desc'),
+          ...(nextFirestoreCursor ? [startAfter(nextFirestoreCursor)] : []),
+          limit(fetchLimit),
+        ];
+        const snap = await getDocs(query(ref, ...constraints));
+        docs = snap.docs;
+        hasMoreRemote = docs.length >= fetchLimit;
+      } catch {
+        const fallback = await getDocs(
+          query(ref, orderBy('sourcePublishedAt', 'desc'), limit(200))
+        );
+        docs = fallback.docs;
+        hasMoreRemote = false;
+      }
+
+      const now = Date.now();
+      const baseItems = docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
+        .filter((item) => {
+          if (seenIds.has(item.id)) return false;
+          if (item.isWithdrawn) return false;
+          if (isExpiredTimestamp(item.expiresAt, now)) return false;
+          if (item.status !== 'published' && item.status !== 'corrected') return false;
+          if (params.category && params.category !== 'all') {
+            if (params.category === 'local_news') {
+              return (
+                item.category === 'local_news' ||
+                (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+              );
+            }
+            if (item.category !== params.category) return false;
+          }
+          return true;
+        });
+
+      let batchItems = baseItems;
+      if (localityId !== 'loc_in_ga') {
+        const localMatches = baseItems.filter((item) => {
+          const ancestors = item.localityAncestors ?? [];
+          const itemLocId = item.localityId ?? '';
+          const matchesId =
+            itemLocId === localityId ||
+            itemLocId === 'loc_in_ga' ||
+            ancestors.includes(localityId) ||
+            activeAncestors.has(itemLocId) ||
+            itemLocId.startsWith(`${localityId}_`);
+          if (matchesId) return true;
+          if (localityNeedle && localityNeedle.length >= 3) {
+            const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
+            return text.includes(localityNeedle);
+          }
+          return false;
+        });
+        if (localMatches.length > 0) {
+          batchItems = localMatches;
         }
-        return false;
-      });
-      if (localMatches.length > 0) {
-        items = localMatches;
+      }
+
+      const interleavedBatch = interleaveWebNewsByPublisher(batchItems);
+      for (const item of interleavedBatch) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          combinedPool.push(item);
+        }
+      }
+
+      nextFirestoreCursor = hasMoreRemote && docs.length > 0 ? docs[docs.length - 1] : null;
+      if (combinedPool.length >= pageSize || !nextFirestoreCursor) {
+        break;
       }
     }
-    items = interleaveWebNewsByPublisher(items).slice(0, pageSize);
 
-    if (!params.cursor) {
+    const items = combinedPool.slice(0, pageSize);
+    const remaining = combinedPool.slice(pageSize);
+    const hasMore = remaining.length > 0 || nextFirestoreCursor !== null;
+
+    if (!cursorObj) {
       this.store.dispatch(
         WebCacheActions.cacheNewsFeed({ scopeKey, items, fetchedAt: Date.now() })
       );
@@ -461,8 +513,10 @@ export class WebDataService {
 
     return {
       items,
-      cursor: docs.length > 0 ? docs[docs.length - 1] : null,
-      hasMore: docs.length >= Math.max(pageSize * 2, 30),
+      cursor: hasMore
+        ? { firestoreCursor: nextFirestoreCursor, queuedItems: remaining }
+        : null,
+      hasMore,
     };
   }
 
