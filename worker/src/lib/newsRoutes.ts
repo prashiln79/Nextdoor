@@ -133,6 +133,31 @@ async function syncPublisherDimensionDocs(
   }
 }
 
+async function adjustPublisherArticleCountsWorker(
+  saJson: string,
+  deltasByPublisher: Map<string, { importedDelta?: number; publishedDelta?: number }>,
+  nowMs: number
+): Promise<void> {
+  for (const [publisherId, delta] of deltasByPublisher.entries()) {
+    if (!publisherId || (!delta.importedDelta && !delta.publishedDelta)) continue;
+    try {
+      const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
+      if (!pub || !pub.id) continue;
+      await firestorePatchDoc(saJson, 'publishers', publisherId, {
+        ...(delta.importedDelta
+          ? { importedArticleCount: Math.max(0, (pub.importedArticleCount ?? 0) + delta.importedDelta) }
+          : {}),
+        ...(delta.publishedDelta
+          ? { publishedArticleCount: Math.max(0, (pub.publishedArticleCount ?? 0) + delta.publishedDelta) }
+          : {}),
+        updatedAt: nowMs,
+      });
+    } catch {
+      // Non-blocking counter reconciliation
+    }
+  }
+}
+
 async function applySingleArticleDecision(params: {
   saJson: string;
   user: VerifiedFirebaseUser;
@@ -343,6 +368,16 @@ async function applySingleArticleDecision(params: {
         updatedAt: now,
       });
     }
+  }
+
+  const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+  const isNowPublished = updated.publishingStatus === 'published' && !updated.isWithdrawn;
+  if (wasPublished !== isNowPublished && existing.publisherId) {
+    await adjustPublisherArticleCountsWorker(
+      params.saJson,
+      new Map([[existing.publisherId, { publishedDelta: isNowPublished ? 1 : -1 }]]),
+      now
+    );
   }
 
   await recordPublisherAuditLog(params.saJson, {
@@ -1572,6 +1607,20 @@ export async function handleNewsAdminRoutes(params: {
       );
     }
 
+    await adjustPublisherArticleCountsWorker(
+      saJson,
+      new Map([
+        [
+          pub.id,
+          {
+            importedDelta: 1,
+            publishedDelta: articleDoc.publishingStatus === 'published' ? 1 : 0,
+          },
+        ],
+      ]),
+      now
+    );
+
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: user.role === 'admin' ? 'admin' : 'moderator',
@@ -1613,6 +1662,7 @@ export async function handleNewsAdminRoutes(params: {
     const now = Date.now();
     const updated: NewsArticleRecord[] = [];
     const docsToCommit: Array<{ collectionPath: string; docId: string; data: object }> = [];
+    const pubDeltas = new Map<string, { publishedDelta: number }>();
 
     for (const existing of existingList) {
       if (!existing || !existing.id) continue;
@@ -1635,6 +1685,14 @@ export async function handleNewsAdminRoutes(params: {
               rejectionReason: body.note?.trim() || 'Rejected by moderator',
               updatedAt: now,
             };
+
+      const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+      const isNowPublished = nextDoc.publishingStatus === 'published' && !nextDoc.isWithdrawn;
+      if (wasPublished !== isNowPublished && existing.publisherId) {
+        const prev = pubDeltas.get(existing.publisherId) ?? { publishedDelta: 0 };
+        prev.publishedDelta += isNowPublished ? 1 : -1;
+        pubDeltas.set(existing.publisherId, prev);
+      }
 
       updated.push(nextDoc);
       docsToCommit.push({
@@ -1663,6 +1721,10 @@ export async function handleNewsAdminRoutes(params: {
 
     for (let i = 0; i < docsToCommit.length; i += 20) {
       await firestoreBatchSetDocs(saJson, docsToCommit.slice(i, i + 20));
+    }
+
+    if (pubDeltas.size > 0) {
+      await adjustPublisherArticleCountsWorker(saJson, pubDeltas, now);
     }
 
     if (updated.length > 0) {

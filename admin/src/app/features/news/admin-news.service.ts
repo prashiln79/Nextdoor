@@ -1224,35 +1224,10 @@ export class AdminNewsService {
       throw new Error('Source not found.');
     }
     const source = snap.data() as PublisherSource;
-    const pubRef = adminDoc(this.fb.db, 'publishers', source.publisherId);
-    const [pubSnap, pubSourcesSnap] = await Promise.all([
-      getDoc(pubRef),
-      getDocs(
-        query(
-          adminCollection(this.fb.db, 'publisherSources'),
-          where('publisherId', '==', source.publisherId),
-          limit(100)
-        )
-      ),
-    ]);
     const now = Date.now();
-    const remainingSources = pubSourcesSnap.docs
-      .filter((d) => d.id !== sourceId)
-      .map((d) => d.data() as PublisherSource);
 
     const batch = writeBatch(this.fb.db);
     batch.delete(srcRef);
-    if (pubSnap.exists()) {
-      const pub = pubSnap.data() as Publisher;
-      const nextActiveFeed =
-        remainingSources.find((s) => s.isActive)?.feedUrl ?? remainingSources[0]?.feedUrl ?? null;
-      batch.set(pubRef, {
-        ...pub,
-        connectedSourcesCount: remainingSources.length,
-        rssFeedUrl: pub.rssFeedUrl === source.feedUrl ? nextActiveFeed : pub.rssFeedUrl,
-        updatedAt: now,
-      });
-    }
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
       action: 'source_deleted',
@@ -1263,6 +1238,35 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+
+    try {
+      const pubRef = adminDoc(this.fb.db, 'publishers', source.publisherId);
+      const [pubSnap, pubSourcesSnap] = await Promise.all([
+        getDoc(pubRef),
+        getDocs(
+          query(
+            adminCollection(this.fb.db, 'publisherSources'),
+            where('publisherId', '==', source.publisherId),
+            limit(100)
+          )
+        ),
+      ]);
+      if (pubSnap.exists()) {
+        const pub = pubSnap.data() as Publisher;
+        const remainingSources = pubSourcesSnap.docs
+          .filter((d) => d.id !== sourceId)
+          .map((d) => d.data() as PublisherSource);
+        const nextActiveFeed =
+          remainingSources.find((s) => s.isActive)?.feedUrl ?? remainingSources[0]?.feedUrl ?? null;
+        await updateDoc(pubRef, {
+          connectedSourcesCount: remainingSources.length,
+          ...(pub.rssFeedUrl === source.feedUrl ? { rssFeedUrl: nextActiveFeed } : {}),
+          updatedAt: now,
+        });
+      }
+    } catch {
+      // Non-blocking: source deletion is already committed; stale publisher metadata must not roll it back.
+    }
   }
 
   async syncSourceNow(sourceId: string): Promise<{
@@ -1307,14 +1311,50 @@ export class AdminNewsService {
     return res.article;
   }
 
-  async fetchArticles(): Promise<NewsArticle[]> {
+  async fetchArticles(maxItems = 250): Promise<NewsArticle[]> {
     await requireStaffContext(this.fb);
     const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'newsArticles'), orderBy('importedAt', 'desc'), limit(250))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(250))));
+      query(adminCollection(this.fb.db, 'newsArticles'), orderBy('importedAt', 'desc'), limit(maxItems))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(maxItems))));
     return snap.docs
       .map((d) => d.data() as NewsArticle)
       .sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+  }
+
+  private async adjustPublisherArticleCounts(
+    deltasByPublisher: Map<string, { importedDelta?: number; publishedDelta?: number }>,
+    nowMs: number
+  ): Promise<void> {
+    for (const [publisherId, delta] of deltasByPublisher.entries()) {
+      if (!publisherId || (!delta.importedDelta && !delta.publishedDelta)) continue;
+      try {
+        const pubRef = adminDoc(this.fb.db, 'publishers', publisherId);
+        const pubSnap = await getDoc(pubRef);
+        if (!pubSnap.exists()) continue;
+        const pub = pubSnap.data() as Publisher;
+        await updateDoc(pubRef, {
+          ...(delta.importedDelta
+            ? {
+                importedArticleCount: Math.max(
+                  0,
+                  (pub.importedArticleCount ?? 0) + delta.importedDelta
+                ),
+              }
+            : {}),
+          ...(delta.publishedDelta
+            ? {
+                publishedArticleCount: Math.max(
+                  0,
+                  (pub.publishedArticleCount ?? 0) + delta.publishedDelta
+                ),
+              }
+            : {}),
+          updatedAt: nowMs,
+        });
+      } catch {
+        // Non-blocking: moderators may lack publisher update permission, and UI computes live counts.
+      }
+    }
   }
 
   private readonly seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
@@ -1590,6 +1630,14 @@ export class AdminNewsService {
     });
 
     await batch.commit();
+    const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+    const isNowPublished = updated.publishingStatus === 'published' && !updated.isWithdrawn;
+    if (wasPublished !== isNowPublished && existing.publisherId) {
+      await this.adjustPublisherArticleCounts(
+        new Map([[existing.publisherId, { publishedDelta: isNowPublished ? 1 : -1 }]]),
+        now
+      );
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return updated;
   }
@@ -1696,6 +1744,15 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+    const isNowPublished =
+      updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn;
+    if (wasPublished !== isNowPublished && existing.publisherId) {
+      await this.adjustPublisherArticleCounts(
+        new Map([[existing.publisherId, { publishedDelta: isNowPublished ? 1 : -1 }]]),
+        now
+      );
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
 
     return { alert, article: updatedArticle };
@@ -1739,6 +1796,7 @@ export class AdminNewsService {
     const actorRole: 'admin' | 'moderator' = staffRole === 'admin' ? 'admin' : 'moderator';
     const now = Date.now();
     const updatedArticles: NewsArticle[] = [];
+    const pubDeltas = new Map<string, { publishedDelta: number }>();
 
     // Direct Firestore writeBatch (<= 500 writes/commit, 0 Worker requests)
     const BATCH_LIMIT = 200; // 2 writes per approved article => 400 ops (< 500 Firestore max)
@@ -1775,6 +1833,14 @@ export class AdminNewsService {
                 updatedAt: now,
               };
 
+        const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+        const isNowPublished = nextDoc.publishingStatus === 'published' && !nextDoc.isWithdrawn;
+        if (wasPublished !== isNowPublished && existing.publisherId) {
+          const prev = pubDeltas.get(existing.publisherId) ?? { publishedDelta: 0 };
+          prev.publishedDelta += isNowPublished ? 1 : -1;
+          pubDeltas.set(existing.publisherId, prev);
+        }
+
         updatedArticles.push(nextDoc);
         batch.set(adminDoc(this.fb.db, 'newsArticles', nextDoc.id), nextDoc);
         if (action === 'approve_publish') {
@@ -1803,6 +1869,9 @@ export class AdminNewsService {
       }
     }
 
+    if (pubDeltas.size > 0) {
+      await this.adjustPublisherArticleCounts(pubDeltas, now);
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { count: updatedArticles.length, articles: updatedArticles };
   }
