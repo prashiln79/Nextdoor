@@ -90,6 +90,59 @@ export function sortNewsArticles(items: readonly NewsItem[]): NewsItem[] {
   });
 }
 
+/**
+ * Interleaves already-relevant news items across publishers (round-robin pass order,
+ * newest-first within each publisher and newest-publisher-first per pass) so one
+ * high-volume feed like Herald Goa never crowds every other publisher off page 1.
+ */
+export function interleaveNewsByPublisher<
+  T extends {
+    id: string;
+    publisherId?: string | null;
+    sourceName?: string | null;
+    publisherSnapshot?: { name?: string | null } | null;
+    sourcePublishedAt: number;
+    ingestedAt?: number;
+  },
+>(items: readonly T[]): T[] {
+  if (items.length <= 1) return [...items];
+
+  const sorted = [...items].sort((a, b) => {
+    const timeDiff =
+      (b.sourcePublishedAt || b.ingestedAt || 0) - (a.sourcePublishedAt || a.ingestedAt || 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  const byPublisher = new Map<string, T[]>();
+  for (const item of sorted) {
+    const key =
+      item.publisherId?.trim() ||
+      item.publisherSnapshot?.name?.trim().toLowerCase() ||
+      item.sourceName?.trim().toLowerCase() ||
+      `single:${item.id}`;
+    const bucket = byPublisher.get(key);
+    if (bucket) bucket.push(item);
+    else byPublisher.set(key, [item]);
+  }
+
+  const queues = Array.from(byPublisher.values());
+  const out: T[] = [];
+  let index = 0;
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const queue of queues) {
+      if (index < queue.length) {
+        out.push(queue[index]!);
+        if (index + 1 < queue.length) remaining = true;
+      }
+    }
+    index += 1;
+  }
+  return out;
+}
+
 export function formatNewsShareText(article: NewsItem): string {
   const sourcePart = article.sourceUrl ? `\nRead original: ${article.sourceUrl}` : '';
   return `${article.headline}\n— ${article.publisherSnapshot.name} (${article.localitySnapshot.name})${sourcePart}\n\nShared via Goa Connect`;
@@ -100,6 +153,7 @@ export function isNewsRelevantToLocality(
   activeLocalityId: string,
   activeAncestors: readonly string[]
 ): boolean {
+  if (activeLocalityId === 'loc_in_ga') return true;
   if (article.category === 'goa_news') return true;
   if (article.localityId === activeLocalityId) return true;
   if (article.localityAncestors.includes(activeLocalityId)) return true;
@@ -151,7 +205,7 @@ export function selectLocalCarouselNews(
   const active = sortNewsArticles(items.filter((item) => shouldShowNewsInPublicFeed(item)));
   const canonicalId = resolveCanonicalLocalityId(activeLocalityId);
   if (canonicalId === 'loc_in_ga') {
-    return active.slice(0, maxItems);
+    return interleaveNewsByPublisher(active).slice(0, maxItems);
   }
 
   const districtId = activeAncestors[2] && activeAncestors[2] !== canonicalId ? activeAncestors[2] : null;
@@ -181,12 +235,15 @@ export function selectLocalCarouselNews(
     }
   }
 
-  const localTaluka = [...exactAndChild, ...sameTaluka];
+  const localTaluka = [
+    ...interleaveNewsByPublisher(exactAndChild),
+    ...interleaveNewsByPublisher(sameTaluka),
+  ];
   if (localTaluka.length > 0) {
     return localTaluka.slice(0, maxItems);
   }
   if (sameDistrict.length > 0) {
-    return sameDistrict.slice(0, maxItems);
+    return interleaveNewsByPublisher(sameDistrict).slice(0, maxItems);
   }
-  return stateFallback.slice(0, maxItems);
+  return interleaveNewsByPublisher(stateFallback).slice(0, maxItems);
 }

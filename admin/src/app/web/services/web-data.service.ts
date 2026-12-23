@@ -74,6 +74,7 @@ export interface WebNewsItem {
   excerpt: string;
   category: NewsCategory | string;
   label?: string;
+  publisherId?: string;
   sourceName?: string;
   sourceUrl?: string;
   thumbnailUrl?: string | null;
@@ -113,6 +114,48 @@ export interface WebComment {
 const RECENT_SEARCHES_STORAGE_KEY = 'goa-connect-web-recent-searches';
 
 const seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+
+/**
+ * Interleaves web news items round-robin across publishers (newest-first within each publisher)
+ * so one high-volume feed never fills the entire page by itself.
+ */
+export function interleaveWebNewsByPublisher(items: readonly WebNewsItem[]): WebNewsItem[] {
+  if (items.length <= 1) return [...items];
+
+  const sorted = [...items].sort((a, b) => {
+    const timeDiff = (b.sourcePublishedAt || 0) - (a.sourcePublishedAt || 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  const byPublisher = new Map<string, WebNewsItem[]>();
+  for (const item of sorted) {
+    const key =
+      item.publisherId?.trim() ||
+      item.publisherSnapshot?.name?.trim().toLowerCase() ||
+      item.sourceName?.trim().toLowerCase() ||
+      `single:${item.id}`;
+    const bucket = byPublisher.get(key);
+    if (bucket) bucket.push(item);
+    else byPublisher.set(key, [item]);
+  }
+
+  const queues = Array.from(byPublisher.values());
+  const out: WebNewsItem[] = [];
+  let index = 0;
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const queue of queues) {
+      if (index < queue.length) {
+        out.push(queue[index]!);
+        if (index + 1 < queue.length) remaining = true;
+      }
+    }
+    index += 1;
+  }
+  return out;
+}
 
 @Injectable({ providedIn: 'root' })
 export class WebDataService {
@@ -349,13 +392,13 @@ export class WebDataService {
         where('status', 'in', ['published', 'corrected']),
         orderBy('sourcePublishedAt', 'desc'),
         ...(params.cursor ? [startAfter(params.cursor)] : []),
-        limit(Math.max(pageSize * 3, 100)),
+        limit(Math.max(pageSize * 3, 150)),
       ];
       const snap = await getDocs(query(ref, ...constraints));
       docs = snap.docs;
     } catch {
       const fallback = await getDocs(
-        query(ref, orderBy('sourcePublishedAt', 'desc'), limit(120))
+        query(ref, orderBy('sourcePublishedAt', 'desc'), limit(180))
       );
       docs = fallback.docs;
     }
@@ -408,7 +451,7 @@ export class WebDataService {
         items = localMatches;
       }
     }
-    items = items.slice(0, pageSize);
+    items = interleaveWebNewsByPublisher(items).slice(0, pageSize);
 
     if (!params.cursor) {
       this.store.dispatch(
