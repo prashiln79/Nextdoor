@@ -996,12 +996,13 @@ export async function fetchLocalNewsCarousel(
   const ancestors = getSeedLocalityAncestors(canonicalId);
 
   try {
+    const candidateLimit = Math.max(maxItems * 6, 40);
     const localQ = query(
       appCollection(db, 'news'),
       where('status', 'in', ['published', 'corrected']),
       where('localityAncestors', 'array-contains', canonicalId),
       orderBy('sourcePublishedAt', 'desc'),
-      limit(maxItems)
+      limit(candidateLimit)
     );
     const localSnap = await getDocs(localQ);
     const exactLocal = selectLocalCarouselNews(

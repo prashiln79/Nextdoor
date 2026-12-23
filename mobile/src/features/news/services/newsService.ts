@@ -28,15 +28,20 @@ import {
 } from '../../../shared';
 import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 import {
+  interleaveNewsByPublisher,
   isNewsRelevantToLocality,
   matchesLocalNewsFilter,
   shouldShowNewsInPublicFeed,
-  sortNewsArticles,
 } from './newsHelpers';
+
+export interface NewsFeedCursor {
+  firestoreCursor: QueryDocumentSnapshot<DocumentData> | null;
+  queuedItems: NewsItem[];
+}
 
 export interface NewsPageResult {
   items: NewsItem[];
-  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  lastDoc: NewsFeedCursor | null;
   hasMore: boolean;
   likedByNewsId: Record<string, boolean>;
 }
@@ -75,7 +80,7 @@ export async function fetchNewsFeedPage(params: {
   followedOnly?: boolean;
   followedPublisherIds?: readonly string[];
   userId?: string | null;
-  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+  cursor?: NewsFeedCursor | QueryDocumentSnapshot<DocumentData> | null;
   pageSize?: number;
 }): Promise<NewsPageResult> {
   const db = getFirebaseDb();
@@ -83,11 +88,37 @@ export async function fetchNewsFeedPage(params: {
   const followedSet = new Set(params.followedPublisherIds ?? []);
   const newsRef = appCollection(db, 'news');
 
+  const cursorObj: NewsFeedCursor | null =
+    params.cursor && 'queuedItems' in params.cursor
+      ? params.cursor
+      : params.cursor
+        ? { firestoreCursor: params.cursor, queuedItems: [] }
+        : null;
+
+  if (cursorObj && cursorObj.queuedItems.length >= pageSize) {
+    const items = cursorObj.queuedItems.slice(0, pageSize);
+    const remaining = cursorObj.queuedItems.slice(pageSize);
+    const likedByNewsId = await fetchLikedNewsIds(
+      params.userId,
+      items.map((item) => item.id)
+    );
+    return {
+      items,
+      lastDoc:
+        remaining.length > 0 || cursorObj.firestoreCursor
+          ? { firestoreCursor: cursorObj.firestoreCursor, queuedItems: remaining }
+          : null,
+      hasMore: remaining.length > 0 || Boolean(cursorObj.firestoreCursor),
+      likedByNewsId,
+    };
+  }
+
   const isLocalNewsTab = params.category === 'local_news';
-  const fetchLimit = isLocalNewsTab ? Math.max(pageSize + 30, 60) : pageSize + 5;
+  const fetchLimit = Math.max(pageSize * 6, 120);
+  const firestoreStartAfter = cursorObj?.firestoreCursor ?? null;
 
   let docs: QueryDocumentSnapshot<DocumentData>[] = [];
-  let hasMore = false;
+  let hasMoreRemote = false;
 
   try {
     const constraints = [
@@ -96,25 +127,27 @@ export async function fetchNewsFeedPage(params: {
         ? [where('category', '==', params.category)]
         : []),
       orderBy('sourcePublishedAt', 'desc'),
-      ...(params.cursor ? [startAfter(params.cursor)] : []),
+      ...(firestoreStartAfter ? [startAfter(firestoreStartAfter)] : []),
       limit(fetchLimit),
     ];
     const snap = await getDocs(query(newsRef, ...constraints));
     docs = snap.docs;
-    hasMore = docs.length > pageSize;
+    hasMoreRemote = docs.length >= fetchLimit;
   } catch (err) {
     if (!isMissingIndexError(err)) {
       throw err;
     }
     const fallbackSnap = await getDocs(
-      query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(150))
+      query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(200))
     );
     docs = fallbackSnap.docs;
-    hasMore = false;
+    hasMoreRemote = false;
   }
 
-  let items = docs
+  const seenIds = new Set((cursorObj?.queuedItems ?? []).map((item) => item.id));
+  let filteredBatch = docs
     .map((d) => d.data() as NewsItem)
+    .filter((item) => !seenIds.has(item.id))
     .filter((item) => shouldShowNewsInPublicFeed(item))
     .filter((item) => {
       if (params.category === 'all') return true;
@@ -128,25 +161,35 @@ export async function fetchNewsFeedPage(params: {
     });
 
   if (params.followedOnly) {
-    items = items.filter((item) => Boolean(item.publisherId && followedSet.has(item.publisherId)));
+    filteredBatch = filteredBatch.filter((item) =>
+      Boolean(item.publisherId && followedSet.has(item.publisherId))
+    );
   } else if (isLocalNewsTab) {
-    const localMatches = items.filter((item) =>
+    const localMatches = filteredBatch.filter((item) =>
       matchesLocalNewsFilter(item, params.localityId, params.localityAncestors)
     );
     if (localMatches.length > 0) {
-      items = localMatches;
+      filteredBatch = localMatches;
     }
   } else {
-    const localMatches = items.filter((item) =>
+    const localMatches = filteredBatch.filter((item) =>
       isNewsRelevantToLocality(item, params.localityId, params.localityAncestors)
     );
     if (localMatches.length > 0) {
-      items = localMatches;
+      filteredBatch = localMatches;
     }
   }
 
-  items = sortNewsArticles(items).slice(0, pageSize);
-  const lastDoc = docs.length > 0 ? docs[Math.min(docs.length - 1, pageSize - 1)] ?? null : null;
+  const combinedPool = [
+    ...(cursorObj?.queuedItems ?? []),
+    ...interleaveNewsByPublisher(filteredBatch),
+  ];
+  const items = combinedPool.slice(0, pageSize);
+  const remaining = combinedPool.slice(pageSize);
+  const nextFirestoreCursor =
+    hasMoreRemote && docs.length > 0 ? docs[docs.length - 1]! : null;
+  const hasMore = remaining.length > 0 || nextFirestoreCursor !== null;
+
   const likedByNewsId = await fetchLikedNewsIds(
     params.userId,
     items.map((item) => item.id)
@@ -154,7 +197,9 @@ export async function fetchNewsFeedPage(params: {
 
   return {
     items,
-    lastDoc,
+    lastDoc: hasMore
+      ? { firestoreCursor: nextFirestoreCursor, queuedItems: remaining }
+      : null,
     hasMore,
     likedByNewsId,
   };
