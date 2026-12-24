@@ -15,14 +15,25 @@ import {
   BUSINESS_CATEGORIES,
   CMS_CONTENT_TYPES,
   GOA_LOCALITIES_SEED,
+  MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
   NEWS_CATEGORIES,
   type BusinessCategory,
   type BusinessProfile,
   type CmsContentType,
+  type MarketplaceCategory,
+  type MarketplaceCondition,
+  type MarketplaceContactPreference,
+  type MarketplaceListing,
+  type MediaAttachment,
   type NewsCategory,
   type SupportedLanguage,
 } from '../../shared';
-import { buildLocalFavBusinessProfileLocal } from '../../core/services/admin-firestore-helpers';
+import {
+  buildLocalFavBusinessProfileLocal,
+  buildSeededMarketplaceListingLocal,
+} from '../../core/services/admin-firestore-helpers';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 import { AdminNewsService } from '../news/admin-news.service';
 
@@ -139,6 +150,13 @@ interface LocalFavJsonPreviewRow {
   profile: BusinessProfile | null;
 }
 
+interface MarketplaceJsonPreviewRow {
+  index: number;
+  valid: boolean;
+  error?: string;
+  listing: MarketplaceListing | null;
+}
+
 @Component({
   selector: 'app-initial-content-seeding-page',
   standalone: true,
@@ -226,16 +244,21 @@ interface LocalFavJsonPreviewRow {
               <mat-icon>download</mat-icon>
               Sample Local Faves JSON
             </button>
+            <button mat-stroked-button type="button" (click)="downloadSampleMarketplaceJson()">
+              <mat-icon>download</mat-icon>
+              Sample Marketplace JSON
+            </button>
             <button mat-button type="button" (click)="showJsonImport = false">Close</button>
           </div>
         </div>
 
-        <div class="form-grid" style="max-width: 340px;">
+        <div class="form-grid" style="max-width: 380px;">
           <mat-form-field appearance="outline">
             <mat-label>Import Target</mat-label>
             <mat-select [(ngModel)]="jsonImportMode" (selectionChange)="parseJsonInput()">
               <mat-option value="cms_content">CMS Launch Content (cmsContent)</mat-option>
               <mat-option value="local_faves">Local Faves Directory (businesses)</mat-option>
+              <mat-option value="marketplace">Marketplace Listings (marketplaceListings)</mat-option>
             </mat-select>
           </mat-form-field>
         </div>
@@ -370,18 +393,68 @@ interface LocalFavJsonPreviewRow {
               mat-stroked-button
               type="button"
               [disabled]="importing || activeValidJsonCount === 0"
-              (click)="importLocalFavJsonItems(false)"
+              (click)="importLocalFavJsonItems(false, false)"
             >
-              Import {{ activeValidJsonCount }} as Pending
+              Import {{ activeValidJsonCount }} as Pending (Unverified)
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="importing || activeValidJsonCount === 0"
+              (click)="importLocalFavJsonItems(true, false)"
+            >
+              Import &amp; Activate Only ({{ activeValidJsonCount }})
             </button>
             <button
               mat-flat-button
               color="primary"
               type="button"
               [disabled]="importing || activeValidJsonCount === 0 || !jsonConfirmVerified"
-              (click)="importLocalFavJsonItems(true)"
+              (click)="importLocalFavJsonItems(true, true)"
             >
               Import, Verify &amp; Activate ({{ activeValidJsonCount }})
+            </button>
+          </div>
+        }
+
+        @if (jsonImportMode === 'marketplace' && marketplaceJsonPreviewRows.length > 0) {
+          <div class="preview-list">
+            @for (row of marketplaceJsonPreviewRows; track row.index) {
+              <div class="row-item">
+                <div>
+                  <strong>#{{ row.index + 1 }} · {{ row.listing?.title || '(invalid entry)' }}</strong>
+                  <div class="muted small">
+                    @if (row.listing) {
+                      {{ formatCategoryLabel(row.listing.category) }} ·
+                      {{ row.listing.isFree ? 'Free' : '₹' + row.listing.priceInr }} ·
+                      {{ row.listing.localitySnapshot.name }}
+                    }
+                  </div>
+                  @if (!row.valid && row.error) {
+                    <div class="error-text small">{{ row.error }}</div>
+                  }
+                </div>
+                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
+                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                </span>
+              </div>
+            }
+          </div>
+
+          @if (importing) {
+            <mat-progress-bar mode="determinate" [value]="pct(jsonImportedCount, activeValidJsonCount)"></mat-progress-bar>
+            <div class="muted small">Importing {{ jsonImportedCount }} / {{ activeValidJsonCount }} Marketplace listings...</div>
+          }
+
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="importing || activeValidJsonCount === 0"
+              (click)="importMarketplaceJsonItems()"
+            >
+              Publish {{ activeValidJsonCount }} Marketplace Listings
             </button>
           </div>
         }
@@ -583,8 +656,16 @@ interface LocalFavJsonPreviewRow {
 
           <div class="form-grid">
             <mat-form-field appearance="outline">
-              <mat-label>Service Area / Address</mat-label>
-              <input matInput [(ngModel)]="localFavForm.serviceAreaText" placeholder="e.g. Tisk Ponda, Near Municipal Market" />
+              <mat-label>Service Area (e.g. Panaji &amp; Taleigao)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.serviceAreaText" placeholder="e.g. Tisk Ponda" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Public Address (Optional)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.address" placeholder="e.g. Shop 4, Near Municipal Market" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Services (Comma-separated)</mat-label>
+              <input matInput [(ngModel)]="localFavForm.servicesText" placeholder="e.g. Goan Thali, Catering, Takeaway" />
             </mat-form-field>
             <mat-form-field appearance="outline">
               <mat-label>Contact Phone (Optional)</mat-label>
@@ -694,6 +775,170 @@ interface LocalFavJsonPreviewRow {
       }
     </mat-card>
 
+    <!-- Marketplace Seeding (For Sale & Free) -->
+    <mat-card class="panel stack">
+      <div class="header-row" style="margin-bottom: 0;">
+        <div>
+          <h2>Marketplace Seeding · For Sale &amp; Free ({{ selectedLocalityName }})</h2>
+          <p class="muted small">
+            Seed INR &amp; Free community items directly into <code>marketplaceListings</code> for Web <code>/marketplace</code> &amp; Mobile Marketplace.
+          </p>
+        </div>
+        <div class="btn-row">
+          <span class="count-pill" [class.done]="activeMarketplaceCount > 0">
+            {{ activeMarketplaceCount }} active · {{ closedMarketplaceCount }} reserved/sold
+          </span>
+          <button mat-stroked-button type="button" (click)="openMarketplaceJsonImport()">
+            <mat-icon>upload_file</mat-icon>
+            Upload Marketplace JSON
+          </button>
+          <button mat-flat-button color="primary" type="button" (click)="startMarketplaceForm()">
+            <mat-icon>storefront</mat-icon>
+            {{ showMarketplaceForm ? 'Close Form' : 'Add Marketplace Item' }}
+          </button>
+        </div>
+      </div>
+
+      @if (!marketplaceEnabled) {
+        <div class="flag-warning">
+          <span>
+            <strong>Note:</strong> <code>featureFlags.marketplaceEnabled</code> is currently OFF in Application Settings.
+            Enable it to show seeded Marketplace items on Web &amp; Mobile.
+          </span>
+          <a mat-stroked-button routerLink="/dashboard/localities/settings">Open Feature Flags</a>
+        </div>
+      }
+
+      @if (showMarketplaceForm) {
+        <div class="local-fav-form stack">
+          <div class="form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Listing Title</mat-label>
+              <input matInput [(ngModel)]="marketplaceForm.title" placeholder="e.g. Teak Wood Dining Chair Set" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Category</mat-label>
+              <mat-select [(ngModel)]="marketplaceForm.category" [disabled]="marketplaceForm.isFree">
+                @for (cat of marketplaceCategories; track cat) {
+                  <mat-option [value]="cat">{{ formatCategoryLabel(cat) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Locality</mat-label>
+              <mat-select [(ngModel)]="marketplaceForm.localityId">
+                @for (loc of localityOptions; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          </div>
+
+          <div class="form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Price (INR ₹)</mat-label>
+              <input matInput type="number" min="0" [disabled]="marketplaceForm.isFree" [(ngModel)]="marketplaceForm.priceInr" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Original MRP ₹ (Optional for % discount)</mat-label>
+              <input matInput type="number" min="0" [disabled]="marketplaceForm.isFree" [(ngModel)]="marketplaceForm.originalPriceInr" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Condition</mat-label>
+              <mat-select [(ngModel)]="marketplaceForm.condition">
+                @for (cond of marketplaceConditions; track cond) {
+                  <mat-option [value]="cond">{{ formatCategoryLabel(cond) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Contact Preference</mat-label>
+              <mat-select [(ngModel)]="marketplaceForm.contactPreference">
+                @for (cp of marketplaceContactPreferences; track cp) {
+                  <mat-option [value]="cp">{{ formatCategoryLabel(cp) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          </div>
+
+          <div class="form-grid">
+            <div class="stack">
+              <mat-form-field appearance="outline">
+                <mat-label>Product Photo URL (Optional)</mat-label>
+                <input matInput [(ngModel)]="marketplaceForm.imageUrl" placeholder="https://..." />
+              </mat-form-field>
+              <input type="file" accept="image/jpeg,image/png,image/webp" [disabled]="uploadingMarketplaceImage" (change)="onMarketplaceImageSelected($event)" />
+            </div>
+            <mat-form-field appearance="outline">
+              <mat-label>Seller Display Label</mat-label>
+              <input matInput [(ngModel)]="marketplaceForm.sellerName" placeholder="Goa Connect Local Seller" />
+            </mat-form-field>
+          </div>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Item Description</mat-label>
+            <textarea matInput rows="2" [(ngModel)]="marketplaceForm.description" placeholder="Dimensions, condition, pickup neighbourhood notes..."></textarea>
+          </mat-form-field>
+
+          <div class="checks">
+            <mat-checkbox [(ngModel)]="marketplaceForm.isFree">Give away for Free (₹0)</mat-checkbox>
+          </div>
+
+          <div class="btn-row">
+            <button mat-flat-button color="primary" type="button" [disabled]="saving || uploadingMarketplaceImage" (click)="saveMarketplaceListing()">
+              Publish Seeded Listing (30d Expiry)
+            </button>
+          </div>
+        </div>
+      }
+
+      <div class="header-row" style="margin-bottom: 0;">
+        <span class="muted small">Showing {{ filteredMarketplaceListings.length }} Marketplace items in {{ selectedLocalityName }}</span>
+        <mat-form-field appearance="outline" style="width: 180px;">
+          <mat-label>Filter Status</mat-label>
+          <mat-select [(ngModel)]="marketplaceFilterStatus" (selectionChange)="applyMarketplaceFilter()">
+            <mat-option value="">All Statuses</mat-option>
+            <mat-option value="active">active</mat-option>
+            <mat-option value="reserved">reserved</mat-option>
+            <mat-option value="sold">sold</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+
+      @for (item of filteredMarketplaceListings; track item.id) {
+        <div class="row-item">
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            @if (item.media.length > 0 && item.media[0].url) {
+              <img [src]="item.media[0].url" [alt]="item.title" class="biz-thumb" />
+            }
+            <div>
+              <strong>{{ item.title }}</strong>
+              <span class="count-pill done" style="margin-left: 6px;">
+                {{ item.isFree ? 'Free' : '₹' + item.priceInr }}
+              </span>
+              <span class="count-pill" style="margin-left: 6px;">{{ item.status }}</span>
+              <div class="muted small">
+                {{ formatCategoryLabel(item.category) }} · {{ item.localitySnapshot.name }} · {{ item.sellerSnapshot.displayName }}
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            @if (item.status === 'active') {
+              <button mat-stroked-button type="button" (click)="setMarketplaceStatus(item, 'reserved')">Reserved</button>
+              <button mat-stroked-button type="button" (click)="setMarketplaceStatus(item, 'sold')">Mark Sold</button>
+            } @else {
+              <button mat-stroked-button type="button" (click)="setMarketplaceStatus(item, 'active', true)">Renew 30d</button>
+            }
+            <button mat-button color="warn" type="button" (click)="removeMarketplaceItem(item)">Delete</button>
+          </div>
+        </div>
+      } @empty {
+        <p class="muted">
+          No Marketplace items seeded for {{ selectedLocalityName }} yet. Use "Add Marketplace Item" or "Upload Marketplace JSON" above.
+        </p>
+      }
+    </mat-card>
+
     <!-- Launch Content Inventory for Selected Locality -->
     <mat-card class="panel stack">
       <div class="header-row" style="margin-bottom: 0;">
@@ -794,6 +1039,9 @@ export class InitialContentSeedingPageComponent implements OnInit {
   readonly allContentTypes = CMS_CONTENT_TYPES;
   readonly feedCategories = NEWS_CATEGORIES;
   readonly businessCategories = BUSINESS_CATEGORIES;
+  readonly marketplaceCategories = MARKETPLACE_CATEGORIES;
+  readonly marketplaceConditions = MARKETPLACE_CONDITIONS;
+  readonly marketplaceContactPreferences = MARKETPLACE_CONTACT_PREFERENCES;
   readonly localityOptions = GOA_LOCALITIES_SEED.filter(
     (l) =>
       l.level === 'state' ||
@@ -806,28 +1054,36 @@ export class InitialContentSeedingPageComponent implements OnInit {
   loading = false;
   saving = false;
   uploadingLocalFavImage = false;
+  uploadingMarketplaceImage = false;
   showQuickForm = false;
   showLocalFavForm = false;
+  showMarketplaceForm = false;
   showJsonImport = false;
   importing = false;
-  jsonImportMode: 'cms_content' | 'local_faves' = 'cms_content';
+  jsonImportMode: 'cms_content' | 'local_faves' | 'marketplace' = 'cms_content';
   jsonFileName = '';
   jsonRawInput = '';
   jsonParseError = '';
   jsonPreviewRows: JsonImportPreviewRow[] = [];
   localFavJsonPreviewRows: LocalFavJsonPreviewRow[] = [];
+  marketplaceJsonPreviewRows: MarketplaceJsonPreviewRow[] = [];
   jsonConfirmVerified = false;
   jsonImportedCount = 0;
 
   filterType = '';
   filterState = '';
   businessFilterStatus = '';
+  marketplaceFilterStatus = '';
   businessesEnabled = false;
+  marketplaceEnabled = false;
 
   cmsItems: Record<string, unknown>[] = [];
   businesses: BusinessProfile[] = [];
   scopedBusinesses: BusinessProfile[] = [];
   filteredBusinesses: BusinessProfile[] = [];
+  marketplaceListings: MarketplaceListing[] = [];
+  scopedMarketplaceListings: MarketplaceListing[] = [];
+  filteredMarketplaceListings: MarketplaceListing[] = [];
   sourcedNewsCount = 0;
   cmsEventsCount = 0;
   scopedItems: Record<string, unknown>[] = [];
@@ -838,6 +1094,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
     category: BusinessCategory;
     localityId: string;
     serviceAreaText: string;
+    address: string;
+    servicesText: string;
     contactPhone: string;
     openingHours: string;
     websiteUrl: string;
@@ -850,6 +1108,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
     category: 'restaurants',
     localityId: 'loc_in_ga_sg_ponda',
     serviceAreaText: '',
+    address: '',
+    servicesText: '',
     contactPhone: '',
     openingHours: '',
     websiteUrl: '',
@@ -857,6 +1117,34 @@ export class InitialContentSeedingPageComponent implements OnInit {
     logoUrl: '',
     description: '',
     isVerified: true,
+  };
+
+  marketplaceForm: {
+    title: string;
+    category: MarketplaceCategory;
+    localityId: string;
+    priceInr: number;
+    originalPriceInr: number | null;
+    isFree: boolean;
+    condition: MarketplaceCondition;
+    contactPreference: MarketplaceContactPreference;
+    sellerName: string;
+    imageUrl: string;
+    media: MediaAttachment[];
+    description: string;
+  } = {
+    title: '',
+    category: 'furniture',
+    localityId: 'loc_in_ga_sg_ponda',
+    priceInr: 500,
+    originalPriceInr: null,
+    isFree: false,
+    condition: 'good',
+    contactPreference: 'in_app_inquiry',
+    sellerName: 'Goa Connect Local Seller',
+    imageUrl: '',
+    media: [],
+    description: '',
   };
 
   bucketStats: Array<{
@@ -913,16 +1201,21 @@ export class InitialContentSeedingPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [cmsList, articles, eventsRes, businessesList, bizEnabled] = await Promise.all([
-        this.cms.fetchContentList(),
-        this.newsService.fetchArticles().catch(() => []),
-        this.cms.fetchEvents().catch(() => ({ series: [], occurrences: [] })),
-        this.cms.fetchBusinessesForCms(250).catch(() => []),
-        this.cms.fetchBusinessesEnabledFlag().catch(() => false),
-      ]);
+      const [cmsList, articles, eventsRes, businessesList, bizEnabled, mktList, mktEnabled] =
+        await Promise.all([
+          this.cms.fetchContentList(),
+          this.newsService.fetchArticles().catch(() => []),
+          this.cms.fetchEvents().catch(() => ({ series: [], occurrences: [] })),
+          this.cms.fetchBusinessesForCms(250).catch(() => []),
+          this.cms.fetchBusinessesEnabledFlag().catch(() => false),
+          this.cms.fetchMarketplaceListingsForCms(250).catch(() => []),
+          this.cms.fetchMarketplaceEnabledFlag().catch(() => false),
+        ]);
       this.cmsItems = cmsList;
       this.businesses = businessesList;
       this.businessesEnabled = bizEnabled;
+      this.marketplaceListings = mktList;
+      this.marketplaceEnabled = mktEnabled;
       this.sourcedNewsCount = articles.filter((a) =>
         this.matchesSelectedLocality(a.localityIds ?? [])
       ).length;
@@ -986,8 +1279,16 @@ export class InitialContentSeedingPageComponent implements OnInit {
           : [b.localityId]
       )
     );
+    this.scopedMarketplaceListings = this.marketplaceListings.filter((item) =>
+      this.matchesSelectedLocality(
+        Array.isArray(item.localityAncestors) && item.localityAncestors.length > 0
+          ? item.localityAncestors
+          : [item.localityId]
+      )
+    );
     this.applyListFilter();
     this.applyBusinessFilter();
+    this.applyMarketplaceFilter();
   }
 
   get activeBusinessesCount(): number {
@@ -998,9 +1299,25 @@ export class InitialContentSeedingPageComponent implements OnInit {
     return this.scopedBusinesses.filter((b) => b.status === 'pending').length;
   }
 
+  get activeMarketplaceCount(): number {
+    return this.scopedMarketplaceListings.filter((i) => i.status === 'active').length;
+  }
+
+  get closedMarketplaceCount(): number {
+    return this.scopedMarketplaceListings.filter(
+      (i) => i.status === 'reserved' || i.status === 'sold'
+    ).length;
+  }
+
   applyBusinessFilter(): void {
     this.filteredBusinesses = this.scopedBusinesses.filter((b) =>
       this.businessFilterStatus ? b.status === this.businessFilterStatus : true
+    );
+  }
+
+  applyMarketplaceFilter(): void {
+    this.filteredMarketplaceListings = this.scopedMarketplaceListings.filter((item) =>
+      this.marketplaceFilterStatus ? item.status === this.marketplaceFilterStatus : true
     );
   }
 
@@ -1085,21 +1402,29 @@ export class InitialContentSeedingPageComponent implements OnInit {
   }
 
   get activePreviewCount(): number {
-    return this.jsonImportMode === 'local_faves'
-      ? this.localFavJsonPreviewRows.length
-      : this.jsonPreviewRows.length;
+    if (this.jsonImportMode === 'local_faves') return this.localFavJsonPreviewRows.length;
+    if (this.jsonImportMode === 'marketplace') return this.marketplaceJsonPreviewRows.length;
+    return this.jsonPreviewRows.length;
   }
 
   get activeValidJsonCount(): number {
-    return this.jsonImportMode === 'local_faves'
-      ? this.localFavJsonPreviewRows.filter((r) => r.valid).length
-      : this.jsonPreviewRows.filter((r) => r.valid).length;
+    if (this.jsonImportMode === 'local_faves') {
+      return this.localFavJsonPreviewRows.filter((r) => r.valid).length;
+    }
+    if (this.jsonImportMode === 'marketplace') {
+      return this.marketplaceJsonPreviewRows.filter((r) => r.valid).length;
+    }
+    return this.jsonPreviewRows.filter((r) => r.valid).length;
   }
 
   get activeInvalidJsonCount(): number {
-    return this.jsonImportMode === 'local_faves'
-      ? this.localFavJsonPreviewRows.filter((r) => !r.valid).length
-      : this.jsonPreviewRows.filter((r) => !r.valid).length;
+    if (this.jsonImportMode === 'local_faves') {
+      return this.localFavJsonPreviewRows.filter((r) => !r.valid).length;
+    }
+    if (this.jsonImportMode === 'marketplace') {
+      return this.marketplaceJsonPreviewRows.filter((r) => !r.valid).length;
+    }
+    return this.jsonPreviewRows.filter((r) => !r.valid).length;
   }
 
   toggleJsonImport(): void {
@@ -1115,6 +1440,16 @@ export class InitialContentSeedingPageComponent implements OnInit {
     this.jsonParseError = '';
     this.jsonPreviewRows = [];
     this.localFavJsonPreviewRows = [];
+    this.marketplaceJsonPreviewRows = [];
+  }
+
+  openMarketplaceJsonImport(): void {
+    this.jsonImportMode = 'marketplace';
+    this.showJsonImport = true;
+    this.jsonParseError = '';
+    this.jsonPreviewRows = [];
+    this.localFavJsonPreviewRows = [];
+    this.marketplaceJsonPreviewRows = [];
   }
 
   startLocalFavForm(): void {
@@ -1125,6 +1460,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
         category: 'restaurants',
         localityId: this.selectedLocalityId,
         serviceAreaText: '',
+        address: '',
+        servicesText: '',
         contactPhone: '',
         openingHours: '',
         websiteUrl: '',
@@ -1134,6 +1471,127 @@ export class InitialContentSeedingPageComponent implements OnInit {
         isVerified: true,
       };
     }
+  }
+
+  startMarketplaceForm(): void {
+    this.showMarketplaceForm = !this.showMarketplaceForm;
+    if (this.showMarketplaceForm) {
+      this.marketplaceForm = {
+        title: '',
+        category: 'furniture',
+        localityId: this.selectedLocalityId,
+        priceInr: 500,
+        originalPriceInr: null,
+        isFree: false,
+        condition: 'good',
+        contactPreference: 'in_app_inquiry',
+        sellerName: 'Goa Connect Local Seller',
+        imageUrl: '',
+        media: [],
+        description: '',
+      };
+    }
+  }
+
+  async onMarketplaceImageSelected(evt: Event): Promise<void> {
+    const input = evt.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.uploadingMarketplaceImage = true;
+    try {
+      const entityId = `mkt_${Date.now().toString(36)}`;
+      const media = await this.cms.uploadCmsMediaAttachmentToR2(file, 'marketplace_image', entityId);
+      this.marketplaceForm.imageUrl = media.url;
+      this.marketplaceForm.media = [media];
+      this.snack.open('Marketplace photo uploaded to Cloudflare R2.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Upload failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.uploadingMarketplaceImage = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async saveMarketplaceListing(): Promise<void> {
+    this.saving = true;
+    try {
+      await this.cms.saveSeededMarketplaceListing({
+        ...this.marketplaceForm,
+        status: 'active',
+      });
+      this.snack.open('Seeded Marketplace listing published!', 'OK', { duration: 3500 });
+      this.showMarketplaceForm = false;
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed to save Marketplace item', 'Close', {
+        duration: 5000,
+      });
+    } finally {
+      this.saving = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async setMarketplaceStatus(
+    item: MarketplaceListing,
+    status: 'active' | 'reserved' | 'sold',
+    renewExpiry = false
+  ): Promise<void> {
+    try {
+      await this.cms.updateSeededMarketplaceStatus(item.id, status, renewExpiry);
+      this.snack.open(`Updated ${item.title} (${status}).`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
+        duration: 4500,
+      });
+    }
+  }
+
+  async removeMarketplaceItem(item: MarketplaceListing): Promise<void> {
+    try {
+      await this.cms.deleteSeededMarketplaceListing(item.id);
+      this.snack.open(`Deleted ${item.title}.`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', {
+        duration: 4500,
+      });
+    }
+  }
+
+  downloadSampleMarketplaceJson(): void {
+    const sample = [
+      {
+        title: `Teak Wood Study Table (${this.selectedLocalityName})`,
+        category: 'furniture',
+        description: 'Well-maintained solid teak table available for local pickup.',
+        priceInr: 3500,
+        originalPriceInr: 5000,
+        isFree: false,
+        condition: 'good',
+        contactPreference: 'in_app_inquiry',
+        localityId: this.selectedLocalityId,
+      },
+      {
+        title: `Terracotta Garden Pots Set of 4`,
+        category: 'free_items',
+        description: 'Clean clay pots for balcony gardening, pickup near market.',
+        priceInr: 0,
+        isFree: true,
+        condition: 'good',
+        localityId: this.selectedLocalityId,
+      },
+    ];
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `goa-connect-marketplace-${this.selectedLocalityId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async onLocalFavImageSelected(evt: Event, field: 'coverUrl' | 'logoUrl'): Promise<void> {
@@ -1160,6 +1618,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
     try {
       await this.cms.saveLocalFavBusiness({
         ...this.localFavForm,
+        services: this.localFavForm.servicesText,
         activateNow,
         verifyNow: this.localFavForm.isVerified,
       });
@@ -1301,6 +1760,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
     this.jsonParseError = '';
     this.jsonPreviewRows = [];
     this.localFavJsonPreviewRows = [];
+    this.marketplaceJsonPreviewRows = [];
     const raw = this.jsonRawInput.trim();
     if (!raw) {
       this.jsonParseError = 'Paste JSON or select a .json file first.';
@@ -1340,13 +1800,23 @@ export class InitialContentSeedingPageComponent implements OnInit {
         firstObj['contentType'] === 'local_fav' ||
         firstObj['contentType'] === 'business' ||
         firstObj['type'] === 'local_fav');
+    const looksLikeMarketplace =
+      firstObj &&
+      typeof firstObj['title'] === 'string' &&
+      (firstObj['priceInr'] !== undefined || firstObj['isFree'] !== undefined);
     if (looksLikeLocalFav) {
       this.jsonImportMode = 'local_faves';
+    } else if (looksLikeMarketplace) {
+      this.jsonImportMode = 'marketplace';
     }
 
     if (this.jsonImportMode === 'local_faves') {
       this.localFavJsonPreviewRows = list.map((entry, index) =>
         this.normalizeLocalFavJsonRow(entry, index)
+      );
+    } else if (this.jsonImportMode === 'marketplace') {
+      this.marketplaceJsonPreviewRows = list.map((entry, index) =>
+        this.normalizeMarketplaceJsonRow(entry, index)
       );
     } else {
       this.jsonPreviewRows = list.map((entry, index) => this.normalizeJsonRow(entry, index));
@@ -1371,6 +1841,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
         category: obj['category'] ?? 'local_professionals',
         description: obj['description'] ?? obj['summary'],
         serviceAreaText: obj['serviceAreaText'] ?? obj['address'],
+        address: obj['address'],
+        services: obj['services'],
         localityId,
         contactPhone: obj['contactPhone'] ?? obj['phone'],
         websiteUrl: obj['websiteUrl'],
@@ -1391,7 +1863,41 @@ export class InitialContentSeedingPageComponent implements OnInit {
     }
   }
 
-  async importLocalFavJsonItems(activateNow: boolean): Promise<void> {
+  private normalizeMarketplaceJsonRow(entry: unknown, index: number): MarketplaceJsonPreviewRow {
+    const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const localityId =
+      typeof obj['localityId'] === 'string' && obj['localityId'].trim()
+        ? obj['localityId'].trim()
+        : this.selectedLocalityId;
+    try {
+      const listing = buildSeededMarketplaceListingLocal({
+        id: typeof obj['id'] === 'string' ? obj['id'] : undefined,
+        sellerId: 'staff_preview',
+        sellerName: typeof obj['sellerName'] === 'string' ? obj['sellerName'] : 'Goa Connect Local Seller',
+        title: obj['title'],
+        description: obj['description'],
+        category: obj['category'] ?? 'household',
+        priceInr: obj['priceInr'],
+        originalPriceInr: obj['originalPriceInr'],
+        isFree: obj['isFree'],
+        condition: obj['condition'],
+        contactPreference: obj['contactPreference'],
+        localityId,
+        imageUrl: obj['imageUrl'],
+        status: obj['status'],
+      });
+      return { index, valid: true, listing };
+    } catch (err) {
+      return {
+        index,
+        valid: false,
+        error: err instanceof Error ? err.message : 'Invalid marketplace entry',
+        listing: null,
+      };
+    }
+  }
+
+  async importLocalFavJsonItems(activateNow: boolean, verifyNow = false): Promise<void> {
     const validRows = this.localFavJsonPreviewRows.filter((r) => r.valid && r.profile);
     if (validRows.length === 0) return;
 
@@ -1411,6 +1917,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
             category: p.category,
             description: p.description,
             serviceAreaText: p.serviceAreaText,
+            address: p.address,
+            services: p.services,
             localityId: p.localityId,
             contactPhone: p.contactPhone,
             websiteUrl: p.websiteUrl,
@@ -1418,7 +1926,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
             logoUrl: p.logoUrl,
             coverUrl: p.coverUrl,
             activateNow,
-            verifyNow: activateNow,
+            verifyNow: verifyNow && (p.isVerified || this.jsonConfirmVerified),
           });
           succeeded += 1;
         } catch {
@@ -1439,6 +1947,60 @@ export class InitialContentSeedingPageComponent implements OnInit {
         this.jsonFileName = '';
         this.localFavJsonPreviewRows = [];
         this.jsonConfirmVerified = false;
+      }
+      await this.loadAll();
+    } finally {
+      this.importing = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async importMarketplaceJsonItems(): Promise<void> {
+    const validRows = this.marketplaceJsonPreviewRows.filter((r) => r.valid && r.listing);
+    if (validRows.length === 0) return;
+
+    this.importing = true;
+    this.jsonImportedCount = 0;
+    let succeeded = 0;
+    let failed = 0;
+    this.cdr.detectChanges();
+
+    try {
+      for (const row of validRows) {
+        const l = row.listing!;
+        try {
+          await this.cms.saveSeededMarketplaceListing({
+            id: l.id,
+            title: l.title,
+            description: l.description,
+            category: l.category,
+            priceInr: l.priceInr,
+            originalPriceInr: l.originalPriceInr,
+            isFree: l.isFree,
+            condition: l.condition,
+            contactPreference: l.contactPreference,
+            localityId: l.localityId,
+            media: l.media,
+            status: l.status,
+          });
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+        this.jsonImportedCount += 1;
+        this.cdr.detectChanges();
+      }
+
+      this.snack.open(
+        `Marketplace JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        'OK',
+        { duration: 4500 }
+      );
+      if (failed === 0) {
+        this.showJsonImport = false;
+        this.jsonRawInput = '';
+        this.jsonFileName = '';
+        this.marketplaceJsonPreviewRows = [];
       }
       await this.loadAll();
     } finally {

@@ -22,6 +22,7 @@ import {
   assertSafeExternalHttpUrl,
   buildAiEditorialSuggestionLocal,
   buildLocalFavBusinessProfileLocal,
+  buildSeededMarketplaceListingLocal,
   buildMobileAlertProjectionLocal,
   buildMobileNewsProjectionLocal,
   buildMobilePostProjectionLocal,
@@ -43,6 +44,7 @@ import {
   CMS_ROLE_DESCRIPTIONS,
   CMS_ROLE_LABELS,
   CMS_ROLE_PERMISSIONS,
+  computeDefaultListingExpiry,
   mapCmsRoleToLegacyUserRole,
   type BusinessProfile,
   type CmsAdminUserRecord,
@@ -55,6 +57,8 @@ import {
   type CmsWorkflowState,
   type Locality,
   type LocationAliasRecord,
+  type MarketplaceListing,
+  type MediaAttachment,
   type SupportedLanguage,
 } from '../../shared';
 
@@ -717,14 +721,14 @@ export class CmsFoundationService {
 
   async uploadCmsImageToR2(
     file: File,
-    scope: 'event_image' | 'news_image' | 'business_image',
+    scope: 'event_image' | 'news_image' | 'business_image' | 'marketplace_image',
     entityId: string
   ): Promise<string> {
     await requireStaffContext(this.fb, {
       permission:
         scope === 'event_image'
           ? 'manage_events'
-          : scope === 'business_image'
+          : scope === 'business_image' || scope === 'marketplace_image'
             ? 'moderate_community'
             : 'edit_content',
     });
@@ -763,6 +767,54 @@ export class CmsFoundationService {
       throw new Error('Uploaded image did not return a public CDN URL.');
     }
     return presign.publicUrl;
+  }
+
+  async uploadCmsMediaAttachmentToR2(
+    file: File,
+    scope: 'business_image' | 'marketplace_image',
+    entityId: string
+  ): Promise<MediaAttachment> {
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const allowedMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const mimeType = file.type.toLowerCase();
+    if (!allowedMime.includes(mimeType)) {
+      throw new Error('Only JPG, PNG, and WEBP images are supported.');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('Image size must be 10 MB or smaller.');
+    }
+    const safeEntityId = entityId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'cms_media';
+    const presign = await this.fb.callWorker<{
+      mediaId: string;
+      objectKey: string;
+      uploadUrl: string;
+      publicUrl: string | null;
+      requiredHeaders: Record<string, string>;
+    }>('/v1/media/presign-upload', {
+      scope,
+      entityId: safeEntityId,
+      mimeType,
+      fileSize: file.size,
+    });
+    const putRes = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: presign.requiredHeaders,
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Image upload failed (${putRes.status}).`);
+    }
+    if (!presign.publicUrl) {
+      throw new Error('Uploaded image did not return a public CDN URL.');
+    }
+    return {
+      mediaId: presign.mediaId,
+      objectKey: presign.objectKey,
+      url: presign.publicUrl,
+      type: 'image',
+      mimeType,
+      fileSize: file.size,
+    };
   }
 
   async saveEvent(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -927,14 +979,16 @@ export class CmsFoundationService {
       category: payload['category'],
       description: payload['description'],
       serviceAreaText: payload['serviceAreaText'],
+      address: payload['address'],
+      services: payload['services'],
       localityId: payload['localityId'],
       contactPhone: payload['contactPhone'],
       websiteUrl: payload['websiteUrl'],
       openingHours: payload['openingHours'],
       logoUrl: payload['logoUrl'],
       coverUrl: payload['coverUrl'],
-      isVerified: false,
-      status: 'pending',
+      isVerified: Boolean(payload.verifyNow),
+      status: payload.activateNow ? 'active' : 'pending',
       nowMs: now,
     });
 
@@ -951,38 +1005,19 @@ export class CmsFoundationService {
       throw err;
     }
 
-    const activateNow = Boolean(payload.activateNow);
-    const verifyNow = Boolean(payload.verifyNow);
-    let finalRecord = initialRecord;
-    if (activateNow || verifyNow) {
-      const updatedAt = Date.now();
-      const targetStatus: BusinessProfile['status'] = activateNow ? 'active' : 'pending';
-      await updateDoc(ref, {
-        status: targetStatus,
-        isVerified: verifyNow,
-        updatedAt,
-      });
-      finalRecord = {
-        ...initialRecord,
-        status: targetStatus,
-        isVerified: verifyNow,
-        updatedAt,
-      };
-    }
-
     const auditBatch = writeBatch(this.fb.db);
     addCmsAuditLogToBatch(auditBatch, this.fb.db, {
       actorUid: staff.uid,
       actorCmsRole: staff.cmsRole,
       action: 'cms_local_fav_saved',
       targetCollection: 'businesses',
-      targetId: finalRecord.id,
-      summary: `${finalRecord.name} (${finalRecord.category}, status=${finalRecord.status}, verified=${finalRecord.isVerified})`,
-      nowMs: finalRecord.updatedAt,
+      targetId: initialRecord.id,
+      summary: `${initialRecord.name} (${initialRecord.category}, status=${initialRecord.status}, verified=${initialRecord.isVerified})`,
+      nowMs: initialRecord.updatedAt,
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
-    return finalRecord;
+    return initialRecord;
   }
 
   async updateBusinessStatus(
@@ -994,6 +1029,9 @@ export class CmsFoundationService {
     await updateDoc(adminDoc(this.fb.db, 'businesses', businessId), {
       status: patch.status,
       isVerified: patch.isVerified,
+      verificationStatus: patch.isVerified ? 'verified' : 'unverified',
+      verifiedBy: patch.isVerified ? staff.uid : null,
+      verifiedAt: patch.isVerified ? now : null,
       updatedAt: now,
     });
     const auditBatch = writeBatch(this.fb.db);
@@ -1004,6 +1042,121 @@ export class CmsFoundationService {
       targetCollection: 'businesses',
       targetId: businessId,
       summary: `status=${patch.status}, verified=${patch.isVerified}`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async fetchMarketplaceEnabledFlag(): Promise<boolean> {
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDoc(adminDoc(this.fb.db, 'appSettings', 'global')).catch(() => null);
+    if (!snap || !snap.exists()) return false;
+    const raw = snap.data() as { featureFlags?: { marketplaceEnabled?: boolean } };
+    return Boolean(raw.featureFlags?.marketplaceEnabled);
+  }
+
+  async fetchMarketplaceListingsForCms(maxItems = 200): Promise<MarketplaceListing[]> {
+    await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'marketplaceListings'), orderBy('updatedAt', 'desc'), limit(maxItems))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'marketplaceListings'), limit(maxItems))));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<MarketplaceListing, 'id'>) }))
+      .filter((item) => item.status !== 'removed')
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }
+
+  async saveSeededMarketplaceListing(
+    payload: Record<string, unknown>
+  ): Promise<MarketplaceListing> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    const record = buildSeededMarketplaceListingLocal({
+      id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+      sellerId: staff.uid,
+      sellerName: typeof payload['sellerName'] === 'string' ? payload['sellerName'] : 'Goa Connect Local Seller',
+      title: payload['title'],
+      description: payload['description'],
+      category: payload['category'],
+      priceInr: payload['priceInr'],
+      originalPriceInr: payload['originalPriceInr'],
+      isFree: payload['isFree'],
+      condition: payload['condition'],
+      contactPreference: payload['contactPreference'],
+      localityId: payload['localityId'],
+      media: Array.isArray(payload['media']) ? (payload['media'] as MediaAttachment[]) : undefined,
+      imageUrl: payload['imageUrl'],
+      status: payload['status'] ?? 'active',
+      nowMs: now,
+    });
+
+    const ref = adminDoc(this.fb.db, 'marketplaceListings', record.id);
+    try {
+      await setDoc(ref, record);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/permission|insufficient/i.test(msg)) {
+        throw new Error(
+          'Firestore denied Marketplace listing creation. Ensure "marketplaceEnabled" is enabled in System Settings (and deploy updated Firestore rules to allow pre-launch Admin seeding).'
+        );
+      }
+      throw err;
+    }
+
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_marketplace_listing_saved',
+      targetCollection: 'marketplaceListings',
+      targetId: record.id,
+      summary: `${record.title} (${record.category}, INR ${record.priceInr}, status=${record.status})`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return record;
+  }
+
+  async updateSeededMarketplaceStatus(
+    listingId: string,
+    status: 'active' | 'reserved' | 'sold' | 'removed',
+    renewExpiry = false
+  ): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    await updateDoc(adminDoc(this.fb.db, 'marketplaceListings', listingId), {
+      status,
+      ...(renewExpiry ? { expiresAt: computeDefaultListingExpiry(now) } : {}),
+      updatedAt: now,
+    });
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_marketplace_listing_status_updated',
+      targetCollection: 'marketplaceListings',
+      targetId: listingId,
+      summary: `status=${status}${renewExpiry ? ' (renewed 30d)' : ''}`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async deleteSeededMarketplaceListing(listingId: string): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    await deleteDoc(adminDoc(this.fb.db, 'marketplaceListings', listingId));
+    const now = Date.now();
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_marketplace_listing_deleted',
+      targetCollection: 'marketplaceListings',
+      targetId: listingId,
+      summary: `Deleted marketplace listing ${listingId}`,
       nowMs: now,
     });
     await auditBatch.commit();
