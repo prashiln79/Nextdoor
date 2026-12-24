@@ -451,3 +451,141 @@ export function buildBusinessDiscoverySections(
     };
   }).filter((section) => section.businesses.length > 0);
 }
+
+export interface BusinessBrandTheme {
+  initials: string;
+  bgHex: string;
+  tintHex: string;
+  accentHex: string;
+  borderHex: string;
+  materialIcon: string;
+  categoryLabel: string;
+}
+
+const BUSINESS_BRAND_PALETTES: Record<
+  BusinessCategory,
+  Omit<BusinessBrandTheme, 'initials'>
+> = {
+  restaurants: {
+    bgHex: '#FFF7ED',
+    tintHex: '#FFEDD5',
+    accentHex: '#C2410C',
+    borderHex: '#FED7AA',
+    materialIcon: 'restaurant',
+    categoryLabel: 'Restaurants & Cafes',
+  },
+  hotels: {
+    bgHex: '#EEF2FF',
+    tintHex: '#E0E7FF',
+    accentHex: '#3730A3',
+    borderHex: '#C7D2FE',
+    materialIcon: 'hotel',
+    categoryLabel: 'Stays & Hospitality',
+  },
+  shops: {
+    bgHex: '#ECFDF5',
+    tintHex: '#D1FAE5',
+    accentHex: '#047857',
+    borderHex: '#A7F3D0',
+    materialIcon: 'storefront',
+    categoryLabel: 'Local Shop',
+  },
+  electricians: {
+    bgHex: '#FEFCE8',
+    tintHex: '#FEF9C3',
+    accentHex: '#A16207',
+    borderHex: '#FDE047',
+    materialIcon: 'bolt',
+    categoryLabel: 'Electrical Services',
+  },
+  plumbers: {
+    bgHex: '#EFF6FF',
+    tintHex: '#DBEAFE',
+    accentHex: '#1D4ED8',
+    borderHex: '#BFDBFE',
+    materialIcon: 'plumbing',
+    categoryLabel: 'Plumbing & Water',
+  },
+  mechanics: {
+    bgHex: '#F3F4F6',
+    tintHex: '#E5E7EB',
+    accentHex: '#374151',
+    borderHex: '#D1D5DB',
+    materialIcon: 'build',
+    categoryLabel: 'Auto & Mechanics',
+  },
+  healthcare: {
+    bgHex: '#FEF2F2',
+    tintHex: '#FEE2E2',
+    accentHex: '#B91C1C',
+    borderHex: '#FECACA',
+    materialIcon: 'local_hospital',
+    categoryLabel: 'Health & Clinics',
+  },
+  travel_operators: {
+    bgHex: '#ECFEFF',
+    tintHex: '#CFFAFE',
+    accentHex: '#0E7490',
+    borderHex: '#A5F3FC',
+    materialIcon: 'explore',
+    categoryLabel: 'Travel & Transport',
+  },
+  local_professionals: {
+    bgHex: '#F5F3FF',
+    tintHex: '#EDE9FE',
+    accentHex: '#6D28D9',
+    borderHex: '#DDD6FE',
+    materialIcon: 'work',
+    categoryLabel: 'Local Professionals',
+  },
+  home_services: {
+    bgHex: '#F0FDF4',
+    tintHex: '#DCFCE7',
+    accentHex: '#15803D',
+    borderHex: '#BBF7D0',
+    materialIcon: 'home_repair_service',
+    categoryLabel: 'Home Services',
+  },
+};
+
+export function getBusinessInitials(name: string): string {
+  const parts = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'GC';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+export function getBusinessBrandTheme(
+  category: BusinessCategory | string,
+  name: string
+): BusinessBrandTheme {
+  const key = String(category ?? '')
+    .trim()
+    .toLowerCase() as BusinessCategory;
+  const palette = BUSINESS_BRAND_PALETTES[key] ?? BUSINESS_BRAND_PALETTES.shops;
+  return {
+    ...palette,
+    initials: getBusinessInitials(name),
+  };
+}
+
+export function resolveBusinessCoverImage(
+  business: Pick<BusinessProfile, 'coverUrl' | 'gallery'>
+): string | null {
+  if (typeof business.coverUrl === 'string' && business.coverUrl.trim()) {
+    return business.coverUrl.trim();
+  }
+  const firstGallery = business.gallery?.find((g) => Boolean(g?.url?.trim()));
+  return firstGallery?.url?.trim() ?? null;
+}
+
+export function resolveBusinessLogoUrl(
+  business: Pick<BusinessProfile, 'logoUrl'>
+): string | null {
+  return typeof business.logoUrl === 'string' && business.logoUrl.trim()
+    ? business.logoUrl.trim()
+    : null;
+}

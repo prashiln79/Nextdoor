@@ -76,6 +76,7 @@ export async function createBusinessSubmissionMobile(input: {
   ownerPhone?: string;
   logoUri?: string | null;
   coverUri?: string | null;
+  galleryUris?: string[];
 }): Promise<string> {
   const db = getFirebaseDb();
   const ref = doc(appCollection(db, 'businesses'));
@@ -106,13 +107,34 @@ export async function createBusinessSubmissionMobile(input: {
     ).url;
   }
 
+  const gallery: MediaAttachment[] = [];
+  for (const uri of (input.galleryUris ?? []).slice(0, 6)) {
+    const up = await uploadCompressedImageToR2({
+      localUri: uri,
+      scope: 'business_image',
+      entityId: ref.id,
+      ownerId: input.owner.id,
+    });
+    gallery.push({
+      mediaId: up.mediaId,
+      objectKey: up.objectKey,
+      url: up.url,
+      thumbUrl: up.thumbUrl ?? undefined,
+      type: 'image',
+      mimeType: up.mimeType,
+      fileSize: up.fileSize,
+      width: up.width,
+      height: up.height,
+    });
+  }
+
   await setDoc(ref, {
     id: ref.id,
     ownerId: input.owner.id,
     name: input.name.trim(),
     logoUrl,
     coverUrl,
-    gallery: [],
+    gallery,
     description: input.description.trim(),
     category: input.category,
     serviceAreaText: input.serviceAreaText.trim() || snapshot.name,
@@ -153,6 +175,7 @@ export async function createBusinessSubmissionMobile(input: {
 
 export async function updateBusinessProfileMobile(
   businessId: string,
+  ownerId: string,
   input: {
     name: string;
     description: string;
@@ -161,8 +184,59 @@ export async function updateBusinessProfileMobile(
     websiteUrl?: string | null;
     openingHours?: string | null;
     services?: string[];
+    existingLogoUrl?: string | null;
+    existingCoverUrl?: string | null;
+    existingGallery?: MediaAttachment[];
+    logoUri?: string | null;
+    coverUri?: string | null;
+    newGalleryUris?: string[];
   }
 ): Promise<void> {
+  let logoUrl = input.existingLogoUrl ?? null;
+  if (input.logoUri) {
+    logoUrl = (
+      await uploadCompressedImageToR2({
+        localUri: input.logoUri,
+        scope: 'business_image',
+        entityId: businessId,
+        ownerId,
+      })
+    ).url;
+  }
+
+  let coverUrl = input.existingCoverUrl ?? null;
+  if (input.coverUri) {
+    coverUrl = (
+      await uploadCompressedImageToR2({
+        localUri: input.coverUri,
+        scope: 'business_image',
+        entityId: businessId,
+        ownerId,
+      })
+    ).url;
+  }
+
+  const gallery = [...(input.existingGallery ?? [])];
+  for (const uri of (input.newGalleryUris ?? []).slice(0, Math.max(0, 10 - gallery.length))) {
+    const up = await uploadCompressedImageToR2({
+      localUri: uri,
+      scope: 'business_image',
+      entityId: businessId,
+      ownerId,
+    });
+    gallery.push({
+      mediaId: up.mediaId,
+      objectKey: up.objectKey,
+      url: up.url,
+      thumbUrl: up.thumbUrl ?? undefined,
+      type: 'image',
+      mimeType: up.mimeType,
+      fileSize: up.fileSize,
+      width: up.width,
+      height: up.height,
+    });
+  }
+
   await updateDoc(appDoc(getFirebaseDb(), 'businesses', businessId), {
     name: input.name.trim(),
     description: input.description.trim(),
@@ -171,6 +245,9 @@ export async function updateBusinessProfileMobile(
     websiteUrl: input.websiteUrl?.trim() || null,
     openingHours: input.openingHours?.trim() || null,
     services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+    logoUrl,
+    coverUrl,
+    gallery,
     updatedAt: Date.now(),
   });
 }

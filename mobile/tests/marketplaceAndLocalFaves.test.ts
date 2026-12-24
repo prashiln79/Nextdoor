@@ -10,11 +10,15 @@ import {
   createBusinessProfileSchema,
   createMarketplaceListingSchema,
   filterAndSortMarketplaceListings,
+  getBusinessBrandTheme,
+  getBusinessInitials,
   getMarketplaceDiscountPercent,
   isBusinessVerified,
   isDiscountedListing,
   isMarketplaceListingExpired,
   marketplaceInquiryMessageSchema,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
   REMOTE_CONFIG_DEFAULTS,
   type BusinessProfile,
   type MarketplaceListing,
@@ -312,3 +316,19 @@ assert.ok(
 );
 assert.ok(marketplaceInquiryMessageSchema.parse({ body: 'Is this still available?' }));
 console.log('PASS 5: Zod schemas for Marketplace & Local Faves validated');
+
+// 6. Branded Default Logo Monogram & Cover Fallback Visuals
+const theme = getBusinessBrandTheme('restaurants', 'Ponda Spice Garden');
+assert.equal(theme.initials, 'PG');
+assert.equal(theme.materialIcon, 'restaurant');
+assert.equal(getBusinessInitials('Goa'), 'GO');
+assert.equal(
+  resolveBusinessCoverImage({
+    coverUrl: null,
+    gallery: [{ mediaId: 'g1', objectKey: 'businesses/b1/images/g1.jpg', url: 'https://cdn.example.com/g1.jpg', type: 'image', mimeType: 'image/jpeg', fileSize: 100 }],
+  }),
+  'https://cdn.example.com/g1.jpg'
+);
+assert.equal(resolveBusinessLogoUrl({ logoUrl: '' }), null);
+assert.equal(resolveBusinessLogoUrl({ logoUrl: 'https://cdn.example.com/logo.png' }), 'https://cdn.example.com/logo.png');
+console.log('PASS 6: Business cover image fallback & branded monogram theme verified');

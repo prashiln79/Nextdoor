@@ -711,15 +711,33 @@ export class WebCommunityService {
       websiteUrl?: string | null;
       openingHours?: string | null;
       services?: string[];
+      logoFile?: File | null;
+      coverFile?: File | null;
       galleryFiles?: File[];
+      existingLogoUrl?: string | null;
+      existingCoverUrl?: string | null;
       existingGallery?: MediaAttachment[];
     }
-  ): Promise<void> {
+  ): Promise<{
+    logoUrl: string | null;
+    coverUrl: string | null;
+    gallery: MediaAttachment[];
+  }> {
     if (!this.appSettings.featureFlags().businessesEnabled) {
       throw new Error('Local Faves & Businesses feature is disabled.');
     }
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
+
+    let logoUrl = input.existingLogoUrl ?? null;
+    if (input.logoFile) {
+      logoUrl = (await this.uploadImageToR2(input.logoFile, 'business_image', businessId)).url;
+    }
+
+    let coverUrl = input.existingCoverUrl ?? null;
+    if (input.coverFile) {
+      coverUrl = (await this.uploadImageToR2(input.coverFile, 'business_image', businessId)).url;
+    }
 
     const gallery = [...(input.existingGallery ?? [])];
     for (const file of (input.galleryFiles ?? []).slice(0, Math.max(0, 10 - gallery.length))) {
@@ -735,9 +753,13 @@ export class WebCommunityService {
       websiteUrl: input.websiteUrl?.trim() || null,
       openingHours: input.openingHours?.trim() || null,
       services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+      logoUrl,
+      coverUrl,
       gallery,
       updatedAt: Date.now(),
     });
+
+    return { logoUrl, coverUrl, gallery };
   }
 
   async fetchBusinessPrivateContact(businessId: string): Promise<BusinessPrivateContact | null> {

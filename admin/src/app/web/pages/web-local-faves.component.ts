@@ -18,12 +18,17 @@ import {
   canUserRecommendBusiness,
   computeBusinessDiscoveryScore,
   formatIndianDateTime,
+  getBusinessBrandTheme,
   isBusinessClaimed,
   isBusinessVerified,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
+  type BusinessBrandTheme,
   type BusinessCategory,
   type BusinessClaimRelationship,
   type BusinessRecommendation,
   type BusinessUpdateItem,
+  type MediaAttachment,
 } from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
@@ -112,6 +117,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               <div class="flex items-center gap-3 flex-wrap text-xs">
                 <label>Logo: <input type="file" accept="image/*" (change)="onLogoPicked($event)" /></label>
                 <label>Cover: <input type="file" accept="image/*" (change)="onCoverPicked($event)" /></label>
+                <label>Gallery: <input type="file" accept="image/*" multiple (change)="onGalleryPicked($event)" /></label>
               </div>
               <button type="button" class="gc-pill-primary" [disabled]="submitting()" (click)="submitBusiness()">
                 {{ submitting() ? 'Submitting...' : 'Submit for review' }}
@@ -152,33 +158,50 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           @for (biz of filteredBusinesses(); track biz.id) {
             <a [routerLink]="['/local-faves', biz.id]" class="biz-card">
-              <div class="flex items-start gap-3">
-                <div class="logo-box">
-                  @if (biz.logoUrl) {
-                    <img [src]="biz.logoUrl" [alt]="biz.name" class="w-full h-full object-cover" />
-                  } @else {
-                    <mat-icon>storefront</mat-icon>
-                  }
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <h2 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h2>
-                    @if (isVerified(biz)) {
-                      <span class="verified-pill">Verified</span>
-                    }
-                    @if (isClaimed(biz)) {
-                      <span class="claimed-pill">Claimed</span>
-                    }
+              <div class="biz-cover" [style.background]="brandGradient(biz)">
+                @if (coverImage(biz); as cover) {
+                  <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                } @else {
+                  <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
+                    <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
+                    <span>{{ brandTheme(biz).categoryLabel }}</span>
                   </div>
-                  <div class="text-xs text-[var(--gc-text-secondary)]">
-                    {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
-                  </div>
-                </div>
+                }
               </div>
-              <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-              <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
-                <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Neighbour Faves</span>
-                <span class="text-[var(--gc-primary)]">View Details →</span>
+              <div class="biz-card-body">
+                <div class="flex items-start gap-3">
+                  <div
+                    class="logo-box"
+                    [style.background]="brandTheme(biz).tintHex"
+                    [style.color]="brandTheme(biz).accentHex"
+                    [style.borderColor]="brandTheme(biz).borderHex"
+                  >
+                    @if (logoImage(biz); as logo) {
+                      <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
+                    } @else {
+                      <span class="monogram">{{ brandTheme(biz).initials }}</span>
+                    }
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <h2 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h2>
+                      @if (isVerified(biz)) {
+                        <span class="verified-pill">Verified</span>
+                      }
+                      @if (isClaimed(biz)) {
+                        <span class="claimed-pill">Claimed</span>
+                      }
+                    </div>
+                    <div class="text-xs text-[var(--gc-text-secondary)]">
+                      {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
+                    </div>
+                  </div>
+                </div>
+                <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
+                <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                  <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Neighbour Faves</span>
+                  <span class="text-[var(--gc-primary)]">View Details →</span>
+                </div>
               </div>
             </a>
           } @empty {
@@ -200,30 +223,47 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 @for (biz of sec.businesses; track biz.id) {
                   <a [routerLink]="['/local-faves', biz.id]" class="biz-card">
-                    <div class="flex items-start gap-3">
-                      <div class="logo-box">
-                        @if (biz.logoUrl) {
-                          <img [src]="biz.logoUrl" [alt]="biz.name" class="w-full h-full object-cover" />
-                        } @else {
-                          <mat-icon>storefront</mat-icon>
-                        }
-                      </div>
-                      <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <h3 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h3>
-                          @if (isVerified(biz)) {
-                            <span class="verified-pill">Verified</span>
+                    <div class="biz-cover" [style.background]="brandGradient(biz)">
+                      @if (coverImage(biz); as cover) {
+                        <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                      } @else {
+                        <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
+                          <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
+                          <span>{{ brandTheme(biz).categoryLabel }}</span>
+                        </div>
+                      }
+                    </div>
+                    <div class="biz-card-body">
+                      <div class="flex items-start gap-3">
+                        <div
+                          class="logo-box"
+                          [style.background]="brandTheme(biz).tintHex"
+                          [style.color]="brandTheme(biz).accentHex"
+                          [style.borderColor]="brandTheme(biz).borderHex"
+                        >
+                          @if (logoImage(biz); as logo) {
+                            <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
+                          } @else {
+                            <span class="monogram">{{ brandTheme(biz).initials }}</span>
                           }
                         </div>
-                        <div class="text-xs text-[var(--gc-text-secondary)]">
-                          {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
+                        <div class="flex-1 min-w-0">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <h3 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h3>
+                            @if (isVerified(biz)) {
+                              <span class="verified-pill">Verified</span>
+                            }
+                          </div>
+                          <div class="text-xs text-[var(--gc-text-secondary)]">
+                            {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-                    <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
-                      <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Faves</span>
-                      <span class="text-[var(--gc-primary)]">Open Business Page →</span>
+                      <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
+                      <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                        <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Faves</span>
+                        <span class="text-[var(--gc-primary)]">Open Business Page →</span>
+                      </div>
                     </div>
                   </a>
                 }
@@ -247,9 +287,14 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .cat-chip { border: 1px solid var(--gc-border); background: #fff; color: #374151; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
       .cat-chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
       .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: #fff; }
-      .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
+      .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
       .biz-card:hover { border-color: var(--gc-primary); }
-      .logo-box { width: 46px; height: 46px; border-radius: 12px; overflow: hidden; background: #e8f5ee; color: var(--gc-primary-dark); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .biz-cover { width: 100%; height: 112px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
+      .biz-cover-brand { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+      .biz-cover-brand mat-icon { font-size: 28px; width: 28px; height: 28px; }
+      .biz-card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+      .logo-box { width: 46px; height: 46px; border-radius: 12px; overflow: hidden; border: 1px solid transparent; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .monogram { font-size: 15px; font-weight: 800; letter-spacing: 0.03em; }
       .verified-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #dcfce7; color: #166534; }
       .claimed-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #eff6ff; color: #1e40af; }
     `,
@@ -292,6 +337,7 @@ export class WebLocalFavesComponent implements OnInit {
   bizDesc = '';
   logoFile: File | null = null;
   coverFile: File | null = null;
+  galleryFiles: File[] = [];
 
   readonly hasActiveFilter = computed(
     () => this.searchText().trim().length > 0 || this.categoryFilter() !== 'all'
@@ -347,6 +393,11 @@ export class WebLocalFavesComponent implements OnInit {
     this.coverFile = input?.files?.[0] ?? null;
   }
 
+  onGalleryPicked(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    this.galleryFiles = input?.files ? Array.from(input.files).slice(0, 6) : [];
+  }
+
   async submitBusiness(): Promise<void> {
     if (this.bizName.trim().length < 2) {
       this.submitMsg.set('Enter a valid business name.');
@@ -373,6 +424,7 @@ export class WebLocalFavesComponent implements OnInit {
         ownerPhone: this.bizPrivatePhone,
         logoFile: this.logoFile,
         coverFile: this.coverFile,
+        galleryFiles: this.galleryFiles,
       });
       this.bizName = '';
       this.bizDesc = '';
@@ -383,6 +435,7 @@ export class WebLocalFavesComponent implements OnInit {
       this.bizPrivatePhone = '';
       this.logoFile = null;
       this.coverFile = null;
+      this.galleryFiles = [];
       this.submitMsg.set(
         'Submitted! Pending Admin approval—only verified businesses receive a Verified badge.'
       );
@@ -399,6 +452,23 @@ export class WebLocalFavesComponent implements OnInit {
 
   isClaimed(biz: WebBusinessProfile): boolean {
     return isBusinessClaimed(biz);
+  }
+
+  brandTheme(biz: WebBusinessProfile): BusinessBrandTheme {
+    return getBusinessBrandTheme(biz.category, biz.name);
+  }
+
+  brandGradient(biz: WebBusinessProfile): string {
+    const t = this.brandTheme(biz);
+    return `linear-gradient(135deg, ${t.bgHex} 0%, ${t.tintHex} 100%)`;
+  }
+
+  coverImage(biz: WebBusinessProfile): string | null {
+    return resolveBusinessCoverImage(biz);
+  }
+
+  logoImage(biz: WebBusinessProfile): string | null {
+    return resolveBusinessLogoUrl(biz);
   }
 
   toggleBookmark(id: string): void {
@@ -431,19 +501,29 @@ export class WebLocalFavesComponent implements OnInit {
       } @else {
         <!-- Hero Cover + Business Header -->
         <div class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden">
-          @if (business()!.coverUrl) {
-            <div class="h-48 w-full bg-[#eef2ee]">
-              <img [src]="business()!.coverUrl!" [alt]="business()!.name" class="w-full h-full object-cover" />
-            </div>
-          }
+          <div class="h-48 w-full flex items-center justify-center overflow-hidden" [style.background]="detailBrandGradient()">
+            @if (detailCoverUrl(); as cover) {
+              <img [src]="cover" [alt]="business()!.name" class="w-full h-full object-cover" />
+            } @else {
+              <div class="flex flex-col items-center gap-1" [style.color]="detailTheme().accentHex">
+                <mat-icon style="font-size: 44px; width: 44px; height: 44px;">{{ detailTheme().materialIcon }}</mat-icon>
+                <span class="text-xs font-bold uppercase tracking-wide">{{ detailTheme().categoryLabel }} · Goa Connect Local Fave</span>
+              </div>
+            }
+          </div>
           <div class="p-5 flex flex-col gap-4">
             <div class="flex items-start justify-between gap-3 flex-wrap">
               <div class="flex items-center gap-3">
-                <div class="w-16 h-16 rounded-2xl bg-[#e8f5ee] overflow-hidden flex items-center justify-center">
-                  @if (business()!.logoUrl) {
-                    <img [src]="business()!.logoUrl!" [alt]="business()!.name" class="w-full h-full object-cover" />
+                <div
+                  class="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center border font-extrabold text-xl"
+                  [style.background]="detailTheme().tintHex"
+                  [style.color]="detailTheme().accentHex"
+                  [style.borderColor]="detailTheme().borderHex"
+                >
+                  @if (detailLogoUrl(); as logo) {
+                    <img [src]="logo" [alt]="business()!.name" class="w-full h-full object-cover" />
                   } @else {
-                    <mat-icon style="font-size: 32px; width: 32px; height: 32px;">storefront</mat-icon>
+                    <span>{{ detailTheme().initials }}</span>
                   }
                 </div>
                 <div>
@@ -595,6 +675,11 @@ export class WebLocalFavesComponent implements OnInit {
               <input class="ctrl" [(ngModel)]="editWebsite" placeholder="Website URL" />
               <input class="ctrl" [(ngModel)]="editServices" placeholder="Services (comma-separated)" />
             </div>
+            <div class="flex items-center gap-4 flex-wrap text-xs">
+              <label>Update Logo: <input type="file" accept="image/*" (change)="onEditLogoPicked($event)" /></label>
+              <label>Update Cover: <input type="file" accept="image/*" (change)="onEditCoverPicked($event)" /></label>
+              <label>Add Gallery Photos: <input type="file" accept="image/*" multiple (change)="onEditGalleryPicked($event)" /></label>
+            </div>
             <textarea class="ctrl" rows="2" [(ngModel)]="editDesc"></textarea>
             <div class="flex justify-end gap-2">
               <button type="button" class="gc-pill-outline" (click)="showEditBox.set(false)">Cancel</button>
@@ -700,6 +785,9 @@ export class WebBusinessDetailComponent implements OnInit {
   editWebsite = '';
   editServices = '';
   editDesc = '';
+  editLogoFile: File | null = null;
+  editCoverFile: File | null = null;
+  editGalleryFiles: File[] = [];
 
   updateTitle = '';
   updateBody = '';
@@ -731,6 +819,26 @@ export class WebBusinessDetailComponent implements OnInit {
     const uid = this.auth.user()?.uid;
     return b ? canUserManageBusiness(b, uid) : false;
   });
+
+  detailTheme(): BusinessBrandTheme {
+    const b = this.business();
+    return getBusinessBrandTheme(b?.category ?? 'shops', b?.name ?? 'Goa Connect');
+  }
+
+  detailBrandGradient(): string {
+    const t = this.detailTheme();
+    return `linear-gradient(135deg, ${t.bgHex} 0%, ${t.tintHex} 100%)`;
+  }
+
+  detailCoverUrl(): string | null {
+    const b = this.business();
+    return b ? resolveBusinessCoverImage(b) : null;
+  }
+
+  detailLogoUrl(): string | null {
+    const b = this.business();
+    return b ? resolveBusinessLogoUrl(b) : null;
+  }
 
   async ngOnInit(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('businessId') ?? '';
@@ -823,7 +931,25 @@ export class WebBusinessDetailComponent implements OnInit {
     this.editWebsite = b.websiteUrl ?? '';
     this.editServices = (b.services ?? []).join(', ');
     this.editDesc = b.description;
+    this.editLogoFile = null;
+    this.editCoverFile = null;
+    this.editGalleryFiles = [];
     this.showEditBox.set(true);
+  }
+
+  onEditLogoPicked(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    this.editLogoFile = input?.files?.[0] ?? null;
+  }
+
+  onEditCoverPicked(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    this.editCoverFile = input?.files?.[0] ?? null;
+  }
+
+  onEditGalleryPicked(evt: Event): void {
+    const input = evt.target as HTMLInputElement | null;
+    this.editGalleryFiles = input?.files ? Array.from(input.files).slice(0, 6) : [];
   }
 
   async saveProfileEdits(): Promise<void> {
@@ -833,7 +959,7 @@ export class WebBusinessDetailComponent implements OnInit {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    await this.community.updateBusinessProfile(b.id, {
+    const updatedMedia = await this.community.updateBusinessProfile(b.id, {
       name: this.editName,
       description: this.editDesc,
       serviceAreaText: b.serviceAreaText,
@@ -842,6 +968,12 @@ export class WebBusinessDetailComponent implements OnInit {
       websiteUrl: this.editWebsite || null,
       openingHours: this.editHours || null,
       services,
+      logoFile: this.editLogoFile,
+      coverFile: this.editCoverFile,
+      galleryFiles: this.editGalleryFiles,
+      existingLogoUrl: b.logoUrl,
+      existingCoverUrl: b.coverUrl,
+      existingGallery: b.gallery ?? [],
     });
     this.business.set({
       ...b,
@@ -852,6 +984,9 @@ export class WebBusinessDetailComponent implements OnInit {
       websiteUrl: this.editWebsite.trim() || null,
       openingHours: this.editHours.trim() || null,
       services,
+      logoUrl: updatedMedia.logoUrl,
+      coverUrl: updatedMedia.coverUrl,
+      gallery: updatedMedia.gallery,
     });
     this.showEditBox.set(false);
     this.feedback.set('Business profile updated.');
