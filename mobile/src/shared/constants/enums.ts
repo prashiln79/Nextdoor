@@ -386,6 +386,8 @@ export const CONTENT_REPORT_TARGET_TYPES = [
   'group',
   'user',
   'business',
+  'businessRecommendation',
+  'marketplaceListing',
 ] as const;
 export type ContentReportTargetType = (typeof CONTENT_REPORT_TARGET_TYPES)[number];
 
@@ -445,6 +447,24 @@ export const MARKETPLACE_CATEGORIES = [
 ] as const;
 export type MarketplaceCategory = (typeof MARKETPLACE_CATEGORIES)[number];
 
+export const MARKETPLACE_CONDITIONS = [
+  'new',
+  'like_new',
+  'good',
+  'fair',
+] as const;
+export type MarketplaceCondition = (typeof MARKETPLACE_CONDITIONS)[number];
+
+export const MARKETPLACE_CONTACT_PREFERENCES = [
+  'in_app_inquiry',
+  'phone',
+  'both',
+] as const;
+export type MarketplaceContactPreference =
+  (typeof MARKETPLACE_CONTACT_PREFERENCES)[number];
+
+export const MARKETPLACE_LISTING_EXPIRY_DAYS = 30 as const;
+
 export const BUSINESS_CATEGORIES = [
   'restaurants',
   'hotels',
@@ -458,6 +478,47 @@ export const BUSINESS_CATEGORIES = [
   'home_services',
 ] as const;
 export type BusinessCategory = (typeof BUSINESS_CATEGORIES)[number];
+
+export const BUSINESS_CLAIMED_STATUSES = [
+  'unclaimed',
+  'claim_pending',
+  'claimed',
+] as const;
+export type BusinessClaimedStatus = (typeof BUSINESS_CLAIMED_STATUSES)[number];
+
+export const BUSINESS_VERIFICATION_STATUSES = [
+  'unverified',
+  'pending',
+  'verified',
+  'rejected',
+] as const;
+export type BusinessVerificationStatus =
+  (typeof BUSINESS_VERIFICATION_STATUSES)[number];
+
+export const BUSINESS_CLAIM_RELATIONSHIPS = [
+  'owner',
+  'manager',
+  'authorized_representative',
+] as const;
+export type BusinessClaimRelationship =
+  (typeof BUSINESS_CLAIM_RELATIONSHIPS)[number];
+
+export const BUSINESS_CLAIM_STATUSES = [
+  'pending',
+  'under_review',
+  'approved',
+  'rejected',
+  'withdrawn',
+] as const;
+export type BusinessClaimStatus = (typeof BUSINESS_CLAIM_STATUSES)[number];
+
+export const BUSINESS_RECOMMENDATION_STATUSES = [
+  'active',
+  'hidden',
+  'removed',
+] as const;
+export type BusinessRecommendationStatus =
+  (typeof BUSINESS_RECOMMENDATION_STATUSES)[number];
 
 export const EVENT_CATEGORIES = [
   'festivals',

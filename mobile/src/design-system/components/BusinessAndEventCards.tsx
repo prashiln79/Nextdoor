@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Award, Calendar, MapPin, ThumbsUp } from 'lucide-react-native';
 import {
   formatIndianDateTime,
+  isBusinessVerified,
   type BusinessProfile,
   type EventItem,
 } from "../../shared";
@@ -53,7 +54,7 @@ export function BusinessCard({
             <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
               {business.name}
             </Text>
-            {business.isVerified ? <VerificationBadge kind="business" compact /> : null}
+            {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
           </View>
           <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
             {business.serviceAreaText}

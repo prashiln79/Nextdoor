@@ -7,6 +7,7 @@ export type MediaScope =
   | 'post_video'
   | 'news_image'
   | 'business_image'
+  | 'marketplace_image'
   | 'event_image'
   | 'report_image'
   | 'verification_proof';
@@ -97,6 +98,8 @@ export function buildR2ObjectKey(
       return `news/${entityId}/images/${leaf}`;
     case 'business_image':
       return `businesses/${entityId}/images/${leaf}`;
+    case 'marketplace_image':
+      return `marketplace/${entityId}/images/${leaf}`;
     case 'event_image':
       return `events/${entityId}/images/${leaf}`;
     case 'report_image':

@@ -10,20 +10,39 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   BUSINESS_CATEGORIES,
   EVENT_CATEGORIES,
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
   buildLocalitySnapshot,
+  canUserRecommendBusiness,
+  computeDefaultListingExpiry,
+  estimateLocalityDistanceKm,
   isExpiredTimestamp,
   resolveCanonicalLocalityId,
   type BusinessCategory,
+  type BusinessClaimRelationship,
+  type BusinessClaimRequest,
+  type BusinessPrivateContact,
+  type BusinessProfile,
+  type BusinessRecommendation,
+  type BusinessUpdateItem,
+  type ContentReportReason,
+  type ContentReportTargetType,
   type EventCategory,
   type LocalityAlert,
   type MarketplaceCategory,
+  type MarketplaceCondition,
+  type MarketplaceContactPreference,
+  type MarketplaceInquiry,
+  type MarketplaceInquiryMessage,
+  type MarketplaceListing,
   type MediaAttachment,
 } from '../../shared';
 import { FirebaseService } from '../../core/firebase/firebase.service';
@@ -32,47 +51,16 @@ import { WebAppSettingsService } from './web-app-settings.service';
 import { WebAuthService } from './web-auth.service';
 import { WebDataService, type WebEventItem, type WebPost } from './web-data.service';
 
-export { BUSINESS_CATEGORIES, EVENT_CATEGORIES, MARKETPLACE_CATEGORIES };
+export {
+  BUSINESS_CATEGORIES,
+  EVENT_CATEGORIES,
+  MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
+};
 
-export interface WebMarketplaceListing {
-  id: string;
-  sellerId: string;
-  sellerSnapshot?: { displayName?: string; avatarUrl?: string | null };
-  title: string;
-  description: string;
-  category: MarketplaceCategory | string;
-  priceInr: number;
-  isFree: boolean;
-  media: MediaAttachment[];
-  localityId: string;
-  localityAncestors: string[];
-  localitySnapshot?: { id: string; name: string; level: string; talukaName?: string; districtName?: string };
-  status: 'active' | 'reserved' | 'sold' | 'removed';
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface WebBusinessProfile {
-  id: string;
-  ownerId: string;
-  name: string;
-  logoUrl: string | null;
-  coverUrl: string | null;
-  description: string;
-  category: BusinessCategory | string;
-  serviceAreaText: string;
-  localityId: string;
-  localityAncestors: string[];
-  localitySnapshot?: { id: string; name: string; level: string };
-  contactPhone: string | null;
-  websiteUrl: string | null;
-  openingHours: string | null;
-  isVerified: boolean;
-  recommendationCount: number;
-  status: 'pending' | 'active' | 'suspended';
-  createdAt: number;
-  updatedAt: number;
-}
+export type WebMarketplaceListing = MarketplaceListing;
+export type WebBusinessProfile = BusinessProfile;
 
 export interface WebGroup {
   id: string;
@@ -163,18 +151,7 @@ export class WebCommunityService {
   }
 
   estimateDistanceKm(fromLocalityId: string, toLocalityId: string): number | null {
-    const a = this.resolveCoords(fromLocalityId);
-    const b = this.resolveCoords(toLocalityId);
-    if (!a || !b) return null;
-    const toRad = (deg: number) => (deg * Math.PI) / 180;
-    const dLat = toRad(b[0] - a[0]);
-    const dLon = toRad(b[1] - a[1]);
-    const sinLat = Math.sin(dLat / 2);
-    const sinLon = Math.sin(dLon / 2);
-    const h =
-      sinLat * sinLat +
-      Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * sinLon * sinLon;
-    return Math.round(2 * 6371 * Math.asin(Math.sqrt(h)) * 10) / 10;
+    return estimateLocalityDistanceKm(fromLocalityId, toLocalityId);
   }
 
   private resolveCoords(locId: string): [number, number] | null {
@@ -213,7 +190,7 @@ export class WebCommunityService {
 
   async uploadImageToR2(
     file: File,
-    scope: 'post_image' | 'business_image' | 'event_image' | 'avatar',
+    scope: 'post_image' | 'business_image' | 'marketplace_image' | 'event_image' | 'avatar',
     entityId: string
   ): Promise<MediaAttachment> {
     this.appSettings.assertPermission('upload_media');
@@ -307,9 +284,13 @@ export class WebCommunityService {
     description: string;
     category: MarketplaceCategory;
     priceInr: number;
+    originalPriceInr?: number | null;
     isFree: boolean;
+    condition?: MarketplaceCondition | null;
+    contactPreference?: MarketplaceContactPreference;
     localityId: string;
     files?: File[];
+    expiresInDays?: number;
   }): Promise<string> {
     if (!this.appSettings.featureFlags().marketplaceEnabled) {
       throw new Error('Marketplace is currently disabled in Application Settings.');
@@ -331,11 +312,19 @@ export class WebCommunityService {
     const listingRef = doc(adminCollection(this.firebase.db, 'marketplaceListings'));
     const uploadedMedia: MediaAttachment[] = [];
     for (const file of (input.files ?? []).slice(0, 6)) {
-      uploadedMedia.push(await this.uploadImageToR2(file, 'post_image', listingRef.id));
+      uploadedMedia.push(await this.uploadImageToR2(file, 'marketplace_image', listingRef.id));
     }
 
     const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
     const now = Date.now();
+    const finalPrice = input.isFree ? 0 : Math.max(0, Math.round(input.priceInr));
+    const originalPrice =
+      !input.isFree &&
+      typeof input.originalPriceInr === 'number' &&
+      input.originalPriceInr > finalPrice
+        ? Math.round(input.originalPriceInr)
+        : null;
+
     await setDoc(listingRef, {
       id: listingRef.id,
       sellerId: user.uid,
@@ -344,6 +333,7 @@ export class WebCommunityService {
         avatarUrl: user.photoURL ?? null,
         badges: {
           verifiedResident: false,
+          verifiedLocalityId: null,
           verifiedPublisher: false,
           verifiedBusiness: false,
         },
@@ -351,17 +341,101 @@ export class WebCommunityService {
       title: cleanTitle,
       description: cleanDesc,
       category: input.isFree ? 'free_items' : input.category,
-      priceInr: input.isFree ? 0 : Math.max(0, Math.round(input.priceInr)),
+      priceInr: finalPrice,
+      originalPriceInr: originalPrice,
       isFree: input.isFree,
+      condition: input.condition ?? null,
+      contactPreference: input.contactPreference ?? 'in_app_inquiry',
       media: uploadedMedia,
       localityId: snapshot.id,
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
       status: 'active',
+      expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
       createdAt: now,
       updatedAt: now,
     });
     return listingRef.id;
+  }
+
+  async updateMarketplaceListing(
+    listingId: string,
+    input: {
+      title: string;
+      description: string;
+      category: MarketplaceCategory;
+      priceInr: number;
+      originalPriceInr?: number | null;
+      isFree: boolean;
+      condition?: MarketplaceCondition | null;
+      contactPreference?: MarketplaceContactPreference;
+      localityId: string;
+      existingMedia: MediaAttachment[];
+      newFiles?: File[];
+    }
+  ): Promise<void> {
+    if (!this.appSettings.featureFlags().marketplaceEnabled) {
+      throw new Error('Marketplace is currently disabled in Application Settings.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+    const cleanTitle = input.title.trim();
+    const cleanDesc = input.description.trim();
+    if (cleanTitle.length < 3 || cleanTitle.length > 140) {
+      throw new Error('Listing title must be between 3 and 140 characters.');
+    }
+    if (cleanDesc.length < 5 || cleanDesc.length > 2000) {
+      throw new Error('Description must be between 5 and 2000 characters.');
+    }
+
+    const uploadedMedia = [...input.existingMedia];
+    for (const file of (input.newFiles ?? []).slice(0, Math.max(0, 6 - uploadedMedia.length))) {
+      uploadedMedia.push(await this.uploadImageToR2(file, 'marketplace_image', listingId));
+    }
+
+    const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
+    const finalPrice = input.isFree ? 0 : Math.max(0, Math.round(input.priceInr));
+    const originalPrice =
+      !input.isFree &&
+      typeof input.originalPriceInr === 'number' &&
+      input.originalPriceInr > finalPrice
+        ? Math.round(input.originalPriceInr)
+        : null;
+
+    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), {
+      title: cleanTitle,
+      description: cleanDesc,
+      category: input.isFree ? 'free_items' : input.category,
+      priceInr: finalPrice,
+      originalPriceInr: originalPrice,
+      isFree: input.isFree,
+      condition: input.condition ?? null,
+      contactPreference: input.contactPreference ?? 'in_app_inquiry',
+      media: uploadedMedia,
+      localityId: snapshot.id,
+      localityAncestors: ancestors,
+      localitySnapshot: snapshot,
+      updatedAt: Date.now(),
+    });
+  }
+
+  async renewMarketplaceListing(listingId: string): Promise<number> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+    const now = Date.now();
+    const nextExpiry = computeDefaultListingExpiry(now);
+    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), {
+      status: 'active',
+      expiresAt: nextExpiry,
+      updatedAt: now,
+    });
+    return nextExpiry;
+  }
+
+  async deleteMarketplaceListing(listingId: string): Promise<void> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+    await deleteDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId));
   }
 
   async updateListingStatus(
@@ -376,9 +450,145 @@ export class WebCommunityService {
     });
   }
 
+  async sendMarketplaceInquiry(
+    listing: WebMarketplaceListing,
+    messageBody: string
+  ): Promise<MarketplaceInquiry> {
+    if (!this.appSettings.featureFlags().marketplaceEnabled) {
+      throw new Error('Marketplace is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) {
+      throw new Error('Create or sign in to a registered account to message the seller.');
+    }
+    if (user.uid === listing.sellerId) {
+      throw new Error('You cannot send a buyer inquiry to your own listing.');
+    }
+    const cleanBody = messageBody.trim();
+    if (!cleanBody || cleanBody.length > 1000) {
+      throw new Error('Message must be between 1 and 1000 characters.');
+    }
+
+    const inquiryId = `inq_${listing.id}_${user.uid}`.slice(0, 128);
+    const inquiryRef = adminDoc(this.firebase.db, 'marketplaceInquiries', inquiryId);
+    const msgRef = doc(adminCollection(this.firebase.db, 'marketplaceInquiries', inquiryId, 'messages'));
+    const now = Date.now();
+    const buyerName = user.displayName || user.email?.split('@')[0] || 'Neighbour';
+    const existing = await getDoc(inquiryRef);
+
+    if (!existing.exists()) {
+      const payload: MarketplaceInquiry = {
+        id: inquiryId,
+        listingId: listing.id,
+        listingTitle: listing.title.slice(0, 140),
+        listingPriceInr: listing.priceInr,
+        listingIsFree: listing.isFree,
+        listingThumbnailUrl: listing.media?.[0]?.url ?? null,
+        sellerId: listing.sellerId,
+        buyerId: user.uid,
+        participants: [user.uid, listing.sellerId],
+        buyerSnapshot: {
+          displayName: buyerName,
+          avatarUrl: user.photoURL ?? null,
+          badges: {
+            verifiedResident: false,
+            verifiedLocalityId: null,
+            verifiedPublisher: false,
+            verifiedBusiness: false,
+          },
+        },
+        sellerSnapshot: {
+          displayName: listing.sellerSnapshot?.displayName || 'Seller',
+          avatarUrl: listing.sellerSnapshot?.avatarUrl ?? null,
+          badges: listing.sellerSnapshot?.badges ?? {
+            verifiedResident: false,
+            verifiedLocalityId: null,
+            verifiedPublisher: false,
+            verifiedBusiness: false,
+          },
+        },
+        lastMessage: cleanBody,
+        lastMessageAt: now,
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await setDoc(inquiryRef, payload);
+    } else {
+      await updateDoc(inquiryRef, {
+        lastMessage: cleanBody,
+        lastMessageAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await setDoc(msgRef, {
+      id: msgRef.id,
+      inquiryId,
+      senderId: user.uid,
+      senderName: buyerName,
+      body: cleanBody,
+      createdAt: now,
+    } satisfies MarketplaceInquiryMessage);
+
+    const savedSnap = await getDoc(inquiryRef);
+    return { id: savedSnap.id, ...(savedSnap.data() as Omit<MarketplaceInquiry, 'id'>) };
+  }
+
+  async fetchMarketplaceInquiriesForUser(): Promise<MarketplaceInquiry[]> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) return [];
+    const snap = await getDocs(
+      query(
+        adminCollection(this.firebase.db, 'marketplaceInquiries'),
+        where('participants', 'array-contains', user.uid),
+        limit(40)
+      )
+    ).catch(() => null);
+    if (!snap) return [];
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<MarketplaceInquiry, 'id'>) }))
+      .sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+  }
+
+  async fetchMarketplaceInquiryMessages(inquiryId: string): Promise<MarketplaceInquiryMessage[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.firebase.db, 'marketplaceInquiries', inquiryId, 'messages'),
+        orderBy('createdAt', 'asc'),
+        limit(60)
+      )
+    ).catch(() => null);
+    if (!snap) return [];
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<MarketplaceInquiryMessage, 'id'>),
+    }));
+  }
+
+  async syncSavedListingCloud(listingId: string, saved: boolean): Promise<void> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) return;
+    const ref = adminDoc(this.firebase.db, 'users', user.uid, 'savedListings', listingId);
+    if (saved) {
+      await setDoc(ref, { listingId, createdAt: Date.now() }).catch(() => undefined);
+    } else {
+      await deleteDoc(ref).catch(() => undefined);
+    }
+  }
+
+  async fetchSavedListingIdsCloud(): Promise<string[]> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) return [];
+    const snap = await getDocs(
+      query(adminCollection(this.firebase.db, 'users', user.uid, 'savedListings'), limit(200))
+    ).catch(() => null);
+    return snap ? snap.docs.map((d) => d.id) : [];
+  }
+
   // ===================== LOCAL FAVES (BUSINESSES) =====================
 
-  async fetchBusinesses(maxItems = 60): Promise<WebBusinessProfile[]> {
+  async fetchBusinesses(maxItems = 120): Promise<WebBusinessProfile[]> {
     await this.auth.ensureSignedInOrGuest();
     const ref = adminCollection(this.firebase.db, 'businesses');
     try {
@@ -397,15 +607,29 @@ export class WebCommunityService {
     }
   }
 
+  async fetchBusinessById(businessId: string): Promise<WebBusinessProfile | null> {
+    await this.auth.ensureSignedInOrGuest();
+    const snap = await getDoc(adminDoc(this.firebase.db, 'businesses', businessId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<WebBusinessProfile, 'id'>) };
+  }
+
   async createBusinessSubmission(input: {
     name: string;
     category: BusinessCategory;
     description: string;
     serviceAreaText: string;
+    address?: string;
     localityId: string;
     contactPhone?: string;
     websiteUrl?: string;
     openingHours?: string;
+    services?: string[];
+    ownerEmail?: string;
+    ownerPhone?: string;
+    logoFile?: File | null;
+    coverFile?: File | null;
+    galleryFiles?: File[];
   }): Promise<string> {
     if (!this.appSettings.featureFlags().businessesEnabled) {
       throw new Error('Local Business Directory is currently disabled in Application Settings.');
@@ -417,28 +641,332 @@ export class WebCommunityService {
     const ref = doc(adminCollection(this.firebase.db, 'businesses'));
     const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
     const now = Date.now();
+
+    let logoUrl: string | null = null;
+    if (input.logoFile) {
+      logoUrl = (await this.uploadImageToR2(input.logoFile, 'business_image', ref.id)).url;
+    }
+    let coverUrl: string | null = null;
+    if (input.coverFile) {
+      coverUrl = (await this.uploadImageToR2(input.coverFile, 'business_image', ref.id)).url;
+    }
+    const gallery: MediaAttachment[] = [];
+    for (const file of (input.galleryFiles ?? []).slice(0, 6)) {
+      gallery.push(await this.uploadImageToR2(file, 'business_image', ref.id));
+    }
+
     await setDoc(ref, {
       id: ref.id,
       ownerId: user.uid,
       name: input.name.trim(),
-      logoUrl: null,
-      coverUrl: null,
+      logoUrl,
+      coverUrl,
+      gallery,
       description: input.description.trim(),
       category: input.category,
       serviceAreaText: input.serviceAreaText.trim() || snapshot.name,
+      address: input.address?.trim() || null,
       localityId: snapshot.id,
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
       contactPhone: input.contactPhone?.trim() || null,
       websiteUrl: input.websiteUrl?.trim() || null,
       openingHours: input.openingHours?.trim() || null,
+      services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+      authorizedRepresentatives: [],
+      claimedStatus: 'unclaimed',
+      claimedBy: null,
+      claimedAt: null,
+      verificationStatus: 'unverified',
+      verifiedBy: null,
+      verifiedAt: null,
       isVerified: false,
       recommendationCount: 0,
       status: 'pending',
       createdAt: now,
       updatedAt: now,
     });
+
+    if (input.ownerEmail?.trim() || input.ownerPhone?.trim()) {
+      await setDoc(adminDoc(this.firebase.db, 'businesses', ref.id, 'private', 'contact'), {
+        ownerEmail: input.ownerEmail?.trim() || null,
+        ownerPhone: input.ownerPhone?.trim() || null,
+        privateNotes: 'Submitted with initial business profile',
+        updatedBy: user.uid,
+        updatedAt: now,
+      } satisfies BusinessPrivateContact).catch(() => undefined);
+    }
+
     return ref.id;
+  }
+
+  async updateBusinessProfile(
+    businessId: string,
+    input: {
+      name: string;
+      description: string;
+      serviceAreaText: string;
+      address?: string | null;
+      contactPhone?: string | null;
+      websiteUrl?: string | null;
+      openingHours?: string | null;
+      services?: string[];
+      galleryFiles?: File[];
+      existingGallery?: MediaAttachment[];
+    }
+  ): Promise<void> {
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      throw new Error('Local Faves & Businesses feature is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+
+    const gallery = [...(input.existingGallery ?? [])];
+    for (const file of (input.galleryFiles ?? []).slice(0, Math.max(0, 10 - gallery.length))) {
+      gallery.push(await this.uploadImageToR2(file, 'business_image', businessId));
+    }
+
+    await updateDoc(adminDoc(this.firebase.db, 'businesses', businessId), {
+      name: input.name.trim(),
+      description: input.description.trim(),
+      serviceAreaText: input.serviceAreaText.trim(),
+      address: input.address?.trim() || null,
+      contactPhone: input.contactPhone?.trim() || null,
+      websiteUrl: input.websiteUrl?.trim() || null,
+      openingHours: input.openingHours?.trim() || null,
+      services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+      gallery,
+      updatedAt: Date.now(),
+    });
+  }
+
+  async fetchBusinessPrivateContact(businessId: string): Promise<BusinessPrivateContact | null> {
+    const snap = await getDoc(
+      adminDoc(this.firebase.db, 'businesses', businessId, 'private', 'contact')
+    ).catch(() => null);
+    return snap && snap.exists() ? (snap.data() as BusinessPrivateContact) : null;
+  }
+
+  async fetchBusinessRecommendations(businessId: string): Promise<BusinessRecommendation[]> {
+    await this.auth.ensureSignedInOrGuest();
+    const ref = adminCollection(this.firebase.db, 'businesses', businessId, 'recommendations');
+    const snap = await getDocs(
+      query(ref, where('status', '==', 'active'), orderBy('updatedAt', 'desc'), limit(60))
+    ).catch(() => getDocs(query(ref, limit(60))).catch(() => null));
+    if (!snap) return [];
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessRecommendation, 'id'>) }))
+      .filter((r) => r.status === 'active')
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async submitBusinessRecommendation(
+    business: WebBusinessProfile,
+    note: string
+  ): Promise<{ recommendation: BusinessRecommendation; recommendationCount: number }> {
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      throw new Error('Local Faves & Businesses feature is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) {
+      throw new Error('Sign in with a registered account to recommend this business.');
+    }
+    if (!canUserRecommendBusiness(business, user.uid)) {
+      throw new Error('Owners and representatives cannot recommend their own business.');
+    }
+
+    try {
+      return await this.firebase.callWorker<{
+        recommendation: BusinessRecommendation;
+        recommendationCount: number;
+      }>(`/v1/community/businesses/${business.id}/recommend`, {
+        note: note.trim(),
+        localityId: this.data.activeLocalityId(),
+        localityName: this.data.activeLocality().name,
+        userName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
+        userAvatarUrl: user.photoURL ?? null,
+      });
+    } catch {
+      const now = Date.now();
+      const recRef = adminDoc(
+        this.firebase.db,
+        'businesses',
+        business.id,
+        'recommendations',
+        user.uid
+      );
+      const existing = await getDoc(recRef);
+      const payload: BusinessRecommendation = {
+        id: user.uid,
+        businessId: business.id,
+        userId: user.uid,
+        userSnapshot: {
+          displayName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
+          avatarUrl: user.photoURL ?? null,
+          badges: {
+            verifiedResident: false,
+            verifiedLocalityId: null,
+            verifiedPublisher: false,
+            verifiedBusiness: false,
+          },
+        },
+        localityId: this.data.activeLocalityId(),
+        localitySnapshot: {
+          id: this.data.activeLocalityId(),
+          name: this.data.activeLocality().name,
+          level: this.data.activeLocality().level,
+        },
+        note: note.trim().slice(0, 500),
+        status: 'active',
+        moderationNote: null,
+        createdAt: existing.exists()
+          ? (existing.data() as BusinessRecommendation).createdAt
+          : now,
+        updatedAt: now,
+      };
+      if (existing.exists()) {
+        await updateDoc(recRef, {
+          note: payload.note,
+          updatedAt: now,
+        });
+        return {
+          recommendation: payload,
+          recommendationCount: business.recommendationCount,
+        };
+      }
+      const batch = writeBatch(this.firebase.db);
+      batch.set(recRef, payload);
+      batch.update(adminDoc(this.firebase.db, 'businesses', business.id), {
+        recommendationCount: (business.recommendationCount || 0) + 1,
+        updatedAt: now,
+      });
+      await batch.commit();
+      return {
+        recommendation: payload,
+        recommendationCount: (business.recommendationCount || 0) + 1,
+      };
+    }
+  }
+
+  async removeBusinessRecommendation(business: WebBusinessProfile): Promise<number> {
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+    try {
+      const res = await this.firebase.callWorker<{ recommendationCount: number }>(
+        `/v1/community/businesses/${business.id}/recommend`,
+        undefined,
+        'DELETE'
+      );
+      return res.recommendationCount;
+    } catch {
+      const recRef = adminDoc(
+        this.firebase.db,
+        'businesses',
+        business.id,
+        'recommendations',
+        user.uid
+      );
+      const nextCount = Math.max(0, (business.recommendationCount || 1) - 1);
+      const batch = writeBatch(this.firebase.db);
+      batch.delete(recRef);
+      batch.update(adminDoc(this.firebase.db, 'businesses', business.id), {
+        recommendationCount: nextCount,
+        updatedAt: Date.now(),
+      });
+      await batch.commit();
+      return nextCount;
+    }
+  }
+
+  async submitBusinessClaim(input: {
+    business: WebBusinessProfile;
+    relationship: BusinessClaimRelationship;
+    businessPhone?: string;
+    businessEmail?: string;
+    notes: string;
+    proofFile: File;
+  }): Promise<BusinessClaimRequest> {
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      throw new Error('Local Faves & Businesses feature is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) {
+      throw new Error('Sign in with a registered account to claim a business.');
+    }
+    const requestId = `claim_${Date.now()}`;
+    const presign = await this.firebase.callWorker<{
+      objectKey: string;
+      uploadUrl: string;
+      requiredHeaders: Record<string, string>;
+    }>('/v1/media/presign-upload', {
+      scope: 'verification_proof',
+      entityId: requestId,
+      mimeType: input.proofFile.type.toLowerCase(),
+      fileSize: input.proofFile.size,
+    });
+
+    const putRes = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: presign.requiredHeaders,
+      body: input.proofFile,
+    });
+    if (!putRes.ok) {
+      throw new Error('Failed uploading private ownership verification proof.');
+    }
+
+    const res = await this.firebase.callWorker<{ claim: BusinessClaimRequest }>(
+      `/v1/community/businesses/${input.business.id}/claim`,
+      {
+        relationship: input.relationship,
+        businessPhone: input.businessPhone?.trim() || null,
+        businessEmail: input.businessEmail?.trim() || null,
+        proofObjectKeys: [presign.objectKey],
+        notes: input.notes.trim(),
+        claimantName: user.displayName || user.email?.split('@')[0] || 'Business Owner',
+        claimantLocalityName: this.data.activeLocality().name,
+      }
+    );
+    return res.claim;
+  }
+
+  async fetchBusinessUpdates(businessId: string): Promise<BusinessUpdateItem[]> {
+    await this.auth.ensureSignedInOrGuest();
+    const ref = adminCollection(this.firebase.db, 'businesses', businessId, 'updates');
+    const snap = await getDocs(
+      query(ref, where('status', '==', 'active'), orderBy('createdAt', 'desc'), limit(20))
+    ).catch(() => getDocs(query(ref, limit(20))).catch(() => null));
+    if (!snap) return [];
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessUpdateItem, 'id'>) }))
+      .filter((u) => u.status === 'active')
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async postBusinessUpdate(
+    businessId: string,
+    title: string,
+    body: string
+  ): Promise<BusinessUpdateItem> {
+    if (!this.appSettings.featureFlags().businessesEnabled) {
+      throw new Error('Local Faves & Businesses feature is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) throw new Error('Sign in required.');
+    const ref = doc(adminCollection(this.firebase.db, 'businesses', businessId, 'updates'));
+    const now = Date.now();
+    const item: BusinessUpdateItem = {
+      id: ref.id,
+      businessId,
+      authorId: user.uid,
+      title: title.trim(),
+      body: body.trim(),
+      media: [],
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await setDoc(ref, item);
+    return item;
   }
 
   // ===================== PUBLIC AGENCIES =====================
@@ -813,9 +1341,10 @@ export class WebCommunityService {
   }
 
   async submitContentReport(input: {
-    targetType: 'post' | 'comment' | 'news' | 'citizenReport' | 'group' | 'user' | 'business';
+    targetType: ContentReportTargetType;
     targetId: string;
-    reason: 'spam' | 'harassment' | 'hate_speech' | 'misinformation' | 'scam' | 'inappropriate' | 'other';
+    targetPathOverride?: string;
+    reason: ContentReportReason | 'inappropriate' | 'scam';
     details: string;
   }): Promise<void> {
     this.appSettings.assertPermission('report_content');
@@ -827,20 +1356,29 @@ export class WebCommunityService {
         ? 'news'
         : input.targetType === 'group'
           ? 'groups'
-          : input.targetType === 'business'
+          : input.targetType === 'business' || input.targetType === 'businessRecommendation'
             ? 'businesses'
-            : input.targetType === 'user'
-              ? 'users'
-              : 'posts';
+            : input.targetType === 'marketplaceListing'
+              ? 'marketplaceListings'
+              : input.targetType === 'user'
+                ? 'users'
+                : 'posts';
+    const normalizedReason: ContentReportReason =
+      input.reason === 'inappropriate'
+        ? 'inappropriate_media'
+        : input.reason === 'scam'
+          ? 'scam_or_fraud'
+          : input.reason;
     await setDoc(ref, {
       id: ref.id,
       reporterId: user.uid,
       targetType: input.targetType,
       targetId: input.targetId,
-      targetPath: `nextdoor/data/${collectionFolder}/${input.targetId}`,
-      reason: input.reason,
+      targetPath:
+        input.targetPathOverride || `nextdoor/data/${collectionFolder}/${input.targetId}`,
+      reason: normalizedReason,
       details: input.details.trim().slice(0, 1000),
-      status: 'open',
+      status: 'pending',
       reviewedBy: null,
       resolutionNote: null,
       createdAt: Date.now(),

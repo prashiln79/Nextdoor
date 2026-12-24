@@ -22,6 +22,7 @@ import {
   type PresignUploadRequest,
 } from './lib/mediaPolicy';
 import { handleNewsAdminRoutes } from './lib/newsRoutes';
+import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import { ExecutionBudgetTracker, acquireCronExecutionLock } from './lib/freeTierGuard';
 import { expireStaleAlertsAndNews, runScheduledNewsSyncCycle } from './lib/newsEngine';
 import { createR2PresignedUrl } from './lib/r2SigV4';
@@ -488,7 +489,8 @@ export async function handleWorkerRequest(
     request.method === 'POST' ||
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
       (normalizedPathname.startsWith('/v1/admin/news/') ||
-        normalizedPathname.startsWith('/v1/admin/cms/')));
+        normalizedPathname.startsWith('/v1/admin/cms/') ||
+        normalizedPathname.startsWith('/v1/community/')));
 
   if (!supportedMethod) {
     return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
@@ -520,6 +522,18 @@ export async function handleWorkerRequest(
 
     if (normalizedPathname.startsWith('/v1/admin/news/')) {
       const handled = await handleNewsAdminRoutes({
+        request,
+        env,
+        user,
+        pathname: normalizedPathname,
+        respond: (status, body, extraHeaders) =>
+          jsonResponse(status, body, corsHeaders, extraHeaders),
+      });
+      if (handled) return handled;
+    }
+
+    if (normalizedPathname.startsWith('/v1/community/')) {
+      const handled = await handleCommunityCommerceRoutes({
         request,
         env,
         user,
