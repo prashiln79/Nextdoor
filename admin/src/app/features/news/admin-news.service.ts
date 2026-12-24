@@ -1917,16 +1917,30 @@ export class AdminNewsService {
     return this.adminData.fetchNewsList(100);
   }
 
-  async backfillExistingNewsLocalities(): Promise<{
+  async backfillExistingNewsLocalities(options?: {
+    scope?: 'all' | 'queued';
+  }): Promise<{
     scannedArticles: number;
     updatedArticles: number;
     updatedPublicNews: number;
     samples: Array<{ id: string; title: string; localityNames: string[] }>;
   }> {
+    const scope = options?.scope ?? 'all';
+    const isQueuedOnly = scope === 'queued';
     const staff = await requireStaffContext(this.fb);
     const [articlesSnap, publicNewsSnap, publishersSnap, aliasesSnap] = await Promise.all([
-      getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))),
-      getDocs(query(adminCollection(this.fb.db, 'news'), limit(500))),
+      isQueuedOnly
+        ? getDocs(
+            query(
+              adminCollection(this.fb.db, 'newsArticles'),
+              where('publishingStatus', '==', 'queued'),
+              limit(500)
+            )
+          ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))))
+        : getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))),
+      isQueuedOnly
+        ? Promise.resolve(null)
+        : getDocs(query(adminCollection(this.fb.db, 'news'), limit(500))),
       getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))),
       getDocs(query(adminCollection(this.fb.db, 'cmsLocationAliases'), limit(300))).catch(
         () => null
@@ -1954,10 +1968,16 @@ export class AdminNewsService {
       : [];
 
     const existingPublicById = new Map<string, NewsItem>();
-    for (const d of publicNewsSnap.docs) {
-      const item = d.data() as NewsItem;
-      if (item.id) existingPublicById.set(item.id, item);
+    if (publicNewsSnap) {
+      for (const d of publicNewsSnap.docs) {
+        const item = d.data() as NewsItem;
+        if (item.id) existingPublicById.set(item.id, item);
+      }
     }
+
+    const targetArticles = articlesSnap.docs
+      .map((docSnap) => docSnap.data() as NewsArticle)
+      .filter((article) => Boolean(article.id) && (!isQueuedOnly || article.publishingStatus === 'queued'));
 
     const now = Date.now();
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
@@ -1966,9 +1986,7 @@ export class AdminNewsService {
     let updatedArticles = 0;
     let updatedPublicNews = 0;
 
-    for (const docSnap of articlesSnap.docs) {
-      const article = docSnap.data() as NewsArticle;
-      if (!article.id) continue;
+    for (const article of targetArticles) {
       const allowedLocalities = publisherAllowedMap.get(article.publisherId);
       const detected = detectGoaLocalitiesLocal({
         title: article.title ?? '',
@@ -2066,7 +2084,7 @@ export class AdminNewsService {
       }
     }
 
-    for (const d of publicNewsSnap.docs) {
+    for (const d of publicNewsSnap?.docs ?? []) {
       const pubItem = d.data() as NewsItem;
       if (!pubItem.id || updatedArticleIds.has(pubItem.id)) continue;
       const detected = detectGoaLocalitiesLocal({
@@ -2143,7 +2161,7 @@ export class AdminNewsService {
     }
 
     return {
-      scannedArticles: articlesSnap.size,
+      scannedArticles: targetArticles.length,
       updatedArticles,
       updatedPublicNews,
       samples,

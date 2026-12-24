@@ -653,13 +653,14 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.backfillingLocalities = true;
     this.cdr.detectChanges();
     try {
-      const result = await this.newsService.backfillExistingNewsLocalities();
+      const result = await this.newsService.backfillExistingNewsLocalities({
+        scope: 'queued',
+      });
       await this.loadAll();
-      const total = result.updatedArticles + result.updatedPublicNews;
       const msg =
-        total > 0
-          ? `Updated localities for ${result.updatedArticles} article(s) and ${result.updatedPublicNews} public news item(s) across ${result.scannedArticles} scanned.`
-          : `All ${result.scannedArticles} scanned news articles already have matching localities.`;
+        result.updatedArticles > 0
+          ? `Updated localities & categories for ${result.updatedArticles} queued article(s) across ${result.scannedArticles} scanned.`
+          : `All ${result.scannedArticles} scanned queued news articles already have matching localities & categories.`;
       this.snack.open(msg, 'OK', { duration: 5000 });
     } catch (err) {
       this.snack.open(
