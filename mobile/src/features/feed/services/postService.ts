@@ -40,7 +40,7 @@ import {
 } from '../../../config/firestoreClient';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
 import { getSeedLocalityAncestors } from '../../localities/services/localityService';
-import { selectLocalCarouselNews } from '../../news/services/newsHelpers';
+import { selectLocalCarouselNews, shouldShowNewsInPublicFeed, sortNewsArticles } from '../../news/services/newsHelpers';
 import { performanceTracker } from '../../../cache/performanceMetrics';
 import {
   cleanupEntityMediaViaWorker,
@@ -626,6 +626,8 @@ export async function fetchFeedPage(params: {
       ),
       fallbackQuery: query(
         appCollection(db, 'posts'),
+        where('moderationStatus', '==', 'active'),
+        where('groupVisibility', '==', null),
         where('localityId', '==', params.activeLocality.id)
       ),
     });
@@ -644,6 +646,8 @@ export async function fetchFeedPage(params: {
       ),
       fallbackQuery: query(
         appCollection(db, 'posts'),
+        where('moderationStatus', '==', 'active'),
+        where('groupVisibility', '==', null),
         where('localityAncestors', 'array-contains', nearbyId)
       ),
     });
@@ -656,13 +660,13 @@ export async function fetchFeedPage(params: {
       baseQuery: query(
         appCollection(db, 'posts'),
         where('moderationStatus', '==', 'active'),
-        where('groupVisibility', '==', null),
-        where('localityAncestors', 'array-contains', stateOrGoaId),
+        where('visibility', 'in', ['public', 'locality']),
         orderBy('createdAt', 'desc')
       ),
       fallbackQuery: query(
         appCollection(db, 'posts'),
-        orderBy('createdAt', 'desc')
+        where('moderationStatus', '==', 'active'),
+        where('visibility', 'in', ['public', 'locality'])
       ),
       filterFallback: (p) =>
         (p.localityAncestors ?? []).includes(stateOrGoaId) || p.visibility === 'public',
@@ -710,12 +714,14 @@ export async function fetchFeedPage(params: {
         ),
         fallbackQuery: query(
           appCollection(db, 'posts'),
+          where('moderationStatus', '==', 'active'),
+          where('groupVisibility', '==', null),
           where('authorId', 'in', chunk)
         ),
       });
     });
   } else {
-    // 'for_you': blend active locality + followed localities + "All Goa" public posts
+    // 'for_you': blend active locality + followed localities + "All Goa" public/locality posts
     const targets = resolveForYouLocalityTargets(
       params.activeLocality,
       params.followedLocalities,
@@ -736,6 +742,8 @@ export async function fetchFeedPage(params: {
         ),
         fallbackQuery: query(
           appCollection(db, 'posts'),
+          where('moderationStatus', '==', 'active'),
+          where('groupVisibility', '==', null),
           where('localityAncestors', 'array-contains', targetLocId)
         ),
       });
@@ -746,13 +754,13 @@ export async function fetchFeedPage(params: {
       baseQuery: query(
         appCollection(db, 'posts'),
         where('moderationStatus', '==', 'active'),
-        where('groupVisibility', '==', null),
-        where('visibility', '==', 'public'),
+        where('visibility', 'in', ['public', 'locality']),
         orderBy('createdAt', 'desc')
       ),
       fallbackQuery: query(
         appCollection(db, 'posts'),
-        where('visibility', '==', 'public')
+        where('moderationStatus', '==', 'active'),
+        where('visibility', 'in', ['public', 'locality'])
       ),
     });
   }
@@ -1032,18 +1040,52 @@ export async function fetchLocalNewsCarousel(
       maxItems
     );
   } catch {
-    const fallbackQ = query(
+    try {
+      const fallbackQ = query(
+        appCollection(db, 'news'),
+        where('status', 'in', ['published', 'corrected']),
+        limit(60)
+      );
+      const fallbackSnap = await getDocs(fallbackQ);
+      return selectLocalCarouselNews(
+        fallbackSnap.docs.map((d) => d.data() as NewsItem),
+        canonicalId,
+        ancestors,
+        maxItems
+      );
+    } catch {
+      return [];
+    }
+  }
+}
+
+export async function fetchHomeCmsFeedNews(maxItems = 50): Promise<NewsItem[]> {
+  const db = getFirebaseDb();
+  try {
+    const q = query(
       appCollection(db, 'news'),
       where('status', 'in', ['published', 'corrected']),
-      limit(60)
+      orderBy('sourcePublishedAt', 'desc'),
+      limit(maxItems)
     );
-    const fallbackSnap = await getDocs(fallbackQ);
-    return selectLocalCarouselNews(
-      fallbackSnap.docs.map((d) => d.data() as NewsItem),
-      canonicalId,
-      ancestors,
-      maxItems
+    const snap = await getDocs(q);
+    return sortNewsArticles(
+      snap.docs.map((d) => d.data() as NewsItem).filter((item) => shouldShowNewsInPublicFeed(item))
     );
+  } catch {
+    try {
+      const fallbackQ = query(
+        appCollection(db, 'news'),
+        where('status', 'in', ['published', 'corrected']),
+        limit(Math.max(maxItems, 60))
+      );
+      const snap = await getDocs(fallbackQ);
+      return sortNewsArticles(
+        snap.docs.map((d) => d.data() as NewsItem).filter((item) => shouldShowNewsInPublicFeed(item))
+      );
+    } catch {
+      return [];
+    }
   }
 }
 
