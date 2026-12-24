@@ -7,6 +7,7 @@ import {
   assertSafeExternalUrl,
   canonicalizeArticleUrl,
   evaluateRobotsTxt,
+  fetchBoundedExternalText,
   sha256Hex,
 } from '../src/lib/urlSecurity';
 import {
@@ -16,6 +17,7 @@ import {
   parseJsonApiFeed,
   parseRssOrAtomFeed,
   parseSitemapXml,
+  testExternalNewsSource,
 } from '../src/lib/feedDiscoveryAndParser';
 import {
   DEFAULT_PUBLISHING_SETTINGS,
@@ -228,6 +230,41 @@ Sitemap: https://news.example.com/sitemap.xml
       'https://news.example.com/sitemap.xml',
     ]);
     console.log('PASS 2: robots.txt Allow/Disallow precedence & Sitemap discovery verified');
+  }
+
+  // 2b. Oversized XML RSS/Podcast feeds truncate cleanly at prefix limit instead of failing with 413
+  {
+    const hugePadding = 'A'.repeat(3_500_000);
+    const hugeRss = `<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Prudent Podcast</title><item><title>Goa Tonight News Bulletin</title><link>https://anchor.fm/s/test/episodes/ep1</link><pubDate>Mon, 22 Dec 2026 10:00:00 GMT</pubDate><enclosure url="https://cdn.example.com/ep1.mp3" type="audio/mpeg"/></item><item><title>Older Archive</title><description>${hugePadding}</description><link>https://anchor.fm/s/test/episodes/ep2</link></item></channel></rss>`;
+    const mockFetcher: typeof fetch = async (input) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.endsWith('/robots.txt')) {
+        return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+      }
+      return new Response(hugeRss, {
+        status: 200,
+        headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
+      });
+    };
+    const tested = await testExternalNewsSource({
+      feedUrl: 'https://anchor.fm/s/bcb13b74/podcast/rss',
+      sourceType: 'podcast_rss',
+      fetcher: mockFetcher,
+    });
+    assert.equal(tested.validStructure, true);
+    assert.equal(tested.contentClassification, 'podcast_audio');
+    assert.equal(tested.samples.length, 1);
+    assert.equal(tested.samples[0]?.title, 'Goa Tonight News Bulletin');
+    assert.ok(tested.warnings.some((w) => w.includes('parsed the latest entries')));
+
+    const truncatedRaw = await fetchBoundedExternalText({
+      url: 'https://news.example.com/huge.xml',
+      maxBytes: 1024,
+      truncateOnLimit: true,
+      fetcher: async () => new Response(`<rss>${'x'.repeat(5000)}</rss>`, { status: 200 }),
+    });
+    assert.equal(truncatedRaw.truncated, true);
+    assert.equal(truncatedRaw.text.length, 1024);
   }
 
   // 3. Discovery & Podcast vs Regular News separation

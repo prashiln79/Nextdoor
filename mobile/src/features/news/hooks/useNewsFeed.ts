@@ -21,11 +21,11 @@ import {
   toggleFollowPublisher,
   toggleNewsBookmark,
   toggleNewsLike,
+  type NewsFeedCursor,
   type NewsPageResult,
 } from '../services/newsService';
-import type { DocumentData, QueryDocumentSnapshot } from '../../../config/firestoreClient';
 
-type NewsFeedInfinite = InfiniteData<NewsPageResult, QueryDocumentSnapshot<DocumentData> | null>;
+type NewsFeedInfinite = InfiniteData<NewsPageResult, NewsFeedCursor | null>;
 
 function patchNewsAcrossCaches(
   queryClient: QueryClient,
@@ -97,7 +97,7 @@ export function useNewsFeedQuery(params: {
     Error,
     NewsFeedInfinite,
     readonly unknown[],
-    QueryDocumentSnapshot<DocumentData> | null
+    NewsFeedCursor | null
   >({
     queryKey: [
       'newsFeed',

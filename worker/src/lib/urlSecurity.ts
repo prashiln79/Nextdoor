@@ -186,27 +186,40 @@ export interface BoundedFetchResult {
   status: number;
   contentType: string;
   text: string;
+  truncated?: boolean;
 }
 
 async function readStreamBounded(
   body: ReadableStream<Uint8Array> | null,
-  maxBytes: number
-): Promise<string> {
-  if (!body) return '';
+  maxBytes: number,
+  truncateOnLimit = false
+): Promise<{ text: string; truncated: boolean }> {
+  if (!body) return { text: '', truncated: false };
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
+  let truncated = false;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
+      if (totalBytes + value.byteLength > maxBytes) {
+        if (truncateOnLimit) {
+          const remaining = Math.max(0, maxBytes - totalBytes);
+          if (remaining > 0) {
+            chunks.push(value.subarray(0, remaining));
+            totalBytes += remaining;
+          }
+          truncated = true;
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
         await reader.cancel().catch(() => undefined);
         throw new PolicyError(413, `Remote response exceeded ${Math.round(maxBytes / 1024)} KB size limit.`);
       }
+      totalBytes += value.byteLength;
       chunks.push(value);
     }
   } finally {
@@ -219,7 +232,10 @@ async function readStreamBounded(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+  return {
+    text: new TextDecoder('utf-8', { fatal: false }).decode(merged),
+    truncated,
+  };
 }
 
 /**
@@ -230,6 +246,7 @@ export async function fetchBoundedExternalText(params: {
   url: string;
   fetcher?: typeof fetch;
   maxBytes?: number;
+  truncateOnLimit?: boolean;
   timeoutMs?: number;
   maxRedirects?: number;
   accept?: string;
@@ -275,12 +292,17 @@ export async function fetchBoundedExternalText(params: {
       }
 
       const contentType = res.headers.get('content-type') ?? '';
-      const text = await readStreamBounded(res.body, maxBytes);
+      const { text, truncated } = await readStreamBounded(
+        res.body,
+        maxBytes,
+        Boolean(params.truncateOnLimit)
+      );
       return {
         finalUrl: currentUrl,
         status: res.status,
         contentType,
         text,
+        truncated,
       };
     }
 
