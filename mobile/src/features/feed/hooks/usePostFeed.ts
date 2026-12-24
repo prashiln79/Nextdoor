@@ -39,6 +39,7 @@ import {
 import {
   deleteOwnPost,
   fetchFeedPage,
+  fetchHomeCmsFeedNews,
   fetchLocalNewsCarousel,
   fetchPostById,
   fetchPostComments,
@@ -284,6 +285,18 @@ export function useLocalNewsCarouselQuery() {
   return useQuery({
     queryKey: queryKeys.news.carousel(activeLocality.id),
     queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 6),
+    staleTime: CACHE_POLICIES.news.staleTime,
+    gcTime: CACHE_POLICIES.news.gcTime,
+    refetchOnMount: 'always',
+    retry: 2,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useHomeCmsFeedQuery() {
+  return useQuery({
+    queryKey: ['homeCmsFeed'],
+    queryFn: () => fetchHomeCmsFeedNews(50),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
     refetchOnMount: 'always',
