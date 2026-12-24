@@ -21,6 +21,10 @@ import {
   resolveTokenSafeBadges,
   sanitizeLocalitySnapshot,
 } from '../src/features/feed/services/feedHelpers';
+import {
+  interleaveNewsByPublisher,
+  selectLocalCarouselNews,
+} from '../src/features/news/services/newsHelpers';
 
 console.log('--- RUNNING STEP 5 HOME FEED & SOCIAL POSTS TESTS ---');
 
@@ -242,4 +246,55 @@ const altinhoSnap = buildLocalitySnapshot(altinho, byId);
   });
   assert.ok(shareText.includes('https://goaconnect.app/posts/post_123'));
   console.log('PASS 5: Post, comment, report Zod validation & share formatter verified');
+}
+
+// 6. Multi-publisher news interleaving prevents a single feed from monopolizing page 1
+{
+  const makeNews = (id: string, publisherId: string, sourcePublishedAt: number) => ({
+    id,
+    headline: `Story ${id}`,
+    excerpt: 'Short summary',
+    category: 'goa_news' as const,
+    label: 'verified_news' as const,
+    sourceType: 'publisher' as const,
+    publisherId,
+    publisherSnapshot: { name: publisherId, logoUrl: null, isVerified: true },
+    authorId: `publisher:${publisherId}`,
+    sourceName: publisherId,
+    sourceUrl: `https://example.com/${id}`,
+    canonicalUrl: `https://example.com/${id}`,
+    thumbnailUrl: null,
+    imageRightsStatus: 'source_link_only' as const,
+    localityId: 'loc_in_ga',
+    localityAncestors: ['loc_in', 'loc_in_ga'],
+    localitySnapshot: { id: 'loc_in_ga', name: 'Goa', level: 'state' as const, stateName: 'Goa' },
+    sourcePublishedAt,
+    ingestedAt: sourcePublishedAt,
+    status: 'published' as const,
+    isWithdrawn: false,
+    engagement: ZERO_ENGAGEMENT_COUNTERS,
+    createdAt: sourcePublishedAt,
+    updatedAt: sourcePublishedAt,
+  });
+
+  const skewed = [
+    makeNews('h1', 'herald_goa', 9000),
+    makeNews('h2', 'herald_goa', 8900),
+    makeNews('h3', 'herald_goa', 8800),
+    makeNews('d1', 'digital_goa', 7000),
+    makeNews('p1', 'prudent_media', 6500),
+  ];
+
+  const mixed = interleaveNewsByPublisher(skewed);
+  assert.deepEqual(
+    mixed.map((n) => n.publisherId),
+    ['herald_goa', 'digital_goa', 'prudent_media', 'herald_goa', 'herald_goa']
+  );
+
+  const carousel = selectLocalCarouselNews(skewed, 'loc_in_ga', ['loc_in', 'loc_in_ga'], 3);
+  assert.deepEqual(
+    carousel.map((n) => n.publisherId),
+    ['herald_goa', 'digital_goa', 'prudent_media']
+  );
+  console.log('PASS 6: Multi-publisher news interleaving verified');
 }

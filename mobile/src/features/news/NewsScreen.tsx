@@ -83,10 +83,18 @@ export function NewsScreen(): React.JSX.Element {
     }, [isOffline, refetchNews])
   );
 
-  const articles = useMemo(
-    () => newsQuery.data?.pages.flatMap((p) => p.items) ?? [],
-    [newsQuery.data]
-  );
+  const articles = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: NewsItem[] = [];
+    for (const page of newsQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [newsQuery.data]);
 
   const likedMap = useMemo(() => {
     const merged: Record<string, boolean> = {};

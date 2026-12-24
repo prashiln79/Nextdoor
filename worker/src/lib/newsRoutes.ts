@@ -1995,6 +1995,7 @@ export async function handleNewsAdminRoutes(params: {
       triggeredBy: user.uid,
       triggerType: 'bulk_sync',
       userAgent: env.NEWS_BOT_USER_AGENT,
+      maxSources: 10,
     });
     return respond(200, result);
   }
