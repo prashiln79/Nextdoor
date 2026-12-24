@@ -12,16 +12,26 @@ import type { FirebaseService } from '../firebase/firebase.service';
 import {
   BUSINESS_CATEGORIES,
   GOA_LOCALITIES_SEED,
+  MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
   buildLocalitySnapshot,
+  computeDefaultListingExpiry,
   hasCmsPermission,
   resolveCanonicalLocalityId,
   resolveEffectiveCmsRole,
+  type AuthorSnapshot,
   type BusinessCategory,
   type BusinessProfile,
   type CmsContentType,
   type CmsPermission,
   type CmsRole,
   type CmsWorkflowState,
+  type MarketplaceCategory,
+  type MarketplaceCondition,
+  type MarketplaceContactPreference,
+  type MarketplaceListing,
+  type MediaAttachment,
   type NewsCategory,
   type NewsPublishingSettings,
   type PublisherAuditLog,
@@ -1206,6 +1216,8 @@ export function buildLocalFavBusinessProfileLocal(params: {
   category: unknown;
   description?: unknown;
   serviceAreaText?: unknown;
+  address?: unknown;
+  services?: unknown;
   localityId?: unknown;
   contactPhone?: unknown;
   websiteUrl?: unknown;
@@ -1237,6 +1249,24 @@ export function buildLocalFavBusinessProfileLocal(params: {
     typeof params.serviceAreaText === 'string' ? params.serviceAreaText.trim() : '';
   const serviceAreaText = (rawServiceArea || localitySnapshot.name).slice(0, 200);
 
+  const address =
+    typeof params.address === 'string' && params.address.trim()
+      ? params.address.trim().slice(0, 240)
+      : null;
+
+  const services = Array.isArray(params.services)
+    ? params.services
+        .map((s) => (typeof s === 'string' ? s.trim().slice(0, 60) : ''))
+        .filter(Boolean)
+        .slice(0, 15)
+    : typeof params.services === 'string'
+      ? params.services
+          .split(',')
+          .map((s) => s.trim().slice(0, 60))
+          .filter(Boolean)
+          .slice(0, 15)
+      : [];
+
   const description =
     typeof params.description === 'string' ? params.description.trim().slice(0, 1500) : '';
 
@@ -1266,6 +1296,7 @@ export function buildLocalFavBusinessProfileLocal(params: {
   const rawStatus = typeof params.status === 'string' ? params.status : 'pending';
   const status: BusinessProfile['status'] =
     rawStatus === 'active' || rawStatus === 'suspended' ? rawStatus : 'pending';
+  const isVerified = Boolean(params.isVerified);
 
   return {
     id,
@@ -1273,18 +1304,181 @@ export function buildLocalFavBusinessProfileLocal(params: {
     name,
     logoUrl,
     coverUrl,
+    gallery: [],
     description,
     category,
     serviceAreaText,
+    address,
     localityId: localitySnapshot.id,
     localityAncestors,
     localitySnapshot,
     contactPhone,
     websiteUrl,
     openingHours,
-    isVerified: Boolean(params.isVerified),
+    services,
+    authorizedRepresentatives: [],
+    claimedStatus: 'unclaimed',
+    claimedBy: null,
+    claimedAt: null,
+    verificationStatus: isVerified ? 'verified' : 'unverified',
+    verifiedBy: isVerified ? params.ownerId : null,
+    verifiedAt: isVerified ? now : null,
+    isVerified,
     recommendationCount: 0,
     status,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function normalizeMarketplaceCategoryValue(rawCategory: unknown): MarketplaceCategory {
+  const normalized = String(rawCategory ?? 'household')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if ((MARKETPLACE_CATEGORIES as readonly string[]).includes(normalized)) {
+    return normalized as MarketplaceCategory;
+  }
+  throw new Error(
+    `Unsupported Marketplace category "${String(rawCategory ?? '')}". Allowed: ${MARKETPLACE_CATEGORIES.join(', ')}`
+  );
+}
+
+/**
+ * Validates and normalizes an Admin/JSON Marketplace entry into a strict `MarketplaceListing` record
+ * compatible with Firestore `isValidMarketplaceListing` rules.
+ */
+export function buildSeededMarketplaceListingLocal(params: {
+  id?: string;
+  sellerId: string;
+  sellerName?: string;
+  title: unknown;
+  description: unknown;
+  category: unknown;
+  priceInr?: unknown;
+  originalPriceInr?: unknown;
+  isFree?: unknown;
+  condition?: unknown;
+  contactPreference?: unknown;
+  localityId?: unknown;
+  media?: MediaAttachment[];
+  imageUrl?: unknown;
+  status?: unknown;
+  expiresAt?: unknown;
+  nowMs?: number;
+}): MarketplaceListing {
+  const now = params.nowMs ?? Date.now();
+  const title = typeof params.title === 'string' ? params.title.trim().slice(0, 140) : '';
+  if (title.length < 3) {
+    throw new Error('Listing title must be at least 3 characters.');
+  }
+  const description =
+    typeof params.description === 'string' ? params.description.trim().slice(0, 2000) : '';
+  if (description.length < 5) {
+    throw new Error('Listing description must be at least 5 characters.');
+  }
+
+  const isFree = Boolean(params.isFree);
+  const parsedPrice = Number(params.priceInr ?? 0);
+  const priceInr = isFree
+    ? 0
+    : Number.isFinite(parsedPrice) && parsedPrice >= 0
+      ? Math.min(100_000_000, Math.round(parsedPrice))
+      : 0;
+  const parsedOrig = params.originalPriceInr !== undefined && params.originalPriceInr !== null && params.originalPriceInr !== ''
+    ? Number(params.originalPriceInr)
+    : null;
+  const originalPriceInr =
+    !isFree && parsedOrig !== null && Number.isFinite(parsedOrig) && parsedOrig > priceInr
+      ? Math.min(100_000_000, Math.round(parsedOrig))
+      : null;
+
+  const category: MarketplaceCategory = isFree
+    ? 'free_items'
+    : normalizeMarketplaceCategoryValue(params.category);
+
+  const rawCond =
+    typeof params.condition === 'string' ? params.condition.trim().toLowerCase().replace(/[\s-]+/g, '_') : '';
+  const condition: MarketplaceCondition | null = (MARKETPLACE_CONDITIONS as readonly string[]).includes(rawCond)
+    ? (rawCond as MarketplaceCondition)
+    : null;
+
+  const rawContactPref =
+    typeof params.contactPreference === 'string'
+      ? params.contactPreference.trim().toLowerCase()
+      : 'in_app_inquiry';
+  const contactPreference: MarketplaceContactPreference = (
+    MARKETPLACE_CONTACT_PREFERENCES as readonly string[]
+  ).includes(rawContactPref)
+    ? (rawContactPref as MarketplaceContactPreference)
+    : 'in_app_inquiry';
+
+  const requestedLoc =
+    typeof params.localityId === 'string' && params.localityId.trim()
+      ? resolveCanonicalLocalityId(params.localityId.trim())
+      : 'loc_in_ga_sg_ponda';
+  const locNode = seedLocalityById.get(requestedLoc) ?? seedLocalityById.get('loc_in_ga')!;
+  const localityAncestors = Array.from(
+    new Set([...(locNode.ancestors ?? []), locNode.id])
+  ).slice(0, 6);
+  const localitySnapshot = buildLocalitySnapshot(locNode, seedLocalityById);
+
+  const media: MediaAttachment[] = Array.isArray(params.media) ? [...params.media] : [];
+  const imageUrl = assertOptionalNullableUrl(params.imageUrl, 'Image URL');
+  if (imageUrl && media.length === 0) {
+    media.push({
+      mediaId: `seed_${now.toString(36)}_${randomShortId()}`,
+      objectKey: `marketplace/seed/${now.toString(36)}.jpg`,
+      url: imageUrl,
+      type: 'image',
+      mimeType: 'image/jpeg',
+      fileSize: 1024,
+    });
+  }
+
+  const rawStatus = typeof params.status === 'string' ? params.status : 'active';
+  const status: MarketplaceListing['status'] =
+    rawStatus === 'reserved' || rawStatus === 'sold' ? rawStatus : 'active';
+
+  const id =
+    typeof params.id === 'string' && params.id.trim().length >= 3
+      ? params.id.trim().slice(0, 120)
+      : `mkt_${now.toString(36)}_${randomShortId()}`;
+
+  const sellerSnapshot: AuthorSnapshot = {
+    displayName: (params.sellerName || 'Goa Connect Seller').trim().slice(0, 60),
+    avatarUrl: null,
+    badges: {
+      verifiedResident: false,
+      verifiedLocalityId: null,
+      verifiedPublisher: false,
+      verifiedBusiness: false,
+    },
+  };
+
+  const expiresAt =
+    typeof params.expiresAt === 'number' && params.expiresAt > now
+      ? params.expiresAt
+      : computeDefaultListingExpiry(now);
+
+  return {
+    id,
+    sellerId: params.sellerId,
+    sellerSnapshot,
+    title,
+    description,
+    category,
+    priceInr,
+    originalPriceInr,
+    isFree,
+    condition,
+    contactPreference,
+    media: media.slice(0, 10),
+    localityId: localitySnapshot.id,
+    localityAncestors,
+    localitySnapshot,
+    status,
+    expiresAt,
     createdAt: now,
     updatedAt: now,
   };
