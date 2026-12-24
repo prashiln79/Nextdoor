@@ -1,0 +1,389 @@
+import { getFirebaseDb } from '../../../config/firebase';
+import {
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from '../../../config/firestoreClient';
+import { appCollection, appDoc } from '../../../config/firestorePaths';
+import {
+  buildLocalitySnapshot,
+  canUserRecommendBusiness,
+  GOA_LOCALITIES_SEED,
+  type BusinessCategory,
+  type BusinessClaimRelationship,
+  type BusinessClaimRequest,
+  type BusinessPrivateContact,
+  type BusinessProfile,
+  type BusinessRecommendation,
+  type BusinessUpdateItem,
+  type ContentReportReason,
+  type LocalitySnapshot,
+  type MediaAttachment,
+  type UserPublic,
+} from '../../../shared';
+import {
+  callCommunityWorker,
+  uploadCompressedImageToR2,
+} from '../../../services/r2MediaClient';
+
+const localityById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+
+function resolveLocalityFields(locality: LocalitySnapshot) {
+  const seed = localityById.get(locality.id) ?? localityById.get('loc_in_ga')!;
+  const ancestors = Array.from(new Set([...seed.ancestors, locality.id])).slice(0, 6);
+  const snapshot = buildLocalitySnapshot(seed, localityById);
+  return { ancestors, snapshot };
+}
+
+export async function fetchAllActiveBusinesses(maxItems = 120): Promise<BusinessProfile[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(maxItems))
+  ).catch(() => getDocs(query(appCollection(db, 'businesses'), limit(maxItems))));
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+    .filter((b) => b.status === 'active');
+}
+
+export async function fetchBusinessByIdMobile(
+  businessId: string
+): Promise<BusinessProfile | null> {
+  const snap = await getDoc(appDoc(getFirebaseDb(), 'businesses', businessId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...(snap.data() as Omit<BusinessProfile, 'id'>) };
+}
+
+export async function createBusinessSubmissionMobile(input: {
+  owner: UserPublic;
+  name: string;
+  category: BusinessCategory;
+  description: string;
+  serviceAreaText: string;
+  address?: string;
+  locality: LocalitySnapshot;
+  contactPhone?: string;
+  websiteUrl?: string;
+  openingHours?: string;
+  services?: string[];
+  ownerEmail?: string;
+  ownerPhone?: string;
+  logoUri?: string | null;
+  coverUri?: string | null;
+}): Promise<string> {
+  const db = getFirebaseDb();
+  const ref = doc(appCollection(db, 'businesses'));
+  const { ancestors, snapshot } = resolveLocalityFields(input.locality);
+  const now = Date.now();
+
+  let logoUrl: string | null = null;
+  if (input.logoUri) {
+    logoUrl = (
+      await uploadCompressedImageToR2({
+        localUri: input.logoUri,
+        scope: 'business_image',
+        entityId: ref.id,
+        ownerId: input.owner.id,
+      })
+    ).url;
+  }
+
+  let coverUrl: string | null = null;
+  if (input.coverUri) {
+    coverUrl = (
+      await uploadCompressedImageToR2({
+        localUri: input.coverUri,
+        scope: 'business_image',
+        entityId: ref.id,
+        ownerId: input.owner.id,
+      })
+    ).url;
+  }
+
+  await setDoc(ref, {
+    id: ref.id,
+    ownerId: input.owner.id,
+    name: input.name.trim(),
+    logoUrl,
+    coverUrl,
+    gallery: [],
+    description: input.description.trim(),
+    category: input.category,
+    serviceAreaText: input.serviceAreaText.trim() || snapshot.name,
+    address: input.address?.trim() || null,
+    localityId: snapshot.id,
+    localityAncestors: ancestors,
+    localitySnapshot: snapshot,
+    contactPhone: input.contactPhone?.trim() || null,
+    websiteUrl: input.websiteUrl?.trim() || null,
+    openingHours: input.openingHours?.trim() || null,
+    services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+    authorizedRepresentatives: [],
+    claimedStatus: 'unclaimed',
+    claimedBy: null,
+    claimedAt: null,
+    verificationStatus: 'unverified',
+    verifiedBy: null,
+    verifiedAt: null,
+    isVerified: false,
+    recommendationCount: 0,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (input.ownerEmail?.trim() || input.ownerPhone?.trim()) {
+    await setDoc(appDoc(db, 'businesses', ref.id, 'private', 'contact'), {
+      ownerEmail: input.ownerEmail?.trim() || null,
+      ownerPhone: input.ownerPhone?.trim() || null,
+      privateNotes: 'Submitted from mobile app',
+      updatedBy: input.owner.id,
+      updatedAt: now,
+    } satisfies BusinessPrivateContact).catch(() => undefined);
+  }
+
+  return ref.id;
+}
+
+export async function updateBusinessProfileMobile(
+  businessId: string,
+  input: {
+    name: string;
+    description: string;
+    address?: string | null;
+    contactPhone?: string | null;
+    websiteUrl?: string | null;
+    openingHours?: string | null;
+    services?: string[];
+  }
+): Promise<void> {
+  await updateDoc(appDoc(getFirebaseDb(), 'businesses', businessId), {
+    name: input.name.trim(),
+    description: input.description.trim(),
+    address: input.address?.trim() || null,
+    contactPhone: input.contactPhone?.trim() || null,
+    websiteUrl: input.websiteUrl?.trim() || null,
+    openingHours: input.openingHours?.trim() || null,
+    services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+    updatedAt: Date.now(),
+  });
+}
+
+export async function fetchBusinessRecommendationsMobile(
+  businessId: string
+): Promise<BusinessRecommendation[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(
+      appCollection(db, 'businesses', businessId, 'recommendations'),
+      where('status', '==', 'active'),
+      limit(60)
+    )
+  ).catch(() => getDocs(query(appCollection(db, 'businesses', businessId, 'recommendations'), limit(60))).catch(() => null));
+  if (!snap) return [];
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessRecommendation, 'id'>) }))
+    .filter((r) => r.status === 'active')
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function submitBusinessRecommendationMobile(
+  business: BusinessProfile,
+  user: UserPublic,
+  locality: LocalitySnapshot,
+  note: string
+): Promise<{ recommendation: BusinessRecommendation; recommendationCount: number }> {
+  if (!canUserRecommendBusiness(business, user.id)) {
+    throw new Error('Business owners and representatives cannot recommend their own business.');
+  }
+
+  try {
+    return await callCommunityWorker<{
+      recommendation: BusinessRecommendation;
+      recommendationCount: number;
+    }>(`/v1/community/businesses/${business.id}/recommend`, {
+      note: note.trim(),
+      localityId: locality.id,
+      localityName: locality.name,
+      userName: user.displayName,
+      userAvatarUrl: user.avatarUrl,
+    });
+  } catch {
+    const db = getFirebaseDb();
+    const now = Date.now();
+    const recRef = appDoc(db, 'businesses', business.id, 'recommendations', user.id);
+    const existing = await getDoc(recRef);
+    const payload: BusinessRecommendation = {
+      id: user.id,
+      businessId: business.id,
+      userId: user.id,
+      userSnapshot: {
+        displayName: user.displayName,
+        avatarUrl: user.avatarUrl,
+        badges: user.badges,
+      },
+      localityId: locality.id,
+      localitySnapshot: {
+        id: locality.id,
+        name: locality.name,
+        level: locality.level,
+      },
+      note: note.trim().slice(0, 500),
+      status: 'active',
+      moderationNote: null,
+      createdAt: existing.exists()
+        ? (existing.data() as BusinessRecommendation).createdAt
+        : now,
+      updatedAt: now,
+    };
+
+    if (existing.exists()) {
+      await updateDoc(recRef, { note: payload.note, updatedAt: now });
+      return { recommendation: payload, recommendationCount: business.recommendationCount };
+    }
+
+    const nextCount = (business.recommendationCount || 0) + 1;
+    const batch = writeBatch(db);
+    batch.set(recRef, payload);
+    batch.update(appDoc(db, 'businesses', business.id), {
+      recommendationCount: nextCount,
+      updatedAt: now,
+    });
+    await batch.commit();
+    return { recommendation: payload, recommendationCount: nextCount };
+  }
+}
+
+export async function removeBusinessRecommendationMobile(
+  business: BusinessProfile,
+  userId: string
+): Promise<number> {
+  try {
+    const res = await callCommunityWorker<{ recommendationCount: number }>(
+      `/v1/community/businesses/${business.id}/recommend`,
+      undefined,
+      'DELETE'
+    );
+    return res.recommendationCount;
+  } catch {
+    const db = getFirebaseDb();
+    const nextCount = Math.max(0, (business.recommendationCount || 1) - 1);
+    const batch = writeBatch(db);
+    batch.delete(appDoc(db, 'businesses', business.id, 'recommendations', userId));
+    batch.update(appDoc(db, 'businesses', business.id), {
+      recommendationCount: nextCount,
+      updatedAt: Date.now(),
+    });
+    await batch.commit();
+    return nextCount;
+  }
+}
+
+export async function submitBusinessClaimMobile(input: {
+  business: BusinessProfile;
+  user: UserPublic;
+  localityName: string;
+  relationship: BusinessClaimRelationship;
+  businessPhone?: string;
+  businessEmail?: string;
+  notes: string;
+  proofImageUri: string;
+}): Promise<BusinessClaimRequest> {
+  const uploaded = await uploadCompressedImageToR2({
+    localUri: input.proofImageUri,
+    scope: 'verification_proof',
+    entityId: `claim_${Date.now()}`,
+    ownerId: input.user.id,
+    includeThumbnail: false,
+  });
+
+  const res = await callCommunityWorker<{ claim: BusinessClaimRequest }>(
+    `/v1/community/businesses/${input.business.id}/claim`,
+    {
+      relationship: input.relationship,
+      businessPhone: input.businessPhone?.trim() || null,
+      businessEmail: input.businessEmail?.trim() || null,
+      proofObjectKeys: [uploaded.objectKey],
+      notes: input.notes.trim(),
+      claimantName: input.user.displayName,
+      claimantLocalityName: input.localityName,
+    }
+  );
+  return res.claim;
+}
+
+export async function fetchBusinessUpdatesMobile(
+  businessId: string
+): Promise<BusinessUpdateItem[]> {
+  const snap = await getDocs(
+    query(
+      appCollection(getFirebaseDb(), 'businesses', businessId, 'updates'),
+      where('status', '==', 'active'),
+      limit(20)
+    )
+  ).catch(() =>
+    getDocs(query(appCollection(getFirebaseDb(), 'businesses', businessId, 'updates'), limit(20))).catch(
+      () => null
+    )
+  );
+  if (!snap) return [];
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessUpdateItem, 'id'>) }))
+    .filter((u) => u.status === 'active')
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function postBusinessUpdateMobile(
+  businessId: string,
+  authorId: string,
+  title: string,
+  body: string
+): Promise<BusinessUpdateItem> {
+  const db = getFirebaseDb();
+  const ref = doc(appCollection(db, 'businesses', businessId, 'updates'));
+  const now = Date.now();
+  const item: BusinessUpdateItem = {
+    id: ref.id,
+    businessId,
+    authorId,
+    title: title.trim(),
+    body: body.trim(),
+    media: [] as MediaAttachment[],
+    status: 'active',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(ref, item);
+  return item;
+}
+
+export async function reportBusinessOrRecommendationMobile(input: {
+  reporterId: string;
+  targetType: 'business' | 'businessRecommendation';
+  targetId: string;
+  targetPath: string;
+  reason: ContentReportReason;
+  details: string;
+}): Promise<void> {
+  const ref = doc(appCollection(getFirebaseDb(), 'contentReports'));
+  await setDoc(ref, {
+    id: ref.id,
+    reporterId: input.reporterId,
+    targetType: input.targetType,
+    targetId: input.targetId,
+    targetPath: input.targetPath,
+    reason: input.reason,
+    details: input.details.trim().slice(0, 1000),
+    status: 'pending',
+    reviewedBy: null,
+    resolutionNote: null,
+    createdAt: Date.now(),
+    resolvedAt: null,
+  });
+}

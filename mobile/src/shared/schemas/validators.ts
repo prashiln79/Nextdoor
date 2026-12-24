@@ -1,12 +1,17 @@
 import { z } from 'zod';
 import {
   ALERT_SEVERITIES,
+  BUSINESS_CATEGORIES,
+  BUSINESS_CLAIM_RELATIONSHIPS,
   CITIZEN_REPORT_CATEGORIES,
   CITIZEN_REPORT_STATUSES,
   CONTENT_LIMITS,
   CONTENT_REPORT_REASONS,
   CONTENT_REPORT_TARGET_TYPES,
   LOCALITY_LEVELS,
+  MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
   NEWS_CATEGORIES,
   NEWS_LABELS,
   NEWS_SOURCE_TYPES,
@@ -236,4 +241,59 @@ export const guestAccessConfigSchema = z.object({
   allowGuestMarketplace: z.boolean().default(false),
   maxGuestReportsPerHour: z.number().int().min(1).max(100).default(5),
   maxGuestFollowedLocalities: z.number().int().min(1).max(15).default(5),
+});
+
+export const createMarketplaceListingSchema = z
+  .object({
+    title: z.string().trim().min(3).max(140),
+    description: z.string().trim().min(5).max(2000),
+    category: z.enum(MARKETPLACE_CATEGORIES),
+    priceInr: z.number().min(0).max(100_000_000),
+    originalPriceInr: z.number().min(0).max(100_000_000).nullable().optional(),
+    isFree: z.boolean(),
+    condition: z.enum(MARKETPLACE_CONDITIONS).nullable().optional(),
+    contactPreference: z.enum(MARKETPLACE_CONTACT_PREFERENCES).optional(),
+    localityId: z.string().min(2).max(120),
+    expiresAt: z.number().int().positive().nullable().optional(),
+  })
+  .refine((v) => !v.isFree || v.priceInr === 0, {
+    message: 'Free listings must have priceInr equal to 0',
+  });
+
+export const createBusinessProfileSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  category: z.enum(BUSINESS_CATEGORIES),
+  description: z.string().trim().max(1500),
+  serviceAreaText: z.string().trim().min(1).max(200),
+  address: z.string().trim().max(240).nullable().optional(),
+  localityId: z.string().min(2).max(120),
+  contactPhone: z.string().trim().min(3).max(30).nullable().optional(),
+  websiteUrl: safeHttpUrl.nullable().optional(),
+  openingHours: z.string().trim().min(1).max(120).nullable().optional(),
+  services: z.array(z.string().trim().min(2).max(60)).max(15).optional(),
+});
+
+export const businessRecommendationSchema = z.object({
+  businessId: z.string().min(3).max(120),
+  localityId: z.string().min(2).max(120),
+  note: z.string().trim().max(500).default(''),
+});
+
+export const businessClaimSchema = z.object({
+  businessId: z.string().min(3).max(120),
+  relationship: z.enum(BUSINESS_CLAIM_RELATIONSHIPS),
+  businessPhone: z.string().trim().min(3).max(30).nullable().optional(),
+  businessEmail: z.string().trim().email().nullable().optional(),
+  proofObjectKeys: z.array(z.string().min(10).max(300)).min(1).max(4),
+  notes: z.string().trim().max(500).default(''),
+});
+
+export const businessUpdateSchema = z.object({
+  businessId: z.string().min(3).max(120),
+  title: z.string().trim().min(3).max(140),
+  body: z.string().trim().min(5).max(1500),
+});
+
+export const marketplaceInquiryMessageSchema = z.object({
+  body: z.string().trim().min(1).max(1000),
 });

@@ -5,6 +5,11 @@ import type {
   ArticleValidationStatus,
   AuthAccountState,
   BusinessCategory,
+  BusinessClaimRelationship,
+  BusinessClaimStatus,
+  BusinessClaimedStatus,
+  BusinessRecommendationStatus,
+  BusinessVerificationStatus,
   CitizenReportCategory,
   CitizenReportStatus,
   CmsContentType,
@@ -23,6 +28,8 @@ import type {
   LocalityLevel,
   LocationEntityType,
   MarketplaceCategory,
+  MarketplaceCondition,
+  MarketplaceContactPreference,
   ModerationStatus,
   NewsCategory,
   NewsLabel,
@@ -625,18 +632,81 @@ export interface BusinessProfile {
   name: string;
   logoUrl: string | null;
   coverUrl: string | null;
+  gallery?: MediaAttachment[];
   description: string;
   category: BusinessCategory;
   serviceAreaText: string;
+  address?: string | null;
   localityId: string;
   localityAncestors: string[];
   localitySnapshot: LocalitySnapshot;
   contactPhone: string | null;
   websiteUrl: string | null;
   openingHours: string | null;
+  services?: string[];
+  authorizedRepresentatives?: string[];
+  claimedStatus?: BusinessClaimedStatus;
+  claimedBy?: string | null;
+  claimedAt?: TimestampMillis | null;
+  verificationStatus?: BusinessVerificationStatus;
+  verifiedBy?: string | null;
+  verifiedAt?: TimestampMillis | null;
   isVerified: boolean;
   recommendationCount: number;
   status: 'pending' | 'active' | 'suspended';
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface BusinessPrivateContact {
+  ownerEmail: string | null;
+  ownerPhone: string | null;
+  privateNotes: string;
+  updatedBy: string;
+  updatedAt: TimestampMillis;
+}
+
+export interface BusinessRecommendation {
+  id: string;
+  businessId: string;
+  userId: string;
+  userSnapshot: AuthorSnapshot;
+  localityId: string;
+  localitySnapshot: LocalitySnapshot;
+  note: string;
+  status: BusinessRecommendationStatus;
+  moderationNote?: string | null;
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface BusinessClaimRequest {
+  id: string;
+  businessId: string;
+  businessName: string;
+  claimantUserId: string;
+  claimantSnapshot: AuthorSnapshot;
+  relationship: BusinessClaimRelationship;
+  businessPhone: string | null;
+  businessEmail: string | null;
+  proofObjectKeys: string[];
+  notes: string;
+  status: BusinessClaimStatus;
+  reviewedBy: string | null;
+  rejectionReason: string | null;
+  createdAt: TimestampMillis;
+  reviewedAt: TimestampMillis | null;
+  updatedAt: TimestampMillis;
+}
+
+export interface BusinessUpdateItem {
+  id: string;
+  businessId: string;
+  authorId: string;
+  title: string;
+  body: string;
+  media: MediaAttachment[];
+  status: 'active' | 'removed';
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
 }
@@ -649,14 +719,65 @@ export interface MarketplaceListing {
   description: string;
   category: MarketplaceCategory;
   priceInr: number;
+  originalPriceInr?: number | null;
   isFree: boolean;
+  condition?: MarketplaceCondition | null;
+  contactPreference?: MarketplaceContactPreference;
   media: MediaAttachment[];
   localityId: string;
   localityAncestors: string[];
   localitySnapshot: LocalitySnapshot;
   status: 'active' | 'reserved' | 'sold' | 'removed';
+  expiresAt?: TimestampMillis | null;
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
+}
+
+export interface MarketplaceInquiry {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingPriceInr: number;
+  listingIsFree: boolean;
+  listingThumbnailUrl: string | null;
+  sellerId: string;
+  buyerId: string;
+  participants: string[];
+  buyerSnapshot: AuthorSnapshot;
+  sellerSnapshot: AuthorSnapshot;
+  lastMessage: string;
+  lastMessageAt: TimestampMillis;
+  status: 'open' | 'closed';
+  createdAt: TimestampMillis;
+  updatedAt: TimestampMillis;
+}
+
+export interface MarketplaceInquiryMessage {
+  id: string;
+  inquiryId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  createdAt: TimestampMillis;
+}
+
+export interface SavedListingRecord {
+  listingId: string;
+  createdAt: TimestampMillis;
+}
+
+export interface SavedMarketplaceSearch {
+  id: string;
+  label: string;
+  query: string;
+  category: string;
+  freeOnly: boolean;
+  discountedOnly: boolean;
+  distanceKm: number | 'all';
+  minPriceInr: number | null;
+  maxPriceInr: number | null;
+  sortBy: 'relevant' | 'newest' | 'price_asc' | 'price_desc' | 'nearest';
+  createdAt: TimestampMillis;
 }
 
 export interface NotificationItem {

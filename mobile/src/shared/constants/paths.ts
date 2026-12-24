@@ -32,7 +32,9 @@ export const FIRESTORE_COLLECTIONS = {
   groups: 'groups',
   events: 'events',
   businesses: 'businesses',
+  businessClaims: 'businessClaims',
   marketplaceListings: 'marketplaceListings',
+  marketplaceInquiries: 'marketplaceInquiries',
   verificationRequests: 'verificationRequests',
   contentReports: 'contentReports',
   localityAlerts: 'localityAlerts',
@@ -99,6 +101,19 @@ export function r2NewsImageKey(newsId: string, fileId: string): string {
 export function r2BusinessImageKey(businessId: string, fileId: string): string {
   return `businesses/${businessId}/images/${fileId}`;
 }
+
+export function r2MarketplaceImageKey(listingId: string, fileId: string): string {
+  return `marketplace/${listingId}/images/${fileId}`;
+}
+
+export const FIRESTORE_SUBCOLLECTIONS = {
+  businessRecommendations: 'recommendations',
+  businessPrivate: 'private',
+  businessUpdates: 'updates',
+  inquiryMessages: 'messages',
+  userSavedListings: 'savedListings',
+  userSavedSearches: 'savedSearches',
+} as const;
 
 export function r2EventImageKey(eventId: string, fileId: string): string {
   return `events/${eventId}/images/${fileId}`;
