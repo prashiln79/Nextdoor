@@ -23,6 +23,8 @@ import {
   normalizeGuestAccessConfig,
   type AlertSeverity,
   type AppSettings,
+  type BusinessClaimRequest,
+  type BusinessProfile,
   type CitizenReport,
   type CitizenReportStatus,
   type CitizenReportStatusEvent,
@@ -302,6 +304,122 @@ export class AdminDataService {
       params.request.id,
       params.reasonOrNote || `${nextStatus} ${params.request.type} verification for ${params.request.userId}`
     );
+  }
+
+  // ── Business Claims & Verification Governance ───────────────────────────
+
+  async fetchBusinessClaims(maxCount = 80): Promise<BusinessClaimRequest[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'businessClaims'),
+        orderBy('createdAt', 'desc'),
+        limit(maxCount)
+      )
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'businessClaims'), limit(maxCount))));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessClaimRequest, 'id'>) }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async fetchBusinessesAdmin(maxCount = 120): Promise<BusinessProfile[]> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'businesses'), orderBy('updatedAt', 'desc'), limit(maxCount))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'businesses'), limit(maxCount))));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async decideBusinessClaimAdmin(params: {
+    claim: BusinessClaimRequest;
+    approve: boolean;
+    verifyBusiness: boolean;
+    note: string;
+  }): Promise<void> {
+    const { actorId } = this.currentActor();
+    const now = Date.now();
+    try {
+      await this.fb.callWorker(`/v1/community/admin/claims/${params.claim.id}/decision`, {
+        decision: params.approve ? 'approved' : 'rejected',
+        verifyBusiness: params.verifyBusiness,
+        note: params.note,
+      });
+    } catch {
+      await updateDoc(adminDoc(this.fb.db, 'businessClaims', params.claim.id), {
+        status: params.approve ? 'approved' : 'rejected',
+        reviewedBy: actorId,
+        rejectionReason: params.approve ? null : params.note.trim() || 'Claim rejected',
+        reviewedAt: now,
+        updatedAt: now,
+      });
+      if (params.approve) {
+        const bizSnap = await getDoc(adminDoc(this.fb.db, 'businesses', params.claim.businessId));
+        const existing = bizSnap.exists() ? (bizSnap.data() as BusinessProfile) : null;
+        const reps = Array.from(
+          new Set([...(existing?.authorizedRepresentatives ?? []), params.claim.claimantUserId])
+        );
+        await updateDoc(adminDoc(this.fb.db, 'businesses', params.claim.businessId), {
+          ownerId: params.claim.claimantUserId,
+          claimedStatus: 'claimed',
+          claimedBy: params.claim.claimantUserId,
+          claimedAt: now,
+          authorizedRepresentatives: reps,
+          status: existing?.status === 'pending' ? 'active' : (existing?.status ?? 'active'),
+          ...(params.verifyBusiness
+            ? {
+                isVerified: true,
+                verificationStatus: 'verified',
+                verifiedBy: actorId,
+                verifiedAt: now,
+              }
+            : {}),
+          updatedAt: now,
+        });
+      }
+      await this.writeAuditLog(
+        params.approve ? 'approve_business_claim' : 'reject_business_claim',
+        'business',
+        params.claim.businessId,
+        params.note || `Claim ${params.claim.id} ${params.approve ? 'approved' : 'rejected'}`
+      );
+    }
+  }
+
+  async verifyOrSuspendBusinessAdmin(params: {
+    business: BusinessProfile;
+    verificationStatus?: 'verified' | 'unverified' | 'rejected';
+    status?: 'pending' | 'active' | 'suspended';
+    note: string;
+  }): Promise<void> {
+    const { actorId } = this.currentActor();
+    const now = Date.now();
+    try {
+      await this.fb.callWorker(`/v1/community/admin/businesses/${params.business.id}/verify`, {
+        verificationStatus: params.verificationStatus,
+        status: params.status,
+        note: params.note,
+      });
+    } catch {
+      const nextVerif =
+        params.verificationStatus ??
+        params.business.verificationStatus ??
+        (params.business.isVerified ? 'verified' : 'unverified');
+      const nextVerified = nextVerif === 'verified';
+      await updateDoc(adminDoc(this.fb.db, 'businesses', params.business.id), {
+        verificationStatus: nextVerif,
+        isVerified: nextVerified,
+        status: params.status ?? params.business.status,
+        verifiedBy: nextVerified ? actorId : null,
+        verifiedAt: nextVerified ? now : null,
+        updatedAt: now,
+      });
+      await this.writeAuditLog(
+        `business_${params.status ?? params.business.status}_${nextVerif}`,
+        'business',
+        params.business.id,
+        params.note
+      );
+    }
   }
 
   // ── Publishers & News ───────────────────────────────────────────────────
@@ -1188,6 +1306,8 @@ export class AdminDataService {
       group: ['groups'],
       user: ['users'],
       business: ['businesses'],
+      businessRecommendation: ['businesses'],
+      marketplaceListing: ['marketplaceListings'],
     };
     if (
       documentParts.length < 2 ||
@@ -1226,6 +1346,30 @@ export class AdminDataService {
           status: 'removed',
           updatedAt: now,
         }).catch(() => undefined);
+      } else if (params.report.targetType === 'marketplaceListing') {
+        await updateDoc(adminDoc(this.fb.db, 'marketplaceListings', params.report.targetId), {
+          status: 'removed',
+          updatedAt: now,
+        }).catch(() => undefined);
+      } else if (params.report.targetType === 'business') {
+        await updateDoc(adminDoc(this.fb.db, 'businesses', params.report.targetId), {
+          status: 'suspended',
+          updatedAt: now,
+        }).catch(() => undefined);
+      } else if (params.report.targetType === 'businessRecommendation') {
+        const parts = params.report.targetPath.split('/');
+        const businessId = parts[3];
+        const recUserId = parts[5] ?? params.report.targetId;
+        if (businessId && recUserId) {
+          await this.fb
+            .callWorker('/v1/community/admin/recommendations/moderate', {
+              businessId,
+              userId: recUserId,
+              status: 'removed',
+              note: params.note,
+            })
+            .catch(() => undefined);
+        }
       }
     }
 

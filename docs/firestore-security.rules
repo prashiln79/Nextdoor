@@ -1380,10 +1380,13 @@ service cloud.firestore {
         data.id == reportId &&
         isValidString(data.id, 3, 128) &&
         isValidString(data.reporterId, 2, 128) &&
-        data.targetType in ['post', 'comment', 'news', 'citizenReport', 'group', 'user', 'business'] &&
+        data.targetType in [
+          'post', 'comment', 'news', 'citizenReport', 'group',
+          'user', 'business', 'businessRecommendation', 'marketplaceListing'
+        ] &&
         isValidString(data.targetId, 2, 120) &&
         isValidString(data.targetPath, 14, 300) &&
-        data.targetPath.matches('^nextdoor/data/(posts|news|citizenReports|groups|users|businesses)/.*') &&
+        data.targetPath.matches('^nextdoor/data/(posts|news|citizenReports|groups|users|businesses|marketplaceListings)/.*') &&
         data.reason in [
           'spam', 'harassment', 'misinformation', 'hate_speech',
           'privacy_violation', 'inappropriate_media', 'scam_or_fraud', 'other'
@@ -1652,9 +1655,12 @@ service cloud.firestore {
           'isVerified', 'recommendationCount', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'logoUrl', 'coverUrl', 'description',
-          'category', 'serviceAreaText', 'localityId', 'localityAncestors',
+          'id', 'ownerId', 'name', 'logoUrl', 'coverUrl', 'gallery', 'description',
+          'category', 'serviceAreaText', 'address', 'localityId', 'localityAncestors',
           'localitySnapshot', 'contactPhone', 'websiteUrl', 'openingHours',
+          'services', 'authorizedRepresentatives',
+          'claimedStatus', 'claimedBy', 'claimedAt',
+          'verificationStatus', 'verifiedBy', 'verifiedAt',
           'isVerified', 'recommendationCount', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.id == businessId &&
@@ -1663,21 +1669,111 @@ service cloud.firestore {
         isValidString(data.name, 2, 120) &&
         isValidNullableUrl(data.logoUrl) &&
         isValidNullableUrl(data.coverUrl) &&
+        (!('gallery' in data) || isValidMediaAttachmentList(data.gallery, 10)) &&
         isValidString(data.description, 0, 1500) &&
         data.category in [
           'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
           'mechanics', 'healthcare', 'travel_operators', 'local_professionals', 'home_services'
         ] &&
         isValidString(data.serviceAreaText, 1, 200) &&
+        (!('address' in data) || isValidNullableString(data.address, 2, 240)) &&
         isValidString(data.localityId, 2, 120) &&
         isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
         isValidLocalitySnapshot(data.localitySnapshot) &&
         isValidNullableString(data.contactPhone, 3, 30) &&
         isValidNullableUrl(data.websiteUrl) &&
         isValidNullableString(data.openingHours, 1, 120) &&
+        (!('services' in data) || (data.services is list && data.services.size() <= 15)) &&
+        (!('authorizedRepresentatives' in data) || (data.authorizedRepresentatives is list && data.authorizedRepresentatives.size() <= 10)) &&
+        (!('claimedStatus' in data) || data.claimedStatus in ['unclaimed', 'claim_pending', 'claimed']) &&
+        (!('claimedBy' in data) || isValidNullableString(data.claimedBy, 2, 128)) &&
+        (!('claimedAt' in data) || isValidNullableMillis(data.claimedAt)) &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']) &&
+        (!('verifiedBy' in data) || isValidNullableString(data.verifiedBy, 2, 128)) &&
+        (!('verifiedAt' in data) || isValidNullableMillis(data.verifiedAt)) &&
         data.isVerified is bool &&
+        (!data.isVerified || data.get('verificationStatus', 'verified') == 'verified') &&
         isNonNegativeInt(data.recommendationCount) &&
         data.status in ['pending', 'active', 'suspended'] &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidBusinessRecommendation(data, recUserId, businessId) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'userId', 'userSnapshot',
+          'localityId', 'localitySnapshot', 'note', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'userId', 'userSnapshot',
+          'localityId', 'localitySnapshot', 'note', 'status', 'moderationNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == recUserId &&
+        data.userId == recUserId &&
+        data.businessId == businessId &&
+        isValidString(data.id, 2, 128) &&
+        isValidString(data.businessId, 3, 120) &&
+        isValidAuthorSnapshot(data.userSnapshot) &&
+        isValidString(data.localityId, 2, 120) &&
+        isValidLocalitySnapshot(data.localitySnapshot) &&
+        isValidString(data.note, 0, 500) &&
+        data.status in ['active', 'hidden', 'removed'] &&
+        (!('moderationNote' in data) || isValidNullableString(data.moderationNote, 0, 500)) &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidBusinessPrivateContact(data) {
+      return data.keys().hasAll(['ownerEmail', 'ownerPhone', 'privateNotes', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerEmail', 'ownerPhone', 'privateNotes', 'updatedBy', 'updatedAt']) &&
+        isValidNullableString(data.ownerEmail, 3, 160) &&
+        isValidNullableString(data.ownerPhone, 3, 30) &&
+        isValidString(data.privateNotes, 0, 500) &&
+        isValidString(data.updatedBy, 2, 128) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidBusinessClaimRequest(data, claimId) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'businessName', 'claimantUserId', 'claimantSnapshot',
+          'relationship', 'businessPhone', 'businessEmail', 'proofObjectKeys',
+          'notes', 'status', 'reviewedBy', 'rejectionReason', 'createdAt', 'reviewedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'businessName', 'claimantUserId', 'claimantSnapshot',
+          'relationship', 'businessPhone', 'businessEmail', 'proofObjectKeys',
+          'notes', 'status', 'reviewedBy', 'rejectionReason', 'createdAt', 'reviewedAt', 'updatedAt'
+        ]) &&
+        data.id == claimId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.businessId, 3, 120) &&
+        isValidString(data.businessName, 2, 120) &&
+        isValidString(data.claimantUserId, 2, 128) &&
+        isValidAuthorSnapshot(data.claimantSnapshot) &&
+        data.relationship in ['owner', 'manager', 'authorized_representative'] &&
+        isValidNullableString(data.businessPhone, 3, 30) &&
+        isValidNullableString(data.businessEmail, 3, 160) &&
+        isValidProofObjectKeys(data.proofObjectKeys, data.claimantUserId) &&
+        isValidString(data.notes, 0, 500) &&
+        data.status in ['pending', 'under_review', 'approved', 'rejected', 'withdrawn'] &&
+        isValidNullableString(data.reviewedBy, 2, 128) &&
+        isValidNullableString(data.rejectionReason, 0, 500) &&
+        isValidMillis(data.createdAt) &&
+        isValidNullableMillis(data.reviewedAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidBusinessUpdate(data, updateId, businessId) {
+      return data.keys().hasAll(['id', 'businessId', 'authorId', 'title', 'body', 'media', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'businessId', 'authorId', 'title', 'body', 'media', 'status', 'createdAt', 'updatedAt']) &&
+        data.id == updateId &&
+        data.businessId == businessId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.authorId, 2, 128) &&
+        isValidString(data.title, 3, 140) &&
+        isValidString(data.body, 5, 1500) &&
+        isValidMediaAttachmentList(data.media, 4) &&
+        data.status in ['active', 'removed'] &&
         isValidMillis(data.createdAt) &&
         isValidMillis(data.updatedAt);
     }
@@ -1690,8 +1786,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'sellerId', 'sellerSnapshot', 'title', 'description', 'category',
-          'priceInr', 'isFree', 'media', 'localityId', 'localityAncestors',
-          'localitySnapshot', 'status', 'createdAt', 'updatedAt'
+          'priceInr', 'originalPriceInr', 'isFree', 'condition', 'contactPreference',
+          'media', 'localityId', 'localityAncestors',
+          'localitySnapshot', 'status', 'expiresAt', 'createdAt', 'updatedAt'
         ]) &&
         data.id == listingId &&
         isValidString(data.id, 3, 120) &&
@@ -1704,15 +1801,119 @@ service cloud.firestore {
           'household', 'gardening', 'sports_equipment', 'free_items'
         ] &&
         data.priceInr is number && data.priceInr >= 0 && data.priceInr <= 100000000 &&
+        (!('originalPriceInr' in data) || data.originalPriceInr == null || (data.originalPriceInr is number && data.originalPriceInr >= 0 && data.originalPriceInr <= 100000000)) &&
         data.isFree is bool &&
         (!data.isFree || data.priceInr == 0) &&
+        (!('condition' in data) || data.condition == null || data.condition in ['new', 'like_new', 'good', 'fair']) &&
+        (!('contactPreference' in data) || data.contactPreference in ['in_app_inquiry', 'phone', 'both']) &&
         isValidMediaAttachmentList(data.media, 10) &&
         isValidString(data.localityId, 2, 120) &&
         isValidStringList6(data.localityAncestors, 1, 6, 2, 120) &&
         isValidLocalitySnapshot(data.localitySnapshot) &&
         data.status in ['active', 'reserved', 'sold', 'removed'] &&
+        (!('expiresAt' in data) || isValidNullableMillis(data.expiresAt)) &&
         isValidMillis(data.createdAt) &&
         isValidMillis(data.updatedAt);
+    }
+
+    function isValidMarketplaceInquiry(data, inquiryId) {
+      return data.keys().hasAll([
+          'id', 'listingId', 'listingTitle', 'listingPriceInr', 'listingIsFree',
+          'listingThumbnailUrl', 'sellerId', 'buyerId', 'participants',
+          'buyerSnapshot', 'sellerSnapshot', 'lastMessage', 'lastMessageAt',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'listingId', 'listingTitle', 'listingPriceInr', 'listingIsFree',
+          'listingThumbnailUrl', 'sellerId', 'buyerId', 'participants',
+          'buyerSnapshot', 'sellerSnapshot', 'lastMessage', 'lastMessageAt',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == inquiryId &&
+        isValidString(data.id, 3, 140) &&
+        isValidString(data.listingId, 3, 120) &&
+        isValidString(data.listingTitle, 1, 140) &&
+        data.listingPriceInr is number && data.listingPriceInr >= 0 &&
+        data.listingIsFree is bool &&
+        isValidNullableUrl(data.listingThumbnailUrl) &&
+        isValidString(data.sellerId, 2, 128) &&
+        isValidString(data.buyerId, 2, 128) &&
+        data.buyerId != data.sellerId &&
+        data.participants is list &&
+        data.participants.size() == 2 &&
+        data.buyerId in data.participants &&
+        data.sellerId in data.participants &&
+        isValidAuthorSnapshot(data.buyerSnapshot) &&
+        isValidAuthorSnapshot(data.sellerSnapshot) &&
+        isValidString(data.lastMessage, 1, 1000) &&
+        isValidMillis(data.lastMessageAt) &&
+        data.status in ['open', 'closed'] &&
+        isValidMillis(data.createdAt) &&
+        isValidMillis(data.updatedAt);
+    }
+
+    function isValidMarketplaceInquiryMessage(data, msgId, inquiryId) {
+      return data.keys().hasAll(['id', 'inquiryId', 'senderId', 'senderName', 'body', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'inquiryId', 'senderId', 'senderName', 'body', 'createdAt']) &&
+        data.id == msgId &&
+        data.inquiryId == inquiryId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.senderId, 2, 128) &&
+        isValidString(data.senderName, 1, 100) &&
+        isValidString(data.body, 1, 1000) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidSavedListingRecord(data, listingId) {
+      return data.keys().hasAll(['listingId', 'createdAt']) &&
+        data.keys().hasOnly(['listingId', 'createdAt']) &&
+        data.listingId == listingId &&
+        isValidString(data.listingId, 3, 120) &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isValidSavedMarketplaceSearch(data, searchId) {
+      return data.keys().hasAll([
+          'id', 'label', 'query', 'category', 'freeOnly', 'discountedOnly',
+          'distanceKm', 'minPriceInr', 'maxPriceInr', 'sortBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'label', 'query', 'category', 'freeOnly', 'discountedOnly',
+          'distanceKm', 'minPriceInr', 'maxPriceInr', 'sortBy', 'createdAt'
+        ]) &&
+        data.id == searchId &&
+        isValidString(data.id, 3, 120) &&
+        isValidString(data.label, 1, 140) &&
+        isValidString(data.query, 0, 140) &&
+        isValidString(data.category, 1, 60) &&
+        data.freeOnly is bool &&
+        data.discountedOnly is bool &&
+        (data.distanceKm == 'all' || (data.distanceKm is number && data.distanceKm >= 1 && data.distanceKm <= 200)) &&
+        (data.minPriceInr == null || (data.minPriceInr is number && data.minPriceInr >= 0)) &&
+        (data.maxPriceInr == null || (data.maxPriceInr is number && data.maxPriceInr >= 0)) &&
+        data.sortBy in ['relevant', 'newest', 'price_asc', 'price_desc', 'nearest'] &&
+        isValidMillis(data.createdAt);
+    }
+
+    function isBusinessManager(bizData) {
+      return isRegisteredUser() && (
+        bizData.ownerId == request.auth.uid ||
+        bizData.get('claimedBy', null) == request.auth.uid ||
+        (request.auth.uid in bizData.get('authorizedRepresentatives', []))
+      );
+    }
+
+    function isValidBusinessRecommendationCounterUpdate(businessId) {
+      let recPath = /databases/$(database)/documents/nextdoor/data/businesses/$(businessId)/recommendations/$(request.auth.uid);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recommendationCount', 'updatedAt']) &&
+        math.abs(request.resource.data.recommendationCount - resource.data.recommendationCount) == 1 &&
+        isNonNegativeInt(request.resource.data.recommendationCount) &&
+        (
+          (request.resource.data.recommendationCount > resource.data.recommendationCount &&
+            !exists(recPath) && existsAfter(recPath)) ||
+          (request.resource.data.recommendationCount < resource.data.recommendationCount &&
+            exists(recPath) && !existsAfter(recPath))
+        );
     }
 
     // ===============================================================
@@ -2045,6 +2246,23 @@ service cloud.firestore {
             isRecentTime(request.resource.data.updatedAt);
 
           allow delete: if (isActiveAccount() && isOwner(userId)) || isAdmin();
+        }
+
+        // Cross-device Marketplace saved listings & saved searches (private to owner)
+        match /savedListings/{listingId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+          allow create, update: if isRegisteredUser() &&
+            isOwner(userId) &&
+            isValidSavedListingRecord(request.resource.data, listingId);
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isAdmin();
+        }
+
+        match /savedSearches/{searchId} {
+          allow read: if (isActiveAccount() && isOwner(userId)) || isModeratorOrAdmin();
+          allow create, update: if isRegisteredUser() &&
+            isOwner(userId) &&
+            isValidSavedMarketplaceSearch(request.resource.data, searchId);
+          allow delete: if (isRegisteredUser() && isOwner(userId)) || isAdmin();
         }
       }
 
@@ -2696,6 +2914,8 @@ service cloud.firestore {
         allow read: if isActiveAccount() && (
           resource.data.status == 'active' ||
           resource.data.ownerId == request.auth.uid ||
+          resource.data.get('claimedBy', null) == request.auth.uid ||
+          (request.auth.uid in resource.data.get('authorizedRepresentatives', [])) ||
           isModeratorOrAdmin()
         );
 
@@ -2709,6 +2929,7 @@ service cloud.firestore {
             isFeatureEnabled('businessesEnabled') &&
             request.resource.data.ownerId == request.auth.uid &&
             request.resource.data.isVerified == false &&
+            request.resource.data.get('verificationStatus', 'unverified') in ['unverified', 'pending'] &&
             request.resource.data.status == 'pending' &&
             request.resource.data.recommendationCount == 0 &&
             isRecentTime(request.resource.data.createdAt) &&
@@ -2717,15 +2938,124 @@ service cloud.firestore {
 
         allow update: if isValidBusinessProfile(request.resource.data, businessId) &&
           areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']) && (
-            (isRegisteredUser() &&
-              resource.data.ownerId == request.auth.uid &&
-              areImmutableFieldsUnchanged(['isVerified', 'status', 'recommendationCount']) &&
+            // Business owner or authorized representative may edit public profile fields without self-verifying
+            (isBusinessManager(resource.data) &&
+              areImmutableFieldsUnchanged([
+                'isVerified', 'verificationStatus', 'verifiedBy', 'verifiedAt',
+                'claimedStatus', 'claimedBy', 'claimedAt', 'authorizedRepresentatives',
+                'status', 'recommendationCount'
+              ]) &&
               isRecentTime(request.resource.data.updatedAt)) ||
+            // Registered non-owner neighbour batching recommendationCount (+/- 1) with /recommendations/{uid}
+            (isRegisteredUser() &&
+              isFeatureEnabled('businessesEnabled') &&
+              resource.data.status == 'active' &&
+              !isBusinessManager(resource.data) &&
+              isValidBusinessRecommendationCounterUpdate(businessId)) ||
             isModeratorOrAdmin()
           );
 
         allow delete: if (isRegisteredUser() && resource.data.ownerId == request.auth.uid) ||
           isAdmin();
+
+        // Neighbour Recommendations / Faves (1 doc per user per business: docId == userId)
+        match /recommendations/{recUserId} {
+          allow read: if isActiveAccount() && (
+            resource.data.status == 'active' ||
+            resource.data.userId == request.auth.uid ||
+            isModeratorOrAdmin()
+          );
+
+          allow create: if isRegisteredUser() &&
+            isFeatureEnabled('businessesEnabled') &&
+            recUserId == request.auth.uid &&
+            isValidBusinessRecommendation(request.resource.data, recUserId, businessId) &&
+            request.resource.data.status == 'active' &&
+            exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.status == 'active' &&
+            !isBusinessManager(get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data);
+
+          allow update: if isValidBusinessRecommendation(request.resource.data, recUserId, businessId) &&
+            areImmutableFieldsUnchanged(['id', 'businessId', 'userId', 'createdAt']) && (
+              (isRegisteredUser() &&
+                recUserId == request.auth.uid &&
+                resource.data.status == 'active' &&
+                areImmutableFieldsUnchanged(['status', 'moderationNote', 'localityId', 'localitySnapshot'])) ||
+              isModeratorOrAdmin()
+            );
+
+          allow delete: if (isRegisteredUser() && recUserId == request.auth.uid) ||
+            isModeratorOrAdmin();
+        }
+
+        // Private business contact PII (isolated from public reads)
+        match /private/{docId} {
+          allow read, write: if docId == 'contact' && (
+            (exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+             isBusinessManager(get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data)) ||
+            isModeratorOrAdmin()
+          ) && (
+            request.method in ['get', 'list', 'delete'] ||
+            isValidBusinessPrivateContact(request.resource.data)
+          );
+        }
+
+        // Business announcements / updates
+        match /updates/{updateId} {
+          allow read: if isActiveAccount() && (
+            resource.data.status == 'active' || isModeratorOrAdmin()
+          );
+          allow create: if isRegisteredUser() &&
+            isFeatureEnabled('businessesEnabled') &&
+            exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+            get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data.status == 'active' &&
+            isBusinessManager(get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data) &&
+            request.resource.data.authorId == request.auth.uid &&
+            request.resource.data.status == 'active' &&
+            isValidBusinessUpdate(request.resource.data, updateId, businessId);
+          allow update: if isValidBusinessUpdate(request.resource.data, updateId, businessId) &&
+            areImmutableFieldsUnchanged(['id', 'businessId', 'authorId', 'createdAt']) && (
+              (exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+               isBusinessManager(get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data) &&
+               request.resource.data.status == 'removed') ||
+              isModeratorOrAdmin()
+            );
+          allow delete: if (exists(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)) &&
+            isBusinessManager(get(/databases/$(database)/documents/nextdoor/data/businesses/$(businessId)).data)) ||
+            isModeratorOrAdmin();
+        }
+      }
+
+      // Business ownership claim requests (Admin verified; never auto-verified)
+      match /businessClaims/{claimId} {
+        allow read: if (isRegisteredUser() && resource.data.claimantUserId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('businessesEnabled') &&
+          isValidBusinessClaimRequest(request.resource.data, claimId) &&
+          request.resource.data.claimantUserId == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.reviewedBy == null &&
+          request.resource.data.reviewedAt == null &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isValidBusinessClaimRequest(request.resource.data, claimId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'businessId', 'claimantUserId', 'proofObjectKeys', 'createdAt'
+          ]) && (
+            (isRegisteredUser() &&
+              resource.data.claimantUserId == request.auth.uid &&
+              resource.data.status in ['pending', 'under_review'] &&
+              request.resource.data.status in ['pending', 'withdrawn'] &&
+              areImmutableFieldsUnchanged(['reviewedBy', 'rejectionReason', 'reviewedAt'])) ||
+            (isModeratorOrAdmin() &&
+              request.resource.data.status in ['under_review', 'approved', 'rejected'] &&
+              request.resource.data.reviewedBy == request.auth.uid &&
+              isValidMillis(request.resource.data.reviewedAt))
+          );
+
+        allow delete: if isAdmin();
       }
 
       match /marketplaceListings/{listingId} {
@@ -2756,6 +3086,49 @@ service cloud.firestore {
         allow delete: if (isRegisteredUser() && resource.data.sellerId == request.auth.uid) ||
           isModeratorOrAdmin();
       }
+
+      // Marketplace buyer-seller inquiries & messages (isolated to participants + staff)
+      match /marketplaceInquiries/{inquiryId} {
+        allow read: if (isRegisteredUser() && (request.auth.uid in resource.data.participants)) ||
+          isModeratorOrAdmin();
+
+        allow create: if isRegisteredUser() &&
+          isFeatureEnabled('marketplaceEnabled') &&
+          isValidMarketplaceInquiry(request.resource.data, inquiryId) &&
+          request.resource.data.buyerId == request.auth.uid &&
+          request.resource.data.status == 'open' &&
+          isRecentTime(request.resource.data.createdAt);
+
+        allow update: if isValidMarketplaceInquiry(request.resource.data, inquiryId) &&
+          areImmutableFieldsUnchanged(['id', 'listingId', 'sellerId', 'buyerId', 'participants', 'createdAt']) && (
+            (isRegisteredUser() && (request.auth.uid in resource.data.participants)) ||
+            isModeratorOrAdmin()
+          );
+
+        allow delete: if isModeratorOrAdmin();
+
+        match /messages/{msgId} {
+          allow read: if (
+            exists(/databases/$(database)/documents/nextdoor/data/marketplaceInquiries/$(inquiryId)) &&
+            isRegisteredUser() &&
+            (request.auth.uid in get(/databases/$(database)/documents/nextdoor/data/marketplaceInquiries/$(inquiryId)).data.participants)
+          ) || isModeratorOrAdmin();
+
+          allow create: if isRegisteredUser() &&
+            isFeatureEnabled('marketplaceEnabled') &&
+            exists(/databases/$(database)/documents/nextdoor/data/marketplaceInquiries/$(inquiryId)) &&
+            (request.auth.uid in get(/databases/$(database)/documents/nextdoor/data/marketplaceInquiries/$(inquiryId)).data.participants) &&
+            request.resource.data.senderId == request.auth.uid &&
+            isValidMarketplaceInquiryMessage(request.resource.data, msgId, inquiryId);
+
+          allow delete: if isModeratorOrAdmin();
+        }
+      }
+    }
+
+    // Collection-group read access for Admin/Moderator business recommendations moderation
+    match /{path=**}/recommendations/{recId} {
+      allow read: if isModeratorOrAdmin();
     }
   }
 }

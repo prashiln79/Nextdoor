@@ -10,6 +10,8 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTabsModule } from '@angular/material/tabs';
 import {
   formatIndianDateTime,
+  type BusinessClaimRequest,
+  type BusinessProfile,
   type UserPublic,
   type UserRole,
   type VerificationRequest,
@@ -172,6 +174,97 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           </div>
         </div>
       </mat-tab>
+
+      <mat-tab label="Business Claims & Verification ({{ pendingClaimsCount }})">
+        <div class="tab-body stack">
+          @for (claim of businessClaims; track claim.id) {
+            <mat-card class="panel">
+              <div class="row-between">
+                <div>
+                  <span class="pill">{{ claim.relationship }}</span>
+                  <span class="pill status-{{ claim.status }}">{{ claim.status | uppercase }}</span>
+                  <strong>{{ claim.businessName }}</strong>
+                  <div class="muted">
+                    Claimant: <code>{{ claim.claimantUserId }}</code> ({{ claim.claimantSnapshot?.displayName }}) ·
+                    Submitted {{ formatTime(claim.createdAt) }}
+                  </div>
+                  @if (claim.businessEmail || claim.businessPhone) {
+                    <div class="muted">
+                      Private contact: {{ claim.businessPhone || '—' }} · {{ claim.businessEmail || '—' }}
+                    </div>
+                  }
+                  @if (claim.notes) {
+                    <p class="notes">{{ claim.notes }}</p>
+                  }
+                </div>
+                <div class="proof-actions">
+                  @for (key of claim.proofObjectKeys; track key; let i = $index) {
+                    <button mat-stroked-button type="button" (click)="openSignedProof(key)">
+                      View Claim Proof #{{ i + 1 }}
+                    </button>
+                  }
+                </div>
+              </div>
+              @if (claim.status === 'pending' || claim.status === 'under_review') {
+                <div class="decision-row">
+                  <mat-form-field appearance="outline" class="note-input">
+                    <mat-label>Audit note / rejection reason</mat-label>
+                    <input matInput [(ngModel)]="claimNotes[claim.id]" placeholder="Verified GST/shop license" />
+                  </mat-form-field>
+                  <button mat-flat-button color="primary" type="button" (click)="decideClaim(claim, true, true)">
+                    Approve &amp; Verify Business
+                  </button>
+                  <button mat-stroked-button color="primary" type="button" (click)="decideClaim(claim, true, false)">
+                    Approve Ownership Only
+                  </button>
+                  <button mat-stroked-button color="warn" type="button" (click)="decideClaim(claim, false, false)">
+                    Reject
+                  </button>
+                </div>
+              }
+            </mat-card>
+          } @empty {
+            <mat-card class="panel">No business ownership claims submitted yet.</mat-card>
+          }
+
+          <h3>Business Directory Governance ({{ adminBusinesses.length }})</h3>
+          @for (biz of adminBusinesses; track biz.id) {
+            <mat-card class="panel">
+              <div class="row-between">
+                <div>
+                  <span class="pill">{{ biz.status | uppercase }}</span>
+                  <span class="pill">{{ biz.isVerified ? 'VERIFIED' : 'UNVERIFIED' }}</span>
+                  <span class="pill">{{ biz.claimedStatus || 'unclaimed' }}</span>
+                  <strong>{{ biz.name }}</strong> ({{ biz.category }})
+                  <div class="muted">
+                    {{ biz.localitySnapshot?.name }} · {{ biz.recommendationCount }} Faves · Owner: <code>{{ biz.ownerId }}</code>
+                  </div>
+                </div>
+                <div class="proof-actions">
+                  @if (!biz.isVerified) {
+                    <button mat-flat-button color="primary" type="button" (click)="moderateBusiness(biz, 'verified', 'active')">
+                      Verify &amp; Activate
+                    </button>
+                  } @else {
+                    <button mat-stroked-button type="button" (click)="moderateBusiness(biz, 'unverified', biz.status)">
+                      Revoke Verification
+                    </button>
+                  }
+                  @if (biz.status !== 'suspended') {
+                    <button mat-stroked-button color="warn" type="button" (click)="moderateBusiness(biz, biz.verificationStatus === 'verified' ? 'verified' : 'unverified', 'suspended')">
+                      Suspend
+                    </button>
+                  } @else {
+                    <button mat-stroked-button color="primary" type="button" (click)="moderateBusiness(biz, biz.verificationStatus === 'verified' ? 'verified' : 'unverified', 'active')">
+                      Restore Active
+                    </button>
+                  }
+                </div>
+              </div>
+            </mat-card>
+          }
+        </div>
+      </mat-tab>
     </mat-tab-group>
   `,
   styles: [
@@ -263,11 +356,18 @@ export class UsersVerificationComponent implements OnInit {
 
   users: UserPublic[] = [];
   verifications: VerificationRequest[] = [];
+  businessClaims: BusinessClaimRequest[] = [];
+  adminBusinesses: BusinessProfile[] = [];
   userSearch = '';
   decisionNotes: Record<string, string> = {};
+  claimNotes: Record<string, string> = {};
 
   get pendingVerificationsCount(): number {
     return this.verifications.filter((v) => v.status === 'pending').length;
+  }
+
+  get pendingClaimsCount(): number {
+    return this.businessClaims.filter((c) => c.status === 'pending' || c.status === 'under_review').length;
   }
 
   async ngOnInit(): Promise<void> {
@@ -276,12 +376,16 @@ export class UsersVerificationComponent implements OnInit {
 
   async loadAll(): Promise<void> {
     try {
-      const [u, v] = await Promise.all([
+      const [u, v, claims, biz] = await Promise.all([
         this.adminData.fetchUsers(),
         this.adminData.fetchVerificationRequests(),
+        this.adminData.fetchBusinessClaims(),
+        this.adminData.fetchBusinessesAdmin(),
       ]);
       this.users = u;
       this.verifications = v;
+      this.businessClaims = claims;
+      this.adminBusinesses = biz;
     } catch (err) {
       this.snack.open(
         err instanceof Error ? err.message : 'Failed to load users/verifications',
@@ -290,6 +394,45 @@ export class UsersVerificationComponent implements OnInit {
       );
     } finally {
       this.cdr.detectChanges();
+    }
+  }
+
+  async decideClaim(claim: BusinessClaimRequest, approve: boolean, verifyBusiness: boolean): Promise<void> {
+    const note = (this.claimNotes[claim.id] || '').trim();
+    if (!approve && note.length < 3) {
+      this.snack.open('Provide a short rejection reason.', 'Close', { duration: 3000 });
+      return;
+    }
+    try {
+      await this.adminData.decideBusinessClaimAdmin({
+        claim,
+        approve,
+        verifyBusiness,
+        note: note || (approve ? 'Approved via Admin Governance Console' : 'Rejected'),
+      });
+      this.snack.open(approve ? 'Business claim approved' : 'Business claim rejected', 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Claim update failed', 'Close', { duration: 4000 });
+    }
+  }
+
+  async moderateBusiness(
+    biz: BusinessProfile,
+    verificationStatus: 'verified' | 'unverified' | 'rejected',
+    status: 'pending' | 'active' | 'suspended'
+  ): Promise<void> {
+    try {
+      await this.adminData.verifyOrSuspendBusinessAdmin({
+        business: biz,
+        verificationStatus,
+        status,
+        note: `Updated ${biz.name} -> status=${status}, verification=${verificationStatus}`,
+      });
+      this.snack.open(`Updated ${biz.name}`, 'OK', { duration: 3000 });
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Business governance failed', 'Close', { duration: 4000 });
     }
   }
 

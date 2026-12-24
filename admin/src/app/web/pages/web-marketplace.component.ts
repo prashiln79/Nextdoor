@@ -11,11 +11,24 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { Store } from '@ngrx/store';
-import type { MarketplaceCategory } from '../../shared';
+import {
+  filterAndSortMarketplaceListings,
+  formatIndianDateTime,
+  getMarketplaceDiscountPercent,
+  isMarketplaceListingExpired,
+  type MarketplaceCategory,
+  type MarketplaceCondition,
+  type MarketplaceContactPreference,
+  type MarketplaceInquiry,
+  type MarketplaceInquiryMessage,
+  type MediaAttachment,
+} from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   MARKETPLACE_CATEGORIES,
+  MARKETPLACE_CONDITIONS,
+  MARKETPLACE_CONTACT_PREFERENCES,
   WebCommunityService,
   type WebMarketplaceListing,
 } from '../services/web-community.service';
@@ -26,7 +39,7 @@ import {
   selectSavedSearches,
 } from '../store/web-cache.selectors';
 
-type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
+type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
 
 @Component({
   selector: 'app-web-marketplace',
@@ -35,7 +48,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
   imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
   template: `
     <div class="mk-wrap">
-      <!-- Marketplace Top Tabs (matching Nextdoor screenshot) -->
+      <!-- Marketplace Top Tabs -->
       <div class="mk-header-row">
         <div class="mk-tabs" role="tablist">
           <button type="button" class="mk-tab" [class.active]="tab() === 'all'" (click)="tab.set('all')">
@@ -50,6 +63,9 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
           <button type="button" class="mk-tab" [class.active]="tab() === 'searches'" (click)="tab.set('searches')">
             Saved searches ({{ savedSearches().length }})
           </button>
+          <button type="button" class="mk-tab" [class.active]="tab() === 'inquiries'" (click)="openInquiriesTab()">
+            Buyer Messages ({{ inquiries().length }})
+          </button>
         </div>
 
         <div class="flex items-center gap-2 flex-wrap">
@@ -60,9 +76,9 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
             placeholder="Search all listings in {{ data.activeLocality().name }}"
             aria-label="Search marketplace listings"
           />
-          <button type="button" class="gc-pill-primary" (click)="showCreate.set(!showCreate())">
+          <button type="button" class="gc-pill-primary" (click)="toggleCreateForm()">
             <mat-icon style="font-size: 17px; width: 17px; height: 17px;">add</mat-icon>
-            <span>{{ showCreate() ? 'Close form' : 'Create listing' }}</span>
+            <span>{{ showCreate() ? 'Close form' : (editingListingId() ? 'Editing listing' : 'Create listing') }}</span>
           </button>
         </div>
       </div>
@@ -76,7 +92,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
         </div>
       } @else {
 
-      <!-- Inline Create Listing Drawer -->
+      <!-- Create / Edit Listing Drawer -->
       @if (showCreate()) {
         <div class="p-4 mb-5 rounded-2xl border border-[var(--gc-border)] bg-[#fafbfa]">
           @if (!auth.isRegistered()) {
@@ -91,14 +107,35 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
               </div>
             </div>
           } @else {
-            <h2 class="m-0 mb-3 text-base font-bold">New Listing (INR ₹ · {{ data.activeLocality().name }})</h2>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="m-0 text-base font-bold">
+                {{ editingListingId() ? 'Edit Listing' : 'New Listing' }} (INR ₹ · {{ data.activeLocality().name }})
+              </h2>
+              @if (editingListingId()) {
+                <button type="button" class="mini-btn" (click)="cancelEdit()">Cancel edit</button>
+              }
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
               <input class="ctrl" [(ngModel)]="newTitle" placeholder="Listing title (e.g. Teak Wood Chair)" />
-              <select class="ctrl" [(ngModel)]="newCategory">
+              <select class="ctrl" [(ngModel)]="newCategory" [disabled]="newFree">
                 @for (cat of categories; track cat) {
                   <option [value]="cat">{{ formatLabel(cat) }}</option>
                 }
               </select>
+              <select class="ctrl" [(ngModel)]="newCondition">
+                <option value="">Condition (optional)</option>
+                @for (c of conditions; track c) {
+                  <option [value]="c">{{ formatLabel(c) }}</option>
+                }
+              </select>
+              <select class="ctrl" [(ngModel)]="newContactPreference">
+                @for (cp of contactPreferences; track cp) {
+                  <option [value]="cp">Contact: {{ formatLabel(cp) }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
               <div class="flex items-center gap-2">
                 <input
                   class="ctrl"
@@ -112,22 +149,35 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
                   <input type="checkbox" [(ngModel)]="newFree" /> Free
                 </label>
               </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+              <input
+                class="ctrl"
+                type="number"
+                min="0"
+                [disabled]="newFree"
+                [(ngModel)]="newOriginalPrice"
+                placeholder="Original MRP ₹ (optional for discount)"
+              />
               <select class="ctrl" [(ngModel)]="newLocalityId">
                 @for (loc of localityOptions; track loc.id) {
                   <option [value]="loc.id">{{ loc.name }}</option>
                 }
               </select>
-              <div class="md:col-span-2">
-                <textarea class="ctrl" rows="2" [(ngModel)]="newDesc" placeholder="Condition, brand, dimensions, pickup notes..."></textarea>
+              <div class="text-xs text-[var(--gc-text-secondary)] flex items-center">
+                Expires automatically 30 days after publish (renewable anytime).
               </div>
             </div>
+
+            <textarea class="ctrl mb-3" rows="2" [(ngModel)]="newDesc" placeholder="Condition, brand, dimensions, pickup notes..."></textarea>
 
             <div class="flex items-center justify-between flex-wrap gap-3">
               <div class="flex items-center gap-3 flex-wrap">
                 <input type="file" accept="image/*" multiple (change)="onFilesPicked($event)" class="text-xs" />
+                @for (m of editingExistingMedia(); track m.mediaId; let i = $index) {
+                  <div class="relative w-12 h-12 rounded-lg overflow-hidden border border-[var(--gc-border)]">
+                    <img [src]="m.url" alt="Existing photo" class="w-full h-full object-cover" />
+                    <button type="button" class="remove-thumb" (click)="removeExistingMedia(i)">×</button>
+                  </div>
+                }
                 @for (preview of photoPreviews(); track preview; let i = $index) {
                   <div class="relative w-12 h-12 rounded-lg overflow-hidden border border-[var(--gc-border)]">
                     <img [src]="preview" alt="Preview" class="w-full h-full object-cover" />
@@ -136,7 +186,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
                 }
               </div>
               <button type="button" class="gc-pill-primary" [disabled]="creating()" (click)="submitListing()">
-                {{ creating() ? 'Publishing...' : 'Publish listing' }}
+                {{ creating() ? 'Saving...' : (editingListingId() ? 'Save changes' : 'Publish listing') }}
               </button>
             </div>
             @if (createMsg()) {
@@ -146,8 +196,37 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
         </div>
       }
 
-      <!-- Saved Searches Tab -->
-      @if (tab() === 'searches') {
+      @if (tab() === 'inquiries') {
+        <div class="flex flex-col gap-3">
+          @for (inq of inquiries(); track inq.id) {
+            <div class="p-4 rounded-xl border border-[var(--gc-border)] bg-white flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <a [routerLink]="['/marketplace/listing', inq.listingId]" class="font-bold text-sm text-[var(--gc-primary)] no-underline">
+                    {{ inq.listingTitle }}
+                  </a>
+                  <span class="text-xs text-[var(--gc-text-secondary)] ml-2">
+                    {{ community.formatInr(inq.listingPriceInr, inq.listingIsFree) }} ·
+                    Between {{ inq.buyerSnapshot.displayName }} &amp; {{ inq.sellerSnapshot.displayName }}
+                  </span>
+                </div>
+                <span class="text-xs text-[var(--gc-text-secondary)]">{{ data.formatRelativeTime(inq.lastMessageAt) }}</span>
+              </div>
+              <p class="m-0 text-sm text-[#1f2937]">Latest: {{ inq.lastMessage }}</p>
+              <div class="flex gap-2">
+                <a [routerLink]="['/marketplace/listing', inq.listingId]" class="gc-pill-outline">Open thread</a>
+              </div>
+            </div>
+          } @empty {
+            <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)]">
+              <h3 class="m-0 text-base font-bold">No buyer/seller conversations yet</h3>
+              <p class="text-sm text-[var(--gc-text-secondary)] mt-1">
+                Open any listing and click <strong>Contact Seller</strong> to start a conversation.
+              </p>
+            </div>
+          }
+        </div>
+      } @else if (tab() === 'searches') {
         <div class="flex flex-col gap-3">
           @for (s of savedSearches(); track s.id) {
             <div class="p-4 rounded-xl border border-[var(--gc-border)] flex items-center justify-between gap-3 flex-wrap">
@@ -157,6 +236,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
                   Category: {{ s.category === 'all' ? 'All' : formatLabel(s.category) }} ·
                   Distance: {{ s.distanceKm === 'all' ? 'All Goa' : s.distanceKm + ' km' }} ·
                   Sort: {{ formatLabel(s.sortBy) }}
+                  @if (s.discountedOnly) { · Discounted only }
                 </div>
               </div>
               <div class="flex gap-2">
@@ -174,7 +254,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
           }
         </div>
       } @else {
-        <!-- Horizontal Filter Pill Bar (matching Nextdoor screenshot) -->
+        <!-- Horizontal Filter Pill Bar -->
         <div class="filter-pills">
           <select
             class="pill-select"
@@ -195,6 +275,15 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
             (click)="freeOnly.set(!freeOnly())"
           >
             Free
+          </button>
+
+          <button
+            type="button"
+            class="pill-toggle"
+            [class.active]="discountedOnly()"
+            (click)="discountedOnly.set(!discountedOnly())"
+          >
+            Discounted
           </button>
 
           <select
@@ -247,7 +336,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
           <div class="text-xs font-medium text-[var(--gc-primary-dark)] mb-3">{{ statusFeedback() }}</div>
         }
 
-        <!-- Dense Product Card Grid (4-6 cols desktop matching screenshot) -->
+        <!-- Product Card Grid -->
         @if (loading()) {
           <div class="listing-grid">
             @for (i of [1, 2, 3, 4, 5, 6]; track i) {
@@ -267,20 +356,29 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
                     </div>
                   }
 
-                  @if (isNewListing(item.createdAt)) {
-                    <span class="new-badge">🔥 New</span>
+                  @if (discountPct(item) > 0) {
+                    <span class="discount-badge">{{ discountPct(item) }}% OFF</span>
+                  } @else if (isNewListing(item.createdAt)) {
+                    <span class="new-badge">New</span>
                   }
                   @if (item.isFree) {
                     <span class="free-badge">Free</span>
                   }
-                  @if (item.status !== 'active') {
+                  @if (isExpired(item)) {
+                    <span class="status-overlay">Expired</span>
+                  } @else if (item.status !== 'active') {
                     <span class="status-overlay">{{ item.status }}</span>
                   }
                 </a>
 
                 <div class="card-meta">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="price">{{ community.formatInr(item.priceInr, item.isFree) }}</span>
+                    <div class="flex items-baseline gap-1.5">
+                      <span class="price">{{ community.formatInr(item.priceInr, item.isFree) }}</span>
+                      @if (discountPct(item) > 0 && item.originalPriceInr) {
+                        <span class="orig-price">{{ community.formatInr(item.originalPriceInr) }}</span>
+                      }
+                    </div>
                     <button
                       type="button"
                       class="heart-btn"
@@ -303,13 +401,14 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
 
                   @if (tab() === 'mine' && item.sellerId === auth.user()?.uid) {
                     <div class="flex gap-1.5 mt-2 flex-wrap">
-                      @if (item.status === 'active') {
+                      <button type="button" class="mini-btn" (click)="startEdit(item)">Edit</button>
+                      @if (isExpired(item) || item.status !== 'active') {
+                        <button type="button" class="mini-btn" (click)="renewListing(item.id)">Renew</button>
+                      } @else {
                         <button type="button" class="mini-btn" (click)="setStatus(item.id, 'reserved')">Reserved</button>
                         <button type="button" class="mini-btn" (click)="setStatus(item.id, 'sold')">Mark Sold</button>
-                      } @else {
-                        <button type="button" class="mini-btn" (click)="setStatus(item.id, 'active')">Renew</button>
                       }
-                      <button type="button" class="mini-btn text-red-700" (click)="setStatus(item.id, 'removed')">Delete</button>
+                      <button type="button" class="mini-btn text-red-700" (click)="deleteOwnListing(item.id)">Delete</button>
                     </div>
                   }
                 </div>
@@ -333,7 +432,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
     `
       .mk-wrap { display: flex; flex-direction: column; gap: 12px; }
       .mk-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--gc-border); padding-bottom: 8px; }
-      .mk-tabs { display: flex; gap: 20px; flex-wrap: wrap; }
+      .mk-tabs { display: flex; gap: 18px; flex-wrap: wrap; }
       .mk-tab { background: transparent; border: none; border-bottom: 2px solid transparent; padding: 8px 2px; font-size: 14px; font-weight: 600; color: #4b5563; cursor: pointer; }
       .mk-tab.active { color: #111827; border-bottom-color: #111827; }
       .mk-search-input { width: 250px; border: 1px solid var(--gc-border); border-radius: 999px; padding: 7px 14px; font-size: 13px; background: #f6f7f8; }
@@ -356,10 +455,12 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches';
       .img-box:hover .prod-img { transform: scale(1.03); }
       .prod-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #9ca3af; }
       .new-badge { position: absolute; left: 8px; bottom: 8px; background: #1f2937; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+      .discount-badge { position: absolute; left: 8px; bottom: 8px; background: #b45309; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .free-badge { position: absolute; left: 8px; top: 8px; background: #16834a; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .status-overlay { position: absolute; right: 8px; top: 8px; background: rgba(17, 24, 39, 0.85); color: #fff; border-radius: 6px; padding: 2px 7px; font-size: 11px; text-transform: uppercase; font-weight: 700; }
       .card-meta { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
       .price { font-size: 15px; font-weight: 700; color: #111827; }
+      .orig-price { font-size: 12px; color: #6b7280; text-decoration: line-through; }
       .heart-btn { background: transparent; border: none; padding: 2px; color: #4b5563; cursor: pointer; display: inline-flex; }
       .heart-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
       .prod-title { font-size: 14px; font-weight: 500; color: #111827; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -377,21 +478,27 @@ export class WebMarketplaceComponent implements OnInit {
   private readonly store = inject(Store);
 
   readonly categories = MARKETPLACE_CATEGORIES;
+  readonly conditions = MARKETPLACE_CONDITIONS;
+  readonly contactPreferences = MARKETPLACE_CONTACT_PREFERENCES;
   readonly localityOptions = this.data.allLocalities.filter(
     (l) => l.level === 'taluka' || l.level === 'city_village'
   );
 
   readonly tab = signal<MarketplaceTab>('all');
   readonly showCreate = signal(false);
+  readonly editingListingId = signal<string | null>(null);
+  readonly editingExistingMedia = signal<MediaAttachment[]>([]);
   readonly loading = signal(true);
   readonly creating = signal(false);
   readonly listings = signal<WebMarketplaceListing[]>([]);
+  readonly inquiries = signal<MarketplaceInquiry[]>([]);
   readonly statusFeedback = signal('');
   readonly createMsg = signal('');
 
   readonly searchText = signal('');
   readonly categoryFilter = signal<string>('all');
   readonly freeOnly = signal(false);
+  readonly discountedOnly = signal(false);
   readonly distanceKm = signal<number | 'all'>('all');
   readonly sortBy = signal<'relevant' | 'newest' | 'price_asc' | 'price_desc' | 'nearest'>('relevant');
   readonly priceRange = signal<'any' | 'under_500' | 'under_2000' | 'under_5000' | 'over_5000'>('any');
@@ -404,63 +511,41 @@ export class WebMarketplaceComponent implements OnInit {
   selectedFiles: File[] = [];
   newTitle = '';
   newCategory: MarketplaceCategory = 'furniture';
+  newCondition: MarketplaceCondition | '' = '';
+  newContactPreference: MarketplaceContactPreference = 'in_app_inquiry';
   newPrice = 500;
+  newOriginalPrice: number | null = null;
   newFree = false;
   newLocalityId = this.data.activeLocalityId();
   newDesc = '';
 
   readonly filteredListings = computed(() => {
     const activeTab = this.tab();
-    const uid = this.auth.user()?.uid;
-    const saved = this.savedSet();
-    const needle = this.searchText().trim().toLowerCase();
-    const cat = this.categoryFilter();
-    const free = this.freeOnly();
-    const distCap = this.distanceKm();
-    const activeLoc = this.data.activeLocalityId();
+    if (activeTab === 'searches' || activeTab === 'inquiries') return [];
     const pr = this.priceRange();
-
-    let rows = this.listings().filter((item) => {
-      if (activeTab === 'mine') {
-        if (!uid || item.sellerId !== uid) return false;
-      } else if (activeTab === 'saved') {
-        if (!saved.has(item.id)) return false;
-      } else {
-        if (item.status === 'removed') return false;
-      }
-
-      if (needle) {
-        const hay = `${item.title} ${item.description} ${item.category} ${item.localitySnapshot?.name ?? ''} ${item.sellerSnapshot?.displayName ?? ''}`.toLowerCase();
-        if (!hay.includes(needle)) return false;
-      }
-      if (cat !== 'all' && item.category !== cat) return false;
-      if (free && !item.isFree && item.priceInr > 0) return false;
-
-      if (pr === 'under_500' && item.priceInr > 500) return false;
-      if (pr === 'under_2000' && item.priceInr > 2000) return false;
-      if (pr === 'under_5000' && item.priceInr > 5000) return false;
-      if (pr === 'over_5000' && item.priceInr < 5000) return false;
-
-      if (distCap !== 'all' && activeLoc !== 'loc_in_ga') {
-        const km = this.community.estimateDistanceKm(activeLoc, item.localityId);
-        if (km !== null && km > distCap) return false;
-      }
-      return true;
+    const minPriceInr = pr === 'over_5000' ? 5000 : null;
+    const maxPriceInr =
+      pr === 'under_500'
+        ? 500
+        : pr === 'under_2000'
+          ? 2000
+          : pr === 'under_5000'
+            ? 5000
+            : null;
+    return filterAndSortMarketplaceListings(this.listings(), {
+      tab: activeTab,
+      currentUserId: this.auth.user()?.uid,
+      savedIds: this.savedSet(),
+      searchText: this.searchText(),
+      category: this.categoryFilter(),
+      freeOnly: this.freeOnly(),
+      discountedOnly: this.discountedOnly(),
+      distanceKm: this.distanceKm(),
+      minPriceInr,
+      maxPriceInr,
+      sortBy: this.sortBy(),
+      activeLocalityId: this.data.activeLocalityId(),
     });
-
-    const sort = this.sortBy();
-    rows = [...rows].sort((a, b) => {
-      if (sort === 'newest') return b.createdAt - a.createdAt;
-      if (sort === 'price_asc') return a.priceInr - b.priceInr;
-      if (sort === 'price_desc') return b.priceInr - a.priceInr;
-      if (sort === 'nearest') {
-        const da = this.community.estimateDistanceKm(activeLoc, a.localityId) ?? 999;
-        const db = this.community.estimateDistanceKm(activeLoc, b.localityId) ?? 999;
-        return da - db;
-      }
-      return b.createdAt - a.createdAt;
-    });
-    return rows;
   });
 
   async ngOnInit(): Promise<void> {
@@ -473,8 +558,62 @@ export class WebMarketplaceComponent implements OnInit {
       this.loading.set(false);
       return;
     }
-    this.listings.set(await this.community.fetchMarketplaceListings(80).catch(() => []));
+    const [items, cloudSaved, myInquiries] = await Promise.all([
+      this.community.fetchMarketplaceListings(120).catch(() => []),
+      this.community.fetchSavedListingIdsCloud().catch(() => []),
+      this.community.fetchMarketplaceInquiriesForUser().catch(() => []),
+    ]);
+    this.listings.set(items);
+    this.inquiries.set(myInquiries);
+    const localSaved = this.savedSet();
+    for (const id of cloudSaved) {
+      if (!localSaved.has(id)) {
+        this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId: id }));
+      }
+    }
     this.loading.set(false);
+  }
+
+  toggleCreateForm(): void {
+    if (this.showCreate() && this.editingListingId()) {
+      this.cancelEdit();
+      return;
+    }
+    this.showCreate.set(!this.showCreate());
+  }
+
+  startEdit(item: WebMarketplaceListing): void {
+    this.editingListingId.set(item.id);
+    this.editingExistingMedia.set([...(item.media ?? [])]);
+    this.newTitle = item.title;
+    this.newDesc = item.description;
+    this.newCategory = item.category;
+    this.newCondition = item.condition ?? '';
+    this.newContactPreference = item.contactPreference ?? 'in_app_inquiry';
+    this.newPrice = item.priceInr;
+    this.newOriginalPrice = item.originalPriceInr ?? null;
+    this.newFree = item.isFree;
+    this.newLocalityId = item.localityId;
+    this.selectedFiles = [];
+    this.photoPreviews.set([]);
+    this.createMsg.set('');
+    this.showCreate.set(true);
+  }
+
+  cancelEdit(): void {
+    this.editingListingId.set(null);
+    this.editingExistingMedia.set([]);
+    this.newTitle = '';
+    this.newDesc = '';
+    this.newOriginalPrice = null;
+    this.newFree = false;
+    this.selectedFiles = [];
+    this.photoPreviews.set([]);
+    this.showCreate.set(false);
+  }
+
+  removeExistingMedia(index: number): void {
+    this.editingExistingMedia.update((arr) => arr.filter((_, i) => i !== index));
   }
 
   onFilesPicked(evt: Event): void {
@@ -492,27 +631,52 @@ export class WebMarketplaceComponent implements OnInit {
     this.creating.set(true);
     this.createMsg.set('');
     try {
-      await this.community.createMarketplaceListing({
-        title: this.newTitle,
-        description: this.newDesc,
-        category: this.newCategory,
-        priceInr: Number(this.newPrice) || 0,
-        isFree: this.newFree,
-        localityId: this.newLocalityId,
-        files: this.selectedFiles,
-      });
-      this.newTitle = '';
-      this.newDesc = '';
-      this.selectedFiles = [];
-      this.photoPreviews.set([]);
-      this.showCreate.set(false);
-      this.statusFeedback.set('Listing published!');
-      this.listings.set(await this.community.fetchMarketplaceListings(80));
+      const editId = this.editingListingId();
+      if (editId) {
+        await this.community.updateMarketplaceListing(editId, {
+          title: this.newTitle,
+          description: this.newDesc,
+          category: this.newCategory,
+          priceInr: Number(this.newPrice) || 0,
+          originalPriceInr: this.newOriginalPrice ? Number(this.newOriginalPrice) : null,
+          isFree: this.newFree,
+          condition: this.newCondition || null,
+          contactPreference: this.newContactPreference,
+          localityId: this.newLocalityId,
+          existingMedia: this.editingExistingMedia(),
+          newFiles: this.selectedFiles,
+        });
+        this.statusFeedback.set('Listing updated!');
+      } else {
+        await this.community.createMarketplaceListing({
+          title: this.newTitle,
+          description: this.newDesc,
+          category: this.newCategory,
+          priceInr: Number(this.newPrice) || 0,
+          originalPriceInr: this.newOriginalPrice ? Number(this.newOriginalPrice) : null,
+          isFree: this.newFree,
+          condition: this.newCondition || null,
+          contactPreference: this.newContactPreference,
+          localityId: this.newLocalityId,
+          files: this.selectedFiles,
+        });
+        this.statusFeedback.set('Listing published!');
+      }
+      this.cancelEdit();
+      this.listings.set(await this.community.fetchMarketplaceListings(120));
     } catch (err) {
-      this.createMsg.set(err instanceof Error ? err.message : 'Failed to publish listing.');
+      this.createMsg.set(err instanceof Error ? err.message : 'Failed to save listing.');
     } finally {
       this.creating.set(false);
     }
+  }
+
+  async renewListing(listingId: string): Promise<void> {
+    const nextExpiry = await this.community.renewMarketplaceListing(listingId);
+    this.listings.update((rows) =>
+      rows.map((r) => (r.id === listingId ? { ...r, status: 'active', expiresAt: nextExpiry } : r))
+    );
+    this.statusFeedback.set('Listing renewed for 30 more days.');
   }
 
   async setStatus(
@@ -526,8 +690,21 @@ export class WebMarketplaceComponent implements OnInit {
     this.statusFeedback.set(`Listing marked ${status}.`);
   }
 
+  async deleteOwnListing(listingId: string): Promise<void> {
+    await this.community.deleteMarketplaceListing(listingId);
+    this.listings.update((rows) => rows.filter((r) => r.id !== listingId));
+    this.statusFeedback.set('Listing deleted permanently.');
+  }
+
+  async openInquiriesTab(): Promise<void> {
+    this.tab.set('inquiries');
+    this.inquiries.set(await this.community.fetchMarketplaceInquiriesForUser().catch(() => []));
+  }
+
   toggleSave(listingId: string): void {
+    const willSave = !this.savedSet().has(listingId);
     this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId }));
+    void this.community.syncSavedListingCloud(listingId, willSave);
   }
 
   applyPricePreset(val: string): void {
@@ -544,7 +721,7 @@ export class WebMarketplaceComponent implements OnInit {
       query: this.searchText(),
       category: this.categoryFilter(),
       freeOnly: this.freeOnly(),
-      discountedOnly: false,
+      discountedOnly: this.discountedOnly(),
       distanceKm: this.distanceKm(),
       sortBy: this.sortBy(),
       minPriceInr: null,
@@ -561,6 +738,7 @@ export class WebMarketplaceComponent implements OnInit {
     this.searchText.set(entry.query);
     this.categoryFilter.set(entry.category);
     this.freeOnly.set(entry.freeOnly);
+    this.discountedOnly.set(entry.discountedOnly);
     this.distanceKm.set(entry.distanceKm);
     this.tab.set('all');
   }
@@ -573,9 +751,18 @@ export class WebMarketplaceComponent implements OnInit {
     this.searchText.set('');
     this.categoryFilter.set('all');
     this.freeOnly.set(false);
+    this.discountedOnly.set(false);
     this.distanceKm.set('all');
     this.priceRange.set('any');
     this.sortBy.set('relevant');
+  }
+
+  discountPct(item: WebMarketplaceListing): number {
+    return getMarketplaceDiscountPercent(item);
+  }
+
+  isExpired(item: WebMarketplaceListing): boolean {
+    return isMarketplaceListingExpired(item);
   }
 
   isNewListing(createdAt: number): boolean {
@@ -640,22 +827,42 @@ export class WebMarketplaceComponent implements OnInit {
           </div>
 
           <div class="flex flex-col gap-3">
-            <div class="flex items-center justify-between gap-2">
-              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
-                {{ formatLabel(listing()!.category) }}
-              </span>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
+                  {{ formatLabel(listing()!.category) }}
+                </span>
+                @if (listing()!.condition) {
+                  <span class="px-2.5 py-0.5 rounded-full text-xs bg-[#f3f5f4] text-[#374151]">
+                    {{ formatLabel(listing()!.condition!) }}
+                  </span>
+                }
+              </div>
               <span class="text-xs uppercase font-bold text-[var(--gc-text-secondary)]">
-                {{ listing()!.status }}
+                {{ isExpired() ? 'EXPIRED' : listing()!.status }}
               </span>
             </div>
 
-            <div class="text-2xl font-extrabold text-[#111827]">
-              {{ community.formatInr(listing()!.priceInr, listing()!.isFree) }}
+            <div class="flex items-baseline gap-2.5 flex-wrap">
+              <div class="text-2xl font-extrabold text-[#111827]">
+                {{ community.formatInr(listing()!.priceInr, listing()!.isFree) }}
+              </div>
+              @if (discountPct() > 0 && listing()!.originalPriceInr) {
+                <span class="text-sm line-through text-gray-500">
+                  {{ community.formatInr(listing()!.originalPriceInr!) }}
+                </span>
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                  Save {{ discountPct() }}%
+                </span>
+              }
             </div>
             <h1 class="m-0 text-xl font-bold">{{ listing()!.title }}</h1>
             <div class="text-xs text-[var(--gc-text-secondary)]">
               Posted {{ data.formatRelativeTime(listing()!.createdAt) }} in
               <strong>{{ listing()!.localitySnapshot?.name || 'Goa' }}</strong>
+              @if (listing()!.expiresAt) {
+                <span> · Expires {{ formatDate(listing()!.expiresAt!) }}</span>
+              }
             </div>
 
             <p class="m-0 text-sm leading-relaxed text-[#2b352e] whitespace-pre-wrap">{{ listing()!.description }}</p>
@@ -668,15 +875,49 @@ export class WebMarketplaceComponent implements OnInit {
             </div>
 
             <div class="flex flex-wrap gap-2 mt-1">
-              <button type="button" class="gc-pill-primary" (click)="contactSeller()">
-                Contact Seller
-              </button>
+              @if (auth.user()?.uid !== listing()!.sellerId) {
+                <button type="button" class="gc-pill-primary" (click)="openContactSeller()">
+                  Contact Seller
+                </button>
+              } @else {
+                @if (listing()!.status === 'active') {
+                  <button type="button" class="gc-pill-outline" (click)="setStatus('reserved')">Mark Reserved</button>
+                  <button type="button" class="gc-pill-outline" (click)="setStatus('sold')">Mark Sold</button>
+                } @else {
+                  <button type="button" class="gc-pill-outline" (click)="renew()">Renew 30d</button>
+                }
+              }
               <button type="button" class="gc-pill-outline" (click)="toggleSave()">
                 {{ savedSet().has(listing()!.id) ? 'Saved ✓' : 'Save' }}
               </button>
               <button type="button" class="gc-pill-outline" (click)="share()">Share</button>
               <button type="button" class="gc-pill-outline" (click)="reportListing()">Report</button>
             </div>
+
+            @if (inquiryOpen()) {
+              <div class="p-3 rounded-xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-2">
+                <strong class="text-xs">Message {{ listing()!.sellerSnapshot?.displayName || 'Seller' }}</strong>
+                @if (messages().length > 0) {
+                  <div class="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                    @for (m of messages(); track m.id) {
+                      <div class="text-xs p-2 rounded-lg bg-white border border-[var(--gc-border)]">
+                        <strong>{{ m.senderName }}:</strong> {{ m.body }}
+                      </div>
+                    }
+                  </div>
+                }
+                <div class="flex gap-2">
+                  <input
+                    class="flex-1 border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-sm"
+                    [(ngModel)]="inquiryMessage"
+                    placeholder="Hi, is this still available?"
+                  />
+                  <button type="button" class="gc-pill-primary" [disabled]="sending()" (click)="sendInquiry()">
+                    {{ sending() ? 'Sending...' : 'Send' }}
+                  </button>
+                </div>
+              </div>
+            }
 
             @if (feedback()) {
               <p class="m-0 text-xs text-[var(--gc-primary-dark)]">{{ feedback() }}</p>
@@ -704,6 +945,10 @@ export class WebListingDetailComponent implements OnInit {
   readonly listing = signal<WebMarketplaceListing | null>(null);
   readonly selectedPhotoIndex = signal(0);
   readonly feedback = signal('');
+  readonly inquiryOpen = signal(false);
+  readonly sending = signal(false);
+  readonly messages = signal<MarketplaceInquiryMessage[]>([]);
+  inquiryMessage = 'Hi! Is this item still available?';
 
   private readonly savedListingIds = this.store.selectSignal(selectSavedListingIds);
   readonly savedSet = computed(() => new Set(this.savedListingIds()));
@@ -711,6 +956,14 @@ export class WebListingDetailComponent implements OnInit {
     const l = this.listing();
     if (!l || !l.media.length) return null;
     return l.media[this.selectedPhotoIndex()]?.url ?? l.media[0]?.url ?? null;
+  });
+  readonly discountPct = computed(() => {
+    const l = this.listing();
+    return l ? getMarketplaceDiscountPercent(l) : 0;
+  });
+  readonly isExpired = computed(() => {
+    const l = this.listing();
+    return l ? isMarketplaceListingExpired(l) : false;
   });
 
   async ngOnInit(): Promise<void> {
@@ -729,18 +982,55 @@ export class WebListingDetailComponent implements OnInit {
   toggleSave(): void {
     const l = this.listing();
     if (!l) return;
+    const willSave = !this.savedSet().has(l.id);
     this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId: l.id }));
+    void this.community.syncSavedListingCloud(l.id, willSave);
   }
 
-  contactSeller(): void {
+  async openContactSeller(): Promise<void> {
     if (!this.auth.isRegistered()) {
-      this.feedback.set('Sign in or create an account to contact sellers.');
+      this.feedback.set('Sign in or create an account to message sellers.');
       return;
     }
-    this.store.dispatch(WebCacheActions.setMessagesWidgetOpen({ open: true }));
-    this.feedback.set(
-      'Seller messaging opens once direct 1:1 conversations collection is enabled in Firestore security rules. You can view the seller profile safely without exposing private contact details.'
-    );
+    this.inquiryOpen.set(true);
+    const l = this.listing();
+    const uid = this.auth.user()?.uid;
+    if (l && uid) {
+      const inquiryId = `inq_${l.id}_${uid}`.slice(0, 128);
+      this.messages.set(await this.community.fetchMarketplaceInquiryMessages(inquiryId));
+    }
+  }
+
+  async sendInquiry(): Promise<void> {
+    const l = this.listing();
+    if (!l) return;
+    this.sending.set(true);
+    try {
+      const inq = await this.community.sendMarketplaceInquiry(l, this.inquiryMessage);
+      this.messages.set(await this.community.fetchMarketplaceInquiryMessages(inq.id));
+      this.inquiryMessage = '';
+      this.feedback.set('Message sent to seller.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Unable to send inquiry.');
+    } finally {
+      this.sending.set(false);
+    }
+  }
+
+  async setStatus(status: 'reserved' | 'sold'): Promise<void> {
+    const l = this.listing();
+    if (!l) return;
+    await this.community.updateListingStatus(l.id, status);
+    this.listing.set({ ...l, status });
+    this.feedback.set(`Listing marked ${status}.`);
+  }
+
+  async renew(): Promise<void> {
+    const l = this.listing();
+    if (!l) return;
+    const expiresAt = await this.community.renewMarketplaceListing(l.id);
+    this.listing.set({ ...l, status: 'active', expiresAt });
+    this.feedback.set('Listing renewed for 30 days.');
   }
 
   share(): void {
@@ -759,15 +1049,19 @@ export class WebListingDetailComponent implements OnInit {
     if (!l) return;
     try {
       await this.community.submitContentReport({
-        targetType: 'post',
+        targetType: 'marketplaceListing',
         targetId: l.id,
-        reason: 'inappropriate',
+        reason: 'inappropriate_media',
         details: `Marketplace listing report: ${l.title}`,
       });
       this.feedback.set('Listing reported for moderation review.');
     } catch (err) {
-      this.feedback.set(err instanceof Error ? err.message : 'Report submitted.');
+      this.feedback.set(err instanceof Error ? err.message : 'Report failed.');
     }
+  }
+
+  formatDate(ts: number): string {
+    return formatIndianDateTime(ts);
   }
 
   formatLabel(val: string): string {

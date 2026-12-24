@@ -15,6 +15,7 @@ export type R2UploadScope =
   | 'post_video'
   | 'news_image'
   | 'business_image'
+  | 'marketplace_image'
   | 'event_image'
   | 'report_image'
   | 'verification_proof';
@@ -75,16 +76,20 @@ async function getActiveIdToken(): Promise<{ uid: string; idToken: string }> {
   return { uid: user.uid, idToken };
 }
 
-async function callR2Worker<T>(path: string, body: unknown): Promise<T> {
+async function callR2Worker<T>(
+  path: string,
+  body?: unknown,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'POST'
+): Promise<T> {
   const baseUrl = assertWorkerConfigured();
   const { idToken } = await getActiveIdToken();
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: {
       Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
+      ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: JSON.stringify(body),
+    ...(method !== 'GET' && body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
   const payload = (await res.json().catch(() => ({}))) as { error?: string } & T;
@@ -95,6 +100,14 @@ async function callR2Worker<T>(path: string, body: unknown): Promise<T> {
     );
   }
   return payload;
+}
+
+export async function callCommunityWorker<T>(
+  path: string,
+  body?: unknown,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'POST'
+): Promise<T> {
+  return callR2Worker<T>(path, body, method);
 }
 
 async function readLocalUriAsBlob(localUri: string): Promise<Blob> {
