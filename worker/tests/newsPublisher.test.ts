@@ -611,6 +611,21 @@ Sitemap: https://news.example.com/sitemap.xml
     );
     assert.equal(
       detectNewsCategoryForNews({
+        title: 'Goa hotels and resorts see record visitor footfall over holiday weekend',
+        description: 'GTDC lifeguards and coastal cruises reported busy bookings.',
+      }).categoryId,
+      'tourism'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'Major weekend rush along coastal belt',
+        description: 'Travellers heading to Candolim and Calangute.',
+        categoryRaw: 'Travel & Hospitality',
+      }).categoryId,
+      'tourism'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
         title: 'Major announcement from Panaji today',
         description: 'Details awaited.',
         url: 'https://prudentmedia.in/politics/major-announcement/39400.html',
