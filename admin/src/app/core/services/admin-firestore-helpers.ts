@@ -518,9 +518,16 @@ const ADMIN_NEWS_CATEGORY_RULES: ReadonlyArray<{
     categoryId: 'tourism',
     categoryLabel: 'Tourism',
     keywords: [
-      'tourism', 'tourist', 'tourists', 'beach', 'beaches', 'shack', 'shacks',
-      'hotel', 'resort', 'cruise', 'charter', 'heritage', 'fort', 'waterfall',
-      'dudhsagar', 'hospitality', 'homestay', 'lifeguard',
+      'tourism', 'tourist', 'tourists', 'travel', 'traveller', 'travellers', 'traveler', 'travelers',
+      'beach', 'beaches', 'shack', 'shacks', 'hotel', 'hotels', 'resort', 'resorts',
+      'cruise', 'cruises', 'charter', 'charters', 'chartered', 'heritage', 'fort', 'forts',
+      'waterfall', 'waterfalls', 'dudhsagar', 'hospitality', 'homestay', 'homestays',
+      'lifeguard', 'lifeguards', 'gtdc', 'drishti', 'visitor', 'visitors',
+      'sightseeing', 'vacation', 'holiday', 'holidaymakers', 'nightlife', 'casino', 'casinos',
+      'water sports', 'watersports', 'parasailing', 'scuba', 'yacht', 'boating',
+      'villa', 'villas', 'guest house', 'guesthouse', 'airbnb', 'ecotourism', 'eco-tourism',
+      'agrotourism', 'agro-tourism', 'hinterland', 'occupancy', 'footfall', 'aguada', 'chapora',
+      'spice plantation',
     ],
   },
   {
@@ -599,6 +606,47 @@ export function detectNewsCategoryLocal(params: {
     { label: string; score: number; matchedKeywords: Set<string>; order: number }
   >();
   let orderCounter = 0;
+
+  const rawLower = (params.categoryRaw ?? '').trim().toLowerCase();
+  if (rawLower) {
+    let explicitCategory: { categoryId: NewsCategory; categoryLabel: string } | null = null;
+    if (
+      rawLower.includes('tour') ||
+      rawLower.includes('travel') ||
+      rawLower.includes('hospitality') ||
+      rawLower.includes('vacation')
+    ) {
+      explicitCategory = { categoryId: 'tourism', categoryLabel: 'Tourism' };
+    } else if (rawLower.includes('politic') || rawLower.includes('govt') || rawLower.includes('government')) {
+      explicitCategory = { categoryId: 'government', categoryLabel: 'Politics & Govt' };
+    } else if (rawLower.includes('road') || rawLower.includes('traffic') || rawLower.includes('transport')) {
+      explicitCategory = { categoryId: 'roads', categoryLabel: 'Roads & Transport' };
+    } else if (rawLower.includes('infra')) {
+      explicitCategory = { categoryId: 'infrastructure', categoryLabel: 'Infrastructure' };
+    } else if (rawLower.includes('edu') || rawLower.includes('school') || rawLower.includes('college')) {
+      explicitCategory = { categoryId: 'education', categoryLabel: 'Education' };
+    } else if (rawLower.includes('weather') || rawLower.includes('rain') || rawLower.includes('env') || rawLower.includes('forest')) {
+      explicitCategory = { categoryId: 'environment', categoryLabel: 'Environment' };
+    } else if (rawLower.includes('busi') || rawLower.includes('econ')) {
+      explicitCategory = { categoryId: 'business', categoryLabel: 'Business' };
+    } else if (rawLower.includes('agri') || rawLower.includes('farm')) {
+      explicitCategory = { categoryId: 'agriculture', categoryLabel: 'Agriculture' };
+    } else if (rawLower.includes('sport') || rawLower.includes('football') || rawLower.includes('cricket')) {
+      explicitCategory = { categoryId: 'sports', categoryLabel: 'Sports' };
+    } else if (rawLower.includes('event') || rawLower.includes('entertain') || rawLower.includes('fest')) {
+      explicitCategory = { categoryId: 'events', categoryLabel: 'Events' };
+    } else if (rawLower.includes('crime') || rawLower.includes('local') || rawLower.includes('city')) {
+      explicitCategory = { categoryId: 'local_news', categoryLabel: 'Local News' };
+    }
+    if (explicitCategory) {
+      scores.set(explicitCategory.categoryId, {
+        label: explicitCategory.categoryLabel,
+        score: 12,
+        matchedKeywords: new Set([rawLower]),
+        order: orderCounter++,
+      });
+    }
+  }
 
   for (const rule of ADMIN_NEWS_CATEGORY_RULES) {
     let score = 0;
