@@ -834,9 +834,13 @@ export async function testExternalNewsSource(params: {
     };
   }
 
+  const isJsonTarget = params.sourceType === 'api';
+  const maxFeedBytes = isJsonTarget ? 4 * 1024 * 1024 : 3 * 1024 * 1024;
   const res = await fetchBoundedExternalText({
     url: safeUrl,
     fetcher: params.fetcher,
+    maxBytes: maxFeedBytes,
+    truncateOnLimit: !isJsonTarget,
     userAgent: params.userAgent,
     customHeaders: params.adapter?.customHeaders,
   });
@@ -876,6 +880,12 @@ export async function testExternalNewsSource(params: {
   }
 
   if (params.sourceType === 'api' || res.contentType.toLowerCase().includes('json')) {
+    if (res.truncated) {
+      throw new PolicyError(
+        413,
+        `JSON API response exceeded ${Math.round(maxFeedBytes / 1024)} KB size limit. Narrow it with query params like ?per_page=10&_fields=title,link,date_gmt,excerpt.`
+      );
+    }
     const parsedApi = parseJsonApiFeed({
       jsonText: res.text,
       apiUrl: res.finalUrl,
@@ -917,6 +927,8 @@ export async function testExternalNewsSource(params: {
           const childRes = await fetchBoundedExternalText({
             url: childUrl,
             fetcher: params.fetcher,
+            maxBytes: maxFeedBytes,
+            truncateOnLimit: true,
             userAgent: params.userAgent,
           });
           if (childRes.status >= 200 && childRes.status < 300) {
@@ -939,7 +951,12 @@ export async function testExternalNewsSource(params: {
       robotsAllowed: true,
       validStructure: parsedSitemap.errors.length === 0 && samples.length > 0,
       errors: parsedSitemap.errors,
-      warnings,
+      warnings: res.truncated
+        ? [
+            ...warnings,
+            `Sitemap exceeded ${Math.round(maxFeedBytes / 1024)} KB; parsed the top entries cleanly.`,
+          ]
+        : warnings,
       samples,
     };
   }
@@ -970,7 +987,12 @@ export async function testExternalNewsSource(params: {
     robotsAllowed: true,
     validStructure: parsedFeed.errors.length === 0 && parsedFeed.samples.length > 0,
     errors: parsedFeed.errors,
-    warnings: classified.warnings,
+    warnings: res.truncated
+      ? [
+          ...classified.warnings,
+          `Feed exceeded ${Math.round(maxFeedBytes / 1024)} KB; parsed the latest entries from the top of the feed.`,
+        ]
+      : classified.warnings,
     samples: parsedFeed.samples,
   };
 }
