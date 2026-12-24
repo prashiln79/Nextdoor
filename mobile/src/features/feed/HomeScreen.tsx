@@ -22,6 +22,12 @@ import {
   invalidateOnFollowChanged,
   removePostAcrossAllFeedCaches,
 } from '../../cache/cacheInvalidation';
+import { getSeedLocalityAncestors } from '../localities/services/localityService';
+import {
+  useNewsBookmarkIds,
+  useNewsEngagementActions,
+} from '../news/hooks/useNewsFeed';
+import { mapCmsNewsItemsToFeedPosts, mergeAndSortFeedPosts } from './services/feedHelpers';
 import {
   discardOutboxItem,
   flushUserOutbox,
@@ -55,6 +61,7 @@ import {
 import { MediaGalleryViewer } from './components/MediaGalleryViewer';
 import { PostActionsSheet } from './components/PostActionsSheet';
 import {
+  useHomeCmsFeedQuery,
   useHomeFeedQuery,
   useLiveHomeFeedSync,
   useLocalNewsCarouselQuery,
@@ -92,9 +99,16 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
 
   const feedQuery = useHomeFeedQuery();
   const newsQuery = useLocalNewsCarouselQuery();
+  const cmsFeedQuery = useHomeCmsFeedQuery();
   const { bookmarkedPostIds } = useUserBookmarksSet();
+  const newsBookmarkMap = useNewsBookmarkIds();
   const { toggleLike, toggleBookmark, deletePost, sharePost } =
     usePostEngagementActions();
+  const {
+    toggleLike: toggleNewsLike,
+    toggleBookmark: toggleNewsBookmark,
+    handleShareNews: shareCmsNews,
+  } = useNewsEngagementActions();
 
   const outboxItems = useOutboxStore((s) => s.items);
   const outboxFlushing = useOutboxStore((s) => s.flushing);
@@ -126,7 +140,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     return map;
   }, [outboxItems]);
 
-  const posts = useMemo(() => {
+  const directPosts = useMemo(() => {
     const raw: Post[] = [];
     for (const page of feedQuery.data?.pages ?? []) {
       raw.push(...page.items);
@@ -135,7 +149,25 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     return filterVisibleCachedPosts(raw, pendingSet);
   }, [feedQuery.data?.pages, outboxPostStateById]);
 
-  useLiveHomeFeedSync(posts);
+  const { posts, cmsNewsById } = useMemo(() => {
+    const rawCmsNews = cmsFeedQuery.data ?? [];
+    const cmsMap = new Map(rawCmsNews.map((item) => [item.id, item]));
+    const existingPostIds = new Set(directPosts.map((p) => p.id));
+    const activeAncestors = getSeedLocalityAncestors(activeLocality.id);
+    const cmsPosts = mapCmsNewsItemsToFeedPosts({
+      newsItems: rawCmsNews,
+      existingPostIds,
+      filter: activeFeedFilter,
+      activeLocalityId: activeLocality.id,
+      activeAncestors,
+    });
+    return {
+      posts: mergeAndSortFeedPosts([...directPosts, ...cmsPosts]),
+      cmsNewsById: cmsMap,
+    };
+  }, [activeFeedFilter, activeLocality.id, cmsFeedQuery.data, directPosts]);
+
+  useLiveHomeFeedSync(directPosts);
 
   useEffect(() => {
     if (posts.length > 0) {
@@ -148,10 +180,11 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   }, [feedQuery.isFetching, posts.length, scrollKey]);
 
   const refetchNewsCarousel = newsQuery.refetch;
+  const refetchCmsFeed = cmsFeedQuery.refetch;
   useFocusEffect(
     useCallback(() => {
       if (!isOffline) {
-        void refetchNewsCarousel();
+        void Promise.all([refetchNewsCarousel(), refetchCmsFeed()]);
       }
       const savedOffset = feedScrollOffsets.get(scrollKey) ?? 0;
       if (savedOffset > 0 && posts.length > 0) {
@@ -161,7 +194,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         return () => clearTimeout(timer);
       }
       return undefined;
-    }, [isOffline, posts.length, refetchNewsCarousel, scrollKey])
+    }, [isOffline, posts.length, refetchCmsFeed, refetchNewsCarousel, scrollKey])
   );
 
   const likedMap = useMemo(() => {
@@ -236,8 +269,8 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   }, []);
 
   const handleRefresh = useCallback(() => {
-    void Promise.all([feedQuery.refetch(), newsQuery.refetch()]);
-  }, [feedQuery, newsQuery]);
+    void Promise.all([feedQuery.refetch(), newsQuery.refetch(), cmsFeedQuery.refetch()]);
+  }, [cmsFeedQuery, feedQuery, newsQuery]);
 
   const handleEndReached = useCallback(() => {
     if (feedQuery.hasNextPage && !feedQuery.isFetchingNextPage) {
@@ -574,11 +607,16 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         }}
         renderItem={({ item }) => {
           const outboxMeta = outboxPostStateById.get(item.id);
+          const cmsNews = cmsNewsById.get(item.id);
+          const isLiked = Boolean(likedMap[item.id]);
+          const isBookmarked = cmsNews
+            ? Boolean(newsBookmarkMap[cmsNews.id])
+            : bookmarkedPostIds.has(item.id);
           return (
             <SocialPostCard
               post={item}
-              liked={Boolean(likedMap[item.id])}
-              bookmarked={bookmarkedPostIds.has(item.id)}
+              liked={isLiked}
+              bookmarked={isBookmarked}
               syncState={outboxMeta?.status}
               syncError={outboxMeta?.lastError}
               onPressRetrySync={triggerManualOutboxRetry}
@@ -590,23 +628,38 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                     }
                   : undefined
               }
-              onPressCard={() => navigation.navigate('PostDetail', { postId: item.id })}
-              onPressAuthor={() => handleOpenAuthor(item.authorId)}
+              onPressCard={() =>
+                cmsNews
+                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
+                  : navigation.navigate('PostDetail', { postId: item.id })
+              }
+              onPressAuthor={() =>
+                cmsNews
+                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
+                  : handleOpenAuthor(item.authorId)
+              }
               onPressMedia={(index) =>
                 setGalleryState({ visible: true, media: item.media, index })
               }
               onPressLike={() =>
-                toggleLike({ post: item, currentlyLiked: Boolean(likedMap[item.id]) })
+                cmsNews
+                  ? toggleNewsLike({ article: cmsNews, currentlyLiked: isLiked })
+                  : toggleLike({ post: item, currentlyLiked: isLiked })
               }
-              onPressComment={() => navigation.navigate('PostDetail', { postId: item.id })}
+              onPressComment={() =>
+                cmsNews
+                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
+                  : navigation.navigate('PostDetail', { postId: item.id })
+              }
               onPressBookmark={() =>
-                toggleBookmark({
-                  post: item,
-                  currentlyBookmarked: bookmarkedPostIds.has(item.id),
-                })
+                cmsNews
+                  ? toggleNewsBookmark({ article: cmsNews, currentlyBookmarked: isBookmarked })
+                  : toggleBookmark({ post: item, currentlyBookmarked: isBookmarked })
               }
-              onPressShare={() => void sharePost(item)}
-              onPressMore={() => void handleOpenPostActions(item)}
+              onPressShare={() =>
+                cmsNews ? void shareCmsNews(cmsNews) : void sharePost(item)
+              }
+              onPressMore={cmsNews ? undefined : () => void handleOpenPostActions(item)}
             />
           );
         }}

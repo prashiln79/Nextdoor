@@ -14,6 +14,7 @@ import {
   ZERO_USER_BADGES,
   buildCommentThreads,
   formatPostShareText,
+  mapCmsNewsItemsToFeedPosts,
   mergeAndSortFeedPosts,
   resolveForYouLocalityTargets,
   resolveNearbyScopeLocalityId,
@@ -296,5 +297,26 @@ const altinhoSnap = buildLocalitySnapshot(altinho, byId);
     carousel.map((n) => n.publisherId),
     ['herald_goa', 'digital_goa', 'prudent_media']
   );
-  console.log('PASS 6: Multi-publisher news interleaving verified');
+
+  // CMS editorial/community items in `news` map to Home feed posts just like Web Home
+  const cmsGuide = {
+    ...makeNews('cms_guide_1', 'editorial', 9500),
+    categoryLabel: 'Local Guide',
+  };
+  const purePublisherNews = {
+    ...makeNews('pub_news_1', 'herald_goa', 9600),
+    categoryLabel: 'News',
+  };
+  const homeCmsPosts = mapCmsNewsItemsToFeedPosts({
+    newsItems: [cmsGuide, purePublisherNews],
+    existingPostIds: new Set<string>(),
+    filter: 'for_you',
+    activeLocalityId: 'loc_in_ga',
+    activeAncestors: ['loc_in', 'loc_in_ga'],
+  });
+  assert.deepEqual(
+    homeCmsPosts.map((p) => p.id),
+    ['cms_guide_1']
+  );
+  console.log('PASS 6: Multi-publisher news interleaving & CMS Home feed parity verified');
 }

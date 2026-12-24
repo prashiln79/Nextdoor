@@ -693,7 +693,14 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   if (lower.includes('edu') || lower.includes('school') || lower.includes('college')) {
     return { categoryId: 'education', categoryLabel: clean };
   }
-  if (lower.includes('tour')) return { categoryId: 'tourism', categoryLabel: clean };
+  if (
+    lower.includes('tour') ||
+    lower.includes('travel') ||
+    lower.includes('hospitality') ||
+    lower.includes('vacation')
+  ) {
+    return { categoryId: 'tourism', categoryLabel: clean || 'Tourism' };
+  }
   if (lower.includes('weather') || lower.includes('rain') || lower.includes('env') || lower.includes('forest')) {
     return { categoryId: 'environment', categoryLabel: clean };
   }
@@ -764,9 +771,16 @@ const NEWS_CATEGORY_RULES: readonly CategoryKeywordRule[] = [
     categoryId: 'tourism',
     categoryLabel: 'Tourism',
     keywords: [
-      'tourism', 'tourist', 'tourists', 'beach', 'beaches', 'shack', 'shacks',
-      'hotel', 'resort', 'cruise', 'charter', 'heritage', 'fort', 'waterfall',
-      'dudhsagar', 'hospitality', 'homestay', 'lifeguard',
+      'tourism', 'tourist', 'tourists', 'travel', 'traveller', 'travellers', 'traveler', 'travelers',
+      'beach', 'beaches', 'shack', 'shacks', 'hotel', 'hotels', 'resort', 'resorts',
+      'cruise', 'cruises', 'charter', 'charters', 'chartered', 'heritage', 'fort', 'forts',
+      'waterfall', 'waterfalls', 'dudhsagar', 'hospitality', 'homestay', 'homestays',
+      'lifeguard', 'lifeguards', 'gtdc', 'drishti', 'visitor', 'visitors',
+      'sightseeing', 'vacation', 'holiday', 'holidaymakers', 'nightlife', 'casino', 'casinos',
+      'water sports', 'watersports', 'parasailing', 'scuba', 'yacht', 'boating',
+      'villa', 'villas', 'guest house', 'guesthouse', 'airbnb', 'ecotourism', 'eco-tourism',
+      'agrotourism', 'agro-tourism', 'hinterland', 'occupancy', 'footfall', 'aguada', 'chapora',
+      'spice plantation',
     ],
   },
   {
