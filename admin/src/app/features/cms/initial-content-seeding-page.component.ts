@@ -19,6 +19,9 @@ import {
   MARKETPLACE_CONDITIONS,
   MARKETPLACE_CONTACT_PREFERENCES,
   NEWS_CATEGORIES,
+  getBusinessBrandTheme,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
   type BusinessCategory,
   type BusinessProfile,
   type CmsContentType,
@@ -734,8 +737,17 @@ interface MarketplaceJsonPreviewRow {
       @for (biz of filteredBusinesses; track biz.id) {
         <div class="row-item">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            @if (biz.coverUrl || biz.logoUrl) {
-              <img [src]="biz.coverUrl || biz.logoUrl" [alt]="biz.name" class="biz-thumb" />
+            @if (businessThumbUrl(biz); as thumb) {
+              <img [src]="thumb" [alt]="biz.name" class="biz-thumb" />
+            } @else {
+              <div
+                class="biz-thumb"
+                style="display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;"
+                [style.background]="businessTheme(biz).tintHex"
+                [style.color]="businessTheme(biz).accentHex"
+              >
+                {{ businessTheme(biz).initials }}
+              </div>
             }
             <div>
               <strong>{{ biz.name }}</strong>
@@ -1323,6 +1335,14 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   formatCategoryLabel(val: string): string {
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  businessThumbUrl(biz: BusinessProfile): string | null {
+    return resolveBusinessLogoUrl(biz) ?? resolveBusinessCoverImage(biz);
+  }
+
+  businessTheme(biz: BusinessProfile) {
+    return getBusinessBrandTheme(biz.category, biz.name);
   }
 
   applyListFilter(): void {
