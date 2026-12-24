@@ -51,6 +51,8 @@ export type RootStackParamList = {
   Groups: undefined;
   Events: undefined;
   Businesses: undefined;
+  BusinessDetail: { businessId: string };
+  MarketplaceListingDetail: { listingId: string };
   AccountUpgrade:
     | {
         focusMode?: 'google' | 'email';

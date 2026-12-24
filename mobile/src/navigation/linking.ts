@@ -19,6 +19,8 @@ export const APP_LINKING_CONFIG: LinkingOptions<RootStackParamList> = {
       PostDetail: 'posts/:postId',
       NewsDetail: 'news/:newsId',
       CitizenReportDetail: 'reports/:reportId',
+      BusinessDetail: 'local-faves/:businessId',
+      MarketplaceListingDetail: 'marketplace/listing/:listingId',
       UserProfile: 'users/:userId',
       CreatePost: 'create/post',
       CreateCitizenReport: 'create/report',

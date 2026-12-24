@@ -198,6 +198,13 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'local-faves/:businessId',
+        loadComponent: () =>
+          import('./web/pages/web-local-faves.component').then(
+            (m) => m.WebBusinessDetailComponent
+          ),
+      },
+      {
         path: 'public-agencies',
         loadComponent: () =>
           import('./web/pages/web-public-agencies.component').then(

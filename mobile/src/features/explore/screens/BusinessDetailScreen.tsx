@@ -1,0 +1,630 @@
+import React, { useState } from 'react';
+import {
+  Linking,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useRoute, type RouteProp } from '@react-navigation/native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Award,
+  Building2,
+  Clock,
+  Flag,
+  Globe,
+  MapPin,
+  Phone,
+  ShieldCheck,
+  ThumbsUp,
+} from 'lucide-react-native';
+import {
+  BUSINESS_CLAIM_RELATIONSHIPS,
+  canUserManageBusiness,
+  canUserRecommendBusiness,
+  formatIndianDateTime,
+  formatRelativeTime,
+  isBusinessClaimed,
+  isBusinessVerified,
+  type BusinessClaimRelationship,
+} from '../../../shared';
+import {
+  AppButton,
+  AppInput,
+  CachedImage,
+  CategoryChip,
+  EmptyState,
+  LoadingSkeleton,
+  StatusPill,
+  UserAvatar,
+  VerificationBadge,
+  useTheme,
+} from '../../../design-system';
+import type { RootStackParamList } from '../../../navigation/types';
+import { pickSingleImageFromLibrary } from '../../../services/mediaPickerHelpers';
+import { useLocalityStore } from '../../../store/localityStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import {
+  fetchBusinessByIdMobile,
+  fetchBusinessRecommendationsMobile,
+  fetchBusinessUpdatesMobile,
+  postBusinessUpdateMobile,
+  removeBusinessRecommendationMobile,
+  reportBusinessOrRecommendationMobile,
+  submitBusinessClaimMobile,
+  submitBusinessRecommendationMobile,
+  updateBusinessProfileMobile,
+} from '../services/businessesService';
+
+export function BusinessDetailScreen(): React.JSX.Element {
+  const route = useRoute<RouteProp<RootStackParamList, 'BusinessDetail'>>();
+  const queryClient = useQueryClient();
+  const { colors, radii, spacing, typography } = useTheme();
+  const { profile, isGuest, guardAction } = useAuth();
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const { businessId } = route.params;
+
+  const [recOpen, setRecOpen] = useState(false);
+  const [recNote, setRecNote] = useState('');
+  const [savingRec, setSavingRec] = useState(false);
+
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [claimRel, setClaimRel] = useState<BusinessClaimRelationship>('owner');
+  const [claimPhone, setClaimPhone] = useState('');
+  const [claimEmail, setClaimEmail] = useState('');
+  const [claimNotes, setClaimNotes] = useState('');
+  const [claimProofUri, setClaimProofUri] = useState<string | null>(null);
+  const [submittingClaim, setSubmittingClaim] = useState(false);
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editHours, setEditHours] = useState('');
+  const [editWebsite, setEditWebsite] = useState('');
+  const [editServices, setEditServices] = useState('');
+
+  const [updateTitle, setUpdateTitle] = useState('');
+  const [updateBody, setUpdateBody] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const businessQuery = useQuery({
+    queryKey: ['businessDetail', businessId],
+    queryFn: () => fetchBusinessByIdMobile(businessId),
+  });
+
+  const recsQuery = useQuery({
+    queryKey: ['businessRecommendations', businessId],
+    queryFn: () => fetchBusinessRecommendationsMobile(businessId),
+  });
+
+  const updatesQuery = useQuery({
+    queryKey: ['businessUpdates', businessId],
+    queryFn: () => fetchBusinessUpdatesMobile(businessId),
+  });
+
+  if (businessQuery.isLoading) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg }]}>
+        <LoadingSkeleton count={2} />
+      </View>
+    );
+  }
+
+  const business = businessQuery.data;
+  if (!business) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, justifyContent: 'center' }]}>
+        <EmptyState
+          title="Business unavailable"
+          body="This business page may be pending Admin review or unavailable."
+          icon={<Building2 size={24} color={colors.primary} />}
+        />
+      </View>
+    );
+  }
+
+  const uid = profile?.id;
+  const verified = isBusinessVerified(business);
+  const claimed = isBusinessClaimed(business);
+  const canRecommend = canUserRecommendBusiness(business, isGuest ? null : uid);
+  const isManager = !isGuest && canUserManageBusiness(business, uid);
+  const myRec = (recsQuery.data ?? []).find((r) => r.userId === uid) ?? null;
+
+  const openRecDrawer = () => {
+    if (!guardAction('comment', 'BusinessDetail')) return;
+    setRecNote(myRec?.note ?? '');
+    setRecOpen(true);
+  };
+
+  const handleSaveRec = async () => {
+    if (!profile) return;
+    setSavingRec(true);
+    setFeedback('');
+    try {
+      await submitBusinessRecommendationMobile(business, profile, activeLocality, recNote);
+      setRecOpen(false);
+      setFeedback('Local Fave saved!');
+      await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
+      void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to save recommendation.');
+    } finally {
+      setSavingRec(false);
+    }
+  };
+
+  const handleRemoveRec = async () => {
+    if (!profile) return;
+    await removeBusinessRecommendationMobile(business, profile.id);
+    setRecOpen(false);
+    setRecNote('');
+    setFeedback('Recommendation removed.');
+    await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
+    void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+  };
+
+  const handlePickProof = async () => {
+    const asset = await pickSingleImageFromLibrary();
+    if (asset) setClaimProofUri(asset.uri);
+  };
+
+  const handleSubmitClaim = async () => {
+    if (!profile || !claimProofUri) {
+      setFeedback('Please attach an ownership verification document.');
+      return;
+    }
+    setSubmittingClaim(true);
+    setFeedback('');
+    try {
+      await submitBusinessClaimMobile({
+        business,
+        user: profile,
+        localityName: activeLocality.name,
+        relationship: claimRel,
+        businessPhone: claimPhone,
+        businessEmail: claimEmail,
+        notes: claimNotes,
+        proofImageUri: claimProofUri,
+      });
+      setClaimOpen(false);
+      setFeedback('Ownership claim submitted for Admin review.');
+      await businessQuery.refetch();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Claim submission failed.');
+    } finally {
+      setSubmittingClaim(false);
+    }
+  };
+
+  const openEditDrawer = () => {
+    setEditName(business.name);
+    setEditDesc(business.description);
+    setEditAddress(business.address ?? '');
+    setEditPhone(business.contactPhone ?? '');
+    setEditHours(business.openingHours ?? '');
+    setEditWebsite(business.websiteUrl ?? '');
+    setEditServices((business.services ?? []).join(', '));
+    setEditOpen(true);
+  };
+
+  const handleSaveEdits = async () => {
+    await updateBusinessProfileMobile(business.id, {
+      name: editName,
+      description: editDesc,
+      address: editAddress || null,
+      contactPhone: editPhone || null,
+      websiteUrl: editWebsite || null,
+      openingHours: editHours || null,
+      services: editServices
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    });
+    setEditOpen(false);
+    setFeedback('Business profile updated.');
+    await businessQuery.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+  };
+
+  const handlePostUpdate = async () => {
+    if (!profile || updateTitle.trim().length < 3 || updateBody.trim().length < 5) {
+      setFeedback('Enter a title (3+ chars) and details (5+ chars).');
+      return;
+    }
+    await postBusinessUpdateMobile(business.id, profile.id, updateTitle, updateBody);
+    setUpdateTitle('');
+    setUpdateBody('');
+    setFeedback('Business update published.');
+    await updatesQuery.refetch();
+  };
+
+  const handleReportBusiness = async () => {
+    if (!profile) {
+      void guardAction('report_content', 'BusinessDetail');
+      return;
+    }
+    await reportBusinessOrRecommendationMobile({
+      reporterId: profile.id,
+      targetType: 'business',
+      targetId: business.id,
+      targetPath: `nextdoor/data/businesses/${business.id}`,
+      reason: 'misinformation',
+      details: `Reported business: ${business.name}`,
+    });
+    setFeedback('Business reported for moderation.');
+  };
+
+  const handleReportRecommendation = async (recUserId: string, authorName: string) => {
+    if (!profile) {
+      void guardAction('report_content', 'BusinessDetail');
+      return;
+    }
+    await reportBusinessOrRecommendationMobile({
+      reporterId: profile.id,
+      targetType: 'businessRecommendation',
+      targetId: recUserId,
+      targetPath: `nextdoor/data/businesses/${business.id}/recommendations/${recUserId}`,
+      reason: 'spam',
+      details: `Reported recommendation by ${authorName} on ${business.name}`,
+    });
+    setFeedback('Recommendation reported for moderation.');
+  };
+
+  return (
+    <>
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={{ paddingBottom: spacing.xxxl }}
+      >
+        {business.coverUrl ? (
+          <CachedImage uri={business.coverUrl} style={styles.cover} />
+        ) : null}
+
+        <View style={{ padding: spacing.lg, gap: spacing.md }}>
+          <View style={styles.headerRow}>
+            <UserAvatar name={business.name} uri={business.logoUrl} size="lg" />
+            <View style={{ flex: 1, marginLeft: spacing.md }}>
+              <View style={styles.badgeRow}>
+                <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]}>
+                  {business.name}
+                </Text>
+                {verified ? <VerificationBadge kind="business" compact /> : null}
+              </View>
+              <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+                {business.category.replace(/_/g, ' ')} ·{' '}
+                {business.localitySnapshot?.name ?? business.serviceAreaText}
+              </Text>
+              <View style={[styles.badgeRow, { marginTop: 6 }]}>
+                <StatusPill
+                  label={verified ? 'Verified' : 'Unverified'}
+                  tone={verified ? 'success' : 'neutral'}
+                />
+                <StatusPill
+                  label={
+                    claimed
+                      ? 'Claimed'
+                      : business.claimedStatus === 'claim_pending'
+                        ? 'Claim Pending'
+                        : 'Unclaimed'
+                  }
+                  tone={claimed ? 'brand' : 'neutral'}
+                />
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.faveRow}>
+            <Award size={18} color={colors.primary} />
+            <Text style={[typography.h3, { color: colors.primaryDark }]}>
+              {business.recommendationCount} Neighbour Faves
+            </Text>
+          </View>
+
+          <View style={styles.actionWrap}>
+            {canRecommend ? (
+              <AppButton
+                title={myRec ? 'Update Fave' : 'Recommend / Fave'}
+                variant={myRec ? 'secondary' : 'primary'}
+                size="sm"
+                leftIcon={
+                  <ThumbsUp
+                    size={14}
+                    color={myRec ? colors.textPrimary : colors.onPrimary}
+                  />
+                }
+                onPress={openRecDrawer}
+              />
+            ) : null}
+
+            {isManager ? (
+              <AppButton
+                title="Manage Profile"
+                variant="outline"
+                size="sm"
+                onPress={openEditDrawer}
+              />
+            ) : null}
+
+            {!claimed && !isGuest ? (
+              <AppButton
+                title="Claim Business"
+                variant="outline"
+                size="sm"
+                leftIcon={<ShieldCheck size={14} color={colors.textPrimary} />}
+                onPress={() => setClaimOpen(true)}
+              />
+            ) : null}
+
+            <AppButton
+              title="Report"
+              variant="ghost"
+              size="sm"
+              leftIcon={<Flag size={14} color={colors.textSecondary} />}
+              onPress={() => void handleReportBusiness()}
+            />
+          </View>
+
+          {feedback ? (
+            <Text style={[typography.bodySmall, { color: colors.primaryDark }]}>{feedback}</Text>
+          ) : null}
+
+          <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 22 }]}>
+            {business.description}
+          </Text>
+
+          <View
+            style={[
+              styles.infoBox,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: radii.md,
+                padding: spacing.md,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <View style={styles.infoLine}>
+              <MapPin size={15} color={colors.primary} />
+              <Text style={[typography.bodySmall, { color: colors.textPrimary, flex: 1 }]}>
+                {business.address || business.serviceAreaText}
+              </Text>
+            </View>
+            <View style={styles.infoLine}>
+              <Clock size={15} color={colors.primary} />
+              <Text style={[typography.bodySmall, { color: colors.textSecondary, flex: 1 }]}>
+                {business.openingHours || 'Hours not specified'}
+              </Text>
+            </View>
+            {business.contactPhone ? (
+              <AppButton
+                title={`Call ${business.contactPhone}`}
+                size="sm"
+                variant="secondary"
+                leftIcon={<Phone size={14} color={colors.textPrimary} />}
+                onPress={() => void Linking.openURL(`tel:${business.contactPhone}`)}
+              />
+            ) : null}
+            {business.websiteUrl ? (
+              <AppButton
+                title="Visit Website"
+                size="sm"
+                variant="outline"
+                leftIcon={<Globe size={14} color={colors.textPrimary} />}
+                onPress={() => void Linking.openURL(business.websiteUrl!)}
+              />
+            ) : null}
+          </View>
+
+          {(business.services?.length ?? 0) > 0 ? (
+            <View style={styles.chipWrap}>
+              {business.services!.map((srv) => (
+                <CategoryChip key={srv} label={srv} />
+              ))}
+            </View>
+          ) : null}
+
+          {(business.gallery?.length ?? 0) > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {business.gallery!.map((img) => (
+                <CachedImage key={img.mediaId} uri={img.url} style={styles.galleryImg} />
+              ))}
+            </ScrollView>
+          ) : null}
+
+          {/* Business Updates */}
+          <Text style={[typography.h3, { color: colors.textPrimary, marginTop: spacing.sm }]}>
+            Business Updates ({updatesQuery.data?.length ?? 0})
+          </Text>
+          {isManager ? (
+            <View
+              style={[
+                styles.infoBox,
+                { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md, gap: spacing.sm },
+              ]}
+            >
+              <AppInput
+                label="Post Business Update"
+                value={updateTitle}
+                onChangeText={setUpdateTitle}
+                placeholder="Update title..."
+              />
+              <AppInput
+                value={updateBody}
+                onChangeText={setUpdateBody}
+                placeholder="Share opening hours, seasonal menu, or notices..."
+                multiline
+              />
+              <AppButton title="Publish Update" size="sm" onPress={() => void handlePostUpdate()} />
+            </View>
+          ) : null}
+          {(updatesQuery.data ?? []).map((upd) => (
+            <View
+              key={upd.id}
+              style={[
+                styles.infoBox,
+                { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md },
+              ]}
+            >
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>{upd.title}</Text>
+              <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+                {formatIndianDateTime(upd.createdAt)}
+              </Text>
+              <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 6 }]}>
+                {upd.body}
+              </Text>
+            </View>
+          ))}
+
+          {/* Neighbour Recommendations */}
+          <Text style={[typography.h3, { color: colors.textPrimary, marginTop: spacing.sm }]}>
+            Neighbour Recommendations ({recsQuery.data?.length ?? 0})
+          </Text>
+          {(recsQuery.data ?? []).length === 0 ? (
+            <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
+              No neighbour endorsements yet.
+            </Text>
+          ) : (
+            (recsQuery.data ?? []).map((rec) => (
+              <View
+                key={rec.id}
+                style={[
+                  styles.infoBox,
+                  { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md, gap: 4 },
+                ]}
+              >
+                <View style={styles.recHeader}>
+                  <Text style={[typography.label, { color: colors.textPrimary, flex: 1 }]}>
+                    {rec.userSnapshot.displayName} · {rec.localitySnapshot.name} ·{' '}
+                    {formatRelativeTime(rec.updatedAt)}
+                  </Text>
+                  <AppButton
+                    title="Report"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() =>
+                      void handleReportRecommendation(rec.userId, rec.userSnapshot.displayName)
+                    }
+                  />
+                </View>
+                <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
+                  {rec.note || 'Recommended as a Local Fave'}
+                </Text>
+              </View>
+            ))
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Recommend Modal */}
+      <Modal visible={recOpen} animationType="slide" onRequestClose={() => setRecOpen(false)}>
+        <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, gap: spacing.md }]}>
+          <Text style={[typography.h2, { color: colors.textPrimary }]}>
+            Recommend {business.name}
+          </Text>
+          <AppInput
+            label="Why do you recommend this business? (optional)"
+            value={recNote}
+            onChangeText={setRecNote}
+            placeholder="Share your genuine experience with neighbours..."
+            multiline
+          />
+          <AppButton
+            title={savingRec ? 'Saving...' : 'Save Fave'}
+            loading={savingRec}
+            onPress={() => void handleSaveRec()}
+          />
+          {myRec ? (
+            <AppButton
+              title="Remove my Fave"
+              variant="destructive"
+              onPress={() => void handleRemoveRec()}
+            />
+          ) : null}
+          <AppButton title="Cancel" variant="ghost" onPress={() => setRecOpen(false)} />
+        </View>
+      </Modal>
+
+      {/* Claim Business Modal */}
+      <Modal visible={claimOpen} animationType="slide" onRequestClose={() => setClaimOpen(false)}>
+        <ScrollView
+          style={[styles.container, { backgroundColor: colors.background }]}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+        >
+          <Text style={[typography.h2, { color: colors.textPrimary }]}>
+            Claim {business.name}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            Claims require Admin verification before ownership or Verified badges are granted.
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {BUSINESS_CLAIM_RELATIONSHIPS.map((rel) => (
+              <CategoryChip
+                key={rel}
+                label={rel.replace(/_/g, ' ')}
+                selected={claimRel === rel}
+                onPress={() => setClaimRel(rel)}
+              />
+            ))}
+          </ScrollView>
+          <AppInput label="Business Phone" value={claimPhone} onChangeText={setClaimPhone} />
+          <AppInput label="Business Email" value={claimEmail} onChangeText={setClaimEmail} />
+          <AppInput
+            label="Verification Notes"
+            value={claimNotes}
+            onChangeText={setClaimNotes}
+            multiline
+          />
+          <AppButton
+            title={claimProofUri ? 'Proof Attached ✓ (Tap to change)' : 'Attach Ownership Proof (Private R2)'}
+            variant="outline"
+            onPress={() => void handlePickProof()}
+          />
+          <AppButton
+            title={submittingClaim ? 'Submitting...' : 'Submit Claim'}
+            loading={submittingClaim}
+            onPress={() => void handleSubmitClaim()}
+          />
+          <AppButton title="Cancel" variant="ghost" onPress={() => setClaimOpen(false)} />
+        </ScrollView>
+      </Modal>
+
+      {/* Manage Business Modal */}
+      <Modal visible={editOpen} animationType="slide" onRequestClose={() => setEditOpen(false)}>
+        <ScrollView
+          style={[styles.container, { backgroundColor: colors.background }]}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+        >
+          <Text style={[typography.h2, { color: colors.textPrimary }]}>Manage Business Profile</Text>
+          <AppInput label="Name" value={editName} onChangeText={setEditName} />
+          <AppInput label="Address" value={editAddress} onChangeText={setEditAddress} />
+          <AppInput label="Public Phone" value={editPhone} onChangeText={setEditPhone} />
+          <AppInput label="Opening Hours" value={editHours} onChangeText={setEditHours} />
+          <AppInput label="Website URL" value={editWebsite} onChangeText={setEditWebsite} />
+          <AppInput label="Services (comma-separated)" value={editServices} onChangeText={setEditServices} />
+          <AppInput label="Description" value={editDesc} onChangeText={setEditDesc} multiline />
+          <AppButton title="Save Changes" onPress={() => void handleSaveEdits()} />
+          <AppButton title="Cancel" variant="ghost" onPress={() => setEditOpen(false)} />
+        </ScrollView>
+      </Modal>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  cover: { width: '100%', height: 170 },
+  headerRow: { flexDirection: 'row', alignItems: 'center' },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  faveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  actionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  infoBox: { borderWidth: 1 },
+  infoLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  galleryImg: { width: 120, height: 90, borderRadius: 10 },
+  recHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+});

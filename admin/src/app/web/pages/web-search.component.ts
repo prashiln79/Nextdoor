@@ -102,7 +102,7 @@ import {
         <div class="card stack">
           <h2 class="sub">Local Faves &amp; Businesses ({{ matchedBusinesses().length }})</h2>
           @for (b of matchedBusinesses(); track b.id) {
-            <a routerLink="/local-faves" class="result-row">
+            <a [routerLink]="['/local-faves', b.id]" class="result-row">
               <strong>{{ b.name }}</strong>
               <span class="muted small">{{ b.category }} · {{ b.localitySnapshot?.name || 'Goa' }}</span>
             </a>
