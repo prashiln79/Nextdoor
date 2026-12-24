@@ -3065,14 +3065,19 @@ service cloud.firestore {
           isModeratorOrAdmin()
         );
 
-        allow create: if isRegisteredUser() &&
-          isFeatureEnabled('marketplaceEnabled') &&
-          isValidMarketplaceListing(request.resource.data, listingId) &&
-          request.resource.data.sellerId == request.auth.uid &&
-          request.resource.data.status == 'active' &&
-          authorBadgesMatchToken(request.resource.data.sellerSnapshot.badges) &&
-          isRecentTime(request.resource.data.createdAt) &&
-          isRecentTime(request.resource.data.updatedAt);
+        allow create: if isValidMarketplaceListing(request.resource.data, listingId) && (
+          // Admin / Moderator staff can seed Marketplace listings during Initial Content Seeding even when marketplaceEnabled is false
+          (isModeratorOrAdmin() &&
+            request.resource.data.status in ['active', 'reserved', 'sold'] &&
+            request.resource.data.sellerId == request.auth.uid) ||
+          (isRegisteredUser() &&
+            isFeatureEnabled('marketplaceEnabled') &&
+            request.resource.data.sellerId == request.auth.uid &&
+            request.resource.data.status == 'active' &&
+            authorBadgesMatchToken(request.resource.data.sellerSnapshot.badges) &&
+            isRecentTime(request.resource.data.createdAt) &&
+            isRecentTime(request.resource.data.updatedAt))
+        );
 
         allow update: if isValidMarketplaceListing(request.resource.data, listingId) &&
           areImmutableFieldsUnchanged(['id', 'sellerId', 'createdAt']) && (

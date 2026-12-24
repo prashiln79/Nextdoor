@@ -17,7 +17,10 @@ import {
   selectSavedSearches,
 } from '../src/app/web/store/web-cache.selectors';
 import { appRoutes } from '../src/app/app.routes';
-import { buildLocalFavBusinessProfileLocal } from '../src/app/core/services/admin-firestore-helpers';
+import {
+  buildLocalFavBusinessProfileLocal,
+  buildSeededMarketplaceListingLocal,
+} from '../src/app/core/services/admin-firestore-helpers';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
@@ -177,6 +180,7 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     'marketplace',
     'marketplace/listing/:listingId',
     'local-faves',
+    'local-faves/:businessId',
     'news',
     'news/:newsId',
     'public-agencies',
@@ -296,6 +300,8 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     ownerId: 'staff_admin_1',
     name: 'Ponda Spice Garden',
     category: 'Restaurants',
+    address: 'Tisk Ponda',
+    services: 'Thali, Catering',
     localityId: 'loc_in_ga_sg_ponda_ponda_town',
     contactPhone: '0832-2310000',
     websiteUrl: 'https://example.com/ponda-spice',
@@ -309,6 +315,9 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.ok(biz.localityAncestors.length >= 1 && biz.localityAncestors.length <= 6);
   assert.equal(biz.status, 'active');
   assert.equal(biz.isVerified, true);
+  assert.equal(biz.verificationStatus, 'verified');
+  assert.equal(biz.claimedStatus, 'unclaimed');
+  assert.deepEqual(biz.services, ['Thali', 'Catering']);
   assert.equal(biz.recommendationCount, 0);
   assert.throws(
     () =>
@@ -320,4 +329,26 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     /Unsupported Local Fave category/
   );
   console.log('PASS 7: Local Faves BusinessProfile seeding normalizer verified');
+}
+
+// 8. Marketplace listing seeding normalizer (INR, discount, 30d expiry)
+{
+  const listing = buildSeededMarketplaceListingLocal({
+    sellerId: 'staff_admin_1',
+    title: 'Teak Desk',
+    description: 'Sturdy office desk near Panaji market.',
+    category: 'Furniture',
+    priceInr: 3500,
+    originalPriceInr: 5000,
+    isFree: false,
+    condition: 'good',
+    localityId: 'loc_in_ga_ng_tiswadi_panaji',
+    nowMs: 1700000009000,
+  });
+  assert.equal(listing.category, 'furniture');
+  assert.equal(listing.priceInr, 3500);
+  assert.equal(listing.originalPriceInr, 5000);
+  assert.equal(listing.condition, 'good');
+  assert.ok((listing.expiresAt ?? 0) > 1700000009000);
+  console.log('PASS 8: Marketplace listing seeding normalizer verified');
 }
