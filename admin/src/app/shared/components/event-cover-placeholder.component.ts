@@ -13,32 +13,42 @@ import { getEventPlaceholderTheme } from '../utils/communityCommerce';
         class="event-banner"
         [style.height.px]="bannerHeight()"
         [style.background]="gradient()"
-        [style.color]="theme().heroTextHex"
+        [style.color]="theme().accentHex"
       >
         @if (theme().monthShort && theme().dayNum) {
-          <div class="date-badge" [style.borderColor]="theme().borderHex">
-            <span class="date-month" [style.color]="theme().accentHex">{{ theme().monthShort }}</span>
-            <span class="date-day">{{ theme().dayNum }}</span>
+          <div class="cal-tile">
+            <span class="cal-month">{{ theme().monthShort }}</span>
+            <span class="cal-day">{{ theme().dayNum }}</span>
           </div>
         }
-        <mat-icon class="banner-icon">{{ theme().materialIcon }}</mat-icon>
-        <span class="banner-label">{{ theme().categoryLabel }}</span>
+        <div class="banner-emblem" [style.borderColor]="theme().borderHex">
+          <mat-icon class="banner-icon">{{ theme().materialIcon }}</mat-icon>
+        </div>
+        <span class="banner-pill" [style.borderColor]="theme().borderHex">
+          {{ theme().categoryLabel }}
+        </span>
+      </div>
+    } @else if (theme().monthShort && theme().dayNum) {
+      <div
+        class="cal-thumb"
+        [style.width.px]="size()"
+        [style.height.px]="size()"
+        [attr.title]="theme().categoryLabel"
+      >
+        <span class="cal-thumb-month">{{ theme().monthShort }}</span>
+        <span class="cal-thumb-day">{{ theme().dayNum }}</span>
       </div>
     } @else {
       <div
-        class="event-thumb-box"
+        class="icon-thumb"
         [style.width.px]="size()"
         [style.height.px]="size()"
-        [style.background]="gradient()"
-        [style.color]="theme().heroTextHex"
+        [style.background]="theme().tintHex"
+        [style.color]="theme().accentHex"
+        [style.borderColor]="theme().borderHex"
         [attr.title]="theme().categoryLabel"
       >
-        @if (theme().monthShort && theme().dayNum) {
-          <span class="thumb-month">{{ theme().monthShort }}</span>
-          <span class="thumb-day">{{ theme().dayNum }}</span>
-        } @else {
-          <mat-icon class="thumb-icon">{{ theme().materialIcon }}</mat-icon>
-        }
+        <mat-icon class="thumb-icon">{{ theme().materialIcon }}</mat-icon>
       </div>
     }
   `,
@@ -55,69 +65,109 @@ import { getEventPlaceholderTheme } from '../utils/communityCommerce';
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 8px;
         overflow: hidden;
-        border-bottom: 1px solid #f1f3f1;
+        border-bottom: 1px solid var(--gc-border, #e5e8e5);
+      }
+      .banner-emblem {
+        width: 52px;
+        height: 52px;
+        border-radius: 999px;
+        background: #ffffff;
+        border: 1px solid #d5e5da;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
       }
       .banner-icon {
-        font-size: 36px;
-        width: 36px;
-        height: 36px;
+        font-size: 26px;
+        width: 26px;
+        height: 26px;
       }
-      .banner-label {
+      .banner-pill {
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid #d5e5da;
+        border-radius: 999px;
+        padding: 3px 10px;
         font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
+        font-weight: 700;
+        letter-spacing: 0.02em;
       }
-      .date-badge {
+      .cal-tile {
         position: absolute;
         top: 10px;
         left: 10px;
-        background: rgba(255, 255, 255, 0.96);
-        color: #111827;
-        border: 1px solid transparent;
+        width: 44px;
+        background: #ffffff;
+        border: 1px solid var(--gc-border, #e5e8e5);
         border-radius: 10px;
-        min-width: 42px;
-        padding: 4px 8px;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
         align-items: center;
-        line-height: 1.1;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
       }
-      .date-month {
+      .cal-month {
+        width: 100%;
+        text-align: center;
+        background: var(--gc-primary, #16834a);
+        color: #ffffff;
         font-size: 9px;
         font-weight: 800;
         letter-spacing: 0.06em;
+        padding: 2px 0;
       }
-      .date-day {
+      .cal-day {
+        color: var(--gc-text, #1b241d);
         font-size: 15px;
         font-weight: 800;
+        line-height: 22px;
       }
-      .event-thumb-box {
-        border-radius: 8px;
+      .cal-thumb {
+        background: #ffffff;
+        border: 1px solid var(--gc-border, #e5e8e5);
+        border-radius: 10px;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
-        line-height: 1.05;
-        overflow: hidden;
+        box-sizing: border-box;
         flex-shrink: 0;
       }
-      .thumb-month {
+      .cal-thumb-month {
+        width: 100%;
+        text-align: center;
+        background: var(--gc-primary, #16834a);
+        color: #ffffff;
         font-size: 9px;
         font-weight: 800;
         letter-spacing: 0.05em;
-        opacity: 0.92;
+        line-height: 15px;
       }
-      .thumb-day {
+      .cal-thumb-day {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--gc-text, #1b241d);
         font-size: 15px;
-        font-weight: 900;
+        font-weight: 800;
+        line-height: 1;
+      }
+      .icon-thumb {
+        border: 1px solid transparent;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        flex-shrink: 0;
       }
       .thumb-icon {
-        font-size: 22px;
-        width: 22px;
-        height: 22px;
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
       }
     `,
   ],
