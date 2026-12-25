@@ -46,7 +46,7 @@ export async function fetchAllActiveBusinesses(maxItems = 120): Promise<Business
   const db = getFirebaseDb();
   const snap = await getDocs(
     query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(maxItems))
-  ).catch(() => getDocs(query(appCollection(db, 'businesses'), limit(maxItems))));
+  );
   return snap.docs
     .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
     .filter((b) => b.status === 'active');

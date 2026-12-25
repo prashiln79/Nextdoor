@@ -97,15 +97,64 @@ function resolveLocalityFields(locality: LocalitySnapshot) {
   return { ancestors, snapshot };
 }
 
-export async function fetchAllMarketplaceListings(maxItems = 120): Promise<MarketplaceListing[]> {
+function normalizeListingDoc(id: string, raw: Partial<MarketplaceListing>): MarketplaceListing {
+  return {
+    ...(raw as MarketplaceListing),
+    id,
+    media: Array.isArray(raw.media) ? raw.media : [],
+    localitySnapshot: raw.localitySnapshot ?? {
+      id: raw.localityId ?? 'loc_in_ga',
+      name: 'Goa',
+      level: 'state',
+    },
+    sellerSnapshot: raw.sellerSnapshot ?? {
+      displayName: 'Neighbour',
+      avatarUrl: null,
+      badges: {
+        verifiedResident: false,
+        verifiedLocalityId: null,
+        verifiedPublisher: false,
+        verifiedBusiness: false,
+      },
+    },
+  };
+}
+
+export async function fetchAllMarketplaceListings(
+  maxItems = 120,
+  currentUserId?: string | null
+): Promise<MarketplaceListing[]> {
   const db = getFirebaseDb();
   const ref = appCollection(db, 'marketplaceListings');
-  const snap = await getDocs(query(ref, orderBy('createdAt', 'desc'), limit(maxItems))).catch(() =>
-    getDocs(query(ref, limit(maxItems)))
+
+  // Query MUST include `where('status', ...)` so Firestore Security Rules
+  // (`resource.data.status in ['active', 'reserved', 'sold']`) validate it cleanly.
+  const publicSnap = await getDocs(
+    query(ref, where('status', 'in', ['active', 'reserved', 'sold']), limit(maxItems))
+  ).catch(() =>
+    getDocs(query(ref, where('status', '==', 'active'), limit(maxItems)))
   );
-  return snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as Omit<MarketplaceListing, 'id'>) }))
-    .filter((item) => item.status !== 'removed');
+
+  const byId = new Map<string, MarketplaceListing>();
+  for (const d of publicSnap.docs) {
+    byId.set(d.id, normalizeListingDoc(d.id, d.data() as Partial<MarketplaceListing>));
+  }
+
+  if (currentUserId) {
+    const mineSnap = await getDocs(
+      query(ref, where('sellerId', '==', currentUserId), limit(60))
+    ).catch(() => null);
+    if (mineSnap) {
+      for (const d of mineSnap.docs) {
+        const item = normalizeListingDoc(d.id, d.data() as Partial<MarketplaceListing>);
+        if (item.status !== 'removed') {
+          byId.set(d.id, item);
+        }
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
 }
 
 export async function fetchMarketplaceListingById(
@@ -113,7 +162,7 @@ export async function fetchMarketplaceListingById(
 ): Promise<MarketplaceListing | null> {
   const snap = await getDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId));
   if (!snap.exists()) return null;
-  return { id: snap.id, ...(snap.data() as Omit<MarketplaceListing, 'id'>) };
+  return normalizeListingDoc(snap.id, snap.data() as Partial<MarketplaceListing>);
 }
 
 export async function createMarketplaceListingMobile(input: {

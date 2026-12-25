@@ -116,7 +116,7 @@ export async function fetchBusinessesForLocality(
   const db = getFirebaseDb();
   const snap = await getDocs(
     query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(60))
-  ).catch(() => getDocs(query(appCollection(db, 'businesses'), limit(60))));
+  );
   const all = snap.docs
     .map((d) => d.data() as BusinessProfile)
     .filter((b) => b.status === 'active');
@@ -134,8 +134,16 @@ export async function fetchMarketplaceListingsForLocality(
 ): Promise<MarketplaceListing[]> {
   const db = getFirebaseDb();
   const snap = await getDocs(
-    query(appCollection(db, 'marketplaceListings'), where('status', '==', 'active'), limit(60))
-  ).catch(() => getDocs(query(appCollection(db, 'marketplaceListings'), limit(60))));
+    query(
+      appCollection(db, 'marketplaceListings'),
+      where('status', 'in', ['active', 'reserved', 'sold']),
+      limit(60)
+    )
+  ).catch(() =>
+    getDocs(
+      query(appCollection(db, 'marketplaceListings'), where('status', '==', 'active'), limit(60))
+    )
+  );
   const all = snap.docs
     .map((d) => d.data() as MarketplaceListing)
     .filter((item) => item.status === 'active' || item.status === 'reserved');

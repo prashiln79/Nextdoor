@@ -31,7 +31,8 @@ export function MarketplaceItemCard({
   onPress,
 }: MarketplaceItemCardProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
-  const coverUrl = item.media[0]?.thumbUrl ?? item.media[0]?.url;
+  const mediaList = item.media ?? [];
+  const coverUrl = mediaList[0]?.thumbUrl ?? mediaList[0]?.url;
   const discountPct = getMarketplaceDiscountPercent(item);
   const expired = isMarketplaceListingExpired(item);
 
@@ -107,7 +108,7 @@ export function MarketplaceItemCard({
           {item.title}
         </Text>
         <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]} numberOfLines={1}>
-          {item.localitySnapshot.name}
+          {item.localitySnapshot?.name ?? 'Goa'}
           {distanceLabel ? ` · ${distanceLabel}` : ` · ${formatRelativeTime(item.createdAt)}`}
         </Text>
       </View>

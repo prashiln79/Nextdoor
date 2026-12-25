@@ -265,10 +265,12 @@ export class WebCommunityService {
         ...(d.data() as Omit<WebMarketplaceListing, 'id'>),
       }));
     } catch {
-      const fallback = await getDocs(query(ref, orderBy('createdAt', 'desc'), limit(maxItems)));
+      const fallback = await getDocs(
+        query(ref, where('status', 'in', ['active', 'reserved', 'sold']), limit(maxItems))
+      );
       return fallback.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<WebMarketplaceListing, 'id'>) }))
-        .filter((item) => item.status !== 'removed');
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
     }
   }
 
@@ -622,10 +624,12 @@ export class WebCommunityService {
         ...(d.data() as Omit<WebBusinessProfile, 'id'>),
       }));
     } catch {
-      const fallback = await getDocs(query(ref, limit(maxItems)));
+      const fallback = await getDocs(
+        query(ref, where('status', '==', 'active'), limit(maxItems))
+      );
       return fallback.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<WebBusinessProfile, 'id'>) }))
-        .filter((b) => b.status === 'active');
+        .sort((a, b) => (b.recommendationCount ?? 0) - (a.recommendationCount ?? 0));
     }
   }
 
