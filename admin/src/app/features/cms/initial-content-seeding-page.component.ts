@@ -13,6 +13,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   BUSINESS_CATEGORIES,
+  BusinessBrandLogoComponent,
   CMS_CONTENT_TYPES,
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
@@ -176,6 +177,7 @@ interface MarketplaceJsonPreviewRow {
     MatIconModule,
     MatProgressBarModule,
     MatSnackBarModule,
+    BusinessBrandLogoComponent,
   ],
   template: `
     <div class="header-row">
@@ -740,14 +742,7 @@ interface MarketplaceJsonPreviewRow {
             @if (businessThumbUrl(biz); as thumb) {
               <img [src]="thumb" [alt]="biz.name" class="biz-thumb" />
             } @else {
-              <div
-                class="biz-thumb"
-                style="display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;"
-                [style.background]="businessTheme(biz).tintHex"
-                [style.color]="businessTheme(biz).accentHex"
-              >
-                {{ businessTheme(biz).initials }}
-              </div>
+              <app-business-brand-logo [theme]="businessTheme(biz)" [size]="44" />
             }
             <div>
               <strong>{{ biz.name }}</strong>

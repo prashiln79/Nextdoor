@@ -42,6 +42,7 @@ const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
 };
 import { useTheme } from '../ThemeContext';
 import { AppButton } from './AppButton';
+import { BusinessBrandLogo } from './BusinessBrandLogo';
 import { CachedImage } from './CachedImage';
 import { CategoryImage } from './CategoryImage';
 import { CategoryChip } from './CategoryChip';
@@ -87,11 +88,21 @@ export function BusinessCard({
       <View
         style={[
           styles.businessCover,
-          { backgroundColor: brand.tintHex, borderBottomColor: colors.border },
+          {
+            backgroundColor: brand.brandId ? brand.heroStartHex : brand.tintHex,
+            borderBottomColor: colors.border,
+          },
         ]}
       >
         {coverUri ? (
           <CachedImage uri={coverUri} recyclingKey={business.id} style={styles.businessCoverImg} />
+        ) : brand.brandId ? (
+          <View style={styles.businessBrandBanner}>
+            <BusinessBrandLogo theme={brand} size={38} borderRadius={10} />
+            <Text style={[typography.caption, { color: brand.heroTextHex, fontWeight: '800' }]}>
+              {brand.brandName ?? brand.categoryLabel}
+            </Text>
+          </View>
         ) : (
           <View style={styles.businessBrandBanner}>
             <CategoryIcon size={22} color={brand.accentHex} />
@@ -107,19 +118,7 @@ export function BusinessCard({
           {logoUri ? (
             <UserAvatar name={business.name} uri={logoUri} size="lg" />
           ) : (
-            <View
-              style={[
-                styles.brandLogoFallback,
-                {
-                  backgroundColor: brand.tintHex,
-                  borderColor: brand.borderHex,
-                },
-              ]}
-            >
-              <Text style={[styles.brandMonogram, { color: brand.accentHex }]}>
-                {brand.initials}
-              </Text>
-            </View>
+            <BusinessBrandLogo theme={brand} size={52} />
           )}
           <View style={{ flex: 1, marginLeft: spacing.md }}>
             <View style={styles.nameRow}>

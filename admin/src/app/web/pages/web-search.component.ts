@@ -2,6 +2,11 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import {
+  BusinessBrandLogoComponent,
+  getBusinessBrandTheme,
+  resolveBusinessLogoUrl,
+} from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import {
   WebCommunityService,
@@ -21,7 +26,7 @@ import {
   selector: 'app-web-search',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, BusinessBrandLogoComponent],
   template: `
     <div class="stack max-w-4xl">
       <div class="card stack">
@@ -102,9 +107,16 @@ import {
         <div class="card stack">
           <h2 class="sub">Local Faves &amp; Businesses ({{ matchedBusinesses().length }})</h2>
           @for (b of matchedBusinesses(); track b.id) {
-            <a [routerLink]="['/local-faves', b.id]" class="result-row">
-              <strong>{{ b.name }}</strong>
-              <span class="muted small">{{ b.category }} · {{ b.localitySnapshot?.name || 'Goa' }}</span>
+            <a [routerLink]="['/local-faves', b.id]" class="result-row result-row-media">
+              @if (businessLogoUrl(b); as logo) {
+                <img [src]="logo" [alt]="b.name" loading="lazy" class="event-thumb" />
+              } @else {
+                <app-business-brand-logo [theme]="businessTheme(b)" [size]="42" />
+              }
+              <div class="event-meta">
+                <strong>{{ b.name }}</strong>
+                <span class="muted small">{{ b.category }} · {{ b.localitySnapshot?.name || 'Goa' }}</span>
+              </div>
             </a>
           }
         </div>
@@ -342,5 +354,13 @@ export class WebSearchComponent implements OnInit {
     if (val.trim().length >= 3) {
       this.data.saveRecentSearch(val);
     }
+  }
+
+  businessLogoUrl(b: WebBusinessProfile): string | null {
+    return resolveBusinessLogoUrl(b);
+  }
+
+  businessTheme(b: WebBusinessProfile) {
+    return getBusinessBrandTheme(b.category, b.name);
   }
 }

@@ -331,4 +331,28 @@ assert.equal(
 );
 assert.equal(resolveBusinessLogoUrl({ logoUrl: '' }), null);
 assert.equal(resolveBusinessLogoUrl({ logoUrl: 'https://cdn.example.com/logo.png' }), 'https://cdn.example.com/logo.png');
-console.log('PASS 6: Business cover image fallback & branded monogram theme verified');
+
+// Famous Brand Fallback Icon Matching (Dominoz, Domino's, KFC, McDonald's, etc.)
+const dominosTheme = getBusinessBrandTheme('restaurants', 'Dominoz Panaji');
+assert.equal(dominosTheme.brandId, 'dominos');
+assert.equal(dominosTheme.brandName, "Domino's Pizza");
+assert.ok((dominosTheme.svgShapes?.length ?? 0) >= 4);
+
+const dominosApostrophe = getBusinessBrandTheme('restaurants', "Domino's Pizza Margao");
+assert.equal(dominosApostrophe.brandId, 'dominos');
+
+const kfcTheme = getBusinessBrandTheme('restaurants', 'KFC Porvorim');
+assert.equal(kfcTheme.brandId, 'kfc');
+assert.equal(kfcTheme.brandName, 'KFC');
+assert.ok((kfcTheme.svgShapes?.length ?? 0) >= 4);
+
+const mcdTheme = getBusinessBrandTheme('restaurants', "McDonald's Mapusa");
+assert.equal(mcdTheme.brandId, 'mcdonalds');
+assert.ok((mcdTheme.svgShapes?.length ?? 0) >= 2);
+
+const nonBrandLocal = getBusinessBrandTheme('restaurants', 'Batata Vada Corner');
+assert.equal(nonBrandLocal.brandId, null);
+assert.equal(nonBrandLocal.svgShapes, null);
+assert.equal(nonBrandLocal.initials, 'BC');
+
+console.log('PASS 6: Business cover image fallback & famous brand vector icon theme verified');
