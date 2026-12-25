@@ -31,9 +31,13 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
           (ngModelChange)="queryText.set($event)"
           placeholder="Search department or agency..."
         />
-        <select class="ctrl max-w-[200px]" [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)">
+        <select class="ctrl max-w-[230px]" [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)">
           <option value="all">All agency types</option>
           <option value="government_department">Government Departments</option>
+          <option value="district_administration">District Administration</option>
+          <option value="police">Police &amp; Safety</option>
+          <option value="electricity_department">Electricity &amp; Utilities</option>
+          <option value="tourism_department">Tourism</option>
           <option value="news_publisher">Verified Information Sources</option>
         </select>
       </div>
@@ -46,23 +50,33 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
               [name]="agency.name"
               [agencyId]="agency.id"
               mode="banner"
-              [bannerHeight]="78"
+              [bannerHeight]="64"
             />
-            <div class="p-4 flex flex-col gap-2 flex-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
-                  {{ formatLabel(agency.sourceType) }}
-                </span>
+            <div class="px-4 pt-2.5 pb-4 flex flex-col gap-2 flex-1">
+              <div class="flex items-center gap-1.5">
+                <h2 class="m-0 text-base font-bold text-[#1b241d]">{{ agency.name }}</h2>
                 @if (agency.verified) {
-                  <span class="text-[11px] font-semibold text-[#0d6538]">Official Source</span>
+                  <mat-icon
+                    title="Verified official public agency"
+                    style="font-size: 17px; width: 17px; height: 17px; color: #16834a; flex-shrink: 0;"
+                  >verified</mat-icon>
                 }
               </div>
-              <h2 class="m-0 text-base font-bold">{{ agency.name }}</h2>
-              <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ agency.description }}</p>
-              <div class="mt-auto pt-2 flex items-center justify-between">
-                <a [href]="agency.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-[var(--gc-primary)] no-underline">
-                  Official website ↗
+              <div class="text-[11px] font-semibold text-[var(--gc-primary-dark)]">
+                {{ formatLabel(agency.sourceType) }}
+                @if (agency.verified) { · Official Public Agency }
+              </div>
+              <p class="m-0 text-xs text-[var(--gc-text-secondary)] leading-relaxed">{{ agency.description }}</p>
+              <div class="mt-auto pt-3 border-t border-[#f1f3f1] flex items-center justify-between">
+                <a
+                  [href]="agency.websiteUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)] no-underline"
+                >
+                  Official portal ↗
                 </a>
+                <span class="text-[11px] text-[var(--gc-text-secondary)]">Verified Link</span>
               </div>
             </div>
           </article>
