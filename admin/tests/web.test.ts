@@ -31,6 +31,7 @@ import {
   getBusinessBrandTheme,
   getDeterministicPublisherAlertId,
   getEventPlaceholderTheme,
+  getPublicAgencyPlaceholderTheme,
   inferAlertSeverityFromText,
   isExpiredTimestamp,
   resolveExpiryTimestampFromDate,
@@ -355,14 +356,16 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   console.log('PASS 8: Marketplace listing seeding normalizer verified');
 }
 
-// 9. Famous Brand fallback vector icons when image/logo is absent
+// 9. Famous Brand PNG/SVG fallback icons & Event/Agency placeholders
 {
   const dominos = getBusinessBrandTheme('restaurants', 'Dominoz Mapusa');
   assert.equal(dominos.brandId, 'dominos');
-  assert.ok((dominos.svgShapes?.length ?? 0) >= 4);
+  assert.equal(dominos.brandAssetPath, 'brands/dominos.png');
+  assert.ok(fs.existsSync(path.resolve('public', 'brands', 'dominos.png')));
   const kfc = getBusinessBrandTheme('restaurants', 'KFC Panaji');
   assert.equal(kfc.brandId, 'kfc');
-  assert.ok((kfc.svgShapes?.length ?? 0) >= 4);
+  assert.equal(kfc.brandAssetPath, 'brands/kfc.png');
+  assert.ok(fs.existsSync(path.resolve('public', 'brands', 'kfc.png')));
   const localCafe = getBusinessBrandTheme('restaurants', 'Fontainhas Tea House');
   assert.equal(localCafe.brandId, null);
   assert.equal(localCafe.svgShapes, null);
@@ -371,5 +374,9 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(evtTheme.materialIcon, 'music_note');
   assert.equal(evtTheme.monthShort, 'DEC');
   assert.equal(evtTheme.dayNum, '25');
-  console.log('PASS 9: Famous brand & event placeholder themes verified');
+
+  const policeAgency = getPublicAgencyPlaceholderTheme('police', 'Goa Police Citizen Portal', 'src_goa_police');
+  assert.equal(policeAgency.materialIcon, 'local_police');
+  assert.equal(policeAgency.initials, 'GP');
+  console.log('PASS 9: Famous brand, event & public agency placeholder themes verified');
 }

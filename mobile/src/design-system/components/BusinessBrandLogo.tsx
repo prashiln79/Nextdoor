@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Image, type ImageSource } from 'expo-image';
 import Svg, {
   Circle,
   Path,
@@ -9,6 +10,11 @@ import Svg, {
 } from 'react-native-svg';
 import type { BusinessBrandTheme } from '../../shared';
 
+const BRAND_PNG_ASSETS: Record<string, ImageSource> = {
+  'brands/kfc.png': require('../../../assets/brands/kfc.png'),
+  'brands/dominos.png': require('../../../assets/brands/dominos.png'),
+};
+
 export interface BusinessBrandLogoProps {
   theme: BusinessBrandTheme;
   size?: number;
@@ -16,8 +22,9 @@ export interface BusinessBrandLogoProps {
 }
 
 /**
- * Renders a crisp vector icon for recognized famous brands (e.g. Domino's, KFC, McDonald's)
- * when a custom business logo image is not provided, falling back to a category monogram.
+ * Renders a crisp bundled PNG logo (when available) or vector icon for recognized famous brands
+ * (e.g. Domino's, KFC, McDonald's) when a custom business logo image is not provided,
+ * falling back to a category monogram.
  */
 export function BusinessBrandLogo({
   theme,
@@ -25,6 +32,34 @@ export function BusinessBrandLogo({
   borderRadius,
 }: BusinessBrandLogoProps): React.JSX.Element {
   const radius = borderRadius ?? Math.round(size * 0.26);
+  const bundledAsset = theme.brandAssetPath
+    ? BRAND_PNG_ASSETS[theme.brandAssetPath]
+    : undefined;
+
+  if (bundledAsset) {
+    const pad = Math.max(3, Math.round(size * 0.08));
+    return (
+      <View
+        accessibilityLabel={theme.brandName ?? theme.categoryLabel}
+        style={[
+          styles.pngBox,
+          {
+            width: size,
+            height: size,
+            borderRadius: radius,
+            borderColor: theme.borderHex,
+            padding: pad,
+          },
+        ]}
+      >
+        <Image
+          source={bundledAsset}
+          contentFit="contain"
+          style={styles.pngImg}
+        />
+      </View>
+    );
+  }
 
   if (theme.svgShapes && theme.svgShapes.length > 0) {
     return (
@@ -143,6 +178,17 @@ export function BusinessBrandLogo({
 }
 
 const styles = StyleSheet.create({
+  pngBox: {
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pngImg: {
+    width: '100%',
+    height: '100%',
+  },
   svgBox: {
     overflow: 'hidden',
     borderWidth: 1,
