@@ -3,7 +3,11 @@ import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
-import { EVENT_CATEGORIES, type EventCategory } from '../../shared';
+import {
+  EVENT_CATEGORIES,
+  EventCoverPlaceholderComponent,
+  type EventCategory,
+} from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebCommunityService } from '../services/web-community.service';
@@ -13,7 +17,7 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
   selector: 'app-web-events',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, EventCoverPlaceholderComponent],
   template: `
     <div class="max-w-5xl flex flex-col gap-4">
       @if (!appSettings.featureFlags().eventsEnabled) {
@@ -126,12 +130,21 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           @for (ev of filteredEvents(); track ev.id) {
             <article class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden flex flex-col">
-              @if (ev.coverUrl) {
+              @if (ev.coverUrl && !failedCoverIds().has(ev.id)) {
                 <img
                   [src]="ev.coverUrl"
                   [alt]="ev.title"
                   loading="lazy"
                   class="w-full h-44 object-cover border-b border-[#f1f3f1]"
+                  (error)="markCoverFailed(ev.id)"
+                />
+              } @else {
+                <app-event-cover-placeholder
+                  [category]="ev.category"
+                  [title]="ev.title"
+                  [startAt]="ev.startAt"
+                  mode="banner"
+                  [bannerHeight]="176"
                 />
               }
               <div class="p-4 flex flex-col gap-2 flex-1">
@@ -199,6 +212,7 @@ export class WebEventsComponent implements OnInit, OnDestroy {
   readonly creating = signal(false);
   readonly feedback = signal('');
   readonly events = signal<WebEventItem[]>([]);
+  readonly failedCoverIds = signal<Set<string>>(new Set());
   readonly searchText = signal('');
   readonly selectedCategory = signal('all');
 
@@ -332,5 +346,11 @@ export class WebEventsComponent implements OnInit, OnDestroy {
 
   formatLabel(val: string): string {
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  markCoverFailed(eventId: string): void {
+    const next = new Set(this.failedCoverIds());
+    next.add(eventId);
+    this.failedCoverIds.set(next);
   }
 }

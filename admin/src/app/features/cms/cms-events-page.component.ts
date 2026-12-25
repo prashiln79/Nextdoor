@@ -8,6 +8,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { EventCoverPlaceholderComponent } from '../../shared';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 
 @Component({
@@ -23,6 +24,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
     MatSelectModule,
     MatIconModule,
     MatSnackBarModule,
+    EventCoverPlaceholderComponent,
   ],
   template: `
     <div class="header-row">
@@ -104,6 +106,13 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
           <div class="row-item series-row">
             @if (s['coverUrl']) {
               <img [src]="s['coverUrl']" [alt]="s['name'] || 'Event'" class="row-thumb" />
+            } @else {
+              <app-event-cover-placeholder
+                [category]="s['category'] ? '' + s['category'] : null"
+                [title]="s['name'] ? '' + s['name'] : null"
+                mode="thumb"
+                [size]="44"
+              />
             }
             <div class="series-meta">
               <strong>{{ s['name'] }}</strong>

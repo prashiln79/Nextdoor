@@ -597,11 +597,11 @@ const FAMOUS_BRAND_PRESETS: FamousBrandPreset[] = [
     materialIcon: 'local_pizza',
     svgShapes: [
       { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#F8FAFC' },
-      { kind: 'polygon', points: '32,7 55,30 40,45 17,22', fill: '#E31837', stroke: '#FFFFFF', strokeWidth: 2 },
-      { kind: 'polygon', points: '17,22 40,45 27,58 4,35', fill: '#006491', stroke: '#FFFFFF', strokeWidth: 2 },
-      { kind: 'circle', cx: 36, cy: 26, r: 3.4, fill: '#FFFFFF' },
-      { kind: 'circle', cx: 18, cy: 36, r: 3.1, fill: '#FFFFFF' },
-      { kind: 'circle', cx: 26, cy: 44, r: 3.1, fill: '#FFFFFF' },
+      { kind: 'polygon', points: '40,8 56,24 40,40 24,24', fill: '#E31837', stroke: '#FFFFFF', strokeWidth: 2 },
+      { kind: 'polygon', points: '24,24 40,40 24,56 8,40', fill: '#006491', stroke: '#FFFFFF', strokeWidth: 2 },
+      { kind: 'circle', cx: 40, cy: 24, r: 3.4, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 19.5, cy: 35.5, r: 3.1, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 28.5, cy: 44.5, r: 3.1, fill: '#FFFFFF' },
     ],
   },
   {
@@ -617,12 +617,14 @@ const FAMOUS_BRAND_PRESETS: FamousBrandPreset[] = [
     heroTextHex: '#FFFFFF',
     materialIcon: 'fastfood',
     svgShapes: [
-      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#FFFFFF' },
-      { kind: 'rect', x: 6, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
-      { kind: 'rect', x: 26, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
-      { kind: 'rect', x: 46, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
-      { kind: 'rect', x: 6, y: 20, width: 52, height: 24, rx: 6, fill: '#111827', stroke: '#FFFFFF', strokeWidth: 2 },
-      { kind: 'text', x: 32, y: 38, content: 'KFC', fill: '#FFFFFF', fontSize: 17, fontWeight: '900', letterSpacing: 0.8, textAnchor: 'middle' },
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#E4002B' },
+      { kind: 'rect', x: 11, y: 11, width: 42, height: 6, rx: 2.5, fill: '#FFFFFF' },
+      { kind: 'polygon', points: '13,18 51,18 45,54 19,54', fill: '#FFFFFF' },
+      { kind: 'polygon', points: '16,18 22,18 24,54 20,54', fill: '#E4002B' },
+      { kind: 'rect', x: 29, y: 18, width: 6, height: 36, fill: '#E4002B' },
+      { kind: 'polygon', points: '42,18 48,18 44,54 40,54', fill: '#E4002B' },
+      { kind: 'circle', cx: 32, cy: 36, r: 13.5, fill: '#FFFFFF', stroke: '#111827', strokeWidth: 1.8 },
+      { kind: 'text', x: 32, y: 40, content: 'KFC', fill: '#E4002B', fontSize: 11, fontWeight: '900', letterSpacing: 0.4, textAnchor: 'middle' },
     ],
   },
   {
@@ -1332,4 +1334,229 @@ export function resolveBusinessLogoUrl(
   return typeof business.logoUrl === 'string' && business.logoUrl.trim()
     ? business.logoUrl.trim()
     : null;
+}
+
+export type EventLucideIconName =
+  | 'Sparkles'
+  | 'Drama'
+  | 'Trophy'
+  | 'Wrench'
+  | 'Music2'
+  | 'Users'
+  | 'Church'
+  | 'GraduationCap'
+  | 'CalendarDays';
+
+export interface EventPlaceholderTheme {
+  categoryLabel: string;
+  materialIcon: string;
+  lucideIcon: EventLucideIconName;
+  bgHex: string;
+  tintHex: string;
+  accentHex: string;
+  borderHex: string;
+  heroStartHex: string;
+  heroEndHex: string;
+  heroTextHex: string;
+  monthShort: string | null;
+  dayNum: string | null;
+}
+
+const EVENT_PLACEHOLDER_PALETTES: Record<
+  string,
+  Omit<EventPlaceholderTheme, 'monthShort' | 'dayNum'>
+> = {
+  festivals: {
+    categoryLabel: 'Festivals & Zatras',
+    materialIcon: 'celebration',
+    lucideIcon: 'Sparkles',
+    bgHex: '#FFF7ED',
+    tintHex: '#FFEDD5',
+    accentHex: '#C2410C',
+    borderHex: '#FED7AA',
+    heroStartHex: '#EA580C',
+    heroEndHex: '#F59E0B',
+    heroTextHex: '#FFFFFF',
+  },
+  cultural: {
+    categoryLabel: 'Cultural & Arts',
+    materialIcon: 'palette',
+    lucideIcon: 'Drama',
+    bgHex: '#FDF2F8',
+    tintHex: '#FCE7F3',
+    accentHex: '#BE185D',
+    borderHex: '#FBCFE8',
+    heroStartHex: '#BE185D',
+    heroEndHex: '#EC4899',
+    heroTextHex: '#FFFFFF',
+  },
+  sports: {
+    categoryLabel: 'Sports & Fitness',
+    materialIcon: 'sports_soccer',
+    lucideIcon: 'Trophy',
+    bgHex: '#ECFDF5',
+    tintHex: '#D1FAE5',
+    accentHex: '#047857',
+    borderHex: '#A7F3D0',
+    heroStartHex: '#047857',
+    heroEndHex: '#10B981',
+    heroTextHex: '#FFFFFF',
+  },
+  workshops: {
+    categoryLabel: 'Workshops & Talks',
+    materialIcon: 'handyman',
+    lucideIcon: 'Wrench',
+    bgHex: '#FEFCE8',
+    tintHex: '#FEF9C3',
+    accentHex: '#A16207',
+    borderHex: '#FDE047',
+    heroStartHex: '#CA8A04',
+    heroEndHex: '#EAB308',
+    heroTextHex: '#FFFFFF',
+  },
+  music: {
+    categoryLabel: 'Music & Live Shows',
+    materialIcon: 'music_note',
+    lucideIcon: 'Music2',
+    bgHex: '#F5F3FF',
+    tintHex: '#EDE9FE',
+    accentHex: '#6D28D9',
+    borderHex: '#DDD6FE',
+    heroStartHex: '#6D28D9',
+    heroEndHex: '#8B5CF6',
+    heroTextHex: '#FFFFFF',
+  },
+  community_meetings: {
+    categoryLabel: 'Community Meeting',
+    materialIcon: 'groups',
+    lucideIcon: 'Users',
+    bgHex: '#EFF6FF',
+    tintHex: '#DBEAFE',
+    accentHex: '#1D4ED8',
+    borderHex: '#BFDBFE',
+    heroStartHex: '#1D4ED8',
+    heroEndHex: '#3B82F6',
+    heroTextHex: '#FFFFFF',
+  },
+  religious_social: {
+    categoryLabel: 'Feasts & Heritage',
+    materialIcon: 'auto_awesome',
+    lucideIcon: 'Church',
+    bgHex: '#FFFBEB',
+    tintHex: '#FEF3C7',
+    accentHex: '#B45309',
+    borderHex: '#FDE68A',
+    heroStartHex: '#B45309',
+    heroEndHex: '#D97706',
+    heroTextHex: '#FFFFFF',
+  },
+  educational: {
+    categoryLabel: 'Education & Campus',
+    materialIcon: 'school',
+    lucideIcon: 'GraduationCap',
+    bgHex: '#ECFEFF',
+    tintHex: '#CFFAFE',
+    accentHex: '#0E7490',
+    borderHex: '#A5F3FC',
+    heroStartHex: '#0E7490',
+    heroEndHex: '#06B6D4',
+    heroTextHex: '#FFFFFF',
+  },
+  default: {
+    categoryLabel: 'Community Event',
+    materialIcon: 'event',
+    lucideIcon: 'CalendarDays',
+    bgHex: '#F0FDF4',
+    tintHex: '#DCFCE7',
+    accentHex: '#15803D',
+    borderHex: '#BBF7D0',
+    heroStartHex: '#15803D',
+    heroEndHex: '#22C55E',
+    heroTextHex: '#FFFFFF',
+  },
+};
+
+const SHORT_MONTHS = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+] as const;
+
+export function getEventPlaceholderTheme(
+  category?: string | null,
+  title?: string | null,
+  startAt?: number | string | null
+): EventPlaceholderTheme {
+  const normCat = String(category ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+
+  let palette = EVENT_PLACEHOLDER_PALETTES[normCat];
+  if (!palette) {
+    const hay = `${normCat} ${String(title ?? '').toLowerCase()}`;
+    if (/(carnival|shigmo|zatra|jatra|chavoth|diwali|christmas|festival|sao joao|bonderam|chikhal)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['festivals']!;
+    } else if (/(feast|church|temple|mass|novena|religious)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['religious_social']!;
+    } else if (/(music|concert|dj|band|gig|symphony|jazz)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['music']!;
+    } else if (/(football|cricket|marathon|run|match|tournament|yoga|sport)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['sports']!;
+    } else if (/(workshop|bootcamp|seminar|training|hackathon|craft)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['workshops']!;
+    } else if (/(school|college|campus|lecture|science|exam|quiz)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['educational']!;
+    } else if (/(gram sabha|panchayat|ward|town hall|cleanup|meeting|civic)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['community_meetings']!;
+    } else if (/(art|exhibition|theatre|tiatr|dance|cultural|film)/.test(hay)) {
+      palette = EVENT_PLACEHOLDER_PALETTES['cultural']!;
+    } else {
+      palette = EVENT_PLACEHOLDER_PALETTES['default']!;
+    }
+  }
+
+  let monthShort: string | null = null;
+  let dayNum: string | null = null;
+  if (typeof startAt === 'number' && Number.isFinite(startAt) && startAt > 0) {
+    const d = new Date(startAt);
+    if (!Number.isNaN(d.getTime())) {
+      monthShort = SHORT_MONTHS[d.getMonth()] ?? null;
+      dayNum = String(d.getDate());
+    }
+  } else if (typeof startAt === 'string' && startAt.trim()) {
+    const d = new Date(startAt.trim());
+    if (!Number.isNaN(d.getTime())) {
+      monthShort = SHORT_MONTHS[d.getMonth()] ?? null;
+      dayNum = String(d.getDate());
+    }
+  }
+
+  return {
+    ...palette,
+    monthShort,
+    dayNum,
+  };
+}
+
+export function resolveEventCoverUrl(
+  event: { coverUrl?: string | null; featuredImageUrl?: string | null } | null | undefined
+): string | null {
+  if (!event) return null;
+  if (typeof event.coverUrl === 'string' && event.coverUrl.trim()) {
+    return event.coverUrl.trim();
+  }
+  if (typeof event.featuredImageUrl === 'string' && event.featuredImageUrl.trim()) {
+    return event.featuredImageUrl.trim();
+  }
+  return null;
 }
