@@ -162,50 +162,49 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               <div class="biz-cover" [style.background]="brandGradient(biz)">
                 @if (coverImage(biz); as cover) {
                   <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
-                } @else if (brandTheme(biz).brandId) {
-                  <div class="biz-cover-brand" [style.color]="brandTheme(biz).heroTextHex">
-                    <app-business-brand-logo [theme]="brandTheme(biz)" [size]="42" />
-                    <span>{{ brandTheme(biz).brandName }}</span>
-                  </div>
                 } @else {
-                  <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
-                    <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
-                    <span>{{ brandTheme(biz).categoryLabel }}</span>
-                  </div>
+                  <span class="cover-cat-pill">
+                    <mat-icon style="font-size: 13px; width: 13px; height: 13px;">{{ brandTheme(biz).materialIcon }}</mat-icon>
+                    <span>{{ brandTheme(biz).brandName || brandTheme(biz).categoryLabel }}</span>
+                  </span>
                 }
               </div>
-              <div class="biz-card-body">
-                <div class="flex items-start gap-3">
+              <div class="biz-overlap-row">
+                <div class="logo-frame">
                   @if (logoImage(biz); as logo) {
-                    <div
-                      class="logo-box"
-                      [style.background]="brandTheme(biz).tintHex"
-                      [style.borderColor]="brandTheme(biz).borderHex"
-                    >
+                    <div class="logo-box">
                       <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
                     </div>
                   } @else {
-                    <app-business-brand-logo [theme]="brandTheme(biz)" [size]="46" />
+                    <app-business-brand-logo [theme]="brandTheme(biz)" [size]="50" />
                   }
-                  <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <h2 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h2>
-                      @if (isVerified(biz)) {
-                        <span class="verified-pill">Verified</span>
-                      }
-                      @if (isClaimed(biz)) {
-                        <span class="claimed-pill">Claimed</span>
-                      }
-                    </div>
-                    <div class="text-xs text-[var(--gc-text-secondary)]">
-                      {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
-                    </div>
-                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  @if (isClaimed(biz)) {
+                    <span class="claimed-pill">Claimed</span>
+                  }
+                </div>
+              </div>
+              <div class="biz-card-body">
+                <div class="flex items-center gap-1.5">
+                  <h2 class="m-0 text-base font-bold truncate text-[#1b241d]">{{ biz.name }}</h2>
+                  @if (isVerified(biz)) {
+                    <mat-icon
+                      title="Verified local business"
+                      style="font-size: 16px; width: 16px; height: 16px; color: #16834a; flex-shrink: 0;"
+                    >verified</mat-icon>
+                  }
+                </div>
+                <div class="text-xs text-[var(--gc-text-secondary)]">
+                  {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
                 </div>
                 <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-                <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
-                  <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Neighbour Faves</span>
-                  <span class="text-[var(--gc-primary)]">View Details →</span>
+                <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                  <span class="fave-pill">
+                    <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
+                    <span>{{ biz.recommendationCount }} Faves</span>
+                  </span>
+                  <span class="text-[var(--gc-primary)]">View Page →</span>
                 </div>
               </div>
             </a>
@@ -231,47 +230,44 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                     <div class="biz-cover" [style.background]="brandGradient(biz)">
                       @if (coverImage(biz); as cover) {
                         <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
-                      } @else if (brandTheme(biz).brandId) {
-                        <div class="biz-cover-brand" [style.color]="brandTheme(biz).heroTextHex">
-                          <app-business-brand-logo [theme]="brandTheme(biz)" [size]="42" />
-                          <span>{{ brandTheme(biz).brandName }}</span>
-                        </div>
                       } @else {
-                        <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
-                          <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
-                          <span>{{ brandTheme(biz).categoryLabel }}</span>
-                        </div>
+                        <span class="cover-cat-pill">
+                          <mat-icon style="font-size: 13px; width: 13px; height: 13px;">{{ brandTheme(biz).materialIcon }}</mat-icon>
+                          <span>{{ brandTheme(biz).brandName || brandTheme(biz).categoryLabel }}</span>
+                        </span>
                       }
                     </div>
-                    <div class="biz-card-body">
-                      <div class="flex items-start gap-3">
+                    <div class="biz-overlap-row">
+                      <div class="logo-frame">
                         @if (logoImage(biz); as logo) {
-                          <div
-                            class="logo-box"
-                            [style.background]="brandTheme(biz).tintHex"
-                            [style.borderColor]="brandTheme(biz).borderHex"
-                          >
+                          <div class="logo-box">
                             <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
                           </div>
                         } @else {
-                          <app-business-brand-logo [theme]="brandTheme(biz)" [size]="46" />
+                          <app-business-brand-logo [theme]="brandTheme(biz)" [size]="50" />
                         }
-                        <div class="flex-1 min-w-0">
-                          <div class="flex items-center gap-1.5 flex-wrap">
-                            <h3 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h3>
-                            @if (isVerified(biz)) {
-                              <span class="verified-pill">Verified</span>
-                            }
-                          </div>
-                          <div class="text-xs text-[var(--gc-text-secondary)]">
-                            {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
-                          </div>
-                        </div>
+                      </div>
+                    </div>
+                    <div class="biz-card-body">
+                      <div class="flex items-center gap-1.5">
+                        <h3 class="m-0 text-base font-bold truncate text-[#1b241d]">{{ biz.name }}</h3>
+                        @if (isVerified(biz)) {
+                          <mat-icon
+                            title="Verified local business"
+                            style="font-size: 16px; width: 16px; height: 16px; color: #16834a; flex-shrink: 0;"
+                          >verified</mat-icon>
+                        }
+                      </div>
+                      <div class="text-xs text-[var(--gc-text-secondary)]">
+                        {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
                       </div>
                       <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-                      <div class="mt-auto pt-2 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
-                        <span class="text-[var(--gc-primary-dark)]">♥ {{ biz.recommendationCount }} Faves</span>
-                        <span class="text-[var(--gc-primary)]">Open Business Page →</span>
+                      <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                        <span class="fave-pill">
+                          <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
+                          <span>{{ biz.recommendationCount }} Faves</span>
+                        </span>
+                        <span class="text-[var(--gc-primary)]">View Page →</span>
                       </div>
                     </div>
                   </a>
@@ -298,14 +294,15 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: #fff; }
       .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
       .biz-card:hover { border-color: var(--gc-primary); }
-      .biz-cover { width: 100%; height: 112px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
-      .biz-cover-brand { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
-      .biz-cover-brand mat-icon { font-size: 28px; width: 28px; height: 28px; }
-      .biz-card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
-      .logo-box { width: 46px; height: 46px; border-radius: 12px; overflow: hidden; border: 1px solid transparent; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-      .monogram { font-size: 15px; font-weight: 800; letter-spacing: 0.03em; }
-      .verified-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #dcfce7; color: #166534; }
-      .claimed-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #eff6ff; color: #1e40af; }
+      .biz-cover { width: 100%; height: 84px; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
+      .biz-cover:has(img) { padding: 0; }
+      .cover-cat-pill { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.94); border: 1px solid #d5e5da; color: #0d6538; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+      .biz-overlap-row { padding: 0 16px; margin-top: -26px; display: flex; align-items: flex-end; justify-content: space-between; }
+      .logo-frame { background: #fff; border: 2px solid #fff; border-radius: 14px; padding: 1px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); display: inline-flex; }
+      .biz-card-body { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+      .logo-box { width: 50px; height: 50px; border-radius: 12px; overflow: hidden; border: 1px solid #e5e8e5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .fave-pill { display: inline-flex; align-items: center; gap: 5px; background: var(--gc-primary-light); color: var(--gc-primary-dark); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+      .claimed-pill { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f3f5f3; color: #374151; border: 1px solid var(--gc-border); }
     `,
   ],
 })
@@ -469,7 +466,9 @@ export class WebLocalFavesComponent implements OnInit {
 
   brandGradient(biz: WebBusinessProfile): string {
     const t = this.brandTheme(biz);
-    return `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
+    return t.brandId
+      ? `linear-gradient(135deg, ${t.bgHex} 0%, #FFFFFF 100%)`
+      : `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
   }
 
   coverImage(biz: WebBusinessProfile): string | null {
@@ -510,50 +509,46 @@ export class WebLocalFavesComponent implements OnInit {
       } @else {
         <!-- Hero Cover + Business Header -->
         <div class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden">
-          <div class="h-48 w-full flex items-center justify-center overflow-hidden" [style.background]="detailBrandGradient()">
+          <div class="h-36 w-full flex items-start justify-end p-3 box-border overflow-hidden border-b border-[var(--gc-border)]" [style.background]="detailBrandGradient()">
             @if (detailCoverUrl(); as cover) {
-              <img [src]="cover" [alt]="business()!.name" class="w-full h-full object-cover" />
-            } @else if (detailTheme().brandId) {
-              <div class="flex flex-col items-center gap-2" [style.color]="detailTheme().heroTextHex">
-                <app-business-brand-logo [theme]="detailTheme()" [size]="56" />
-                <span class="text-xs font-bold uppercase tracking-wide">{{ detailTheme().brandName }} · Goa Connect Local Fave</span>
-              </div>
+              <img [src]="cover" [alt]="business()!.name" class="w-full h-full object-cover -m-3" />
             } @else {
-              <div class="flex flex-col items-center gap-1" [style.color]="detailTheme().accentHex">
-                <mat-icon style="font-size: 44px; width: 44px; height: 44px;">{{ detailTheme().materialIcon }}</mat-icon>
-                <span class="text-xs font-bold uppercase tracking-wide">{{ detailTheme().categoryLabel }} · Goa Connect Local Fave</span>
-              </div>
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-[#d5e5da] text-xs font-bold text-[#0d6538]">
+                <mat-icon style="font-size: 14px; width: 14px; height: 14px;">{{ detailTheme().materialIcon }}</mat-icon>
+                <span>{{ detailTheme().brandName || detailTheme().categoryLabel }}</span>
+              </span>
             }
           </div>
-          <div class="p-5 flex flex-col gap-4">
-            <div class="flex items-start justify-between gap-3 flex-wrap">
-              <div class="flex items-center gap-3">
-                @if (detailLogoUrl(); as logo) {
-                  <div
-                    class="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center border"
-                    [style.background]="detailTheme().tintHex"
-                    [style.borderColor]="detailTheme().borderHex"
-                  >
-                    <img [src]="logo" [alt]="business()!.name" class="w-full h-full object-cover" />
-                  </div>
-                } @else {
-                  <app-business-brand-logo [theme]="detailTheme()" [size]="64" />
-                }
-                <div>
+          <div class="px-5 pb-5 flex flex-col gap-4">
+            <div class="flex items-end justify-between gap-3 flex-wrap -mt-8">
+              <div class="flex items-end gap-3">
+                <div class="bg-white p-1 rounded-2xl border-2 border-white shadow-sm inline-flex">
+                  @if (detailLogoUrl(); as logo) {
+                    <div
+                      class="w-16 h-16 rounded-xl overflow-hidden flex items-center justify-center border border-[#e5e8e5]"
+                    >
+                      <img [src]="logo" [alt]="business()!.name" class="w-full h-full object-cover" />
+                    </div>
+                  } @else {
+                    <app-business-brand-logo [theme]="detailTheme()" [size]="64" />
+                  }
+                </div>
+                <div class="pt-9">
                   <div class="flex items-center gap-2 flex-wrap">
-                    <h1 class="m-0 text-2xl font-bold">{{ business()!.name }}</h1>
+                    <h1 class="m-0 text-2xl font-bold text-[#1b241d]">{{ business()!.name }}</h1>
                     @if (isVerified()) {
-                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-green-100 text-green-800">Verified</span>
-                    } @else {
-                      <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">Unverified</span>
+                      <mat-icon title="Verified business" style="font-size: 20px; width: 20px; height: 20px; color: #16834a;">verified</mat-icon>
                     }
-                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-800">
-                      {{ isClaimed() ? 'Claimed Business' : (business()!.claimedStatus === 'claim_pending' ? 'Claim Pending' : 'Unclaimed') }}
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#f3f5f3] text-[#374151] border border-[var(--gc-border)]">
+                      {{ isClaimed() ? 'Claimed' : (business()!.claimedStatus === 'claim_pending' ? 'Claim Pending' : 'Unclaimed') }}
                     </span>
                   </div>
-                  <div class="text-sm text-[var(--gc-text-secondary)] mt-0.5">
-                    {{ formatLabel(business()!.category) }} · {{ business()!.localitySnapshot?.name || business()!.serviceAreaText }} ·
-                    <strong class="text-[var(--gc-primary-dark)]">♥ {{ business()!.recommendationCount }} Neighbour Faves</strong>
+                  <div class="flex items-center gap-2 flex-wrap text-sm text-[var(--gc-text-secondary)] mt-1">
+                    <span>{{ formatLabel(business()!.category) }} · {{ business()!.localitySnapshot?.name || business()!.serviceAreaText }}</span>
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)] text-xs font-bold">
+                      <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #16834a;">favorite</mat-icon>
+                      <span>{{ business()!.recommendationCount }} Neighbour Faves</span>
+                    </span>
                   </div>
                 </div>
               </div>
@@ -840,7 +835,9 @@ export class WebBusinessDetailComponent implements OnInit {
 
   detailBrandGradient(): string {
     const t = this.detailTheme();
-    return `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
+    return t.brandId
+      ? `linear-gradient(135deg, ${t.bgHex} 0%, #FFFFFF 100%)`
+      : `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
   }
 
   detailCoverUrl(): string | null {
