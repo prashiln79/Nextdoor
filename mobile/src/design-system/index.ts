@@ -16,6 +16,7 @@ export * from './components/NewsCard';
 export * from './components/NewsGraphicCard';
 export * from './components/AlertCard';
 export * from './components/MarketplaceItemCard';
+export * from './components/BusinessBrandLogo';
 export * from './components/BusinessAndEventCards';
 export * from './components/ProfileHeader';
 export * from './components/CachedImage';

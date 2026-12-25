@@ -11,14 +11,24 @@ import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award,
+  Briefcase,
   Building2,
   Clock,
+  Compass,
+  Droplets,
   Flag,
   Globe,
+  HeartPulse,
+  Home,
   MapPin,
   Phone,
   ShieldCheck,
+  Store,
   ThumbsUp,
+  Utensils,
+  Wrench,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react-native';
 import {
   BUSINESS_CLAIM_RELATIONSHIPS,
@@ -26,13 +36,18 @@ import {
   canUserRecommendBusiness,
   formatIndianDateTime,
   formatRelativeTime,
+  getBusinessBrandTheme,
   isBusinessClaimed,
   isBusinessVerified,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
+  type BusinessCategory,
   type BusinessClaimRelationship,
 } from '../../../shared';
 import {
   AppButton,
   AppInput,
+  BusinessBrandLogo,
   CachedImage,
   CategoryChip,
   EmptyState,
@@ -43,7 +58,10 @@ import {
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
-import { pickSingleImageFromLibrary } from '../../../services/mediaPickerHelpers';
+import {
+  pickMultipleImagesFromLibrary,
+  pickSingleImageFromLibrary,
+} from '../../../services/mediaPickerHelpers';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
@@ -57,6 +75,19 @@ import {
   submitBusinessRecommendationMobile,
   updateBusinessProfileMobile,
 } from '../services/businessesService';
+
+const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
+  restaurants: Utensils,
+  hotels: Building2,
+  shops: Store,
+  electricians: Zap,
+  plumbers: Droplets,
+  mechanics: Wrench,
+  healthcare: HeartPulse,
+  travel_operators: Compass,
+  local_professionals: Briefcase,
+  home_services: Home,
+};
 
 export function BusinessDetailScreen(): React.JSX.Element {
   const route = useRoute<RouteProp<RootStackParamList, 'BusinessDetail'>>();
@@ -86,6 +117,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
   const [editHours, setEditHours] = useState('');
   const [editWebsite, setEditWebsite] = useState('');
   const [editServices, setEditServices] = useState('');
+  const [editLogoUri, setEditLogoUri] = useState<string | null>(null);
+  const [editCoverUri, setEditCoverUri] = useState<string | null>(null);
+  const [editGalleryUris, setEditGalleryUris] = useState<string[]>([]);
 
   const [updateTitle, setUpdateTitle] = useState('');
   const [updateBody, setUpdateBody] = useState('');
@@ -208,11 +242,15 @@ export function BusinessDetailScreen(): React.JSX.Element {
     setEditHours(business.openingHours ?? '');
     setEditWebsite(business.websiteUrl ?? '');
     setEditServices((business.services ?? []).join(', '));
+    setEditLogoUri(null);
+    setEditCoverUri(null);
+    setEditGalleryUris([]);
     setEditOpen(true);
   };
 
   const handleSaveEdits = async () => {
-    await updateBusinessProfileMobile(business.id, {
+    if (!profile) return;
+    await updateBusinessProfileMobile(business.id, profile.id, {
       name: editName,
       description: editDesc,
       address: editAddress || null,
@@ -223,6 +261,12 @@ export function BusinessDetailScreen(): React.JSX.Element {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean),
+      existingLogoUrl: business.logoUrl,
+      existingCoverUrl: business.coverUrl,
+      existingGallery: business.gallery ?? [],
+      logoUri: editLogoUri,
+      coverUri: editCoverUri,
+      newGalleryUris: editGalleryUris,
     });
     setEditOpen(false);
     setFeedback('Business profile updated.');
@@ -274,19 +318,49 @@ export function BusinessDetailScreen(): React.JSX.Element {
     setFeedback('Recommendation reported for moderation.');
   };
 
+  const brandTheme = getBusinessBrandTheme(business.category, business.name);
+  const coverUri = resolveBusinessCoverImage(business);
+  const logoUri = resolveBusinessLogoUrl(business);
+  const CategoryIcon = BUSINESS_CATEGORY_ICONS[business.category] ?? Store;
+
   return (
     <>
       <ScrollView
         style={[styles.container, { backgroundColor: colors.background }]}
         contentContainerStyle={{ paddingBottom: spacing.xxxl }}
       >
-        {business.coverUrl ? (
-          <CachedImage uri={business.coverUrl} style={styles.cover} />
-        ) : null}
+        <View
+          style={[
+            styles.coverWrap,
+            { backgroundColor: brandTheme.brandId ? brandTheme.heroStartHex : brandTheme.tintHex },
+          ]}
+        >
+          {coverUri ? (
+            <CachedImage uri={coverUri} style={styles.cover} />
+          ) : brandTheme.brandId ? (
+            <View style={styles.brandHeroCover}>
+              <BusinessBrandLogo theme={brandTheme} size={50} />
+              <Text style={[typography.label, { color: brandTheme.heroTextHex }]}>
+                {brandTheme.brandName} · Goa Connect Local Fave
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.brandHeroCover}>
+              <CategoryIcon size={34} color={brandTheme.accentHex} />
+              <Text style={[typography.label, { color: brandTheme.accentHex }]}>
+                {brandTheme.categoryLabel} · Goa Connect Local Fave
+              </Text>
+            </View>
+          )}
+        </View>
 
         <View style={{ padding: spacing.lg, gap: spacing.md }}>
           <View style={styles.headerRow}>
-            <UserAvatar name={business.name} uri={business.logoUrl} size="lg" />
+            {logoUri ? (
+              <UserAvatar name={business.name} uri={logoUri} size="lg" />
+            ) : (
+              <BusinessBrandLogo theme={brandTheme} size={54} />
+            )}
             <View style={{ flex: 1, marginLeft: spacing.md }}>
               <View style={styles.badgeRow}>
                 <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]}>
@@ -607,6 +681,25 @@ export function BusinessDetailScreen(): React.JSX.Element {
           <AppInput label="Website URL" value={editWebsite} onChangeText={setEditWebsite} />
           <AppInput label="Services (comma-separated)" value={editServices} onChangeText={setEditServices} />
           <AppInput label="Description" value={editDesc} onChangeText={setEditDesc} multiline />
+          <AppButton
+            title={editLogoUri ? 'New Logo Selected ✓' : 'Update Brand Logo'}
+            variant="outline"
+            onPress={() => void pickSingleImageFromLibrary().then((a) => a && setEditLogoUri(a.uri))}
+          />
+          <AppButton
+            title={editCoverUri ? 'New Cover Selected ✓' : 'Update Cover Banner'}
+            variant="outline"
+            onPress={() => void pickSingleImageFromLibrary().then((a) => a && setEditCoverUri(a.uri))}
+          />
+          <AppButton
+            title={editGalleryUris.length > 0 ? `Adding ${editGalleryUris.length} Gallery Photos ✓` : 'Add Gallery Photos'}
+            variant="outline"
+            onPress={() =>
+              void pickMultipleImagesFromLibrary(6).then((assets) => {
+                if (assets.length) setEditGalleryUris(assets.map((a) => a.uri));
+              })
+            }
+          />
           <AppButton title="Save Changes" onPress={() => void handleSaveEdits()} />
           <AppButton title="Cancel" variant="ghost" onPress={() => setEditOpen(false)} />
         </ScrollView>
@@ -617,7 +710,18 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  coverWrap: { width: '100%', height: 170, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
   cover: { width: '100%', height: 170 },
+  brandHeroCover: { alignItems: 'center', justifyContent: 'center', gap: 6 },
+  brandLogoBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandLogoText: { fontSize: 19, fontWeight: '800', letterSpacing: 0.5 },
   headerRow: { flexDirection: 'row', alignItems: 'center' },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   faveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },

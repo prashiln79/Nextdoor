@@ -21,6 +21,7 @@ import {
 } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { CACHE_POLICIES } from '../../cache/cachePolicies';
+import { useFeatureFlags } from '../../config/useFeatureFlags';
 import {
   estimateLocalityDistanceKm,
   filterAndSortMarketplaceListings,
@@ -41,6 +42,7 @@ import {
   AppInput,
   CategoryChip,
   EmptyState,
+  ErrorState,
   LoadingSkeleton,
   MarketplaceItemCard,
   StatusPill,
@@ -90,7 +92,9 @@ export function MarketplaceScreen({
   const { t } = useTranslation();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { profile, capabilities, isGuest, guardAction } = useAuth();
+  const liveFlags = useFeatureFlags();
+  const effectiveEnabled = marketplaceEnabled || liveFlags.marketplaceEnabled;
+  const { profile, claims, isGuest, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
 
   const [tab, setTab] = useState<MarketplaceTab>('all');
@@ -119,34 +123,34 @@ export function MarketplaceScreen({
   const [composerError, setComposerError] = useState('');
 
   const listingsQuery = useQuery({
-    queryKey: ['marketplaceListings', activeLocality.id],
-    enabled: marketplaceEnabled,
+    queryKey: ['marketplaceListings', activeLocality.id, profile?.id ?? 'anon'],
+    enabled: effectiveEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
-    queryFn: () => fetchAllMarketplaceListings(120),
+    queryFn: () => fetchAllMarketplaceListings(120, profile?.id),
   });
 
   const savedIdsQuery = useQuery({
     queryKey: ['savedListings', profile?.id ?? 'guest'],
-    enabled: marketplaceEnabled && Boolean(profile?.id && !isGuest),
+    enabled: effectiveEnabled && Boolean(profile?.id && !isGuest),
     queryFn: () => fetchSavedListingIdsMobile(profile!.id),
   });
 
   const savedSearchesQuery = useQuery({
     queryKey: ['savedMarketplaceSearches', profile?.id ?? 'guest'],
-    enabled: marketplaceEnabled && Boolean(profile?.id && !isGuest),
+    enabled: effectiveEnabled && Boolean(profile?.id && !isGuest),
     queryFn: () => fetchSavedSearchesMobile(profile!.id),
   });
 
   const inquiriesQuery = useQuery({
     queryKey: ['marketplaceInquiries', profile?.id ?? 'guest'],
-    enabled: marketplaceEnabled && Boolean(profile?.id && !isGuest),
+    enabled: effectiveEnabled && Boolean(profile?.id && !isGuest),
     queryFn: () => fetchMarketplaceInquiriesMobile(profile!.id),
   });
 
   const savedIdsSet = useMemo(() => new Set(savedIdsQuery.data ?? []), [savedIdsQuery.data]);
 
   const filteredListings = useMemo(() => {
-    if (!marketplaceEnabled || tab === 'searches' || tab === 'inquiries') return [];
+    if (!effectiveEnabled || tab === 'searches' || tab === 'inquiries') return [];
     const minPriceInr = pricePreset === 'over_5000' ? 5000 : null;
     const maxPriceInr =
       pricePreset === 'under_500'
@@ -227,7 +231,10 @@ export function MarketplaceScreen({
   };
 
   const handleSaveListing = async () => {
-    if (!profile) return;
+    if (!guardAction('marketplace', 'Marketplace')) {
+      setComposerOpen(false);
+      return;
+    }
     setSavingListing(true);
     setComposerError('');
     try {
@@ -235,6 +242,7 @@ export function MarketplaceScreen({
       const origInr = originalPriceText.trim() ? Number(originalPriceText) : null;
       if (editingListing) {
         await updateMarketplaceListingMobile(editingListing.id, profile, {
+          tokenBadges: claims?.badges,
           title,
           description,
           category,
@@ -250,6 +258,7 @@ export function MarketplaceScreen({
       } else {
         await createMarketplaceListingMobile({
           seller: profile,
+          tokenBadges: claims?.badges,
           title,
           description,
           category,
@@ -297,24 +306,7 @@ export function MarketplaceScreen({
     void queryClient.invalidateQueries({ queryKey: ['savedMarketplaceSearches', profile.id] });
   };
 
-  if (marketplaceEnabled) {
-    if (!capabilities.marketplace) {
-      return (
-        <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, justifyContent: 'center', gap: spacing.md }]}>
-          <EmptyState
-            title={`Marketplace in ${activeLocality.name}`}
-            body="Create an account to buy, sell, or give away items in your locality."
-            icon={<ShoppingBag size={24} color={colors.primary} />}
-          />
-          <AppButton
-            title="Upgrade Account to Access Marketplace"
-            fullWidth
-            onPress={() => void guardAction('marketplace', 'Marketplace')}
-          />
-        </View>
-      );
-    }
-
+  if (effectiveEnabled) {
     const cycleDistance = () => {
       const order: Array<number | 'all'> = ['all', 5, 10, 25, 50];
       const next = order[(order.indexOf(distanceKm) + 1) % order.length] ?? 'all';
@@ -512,6 +504,16 @@ export function MarketplaceScreen({
 
               {listingsQuery.isLoading ? (
                 <LoadingSkeleton count={3} />
+              ) : listingsQuery.isError ? (
+                <ErrorState
+                  title="Unable to load Marketplace"
+                  body={
+                    listingsQuery.error instanceof Error
+                      ? listingsQuery.error.message
+                      : 'Check your connection and retry.'
+                  }
+                  onRetry={() => void listingsQuery.refetch()}
+                />
               ) : pairedRows.length === 0 ? (
                 <EmptyState
                   title="No listings match your filters"
@@ -582,7 +584,12 @@ export function MarketplaceScreen({
         <Modal visible={composerOpen} animationType="slide" onRequestClose={() => setComposerOpen(false)}>
           <ScrollView
             style={[styles.container, { backgroundColor: colors.background }]}
-            contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl }}
+            contentContainerStyle={{
+              padding: spacing.lg,
+              paddingTop: spacing.xxxl,
+              gap: spacing.md,
+              paddingBottom: spacing.xxxl,
+            }}
           >
             <View style={styles.headerRow}>
               <Text style={[typography.h2, { color: colors.textPrimary }]}>

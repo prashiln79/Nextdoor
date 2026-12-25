@@ -1987,10 +1987,16 @@ export class AdminNewsService {
     let updatedPublicNews = 0;
 
     for (const article of targetArticles) {
+      const cleanTitle = (article.title ?? '').replace(/\[object Object\]/gi, '').replace(/\s+/g, ' ').trim();
+      const cleanDescription = (article.description ?? '').replace(/\[object Object\]/gi, '').replace(/\s+/g, ' ').trim();
+      const textCorrupt =
+        cleanTitle !== (article.title ?? '').trim() ||
+        cleanDescription !== (article.description ?? '').trim();
+
       const allowedLocalities = publisherAllowedMap.get(article.publisherId);
       const detected = detectGoaLocalitiesLocal({
-        title: article.title ?? '',
-        description: article.description ?? '',
+        title: cleanTitle,
+        description: cleanDescription,
         url: article.originalUrl ?? article.canonicalUrl ?? null,
         categoryRaw: article.categoryLabel ?? null,
         allowedLocalities,
@@ -1999,8 +2005,8 @@ export class AdminNewsService {
       });
 
       const detectedCat = detectNewsCategoryLocal({
-        title: article.title ?? '',
-        description: article.description ?? '',
+        title: cleanTitle,
+        description: cleanDescription,
         url: article.originalUrl ?? article.canonicalUrl ?? null,
         categoryRaw: article.categoryLabel ?? null,
       });
@@ -2033,15 +2039,23 @@ export class AdminNewsService {
         : article.categoryLabel;
 
       const existingPub = existingPublicById.get(article.id);
+      const pubTextCorrupt = Boolean(
+        existingPub &&
+          (/\[object Object\]/i.test(existingPub.headline ?? '') ||
+            /\[object Object\]/i.test(existingPub.excerpt ?? ''))
+      );
       const needsPublicSync =
         Boolean(existingPub) &&
-        (resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0] ||
+        (pubTextCorrupt ||
+          resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0] ||
           existingPub!.category !== nextCategoryId);
 
-      if (sameLocalityList && !canUpgradeCategory && !needsPublicSync) continue;
+      if (sameLocalityList && !canUpgradeCategory && !needsPublicSync && !textCorrupt) continue;
 
       const updatedArticle: NewsArticle = {
         ...article,
+        title: cleanTitle || article.title,
+        description: cleanDescription,
         categoryId: nextCategoryId,
         categoryLabel: nextCategoryLabel,
         localityIds: nextIds,
@@ -2052,7 +2066,7 @@ export class AdminNewsService {
         updatedAt: now,
       };
 
-      if (!sameLocalityList || canUpgradeCategory) {
+      if (!sameLocalityList || canUpgradeCategory || textCorrupt) {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'newsArticles', article.id), updatedArticle)
         );
@@ -2087,17 +2101,24 @@ export class AdminNewsService {
     for (const d of publicNewsSnap?.docs ?? []) {
       const pubItem = d.data() as NewsItem;
       if (!pubItem.id || updatedArticleIds.has(pubItem.id)) continue;
+      const cleanHeadline = (pubItem.headline ?? '').replace(/\[object Object\]/gi, '').replace(/\s+/g, ' ').trim();
+      const rawCleanExcerpt = (pubItem.excerpt ?? '').replace(/\[object Object\]/gi, '').replace(/\s+/g, ' ').trim();
+      const cleanExcerpt = rawCleanExcerpt || cleanHeadline;
+      const pubTextCorrupt =
+        cleanHeadline !== (pubItem.headline ?? '').trim() ||
+        rawCleanExcerpt !== (pubItem.excerpt ?? '').trim();
+
       const detected = detectGoaLocalitiesLocal({
-        title: pubItem.headline ?? '',
-        description: pubItem.excerpt ?? '',
+        title: cleanHeadline,
+        description: cleanExcerpt,
         url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
         categoryRaw: pubItem.categoryLabel ?? null,
         customAliases,
         maxLocalities: 3,
       });
       const detectedCat = detectNewsCategoryLocal({
-        title: pubItem.headline ?? '',
-        description: pubItem.excerpt ?? '',
+        title: cleanHeadline,
+        description: cleanExcerpt,
         url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
         categoryRaw: pubItem.categoryLabel ?? null,
       });
@@ -2115,11 +2136,13 @@ export class AdminNewsService {
         (!pubItem.category || pubItem.category === 'goa_news') &&
         pubItem.category !== detectedCat.categoryId;
 
-      if (!locChanged && !catChanged) continue;
+      if (!locChanged && !catChanged && !pubTextCorrupt) continue;
 
       const seedLoc = this.seedById.get(primaryId) ?? this.seedById.get('loc_in_ga')!;
       const updatedPub: NewsItem = {
         ...pubItem,
+        headline: cleanHeadline || pubItem.headline,
+        excerpt: cleanExcerpt,
         category: catChanged ? detectedCat.categoryId : pubItem.category,
         categoryLabel: catChanged ? detectedCat.categoryLabel : pubItem.categoryLabel,
         localityId: seedLoc.id,

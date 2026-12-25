@@ -108,6 +108,7 @@ export function stripHtmlToExcerpt(raw: string, maxLen = MAX_EXCERPT_CHARS): str
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\[object Object\]/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -544,8 +545,7 @@ export function parseSitemapXml(params: {
 }
 
 function readNestedValue(obj: unknown, pathExpr?: string): unknown {
-  if (!obj || typeof obj !== 'object') return undefined;
-  if (!pathExpr) return obj;
+  if (!obj || typeof obj !== 'object' || !pathExpr || !pathExpr.trim()) return undefined;
   const parts = pathExpr.split('.').filter(Boolean);
   let cursor: unknown = obj;
   for (const part of parts) {
@@ -553,6 +553,50 @@ function readNestedValue(obj: unknown, pathExpr?: string): unknown {
     cursor = (cursor as Record<string, unknown>)[part];
   }
   return cursor;
+}
+
+function extractJsonTextValue(value: unknown, depth = 0): string {
+  if (value === null || value === undefined || depth > 4) return '';
+  if (typeof value === 'string') {
+    const cleaned = value.trim();
+    return /^\[object Object\]$/i.test(cleaned) ? '' : cleaned;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => extractJsonTextValue(item, depth + 1))
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    const candidateKeys = [
+      'rendered',
+      '#text',
+      'text',
+      'value',
+      'summary',
+      'description',
+      'excerpt',
+      'content',
+      'title',
+      'headline',
+      'name',
+      'label',
+      'source_url',
+      'url',
+      'href',
+    ];
+    for (const key of candidateKeys) {
+      if (rec[key] !== undefined && rec[key] !== null) {
+        const extracted = extractJsonTextValue(rec[key], depth + 1);
+        if (extracted) return extracted;
+      }
+    }
+  }
+  return '';
 }
 
 export function parseJsonApiFeed(params: {
@@ -593,43 +637,63 @@ export function parseJsonApiFeed(params: {
   for (const row of candidateList.slice(0, MAX_ITEMS_PER_PARSE)) {
     if (!row || typeof row !== 'object') continue;
     const rec = row as Record<string, unknown>;
-    const rawUrl = String(
-      readNestedValue(rec, cfg?.urlField) ?? rec.url ?? rec.link ?? rec.canonicalUrl ?? ''
-    ).trim();
+    const rawUrl = extractJsonTextValue(
+      readNestedValue(rec, cfg?.urlField) ?? rec.url ?? rec.link ?? rec.canonicalUrl ?? rec.guid
+    );
     const title = stripHtmlToExcerpt(
-      String(readNestedValue(rec, cfg?.titleField) ?? rec.title ?? rec.headline ?? ''),
+      extractJsonTextValue(readNestedValue(rec, cfg?.titleField) ?? rec.title ?? rec.headline),
       180
     );
-    const description = stripHtmlToExcerpt(
-      String(
+    const rawSummary =
+      extractJsonTextValue(
         readNestedValue(rec, cfg?.summaryField) ??
           rec.description ??
           rec.summary ??
-          rec.excerpt ??
-          ''
-      ),
-      MAX_EXCERPT_CHARS
-    );
-    const pubRaw = String(
+          rec.excerpt
+      ) || extractJsonTextValue(rec.content);
+    const description = stripHtmlToExcerpt(rawSummary, MAX_EXCERPT_CHARS);
+
+    const pubRaw = extractJsonTextValue(
       readNestedValue(rec, cfg?.publishedAtField) ??
         rec.publishedAt ??
         rec.pubDate ??
+        rec.date_gmt ??
         rec.date ??
-        ''
+        rec.modified_gmt ??
+        rec.modified
     );
-    const thumbRaw = readNestedValue(rec, cfg?.thumbnailField) ?? rec.thumbnailUrl ?? rec.image ?? rec.urlToImage;
-    const authorRaw = readNestedValue(rec, cfg?.authorField) ?? rec.author;
-    const categoryRaw = readNestedValue(rec, cfg?.categoryField) ?? rec.category;
+    const thumbCandidate =
+      readNestedValue(rec, cfg?.thumbnailField) ??
+      rec.thumbnailUrl ??
+      rec.jetpack_featured_media_url ??
+      readNestedValue(rec, '_embedded.wp:featuredmedia.0.source_url') ??
+      rec.image ??
+      rec.urlToImage;
+    const thumbUrlStr = extractJsonTextValue(thumbCandidate) || null;
+
+    const embeddedAuthor = readNestedValue(rec, '_embedded.author.0.name');
+    const authorCandidate =
+      readNestedValue(rec, cfg?.authorField) ??
+      (typeof embeddedAuthor === 'string' && embeddedAuthor.trim() ? embeddedAuthor : rec.author);
+    const authorStr =
+      typeof authorCandidate === 'number' ? '' : extractJsonTextValue(authorCandidate);
+
+    const wpTerms = readNestedValue(rec, '_embedded.wp:term');
+    const categoryCandidate = readNestedValue(rec, cfg?.categoryField) ?? rec.category;
+    const categoryText =
+      typeof categoryCandidate === 'number' ? '' : extractJsonTextValue(categoryCandidate);
+
     const rawKeywordsCandidates = [
-      categoryRaw,
+      categoryText,
       rec.tags,
       rec.keywords,
       rec.locality,
       rec.location,
       rec.localities,
+      ...(Array.isArray(wpTerms) ? wpTerms.flat() : []),
     ]
-      .flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : []))
-      .map((v) => stripHtmlToExcerpt(String(v), 80))
+      .flatMap((v) => (Array.isArray(v) ? v : v !== undefined && v !== null ? [v] : []))
+      .map((v) => (typeof v === 'number' ? '' : stripHtmlToExcerpt(extractJsonTextValue(v), 80)))
       .filter(Boolean);
     const jsonKeywordsRaw =
       rawKeywordsCandidates.length > 0 ? Array.from(new Set(rawKeywordsCandidates)).join(', ').slice(0, 300) : null;
@@ -655,10 +719,11 @@ export function parseJsonApiFeed(params: {
       canonicalUrl,
       title,
       description,
-      thumbnailUrl: resolveOptionalThumbnail(typeof thumbRaw === 'string' ? thumbRaw : null, params.apiUrl),
+      thumbnailUrl: resolveOptionalThumbnail(thumbUrlStr, params.apiUrl),
       publishedAt,
-      author: typeof authorRaw === 'string' ? stripHtmlToExcerpt(authorRaw, 100) || null : null,
-      categoryRaw: typeof categoryRaw === 'string' ? stripHtmlToExcerpt(categoryRaw, 60) || null : null,
+      author: authorStr ? stripHtmlToExcerpt(authorStr, 100) || null : null,
+      categoryRaw: (categoryText ? stripHtmlToExcerpt(categoryText, 60) : null) ||
+        (rawKeywordsCandidates[0]?.slice(0, 60) ?? null),
       keywordsRaw: jsonKeywordsRaw,
       articleSource: host,
       isAudioEnclosure: false,

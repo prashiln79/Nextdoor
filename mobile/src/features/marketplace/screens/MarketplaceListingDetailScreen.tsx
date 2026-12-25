@@ -22,6 +22,7 @@ import {
   AppInput,
   CachedImage,
   EmptyState,
+  ErrorState,
   LoadingSkeleton,
   StatusPill,
   useTheme,
@@ -84,6 +85,22 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
     );
   }
 
+  if (listingQuery.isError) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, justifyContent: 'center' }]}>
+        <ErrorState
+          title="Could not open listing"
+          body={
+            listingQuery.error instanceof Error
+              ? listingQuery.error.message
+              : 'Unable to load listing details right now.'
+          }
+          onRetry={() => void listingQuery.refetch()}
+        />
+      </View>
+    );
+  }
+
   const listing = listingQuery.data;
   if (!listing) {
     return (
@@ -100,7 +117,8 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
   const isSaved = (savedIdsQuery.data ?? []).includes(listing.id);
   const discountPct = getMarketplaceDiscountPercent(listing);
   const expired = isMarketplaceListingExpired(listing);
-  const activePhoto = listing.media[selectedPhotoIdx]?.url ?? listing.media[0]?.url ?? null;
+  const mediaList = listing.media ?? [];
+  const activePhoto = mediaList[selectedPhotoIdx]?.url ?? mediaList[0]?.url ?? null;
 
   const handleToggleSave = async () => {
     if (!guardAction('bookmark', 'MarketplaceListingDetail') || !profile?.id) return;
@@ -186,9 +204,9 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
         )}
       </View>
 
-      {listing.media.length > 1 ? (
+      {mediaList.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {listing.media.map((m, idx) => (
+          {mediaList.map((m, idx) => (
             <Pressable
               key={m.mediaId}
               onPress={() => setSelectedPhotoIdx(idx)}
@@ -228,7 +246,7 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
 
       <Text style={[typography.h2, { color: colors.textPrimary }]}>{listing.title}</Text>
       <Text style={[typography.caption, { color: colors.textSecondary }]}>
-        Posted {formatRelativeTime(listing.createdAt)} in {listing.localitySnapshot.name}
+        Posted {formatRelativeTime(listing.createdAt)} in {listing.localitySnapshot?.name ?? 'Goa'}
         {listing.expiresAt ? ` · Expires ${formatIndianDate(listing.expiresAt)}` : ''}
       </Text>
 
@@ -245,7 +263,7 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
       >
         <Text style={[typography.caption, { color: colors.textSecondary }]}>Seller</Text>
         <Text style={[typography.h3, { color: colors.primary }]}>
-          {listing.sellerSnapshot.displayName}
+          {listing.sellerSnapshot?.displayName ?? 'Neighbour'}
         </Text>
       </Pressable>
 
