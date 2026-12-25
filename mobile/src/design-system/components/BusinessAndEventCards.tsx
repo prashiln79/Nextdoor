@@ -11,6 +11,7 @@ import {
   Drama,
   Droplets,
   GraduationCap,
+  Heart,
   HeartPulse,
   Home,
   MapPin,
@@ -112,52 +113,61 @@ export function BusinessCard({
         style={[
           styles.businessCover,
           {
-            backgroundColor: brand.brandId ? brand.heroStartHex : brand.tintHex,
+            backgroundColor: brand.brandId ? brand.bgHex : colors.primaryLight,
             borderBottomColor: colors.border,
           },
         ]}
       >
         {coverUri ? (
           <CachedImage uri={coverUri} recyclingKey={business.id} style={styles.businessCoverImg} />
-        ) : brand.brandId ? (
-          <View style={styles.businessBrandBanner}>
-            <BusinessBrandLogo theme={brand} size={38} borderRadius={10} />
-            <Text style={[typography.caption, { color: brand.heroTextHex, fontWeight: '800' }]}>
-              {brand.brandName ?? brand.categoryLabel}
-            </Text>
-          </View>
         ) : (
-          <View style={styles.businessBrandBanner}>
-            <CategoryIcon size={22} color={brand.accentHex} />
-            <Text style={[typography.caption, { color: brand.accentHex, fontWeight: '700' }]}>
-              {brand.categoryLabel}
-            </Text>
+          <View style={styles.businessBannerOverlay}>
+            <View
+              style={[
+                styles.businessCategoryTag,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <CategoryIcon size={13} color={colors.primaryDark} />
+              <Text style={[typography.caption, { color: colors.primaryDark, fontWeight: '700' }]}>
+                {brand.brandName ?? brand.categoryLabel}
+              </Text>
+            </View>
           </View>
         )}
       </View>
 
-      <View style={{ padding: spacing.lg }}>
-        <View style={styles.row}>
+      <View style={styles.businessOverlapRow}>
+        <View
+          style={[
+            styles.businessLogoFrame,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.surface,
+            },
+          ]}
+        >
           {logoUri ? (
             <UserAvatar name={business.name} uri={logoUri} size="lg" />
           ) : (
-            <BusinessBrandLogo theme={brand} size={52} />
+            <BusinessBrandLogo theme={brand} size={52} borderRadius={12} />
           )}
-          <View style={{ flex: 1, marginLeft: spacing.md }}>
-            <View style={styles.nameRow}>
-              <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
-                {business.name}
-              </Text>
-              {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
-            </View>
-            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
-              {business.serviceAreaText}
-            </Text>
-            <View style={[styles.chipRow, { marginTop: spacing.xs }]}>
-              <CategoryChip label={business.category.replace(/_/g, ' ')} />
-            </View>
-          </View>
         </View>
+      </View>
+
+      <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.xs }}>
+        <View style={styles.nameRow}>
+          <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+            {business.name}
+          </Text>
+          {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
+        </View>
+        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
+          {business.category.replace(/_/g, ' ')} · {business.serviceAreaText}
+        </Text>
 
         <Text
           style={[typography.bodySmall, { color: colors.textSecondary, marginTop: spacing.sm }]}
@@ -167,10 +177,17 @@ export function BusinessCard({
         </Text>
 
         <View style={[styles.businessFooter, { marginTop: spacing.md }]}>
-          <View style={styles.recCount}>
-            <Award size={15} color={colors.primary} />
-            <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
-              {business.recommendationCount} recommendations
+          <View
+            style={[
+              styles.favePill,
+              {
+                backgroundColor: colors.primaryLight,
+              },
+            ]}
+          >
+            <Heart size={13} color={colors.primary} fill={colors.primary} />
+            <Text style={[typography.label, { color: colors.primaryDark, marginLeft: 5, fontWeight: '700' }]}>
+              {business.recommendationCount} Faves
             </Text>
           </View>
 
@@ -368,20 +385,50 @@ const styles = StyleSheet.create({
   },
   businessCover: {
     width: '100%',
-    height: 98,
+    height: 78,
     borderBottomWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
   },
   businessCoverImg: {
     width: '100%',
     height: '100%',
   },
-  businessBrandBanner: {
+  businessBannerOverlay: {
+    padding: 10,
+  },
+  businessCategoryTag: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  businessOverlapRow: {
+    paddingHorizontal: 16,
+    marginTop: -28,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  businessLogoFrame: {
+    borderRadius: 15,
+    borderWidth: 2,
+    padding: 1,
+    elevation: 2,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+  },
+  favePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   brandLogoFallback: {
     width: 52,
