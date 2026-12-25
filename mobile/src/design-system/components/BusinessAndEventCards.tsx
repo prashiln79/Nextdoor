@@ -250,7 +250,7 @@ export function EventCard({
             styles.eventCover,
             styles.eventPlaceholderBanner,
             {
-              backgroundColor: eventTheme.tintHex,
+              backgroundColor: colors.primaryLight,
               borderBottomColor: colors.border,
             },
           ]}
@@ -261,22 +261,44 @@ export function EventCard({
                 styles.eventDatePill,
                 {
                   backgroundColor: colors.surface,
-                  borderColor: eventTheme.borderHex,
+                  borderColor: colors.border,
                 },
               ]}
             >
-              <Text style={[styles.eventDateMonth, { color: eventTheme.accentHex }]}>
-                {eventTheme.monthShort}
-              </Text>
+              <View style={[styles.eventDateMonthBand, { backgroundColor: colors.primary }]}>
+                <Text style={[styles.eventDateMonth, { color: colors.onPrimary }]}>
+                  {eventTheme.monthShort}
+                </Text>
+              </View>
               <Text style={[styles.eventDateDay, { color: colors.textPrimary }]}>
                 {eventTheme.dayNum}
               </Text>
             </View>
           ) : null}
-          <EventIcon size={30} color={eventTheme.accentHex} strokeWidth={1.9} />
-          <Text style={[typography.label, { color: eventTheme.accentHex, fontWeight: '800' }]}>
-            {eventTheme.categoryLabel}
-          </Text>
+          <View
+            style={[
+              styles.eventIconCircle,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <EventIcon size={26} color={colors.primaryDark} strokeWidth={1.9} />
+          </View>
+          <View
+            style={[
+              styles.eventLabelPill,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
+              {eventTheme.categoryLabel}
+            </Text>
+          </View>
         </View>
       )}
 
@@ -377,29 +399,48 @@ const styles = StyleSheet.create({
   eventPlaceholderBanner: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     position: 'relative',
+  },
+  eventIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventLabelPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   eventDatePill: {
     position: 'absolute',
     top: 10,
     left: 10,
-    minWidth: 42,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    minWidth: 44,
     borderRadius: 10,
     borderWidth: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+  },
+  eventDateMonthBand: {
+    width: '100%',
+    paddingVertical: 2,
     alignItems: 'center',
   },
   eventDateMonth: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
   eventDateDay: {
     fontSize: 15,
     fontWeight: '800',
-    lineHeight: 18,
+    lineHeight: 22,
+    paddingHorizontal: 6,
   },
 });

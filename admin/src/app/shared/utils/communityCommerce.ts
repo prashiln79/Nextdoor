@@ -1376,109 +1376,109 @@ const EVENT_PLACEHOLDER_PALETTES: Record<
     categoryLabel: 'Festivals & Zatras',
     materialIcon: 'celebration',
     lucideIcon: 'Sparkles',
-    bgHex: '#FFF7ED',
-    tintHex: '#FFEDD5',
-    accentHex: '#C2410C',
-    borderHex: '#FED7AA',
-    heroStartHex: '#EA580C',
-    heroEndHex: '#F59E0B',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#E6F4EB',
+    accentHex: '#0D6538',
+    borderHex: '#CFE5D6',
+    heroStartHex: '#F4F8F5',
+    heroEndHex: '#E6F4EB',
+    heroTextHex: '#0D6538',
   },
   cultural: {
     categoryLabel: 'Cultural & Arts',
     materialIcon: 'palette',
     lucideIcon: 'Drama',
-    bgHex: '#FDF2F8',
-    tintHex: '#FCE7F3',
-    accentHex: '#BE185D',
-    borderHex: '#FBCFE8',
-    heroStartHex: '#BE185D',
-    heroEndHex: '#EC4899',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#EAF3ED',
+    accentHex: '#0D6538',
+    borderHex: '#D5E4DA',
+    heroStartHex: '#F6F8F6',
+    heroEndHex: '#E8F2EC',
+    heroTextHex: '#0D6538',
   },
   sports: {
     categoryLabel: 'Sports & Fitness',
     materialIcon: 'sports_soccer',
     lucideIcon: 'Trophy',
-    bgHex: '#ECFDF5',
-    tintHex: '#D1FAE5',
-    accentHex: '#047857',
-    borderHex: '#A7F3D0',
-    heroStartHex: '#047857',
-    heroEndHex: '#10B981',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#E6F4EB',
+    accentHex: '#16834A',
+    borderHex: '#CFE5D6',
+    heroStartHex: '#F3F8F4',
+    heroEndHex: '#E3F2E8',
+    heroTextHex: '#0D6538',
   },
   workshops: {
     categoryLabel: 'Workshops & Talks',
     materialIcon: 'handyman',
     lucideIcon: 'Wrench',
-    bgHex: '#FEFCE8',
-    tintHex: '#FEF9C3',
-    accentHex: '#A16207',
-    borderHex: '#FDE047',
-    heroStartHex: '#CA8A04',
-    heroEndHex: '#EAB308',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#EDF4EF',
+    accentHex: '#0D6538',
+    borderHex: '#D9E5DD',
+    heroStartHex: '#F6F8F6',
+    heroEndHex: '#EAEFE9',
+    heroTextHex: '#1B241D',
   },
   music: {
     categoryLabel: 'Music & Live Shows',
     materialIcon: 'music_note',
     lucideIcon: 'Music2',
-    bgHex: '#F5F3FF',
-    tintHex: '#EDE9FE',
-    accentHex: '#6D28D9',
-    borderHex: '#DDD6FE',
-    heroStartHex: '#6D28D9',
-    heroEndHex: '#8B5CF6',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#E6F4EB',
+    accentHex: '#0D6538',
+    borderHex: '#CFE5D6',
+    heroStartHex: '#F4F8F5',
+    heroEndHex: '#E4F1E8',
+    heroTextHex: '#0D6538',
   },
   community_meetings: {
     categoryLabel: 'Community Meeting',
     materialIcon: 'groups',
     lucideIcon: 'Users',
-    bgHex: '#EFF6FF',
-    tintHex: '#DBEAFE',
-    accentHex: '#1D4ED8',
-    borderHex: '#BFDBFE',
-    heroStartHex: '#1D4ED8',
-    heroEndHex: '#3B82F6',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#E6F4EB',
+    accentHex: '#0D6538',
+    borderHex: '#CFE5D6',
+    heroStartHex: '#F5F8F6',
+    heroEndHex: '#E6F4EB',
+    heroTextHex: '#0D6538',
   },
   religious_social: {
     categoryLabel: 'Feasts & Heritage',
     materialIcon: 'auto_awesome',
     lucideIcon: 'Church',
-    bgHex: '#FFFBEB',
-    tintHex: '#FEF3C7',
-    accentHex: '#B45309',
-    borderHex: '#FDE68A',
-    heroStartHex: '#B45309',
-    heroEndHex: '#D97706',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#ECF4EE',
+    accentHex: '#0D6538',
+    borderHex: '#D5E5DA',
+    heroStartHex: '#F6F8F6',
+    heroEndHex: '#E9F3EC',
+    heroTextHex: '#0D6538',
   },
   educational: {
     categoryLabel: 'Education & Campus',
     materialIcon: 'school',
     lucideIcon: 'GraduationCap',
-    bgHex: '#ECFEFF',
-    tintHex: '#CFFAFE',
-    accentHex: '#0E7490',
-    borderHex: '#A5F3FC',
-    heroStartHex: '#0E7490',
-    heroEndHex: '#06B6D4',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#EBF4EE',
+    accentHex: '#0D6538',
+    borderHex: '#D5E5DA',
+    heroStartHex: '#F5F8F6',
+    heroEndHex: '#E8F3EC',
+    heroTextHex: '#0D6538',
   },
   default: {
     categoryLabel: 'Community Event',
     materialIcon: 'event',
     lucideIcon: 'CalendarDays',
-    bgHex: '#F0FDF4',
-    tintHex: '#DCFCE7',
-    accentHex: '#15803D',
-    borderHex: '#BBF7D0',
-    heroStartHex: '#15803D',
-    heroEndHex: '#22C55E',
-    heroTextHex: '#FFFFFF',
+    bgHex: '#F6F8F6',
+    tintHex: '#E6F4EB',
+    accentHex: '#0D6538',
+    borderHex: '#CFE5D6',
+    heroStartHex: '#F6F8F6',
+    heroEndHex: '#E6F4EB',
+    heroTextHex: '#0D6538',
   },
 };
 
@@ -1580,6 +1580,26 @@ export interface PublicAgencyPlaceholderTheme {
   heroTextHex: string;
 }
 
+const AGENCY_GREEN_PALETTE = {
+  bgHex: '#F6F8F6',
+  tintHex: '#E6F4EB',
+  accentHex: '#0D6538',
+  borderHex: '#CFE5D6',
+  heroStartHex: '#F6F8F6',
+  heroEndHex: '#E6F4EB',
+  heroTextHex: '#0D6538',
+} as const;
+
+const AGENCY_SAGE_PALETTE = {
+  bgHex: '#F6F8F6',
+  tintHex: '#EAF3ED',
+  accentHex: '#0D6538',
+  borderHex: '#D5E4DA',
+  heroStartHex: '#F4F8F5',
+  heroEndHex: '#EAEFE9',
+  heroTextHex: '#1B241D',
+} as const;
+
 export function getPublicAgencyPlaceholderTheme(
   sourceType?: string | null,
   name?: string | null,
@@ -1589,141 +1609,31 @@ export function getPublicAgencyPlaceholderTheme(
   const initials = getBusinessInitials(name || 'Goa Govt');
 
   if (hay.includes('police')) {
-    return {
-      initials: 'GP',
-      departmentLabel: 'Law & Civic Safety',
-      materialIcon: 'local_police',
-      bgHex: '#EFF6FF',
-      tintHex: '#DBEAFE',
-      accentHex: '#1E3A8A',
-      borderHex: '#93C5FD',
-      heroStartHex: '#1E3A8A',
-      heroEndHex: '#1D4ED8',
-      heroTextHex: '#FEF08A',
-    };
+    return { initials: 'GP', departmentLabel: 'Law & Civic Safety', materialIcon: 'local_police', ...AGENCY_GREEN_PALETTE };
   }
   if (hay.includes('electricity')) {
-    return {
-      initials: 'GED',
-      departmentLabel: 'Power & Electricity',
-      materialIcon: 'bolt',
-      bgHex: '#FEFCE8',
-      tintHex: '#FEF3C7',
-      accentHex: '#B45309',
-      borderHex: '#FCD34D',
-      heroStartHex: '#B45309',
-      heroEndHex: '#F59E0B',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials: 'GED', departmentLabel: 'Power & Electricity', materialIcon: 'bolt', ...AGENCY_SAGE_PALETTE };
   }
   if (hay.includes('wrd') || hay.includes('water resources')) {
-    return {
-      initials: 'WRD',
-      departmentLabel: 'Water Resources',
-      materialIcon: 'water_drop',
-      bgHex: '#ECFEFF',
-      tintHex: '#CFFAFE',
-      accentHex: '#0E7490',
-      borderHex: '#67E8F9',
-      heroStartHex: '#0E7490',
-      heroEndHex: '#0284C7',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials: 'WRD', departmentLabel: 'Water Resources', materialIcon: 'water_drop', ...AGENCY_GREEN_PALETTE };
   }
   if (hay.includes('pwd') || hay.includes('public works')) {
-    return {
-      initials: 'PWD',
-      departmentLabel: 'Roads & Public Works',
-      materialIcon: 'engineering',
-      bgHex: '#FFF7ED',
-      tintHex: '#FFEDD5',
-      accentHex: '#C2410C',
-      borderHex: '#FDBA74',
-      heroStartHex: '#9A3412',
-      heroEndHex: '#EA580C',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials: 'PWD', departmentLabel: 'Roads & Public Works', materialIcon: 'engineering', ...AGENCY_SAGE_PALETTE };
   }
   if (hay.includes('tourism')) {
-    return {
-      initials: 'GT',
-      departmentLabel: 'Goa Tourism',
-      materialIcon: 'beach_access',
-      bgHex: '#F0FDFA',
-      tintHex: '#CCFBF1',
-      accentHex: '#0F766E',
-      borderHex: '#5EEAD4',
-      heroStartHex: '#0F766E',
-      heroEndHex: '#14B8A6',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials: 'GT', departmentLabel: 'Goa Tourism', materialIcon: 'beach_access', ...AGENCY_GREEN_PALETTE };
   }
   if (hay.includes('electoral') || hay.includes('ceo')) {
-    return {
-      initials: 'CEO',
-      departmentLabel: 'Electoral Office',
-      materialIcon: 'how_to_vote',
-      bgHex: '#EEF2FF',
-      tintHex: '#E0E7FF',
-      accentHex: '#3730A3',
-      borderHex: '#A5B4FC',
-      heroStartHex: '#312E81',
-      heroEndHex: '#4F46E5',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials: 'CEO', departmentLabel: 'Electoral Office', materialIcon: 'how_to_vote', ...AGENCY_SAGE_PALETTE };
   }
   if (hay.includes('district_administration') || hay.includes('collectorate')) {
-    return {
-      initials,
-      departmentLabel: 'District Administration',
-      materialIcon: 'location_city',
-      bgHex: '#EFF6FF',
-      tintHex: '#DBEAFE',
-      accentHex: '#1D4ED8',
-      borderHex: '#93C5FD',
-      heroStartHex: '#1E40AF',
-      heroEndHex: '#2563EB',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials, departmentLabel: 'District Administration', materialIcon: 'location_city', ...AGENCY_GREEN_PALETTE };
   }
   if (hay.includes('news_publisher')) {
-    return {
-      initials,
-      departmentLabel: 'Verified Press Source',
-      materialIcon: 'newspaper',
-      bgHex: '#F8FAFC',
-      tintHex: '#E2E8F0',
-      accentHex: '#0F172A',
-      borderHex: '#CBD5E1',
-      heroStartHex: '#1E293B',
-      heroEndHex: '#334155',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials, departmentLabel: 'Verified Press Source', materialIcon: 'newspaper', ...AGENCY_SAGE_PALETTE };
   }
   if (hay.includes('weather')) {
-    return {
-      initials,
-      departmentLabel: 'Weather Advisory',
-      materialIcon: 'thunderstorm',
-      bgHex: '#ECFEFF',
-      tintHex: '#E0F2FE',
-      accentHex: '#0369A1',
-      borderHex: '#7DD3FC',
-      heroStartHex: '#0369A1',
-      heroEndHex: '#0EA5E9',
-      heroTextHex: '#FFFFFF',
-    };
+    return { initials, departmentLabel: 'Weather Advisory', materialIcon: 'thunderstorm', ...AGENCY_GREEN_PALETTE };
   }
-  return {
-    initials,
-    departmentLabel: 'Official Govt Portal',
-    materialIcon: 'account_balance',
-    bgHex: '#ECFDF5',
-    tintHex: '#D1FAE5',
-    accentHex: '#065F46',
-    borderHex: '#6EE7B7',
-    heroStartHex: '#065F46',
-    heroEndHex: '#047857',
-    heroTextHex: '#FEF3C7',
-  };
+  return { initials, departmentLabel: 'Official Govt Portal', materialIcon: 'account_balance', ...AGENCY_GREEN_PALETTE };
 }
