@@ -18,6 +18,7 @@ import {
   Droplets,
   Flag,
   Globe,
+  Heart,
   HeartPulse,
   Home,
   MapPin,
@@ -332,36 +333,49 @@ export function BusinessDetailScreen(): React.JSX.Element {
         <View
           style={[
             styles.coverWrap,
-            { backgroundColor: brandTheme.brandId ? brandTheme.heroStartHex : brandTheme.tintHex },
+            {
+              backgroundColor: brandTheme.brandId ? brandTheme.bgHex : colors.primaryLight,
+              borderBottomColor: colors.border,
+            },
           ]}
         >
           {coverUri ? (
             <CachedImage uri={coverUri} style={styles.cover} />
-          ) : brandTheme.brandId ? (
-            <View style={styles.brandHeroCover}>
-              <BusinessBrandLogo theme={brandTheme} size={50} />
-              <Text style={[typography.label, { color: brandTheme.heroTextHex }]}>
-                {brandTheme.brandName} · Goa Connect Local Fave
-              </Text>
-            </View>
           ) : (
             <View style={styles.brandHeroCover}>
-              <CategoryIcon size={34} color={brandTheme.accentHex} />
-              <Text style={[typography.label, { color: brandTheme.accentHex }]}>
-                {brandTheme.categoryLabel} · Goa Connect Local Fave
-              </Text>
+              <View
+                style={[
+                  styles.heroCategoryPill,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <CategoryIcon size={14} color={colors.primaryDark} />
+                <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
+                  {brandTheme.brandName ?? brandTheme.categoryLabel}
+                </Text>
+              </View>
             </View>
           )}
         </View>
 
-        <View style={{ padding: spacing.lg, gap: spacing.md }}>
-          <View style={styles.headerRow}>
+        <View style={styles.detailOverlapRow}>
+          <View
+            style={[
+              styles.detailLogoFrame,
+              { backgroundColor: colors.surface, borderColor: colors.surface },
+            ]}
+          >
             {logoUri ? (
-              <UserAvatar name={business.name} uri={logoUri} size="lg" />
+              <UserAvatar name={business.name} uri={logoUri} size="xl" />
             ) : (
-              <BusinessBrandLogo theme={brandTheme} size={54} />
+              <BusinessBrandLogo theme={brandTheme} size={64} borderRadius={14} />
             )}
-            <View style={{ flex: 1, marginLeft: spacing.md }}>
+          </View>
+        </View>
+
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.xs, gap: spacing.md }}>
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
               <View style={styles.badgeRow}>
                 <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]}>
                   {business.name}
@@ -391,9 +405,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
             </View>
           </View>
 
-          <View style={styles.faveRow}>
-            <Award size={18} color={colors.primary} />
-            <Text style={[typography.h3, { color: colors.primaryDark }]}>
+          <View style={[styles.faveRow, { backgroundColor: colors.primaryLight }]}>
+            <Heart size={16} color={colors.primary} fill={colors.primary} />
+            <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
               {business.recommendationCount} Neighbour Faves
             </Text>
           </View>
@@ -710,21 +724,52 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  coverWrap: { width: '100%', height: 170, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  cover: { width: '100%', height: 170 },
-  brandHeroCover: { alignItems: 'center', justifyContent: 'center', gap: 6 },
-  brandLogoBadge: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+  coverWrap: {
+    width: '100%',
+    height: 132,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    overflow: 'hidden',
   },
-  brandLogoText: { fontSize: 19, fontWeight: '800', letterSpacing: 0.5 },
+  cover: { width: '100%', height: 132 },
+  brandHeroCover: { padding: 12 },
+  heroCategoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  detailOverlapRow: {
+    paddingHorizontal: 16,
+    marginTop: -34,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  detailLogoFrame: {
+    borderRadius: 18,
+    borderWidth: 3,
+    padding: 1,
+    elevation: 2,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+  },
   headerRow: { flexDirection: 'row', alignItems: 'center' },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  faveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  faveRow: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
   actionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   infoBox: { borderWidth: 1 },
   infoLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
