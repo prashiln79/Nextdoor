@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
+  AgencyPlaceholderBadgeComponent,
   BusinessBrandLogoComponent,
   EventCoverPlaceholderComponent,
   getBusinessBrandTheme,
@@ -31,6 +32,7 @@ import {
     CommonModule,
     FormsModule,
     RouterLink,
+    AgencyPlaceholderBadgeComponent,
     BusinessBrandLogoComponent,
     EventCoverPlaceholderComponent,
   ],
@@ -102,9 +104,18 @@ import {
         <div class="card stack">
           <h2 class="sub">Public Agencies ({{ matchedAgencies().length }})</h2>
           @for (ag of matchedAgencies(); track ag.id) {
-            <a routerLink="/public-agencies" class="result-row">
-              <strong>{{ ag.name }}</strong>
-              <span class="muted small">{{ ag.description }}</span>
+            <a routerLink="/public-agencies" class="result-row result-row-media">
+              <app-agency-placeholder-badge
+                [sourceType]="ag.sourceType"
+                [name]="ag.name"
+                [agencyId]="ag.id"
+                mode="thumb"
+                [size]="42"
+              />
+              <div class="event-meta">
+                <strong>{{ ag.name }}</strong>
+                <span class="muted small">{{ ag.description }}</span>
+              </div>
             </a>
           }
         </div>

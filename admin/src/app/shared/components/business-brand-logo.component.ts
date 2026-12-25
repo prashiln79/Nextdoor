@@ -6,7 +6,23 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (theme().svgShapes; as shapes) {
+    @if (theme().brandAssetPath; as assetPath) {
+      <div
+        class="brand-png-box"
+        [style.width.px]="size()"
+        [style.height.px]="size()"
+        [style.borderRadius.px]="radius()"
+        [style.borderColor]="theme().borderHex"
+        [style.padding.px]="pngPadding()"
+      >
+        <img
+          [src]="assetPath"
+          [alt]="theme().brandName || theme().categoryLabel"
+          class="brand-png-img"
+          loading="lazy"
+        />
+      </div>
+    } @else if (theme().svgShapes; as shapes) {
       <div
         class="brand-svg-box"
         [style.width.px]="size()"
@@ -97,6 +113,22 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
         display: inline-flex;
         flex-shrink: 0;
       }
+      .brand-png-box {
+        background: #ffffff;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid transparent;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .brand-png-img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
       .brand-svg-box {
         overflow: hidden;
         border: 1px solid transparent;
@@ -123,6 +155,10 @@ export class BusinessBrandLogoComponent {
 
   protected radius(): number {
     return Math.round(this.size() * 0.25);
+  }
+
+  protected pngPadding(): number {
+    return Math.max(3, Math.round(this.size() * 0.08));
   }
 
   protected fontSize(): number {

@@ -14,6 +14,7 @@ import {
   getBusinessInitials,
   getEventPlaceholderTheme,
   getMarketplaceDiscountPercent,
+  getPublicAgencyPlaceholderTheme,
   isBusinessVerified,
   isDiscountedListing,
   isMarketplaceListingExpired,
@@ -338,14 +339,17 @@ assert.equal(resolveBusinessLogoUrl({ logoUrl: 'https://cdn.example.com/logo.png
 const dominosTheme = getBusinessBrandTheme('restaurants', 'Dominoz Panaji');
 assert.equal(dominosTheme.brandId, 'dominos');
 assert.equal(dominosTheme.brandName, "Domino's Pizza");
+assert.equal(dominosTheme.brandAssetPath, 'brands/dominos.png');
 assert.ok((dominosTheme.svgShapes?.length ?? 0) >= 4);
 
 const dominosApostrophe = getBusinessBrandTheme('restaurants', "Domino's Pizza Margao");
 assert.equal(dominosApostrophe.brandId, 'dominos');
+assert.equal(dominosApostrophe.brandAssetPath, 'brands/dominos.png');
 
 const kfcTheme = getBusinessBrandTheme('restaurants', 'KFC Porvorim');
 assert.equal(kfcTheme.brandId, 'kfc');
 assert.equal(kfcTheme.brandName, 'KFC');
+assert.equal(kfcTheme.brandAssetPath, 'brands/kfc.png');
 assert.ok((kfcTheme.svgShapes?.length ?? 0) >= 4);
 
 const mcdTheme = getBusinessBrandTheme('restaurants', "McDonald's Mapusa");
@@ -369,4 +373,12 @@ assert.equal(fallbackInferredEvent.materialIcon, 'celebration');
 assert.equal(resolveEventCoverUrl({ coverUrl: '', featuredImageUrl: null }), null);
 assert.equal(resolveEventCoverUrl({ coverUrl: 'https://cdn.example.com/ev.jpg' }), 'https://cdn.example.com/ev.jpg');
 
-console.log('PASS 6: Business & event cover placeholders and famous brand vector icons verified');
+// Public Agency Placeholder Theme
+const policeTheme = getPublicAgencyPlaceholderTheme('police', 'Goa Police Citizen Portal', 'src_goa_police');
+assert.equal(policeTheme.initials, 'GP');
+assert.equal(policeTheme.materialIcon, 'local_police');
+const gedTheme = getPublicAgencyPlaceholderTheme('electricity_department', 'Goa Electricity Department', 'src_goa_electricity');
+assert.equal(gedTheme.initials, 'GED');
+assert.equal(gedTheme.materialIcon, 'bolt');
+
+console.log('PASS 6: Business, event & public agency placeholders and famous brand icons verified');

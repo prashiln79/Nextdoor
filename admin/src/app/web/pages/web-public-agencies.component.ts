@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
+import { AgencyPlaceholderBadgeComponent } from '../../shared';
 import { WebCommunityService } from '../services/web-community.service';
 import { WebDataService, type WebNewsItem } from '../services/web-data.service';
 
@@ -10,7 +11,7 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
   selector: 'app-web-public-agencies',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, AgencyPlaceholderBadgeComponent],
   template: `
     <div class="flex flex-col gap-4 max-w-6xl">
       <div>
@@ -39,21 +40,30 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
 
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         @for (agency of filteredAgencies(); track agency.id) {
-          <article class="p-4 rounded-2xl border border-[var(--gc-border)] bg-white flex flex-col gap-2">
-            <div class="flex items-center justify-between gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
-                {{ formatLabel(agency.sourceType) }}
-              </span>
-              @if (agency.verified) {
-                <span class="text-[11px] font-semibold text-[#0d6538]">Official Source</span>
-              }
-            </div>
-            <h2 class="m-0 text-base font-bold">{{ agency.name }}</h2>
-            <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ agency.description }}</p>
-            <div class="mt-auto pt-2 flex items-center justify-between">
-              <a [href]="agency.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-[var(--gc-primary)] no-underline">
-                Official website ↗
-              </a>
+          <article class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden flex flex-col">
+            <app-agency-placeholder-badge
+              [sourceType]="agency.sourceType"
+              [name]="agency.name"
+              [agencyId]="agency.id"
+              mode="banner"
+              [bannerHeight]="78"
+            />
+            <div class="p-4 flex flex-col gap-2 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)]">
+                  {{ formatLabel(agency.sourceType) }}
+                </span>
+                @if (agency.verified) {
+                  <span class="text-[11px] font-semibold text-[#0d6538]">Official Source</span>
+                }
+              </div>
+              <h2 class="m-0 text-base font-bold">{{ agency.name }}</h2>
+              <p class="m-0 text-xs text-[#374151] leading-relaxed">{{ agency.description }}</p>
+              <div class="mt-auto pt-2 flex items-center justify-between">
+                <a [href]="agency.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-[var(--gc-primary)] no-underline">
+                  Official website ↗
+                </a>
+              </div>
             </div>
           </article>
         }
