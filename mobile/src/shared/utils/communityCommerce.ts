@@ -451,3 +451,885 @@ export function buildBusinessDiscoverySections(
     };
   }).filter((section) => section.businesses.length > 0);
 }
+
+export type BrandSvgPrimitive =
+  | {
+      kind: 'rect';
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      rx?: number;
+      fill: string;
+      stroke?: string;
+      strokeWidth?: number;
+    }
+  | {
+      kind: 'circle';
+      cx: number;
+      cy: number;
+      r: number;
+      fill: string;
+      stroke?: string;
+      strokeWidth?: number;
+    }
+  | {
+      kind: 'path';
+      d: string;
+      fill?: string;
+      stroke?: string;
+      strokeWidth?: number;
+      strokeLinecap?: 'round' | 'butt' | 'square';
+      strokeLinejoin?: 'round' | 'miter' | 'bevel';
+    }
+  | {
+      kind: 'polygon';
+      points: string;
+      fill: string;
+      stroke?: string;
+      strokeWidth?: number;
+    }
+  | {
+      kind: 'text';
+      x: number;
+      y: number;
+      content: string;
+      fill: string;
+      fontSize: number;
+      fontWeight?: '700' | '800' | '900';
+      letterSpacing?: number;
+      textAnchor?: 'start' | 'middle' | 'end';
+    };
+
+export interface BusinessBrandTheme {
+  initials: string;
+  bgHex: string;
+  tintHex: string;
+  accentHex: string;
+  borderHex: string;
+  materialIcon: string;
+  categoryLabel: string;
+  brandId: string | null;
+  brandName: string | null;
+  heroStartHex: string;
+  heroEndHex: string;
+  heroTextHex: string;
+  svgShapes: BrandSvgPrimitive[] | null;
+}
+
+interface FamousBrandPreset {
+  id: string;
+  brandName: string;
+  aliases: string[];
+  bgHex: string;
+  tintHex: string;
+  accentHex: string;
+  borderHex: string;
+  heroStartHex: string;
+  heroEndHex: string;
+  heroTextHex: string;
+  materialIcon: string;
+  svgShapes: BrandSvgPrimitive[];
+}
+
+function makeWordmarkBadge(
+  bg: string,
+  accent: string,
+  label: string,
+  fontSize: number,
+  topBand?: string,
+  sub?: string
+): BrandSvgPrimitive[] {
+  const shapes: BrandSvgPrimitive[] = [
+    { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: bg },
+  ];
+  if (topBand) {
+    shapes.push({ kind: 'rect', x: 0, y: 0, width: 64, height: 14, fill: topBand });
+  }
+  shapes.push({
+    kind: 'rect',
+    x: 6,
+    y: sub ? 18 : 20,
+    width: 52,
+    height: sub ? 28 : 24,
+    rx: 8,
+    fill: accent,
+  });
+  shapes.push({
+    kind: 'text',
+    x: 32,
+    y: sub ? 34 : 37,
+    content: label,
+    fill: '#FFFFFF',
+    fontSize,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    textAnchor: 'middle',
+  });
+  if (sub) {
+    shapes.push({
+      kind: 'text',
+      x: 32,
+      y: 43,
+      content: sub,
+      fill: '#FDE68A',
+      fontSize: 7.5,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      textAnchor: 'middle',
+    });
+  }
+  return shapes;
+}
+
+const FAMOUS_BRAND_PRESETS: FamousBrandPreset[] = [
+  {
+    id: 'dominos',
+    brandName: "Domino's Pizza",
+    aliases: ['dominos', 'dominoz', 'domino s', 'domino pizza', 'dominos pizza', 'dominoz pizza'],
+    bgHex: '#EFF6FF',
+    tintHex: '#006491',
+    accentHex: '#006491',
+    borderHex: '#93C5FD',
+    heroStartHex: '#006491',
+    heroEndHex: '#E31837',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_pizza',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#F8FAFC' },
+      { kind: 'polygon', points: '32,7 55,30 40,45 17,22', fill: '#E31837', stroke: '#FFFFFF', strokeWidth: 2 },
+      { kind: 'polygon', points: '17,22 40,45 27,58 4,35', fill: '#006491', stroke: '#FFFFFF', strokeWidth: 2 },
+      { kind: 'circle', cx: 36, cy: 26, r: 3.4, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 18, cy: 36, r: 3.1, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 26, cy: 44, r: 3.1, fill: '#FFFFFF' },
+    ],
+  },
+  {
+    id: 'kfc',
+    brandName: 'KFC',
+    aliases: ['kfc', 'kentucky fried chicken'],
+    bgHex: '#FEF2F2',
+    tintHex: '#E4002B',
+    accentHex: '#E4002B',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#B91C1C',
+    heroEndHex: '#E4002B',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'fastfood',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#FFFFFF' },
+      { kind: 'rect', x: 6, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
+      { kind: 'rect', x: 26, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
+      { kind: 'rect', x: 46, y: 4, width: 12, height: 56, rx: 3, fill: '#E4002B' },
+      { kind: 'rect', x: 6, y: 20, width: 52, height: 24, rx: 6, fill: '#111827', stroke: '#FFFFFF', strokeWidth: 2 },
+      { kind: 'text', x: 32, y: 38, content: 'KFC', fill: '#FFFFFF', fontSize: 17, fontWeight: '900', letterSpacing: 0.8, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'mcdonalds',
+    brandName: "McDonald's",
+    aliases: ['mcdonalds', 'mcdonald', 'mc donalds', 'mc donald'],
+    bgHex: '#FEF2F2',
+    tintHex: '#DA291C',
+    accentHex: '#DA291C',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#B91C1C',
+    heroEndHex: '#DA291C',
+    heroTextHex: '#FFC72C',
+    materialIcon: 'lunch_dining',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#DA291C' },
+      {
+        kind: 'path',
+        d: 'M 14 48 C 14 19, 25 14, 32 36 C 39 14, 50 19, 50 48',
+        fill: 'none',
+        stroke: '#FFC72C',
+        strokeWidth: 6.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      },
+    ],
+  },
+  {
+    id: 'pizzahut',
+    brandName: 'Pizza Hut',
+    aliases: ['pizza hut', 'pizzahut'],
+    bgHex: '#FFF1F2',
+    tintHex: '#EE3124',
+    accentHex: '#EE3124',
+    borderHex: '#FDA4AF',
+    heroStartHex: '#111827',
+    heroEndHex: '#EE3124',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_pizza',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#111827' },
+      { kind: 'polygon', points: '32,12 52,27 45,30 19,30 12,27', fill: '#EE3124' },
+      { kind: 'polygon', points: '9,31 55,31 52,35 12,35', fill: '#EE3124' },
+      { kind: 'text', x: 32, y: 50, content: 'HUT', fill: '#FFFFFF', fontSize: 13, fontWeight: '900', letterSpacing: 1, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'burgerking',
+    brandName: 'Burger King',
+    aliases: ['burger king', 'burgerking'],
+    bgHex: '#FFFBEB',
+    tintHex: '#D62300',
+    accentHex: '#D62300',
+    borderHex: '#FCD34D',
+    heroStartHex: '#FF8732',
+    heroEndHex: '#D62300',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'lunch_dining',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#FFF7ED' },
+      { kind: 'path', d: 'M 14 23 C 14 11, 50 11, 50 23 Z', fill: '#FF8732' },
+      { kind: 'text', x: 32, y: 39, content: 'BK', fill: '#D62300', fontSize: 19, fontWeight: '900', letterSpacing: 0.6, textAnchor: 'middle' },
+      { kind: 'rect', x: 14, y: 43, width: 36, height: 9, rx: 4.5, fill: '#FF8732' },
+    ],
+  },
+  {
+    id: 'subway',
+    brandName: 'Subway',
+    aliases: ['subway'],
+    bgHex: '#ECFDF5',
+    tintHex: '#008C15',
+    accentHex: '#008C15',
+    borderHex: '#86EFAC',
+    heroStartHex: '#005A1E',
+    heroEndHex: '#008C15',
+    heroTextHex: '#FFC600',
+    materialIcon: 'fastfood',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#008C15' },
+      { kind: 'polygon', points: '10,20 22,12 22,17 50,17 50,23 22,23 22,28', fill: '#FFC600' },
+      { kind: 'text', x: 32, y: 39, content: 'SUB', fill: '#FFFFFF', fontSize: 15, fontWeight: '900', letterSpacing: 0.8, textAnchor: 'middle' },
+      { kind: 'polygon', points: '54,47 42,39 42,44 14,44 14,50 42,50 42,55', fill: '#FFFFFF' },
+    ],
+  },
+  {
+    id: 'starbucks',
+    brandName: 'Starbucks',
+    aliases: ['starbucks'],
+    bgHex: '#ECFDF5',
+    tintHex: '#00704A',
+    accentHex: '#00704A',
+    borderHex: '#6EE7B7',
+    heroStartHex: '#005236',
+    heroEndHex: '#00704A',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#00704A' },
+      { kind: 'circle', cx: 32, cy: 32, r: 22, fill: '#00704A', stroke: '#FFFFFF', strokeWidth: 2.5 },
+      { kind: 'polygon', points: '32,14 36,24 47,24 38,31 41,42 32,35 23,42 26,31 17,24 28,24', fill: '#FFFFFF' },
+    ],
+  },
+  {
+    id: 'ccd',
+    brandName: 'Cafe Coffee Day',
+    aliases: ['cafe coffee day', 'coffee day', 'ccd'],
+    bgHex: '#FFF1F2',
+    tintHex: '#B91C1C',
+    accentHex: '#B91C1C',
+    borderHex: '#FDA4AF',
+    heroStartHex: '#7F1D1D',
+    heroEndHex: '#DC2626',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#B91C1C' },
+      { kind: 'rect', x: 8, y: 8, width: 48, height: 48, rx: 10, fill: '#B91C1C', stroke: '#FFFFFF', strokeWidth: 2.5 },
+      { kind: 'text', x: 32, y: 38, content: 'CCD', fill: '#FFFFFF', fontSize: 16, fontWeight: '900', letterSpacing: 0.6, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'baskinrobbins',
+    brandName: 'Baskin Robbins',
+    aliases: ['baskin robbins', 'baskinrobbins'],
+    bgHex: '#FDF2F8',
+    tintHex: '#DB2777',
+    accentHex: '#DB2777',
+    borderHex: '#F9A8D4',
+    heroStartHex: '#1D4ED8',
+    heroEndHex: '#DB2777',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'icecream',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#FDF2F8' },
+      { kind: 'circle', cx: 32, cy: 32, r: 22, fill: '#DB2777' },
+      { kind: 'circle', cx: 32, cy: 32, r: 17, fill: '#1D4ED8' },
+      { kind: 'text', x: 32, y: 38, content: 'BR', fill: '#FFFFFF', fontSize: 17, fontWeight: '900', letterSpacing: 0.6, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'monginis',
+    brandName: 'Monginis',
+    aliases: ['monginis'],
+    bgHex: '#FDF2F8',
+    tintHex: '#BE185D',
+    accentHex: '#BE185D',
+    borderHex: '#F9A8D4',
+    heroStartHex: '#831843',
+    heroEndHex: '#DB2777',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'cake',
+    svgShapes: makeWordmarkBadge('#FDF2F8', '#BE185D', 'M', 22, '#F59E0B', 'MONGINIS'),
+  },
+  {
+    id: 'amul',
+    brandName: 'Amul',
+    aliases: ['amul', 'amul parlour'],
+    bgHex: '#FEF2F2',
+    tintHex: '#DC2626',
+    accentHex: '#DC2626',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#DC2626',
+    heroEndHex: '#B91C1C',
+    heroTextHex: '#FEF08A',
+    materialIcon: 'icecream',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#DC2626' },
+      { kind: 'rect', x: 7, y: 18, width: 50, height: 28, rx: 9, fill: '#FFFFFF' },
+      { kind: 'text', x: 32, y: 38, content: 'Amul', fill: '#DC2626', fontSize: 16, fontWeight: '900', letterSpacing: 0.2, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'barista',
+    brandName: 'Barista',
+    aliases: ['barista', 'barista coffee'],
+    bgHex: '#FFF7ED',
+    tintHex: '#9A3412',
+    accentHex: '#9A3412',
+    borderHex: '#FED7AA',
+    heroStartHex: '#7C2D12',
+    heroEndHex: '#EA580C',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: makeWordmarkBadge('#FFF7ED', '#9A3412', 'BARISTA', 10.5, '#F97316'),
+  },
+  {
+    id: 'costa',
+    brandName: 'Costa Coffee',
+    aliases: ['costa coffee'],
+    bgHex: '#FFF1F2',
+    tintHex: '#6D1432',
+    accentHex: '#6D1432',
+    borderHex: '#FDA4AF',
+    heroStartHex: '#4C0D22',
+    heroEndHex: '#881337',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: makeWordmarkBadge('#FFF1F2', '#6D1432', 'COSTA', 13, '#9F1239'),
+  },
+  {
+    id: 'krispykreme',
+    brandName: 'Krispy Kreme',
+    aliases: ['krispy kreme', 'krispykreme'],
+    bgHex: '#ECFDF5',
+    tintHex: '#047857',
+    accentHex: '#047857',
+    borderHex: '#6EE7B7',
+    heroStartHex: '#065F46',
+    heroEndHex: '#10B981',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'bakery_dining',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#047857' },
+      { kind: 'circle', cx: 32, cy: 32, r: 19, fill: '#FFFFFF', stroke: '#DC2626', strokeWidth: 3 },
+      { kind: 'circle', cx: 32, cy: 32, r: 7, fill: '#047857' },
+    ],
+  },
+  {
+    id: 'dunkin',
+    brandName: "Dunkin'",
+    aliases: ['dunkin', 'dunkin donuts'],
+    bgHex: '#FFF7ED',
+    tintHex: '#EA580C',
+    accentHex: '#EA580C',
+    borderHex: '#FDBA74',
+    heroStartHex: '#EA580C',
+    heroEndHex: '#DB2777',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: makeWordmarkBadge('#FFF7ED', '#EA580C', 'DD', 20, '#DB2777'),
+  },
+  {
+    id: 'haldirams',
+    brandName: "Haldiram's",
+    aliases: ['haldiram', 'haldirams'],
+    bgHex: '#FEF2F2',
+    tintHex: '#B91C1C',
+    accentHex: '#B91C1C',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#991B1B',
+    heroEndHex: '#DC2626',
+    heroTextHex: '#FEF08A',
+    materialIcon: 'restaurant',
+    svgShapes: makeWordmarkBadge('#FEF2F2', '#B91C1C', 'HR', 18, '#F59E0B', 'HALDIRAMS'),
+  },
+  {
+    id: 'tacobell',
+    brandName: 'Taco Bell',
+    aliases: ['taco bell', 'tacobell'],
+    bgHex: '#F5F3FF',
+    tintHex: '#6D28D9',
+    accentHex: '#6D28D9',
+    borderHex: '#C4B5FD',
+    heroStartHex: '#5B21B6',
+    heroEndHex: '#7C3AED',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'fastfood',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#6D28D9' },
+      { kind: 'path', d: 'M 19 42 C 19 25, 25 17, 32 17 C 39 17, 45 25, 45 42 Z', fill: '#F472B6' },
+      { kind: 'rect', x: 16, y: 42, width: 32, height: 5, rx: 2.5, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 32, cy: 50, r: 4, fill: '#FDE047' },
+    ],
+  },
+  {
+    id: 'wowmomo',
+    brandName: 'Wow! Momo',
+    aliases: ['wow momo', 'wowmomo'],
+    bgHex: '#FFFBEB',
+    tintHex: '#D97706',
+    accentHex: '#B91C1C',
+    borderHex: '#FCD34D',
+    heroStartHex: '#F59E0B',
+    heroEndHex: '#DC2626',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'ramen_dining',
+    svgShapes: makeWordmarkBadge('#FEF3C7', '#DC2626', 'WOW!', 14, '#F59E0B', 'MOMO'),
+  },
+  {
+    id: 'naturals',
+    brandName: 'Natural Ice Cream',
+    aliases: ['natural ice cream', 'naturals ice cream', 'naturals'],
+    bgHex: '#ECFDF5',
+    tintHex: '#15803D',
+    accentHex: '#15803D',
+    borderHex: '#86EFAC',
+    heroStartHex: '#166534',
+    heroEndHex: '#22C55E',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'icecream',
+    svgShapes: makeWordmarkBadge('#ECFDF5', '#15803D', 'NAT', 14, '#22C55E', 'NATURALS'),
+  },
+  {
+    id: 'chaayos',
+    brandName: 'Chaayos',
+    aliases: ['chaayos', 'chai point'],
+    bgHex: '#FFF7ED',
+    tintHex: '#C2410C',
+    accentHex: '#C2410C',
+    borderHex: '#FDBA74',
+    heroStartHex: '#9A3412',
+    heroEndHex: '#EA580C',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_cafe',
+    svgShapes: makeWordmarkBadge('#FFF7ED', '#C2410C', 'CHAI', 13, '#16A34A'),
+  },
+  {
+    id: 'apollopharmacy',
+    brandName: 'Apollo Pharmacy',
+    aliases: ['apollo pharmacy', 'apollopharmacy', 'apollo clinic', 'apollo hospital', 'medplus'],
+    bgHex: '#ECFEFF',
+    tintHex: '#0E7490',
+    accentHex: '#0E7490',
+    borderHex: '#67E8F9',
+    heroStartHex: '#0E7490',
+    heroEndHex: '#0891B2',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_pharmacy',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#0E7490' },
+      { kind: 'rect', x: 26, y: 14, width: 12, height: 36, rx: 3, fill: '#FFFFFF' },
+      { kind: 'rect', x: 14, y: 26, width: 36, height: 12, rx: 3, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 32, cy: 32, r: 4, fill: '#F59E0B' },
+    ],
+  },
+  {
+    id: 'dmart',
+    brandName: 'DMart',
+    aliases: ['dmart', 'd mart'],
+    bgHex: '#ECFDF5',
+    tintHex: '#047857',
+    accentHex: '#047857',
+    borderHex: '#6EE7B7',
+    heroStartHex: '#065F46',
+    heroEndHex: '#047857',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'shopping_cart',
+    svgShapes: makeWordmarkBadge('#ECFDF5', '#047857', 'DMart', 13.5, '#DC2626'),
+  },
+  {
+    id: 'reliance',
+    brandName: 'Reliance / Smart Bazaar',
+    aliases: ['reliance', 'smart bazaar', 'smart point', 'jiomart', 'jio mart'],
+    bgHex: '#EFF6FF',
+    tintHex: '#1D4ED8',
+    accentHex: '#1D4ED8',
+    borderHex: '#93C5FD',
+    heroStartHex: '#1E3A8A',
+    heroEndHex: '#2563EB',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'storefront',
+    svgShapes: makeWordmarkBadge('#EFF6FF', '#1D4ED8', 'SMART', 12, '#DC2626'),
+  },
+  {
+    id: 'lenskart',
+    brandName: 'Lenskart',
+    aliases: ['lenskart'],
+    bgHex: '#ECFEFF',
+    tintHex: '#0891B2',
+    accentHex: '#0F172A',
+    borderHex: '#67E8F9',
+    heroStartHex: '#0F172A',
+    heroEndHex: '#0891B2',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'visibility',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#0F172A' },
+      { kind: 'circle', cx: 21, cy: 32, r: 9, fill: '#0891B2', stroke: '#FFFFFF', strokeWidth: 3 },
+      { kind: 'circle', cx: 43, cy: 32, r: 9, fill: '#0891B2', stroke: '#FFFFFF', strokeWidth: 3 },
+      { kind: 'rect', x: 29, y: 30, width: 6, height: 3, rx: 1.5, fill: '#FFFFFF' },
+    ],
+  },
+  {
+    id: 'decathlon',
+    brandName: 'Decathlon',
+    aliases: ['decathlon'],
+    bgHex: '#EFF6FF',
+    tintHex: '#0082C3',
+    accentHex: '#0082C3',
+    borderHex: '#7DD3FC',
+    heroStartHex: '#0369A1',
+    heroEndHex: '#0082C3',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'sports_soccer',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#0082C3' },
+      { kind: 'rect', x: 10, y: 18, width: 44, height: 28, rx: 6, fill: '#0082C3', stroke: '#FFFFFF', strokeWidth: 2.5 },
+      { kind: 'text', x: 32, y: 38, content: 'DEC', fill: '#FFFFFF', fontSize: 15, fontWeight: '900', letterSpacing: 0.6, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'bata',
+    brandName: 'Bata',
+    aliases: ['bata'],
+    bgHex: '#FEF2F2',
+    tintHex: '#DC2626',
+    accentHex: '#DC2626',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#B91C1C',
+    heroEndHex: '#DC2626',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'storefront',
+    svgShapes: makeWordmarkBadge('#FFFFFF', '#DC2626', 'Bata', 16),
+  },
+  {
+    id: 'tanishq',
+    brandName: 'Tanishq',
+    aliases: ['tanishq'],
+    bgHex: '#FFF1F2',
+    tintHex: '#7F1D1D',
+    accentHex: '#7F1D1D',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#7F1D1D',
+    heroEndHex: '#991B1B',
+    heroTextHex: '#FDE68A',
+    materialIcon: 'diamond',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#7F1D1D' },
+      { kind: 'polygon', points: '32,12 50,28 32,52 14,28', fill: '#F59E0B', stroke: '#FEF3C7', strokeWidth: 2 },
+    ],
+  },
+  {
+    id: 'taj',
+    brandName: 'Taj Hotels',
+    aliases: ['taj hotel', 'taj holiday', 'taj fort', 'vivanta', 'taj resort'],
+    bgHex: '#FFFBEB',
+    tintHex: '#92400E',
+    accentHex: '#92400E',
+    borderHex: '#FCD34D',
+    heroStartHex: '#78350F',
+    heroEndHex: '#B45309',
+    heroTextHex: '#FEF3C7',
+    materialIcon: 'hotel',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#78350F' },
+      { kind: 'path', d: 'M 14 48 L 14 34 C 14 21, 50 21, 50 34 L 50 48 Z', fill: '#F59E0B' },
+      { kind: 'circle', cx: 32, cy: 15, r: 4, fill: '#FDE68A' },
+      { kind: 'text', x: 32, y: 42, content: 'TAJ', fill: '#451A03', fontSize: 13, fontWeight: '900', letterSpacing: 1, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'indianoil',
+    brandName: 'IndianOil',
+    aliases: ['indianoil', 'indian oil'],
+    bgHex: '#FFF7ED',
+    tintHex: '#EA580C',
+    accentHex: '#1E3A8A',
+    borderHex: '#FDBA74',
+    heroStartHex: '#EA580C',
+    heroEndHex: '#1E3A8A',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_gas_station',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#FFFFFF' },
+      { kind: 'circle', cx: 32, cy: 32, r: 22, fill: '#EA580C', stroke: '#1E3A8A', strokeWidth: 4 },
+      { kind: 'rect', x: 12, y: 26, width: 40, height: 12, rx: 3, fill: '#1E3A8A' },
+      { kind: 'text', x: 32, y: 35.5, content: 'IOCL', fill: '#FFFFFF', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.4, textAnchor: 'middle' },
+    ],
+  },
+  {
+    id: 'bpcl',
+    brandName: 'Bharat Petroleum',
+    aliases: ['bharat petroleum', 'bpcl'],
+    bgHex: '#EFF6FF',
+    tintHex: '#1D4ED8',
+    accentHex: '#CA8A04',
+    borderHex: '#93C5FD',
+    heroStartHex: '#1D4ED8',
+    heroEndHex: '#CA8A04',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_gas_station',
+    svgShapes: makeWordmarkBadge('#FACC15', '#1D4ED8', 'BPCL', 13),
+  },
+  {
+    id: 'hpcl',
+    brandName: 'HP Petrol',
+    aliases: ['hpcl', 'hp petrol', 'hindustan petroleum'],
+    bgHex: '#EFF6FF',
+    tintHex: '#1E40AF',
+    accentHex: '#DC2626',
+    borderHex: '#93C5FD',
+    heroStartHex: '#1E40AF',
+    heroEndHex: '#DC2626',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'local_gas_station',
+    svgShapes: makeWordmarkBadge('#1E40AF', '#DC2626', 'HP', 20),
+  },
+  {
+    id: 'mrf',
+    brandName: 'MRF Tyres',
+    aliases: ['mrf'],
+    bgHex: '#FEF2F2',
+    tintHex: '#B91C1C',
+    accentHex: '#B91C1C',
+    borderHex: '#FCA5A5',
+    heroStartHex: '#111827',
+    heroEndHex: '#B91C1C',
+    heroTextHex: '#FFFFFF',
+    materialIcon: 'build',
+    svgShapes: [
+      { kind: 'rect', x: 0, y: 0, width: 64, height: 64, rx: 14, fill: '#111827' },
+      { kind: 'circle', cx: 32, cy: 32, r: 22, fill: '#111827', stroke: '#DC2626', strokeWidth: 4 },
+      { kind: 'text', x: 32, y: 38, content: 'MRF', fill: '#FFFFFF', fontSize: 15, fontWeight: '900', letterSpacing: 0.6, textAnchor: 'middle' },
+    ],
+  },
+];
+
+function normalizeBrandSearchText(name: string): string {
+  return String(name ?? '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function matchFamousBrand(name: string): FamousBrandPreset | null {
+  const normalized = normalizeBrandSearchText(name);
+  if (!normalized) return null;
+  const padded = ` ${normalized} `;
+  for (const preset of FAMOUS_BRAND_PRESETS) {
+    for (const alias of preset.aliases) {
+      if (padded.includes(` ${alias} `)) {
+        return preset;
+      }
+    }
+  }
+  return null;
+}
+
+const BUSINESS_BRAND_PALETTES: Record<
+  BusinessCategory,
+  Omit<
+    BusinessBrandTheme,
+    'initials' | 'brandId' | 'brandName' | 'svgShapes'
+  >
+> = {
+  restaurants: {
+    bgHex: '#FFF7ED',
+    tintHex: '#FFEDD5',
+    accentHex: '#C2410C',
+    borderHex: '#FED7AA',
+    materialIcon: 'restaurant',
+    categoryLabel: 'Restaurants & Cafes',
+    heroStartHex: '#FFF7ED',
+    heroEndHex: '#FED7AA',
+    heroTextHex: '#9A3412',
+  },
+  hotels: {
+    bgHex: '#EEF2FF',
+    tintHex: '#E0E7FF',
+    accentHex: '#3730A3',
+    borderHex: '#C7D2FE',
+    materialIcon: 'hotel',
+    categoryLabel: 'Stays & Hospitality',
+    heroStartHex: '#EEF2FF',
+    heroEndHex: '#C7D2FE',
+    heroTextHex: '#3730A3',
+  },
+  shops: {
+    bgHex: '#ECFDF5',
+    tintHex: '#D1FAE5',
+    accentHex: '#047857',
+    borderHex: '#A7F3D0',
+    materialIcon: 'storefront',
+    categoryLabel: 'Local Shop',
+    heroStartHex: '#ECFDF5',
+    heroEndHex: '#A7F3D0',
+    heroTextHex: '#047857',
+  },
+  electricians: {
+    bgHex: '#FEFCE8',
+    tintHex: '#FEF9C3',
+    accentHex: '#A16207',
+    borderHex: '#FDE047',
+    materialIcon: 'bolt',
+    categoryLabel: 'Electrical Services',
+    heroStartHex: '#FEFCE8',
+    heroEndHex: '#FEF08A',
+    heroTextHex: '#A16207',
+  },
+  plumbers: {
+    bgHex: '#EFF6FF',
+    tintHex: '#DBEAFE',
+    accentHex: '#1D4ED8',
+    borderHex: '#BFDBFE',
+    materialIcon: 'plumbing',
+    categoryLabel: 'Plumbing & Water',
+    heroStartHex: '#EFF6FF',
+    heroEndHex: '#BFDBFE',
+    heroTextHex: '#1D4ED8',
+  },
+  mechanics: {
+    bgHex: '#F3F4F6',
+    tintHex: '#E5E7EB',
+    accentHex: '#374151',
+    borderHex: '#D1D5DB',
+    materialIcon: 'build',
+    categoryLabel: 'Auto & Mechanics',
+    heroStartHex: '#F3F4F6',
+    heroEndHex: '#D1D5DB',
+    heroTextHex: '#374151',
+  },
+  healthcare: {
+    bgHex: '#FEF2F2',
+    tintHex: '#FEE2E2',
+    accentHex: '#B91C1C',
+    borderHex: '#FECACA',
+    materialIcon: 'local_hospital',
+    categoryLabel: 'Health & Clinics',
+    heroStartHex: '#FEF2F2',
+    heroEndHex: '#FECACA',
+    heroTextHex: '#B91C1C',
+  },
+  travel_operators: {
+    bgHex: '#ECFEFF',
+    tintHex: '#CFFAFE',
+    accentHex: '#0E7490',
+    borderHex: '#A5F3FC',
+    materialIcon: 'explore',
+    categoryLabel: 'Travel & Transport',
+    heroStartHex: '#ECFEFF',
+    heroEndHex: '#A5F3FC',
+    heroTextHex: '#0E7490',
+  },
+  local_professionals: {
+    bgHex: '#F5F3FF',
+    tintHex: '#EDE9FE',
+    accentHex: '#6D28D9',
+    borderHex: '#DDD6FE',
+    materialIcon: 'work',
+    categoryLabel: 'Local Professionals',
+    heroStartHex: '#F5F3FF',
+    heroEndHex: '#DDD6FE',
+    heroTextHex: '#6D28D9',
+  },
+  home_services: {
+    bgHex: '#F0FDF4',
+    tintHex: '#DCFCE7',
+    accentHex: '#15803D',
+    borderHex: '#BBF7D0',
+    materialIcon: 'home_repair_service',
+    categoryLabel: 'Home Services',
+    heroStartHex: '#F0FDF4',
+    heroEndHex: '#BBF7D0',
+    heroTextHex: '#15803D',
+  },
+};
+
+export function getBusinessInitials(name: string): string {
+  const parts = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'GC';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+export function getBusinessBrandTheme(
+  category: BusinessCategory | string,
+  name: string
+): BusinessBrandTheme {
+  const key = String(category ?? '')
+    .trim()
+    .toLowerCase() as BusinessCategory;
+  const palette = BUSINESS_BRAND_PALETTES[key] ?? BUSINESS_BRAND_PALETTES.shops;
+  const famous = matchFamousBrand(name);
+  if (famous) {
+    return {
+      initials: getBusinessInitials(name),
+      bgHex: famous.bgHex,
+      tintHex: famous.bgHex,
+      accentHex: famous.accentHex,
+      borderHex: famous.borderHex,
+      materialIcon: famous.materialIcon,
+      categoryLabel: famous.brandName,
+      brandId: famous.id,
+      brandName: famous.brandName,
+      heroStartHex: famous.heroStartHex,
+      heroEndHex: famous.heroEndHex,
+      heroTextHex: famous.heroTextHex,
+      svgShapes: famous.svgShapes,
+    };
+  }
+  return {
+    ...palette,
+    initials: getBusinessInitials(name),
+    brandId: null,
+    brandName: null,
+    svgShapes: null,
+  };
+}
+
+export function resolveBusinessCoverImage(
+  business: Pick<BusinessProfile, 'coverUrl' | 'gallery'>
+): string | null {
+  if (typeof business.coverUrl === 'string' && business.coverUrl.trim()) {
+    return business.coverUrl.trim();
+  }
+  const firstGallery = business.gallery?.find((g) => Boolean(g?.url?.trim()));
+  return firstGallery?.url?.trim() ?? null;
+}
+
+export function resolveBusinessLogoUrl(
+  business: Pick<BusinessProfile, 'logoUrl'>
+): string | null {
+  return typeof business.logoUrl === 'string' && business.logoUrl.trim()
+    ? business.logoUrl.trim()
+    : null;
+}

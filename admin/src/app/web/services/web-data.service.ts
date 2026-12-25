@@ -28,6 +28,7 @@ import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
   isExpiredTimestamp,
+  sanitizeNewsDisplayText,
   type LocalitySnapshot,
   type NewsCategory,
 } from '../../shared';
@@ -446,7 +447,15 @@ export class WebDataService {
 
       const now = Date.now();
       const baseItems = docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<WebNewsItem, 'id'>) }))
+        .map((d) => {
+          const raw = d.data() as Omit<WebNewsItem, 'id'>;
+          return {
+            id: d.id,
+            ...raw,
+            headline: sanitizeNewsDisplayText(raw.headline),
+            excerpt: sanitizeNewsDisplayText(raw.excerpt),
+          };
+        })
         .filter((item) => {
           if (seenIds.has(item.id)) return false;
           if (item.isWithdrawn) return false;
@@ -530,7 +539,13 @@ export class WebDataService {
     const snap = await getDoc(adminDoc(this.firebase.db, 'news', newsId)).catch(() => null);
     if (snap) {
       if (!snap.exists()) return null;
-      const item = { id: snap.id, ...(snap.data() as Omit<WebNewsItem, 'id'>) };
+      const raw = snap.data() as Omit<WebNewsItem, 'id'>;
+      const item: WebNewsItem = {
+        id: snap.id,
+        ...raw,
+        headline: sanitizeNewsDisplayText(raw.headline),
+        excerpt: sanitizeNewsDisplayText(raw.excerpt),
+      };
       if (!isVisibleNews(item)) return null;
       this.store.dispatch(WebCacheActions.cacheNewsDetail({ item, fetchedAt: Date.now() }));
       return item;

@@ -13,12 +13,16 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   BUSINESS_CATEGORIES,
+  BusinessBrandLogoComponent,
   CMS_CONTENT_TYPES,
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
   MARKETPLACE_CONDITIONS,
   MARKETPLACE_CONTACT_PREFERENCES,
   NEWS_CATEGORIES,
+  getBusinessBrandTheme,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
   type BusinessCategory,
   type BusinessProfile,
   type CmsContentType,
@@ -173,6 +177,7 @@ interface MarketplaceJsonPreviewRow {
     MatIconModule,
     MatProgressBarModule,
     MatSnackBarModule,
+    BusinessBrandLogoComponent,
   ],
   template: `
     <div class="header-row">
@@ -734,8 +739,10 @@ interface MarketplaceJsonPreviewRow {
       @for (biz of filteredBusinesses; track biz.id) {
         <div class="row-item">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-            @if (biz.coverUrl || biz.logoUrl) {
-              <img [src]="biz.coverUrl || biz.logoUrl" [alt]="biz.name" class="biz-thumb" />
+            @if (businessThumbUrl(biz); as thumb) {
+              <img [src]="thumb" [alt]="biz.name" class="biz-thumb" />
+            } @else {
+              <app-business-brand-logo [theme]="businessTheme(biz)" [size]="44" />
             }
             <div>
               <strong>{{ biz.name }}</strong>
@@ -1323,6 +1330,14 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   formatCategoryLabel(val: string): string {
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  businessThumbUrl(biz: BusinessProfile): string | null {
+    return resolveBusinessLogoUrl(biz) ?? resolveBusinessCoverImage(biz);
+  }
+
+  businessTheme(biz: BusinessProfile) {
+    return getBusinessBrandTheme(biz.category, biz.name);
   }
 
   applyListFilter(): void {

@@ -265,10 +265,12 @@ export class WebCommunityService {
         ...(d.data() as Omit<WebMarketplaceListing, 'id'>),
       }));
     } catch {
-      const fallback = await getDocs(query(ref, orderBy('createdAt', 'desc'), limit(maxItems)));
+      const fallback = await getDocs(
+        query(ref, where('status', 'in', ['active', 'reserved', 'sold']), limit(maxItems))
+      );
       return fallback.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<WebMarketplaceListing, 'id'>) }))
-        .filter((item) => item.status !== 'removed');
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
     }
   }
 
@@ -312,7 +314,16 @@ export class WebCommunityService {
     const listingRef = doc(adminCollection(this.firebase.db, 'marketplaceListings'));
     const uploadedMedia: MediaAttachment[] = [];
     for (const file of (input.files ?? []).slice(0, 6)) {
-      uploadedMedia.push(await this.uploadImageToR2(file, 'marketplace_image', listingRef.id));
+      const uploaded = await this.uploadImageToR2(file, 'marketplace_image', listingRef.id).catch(
+        (err) => {
+          const msg = err instanceof Error ? err.message : '';
+          if (/unsupported|scope|400/i.test(msg)) {
+            return this.uploadImageToR2(file, 'post_image', listingRef.id);
+          }
+          throw err;
+        }
+      );
+      uploadedMedia.push(uploaded);
     }
 
     const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
@@ -325,7 +336,7 @@ export class WebCommunityService {
         ? Math.round(input.originalPriceInr)
         : null;
 
-    await setDoc(listingRef, {
+    const basePayload = {
       id: listingRef.id,
       sellerId: user.uid,
       sellerSnapshot: {
@@ -342,19 +353,32 @@ export class WebCommunityService {
       description: cleanDesc,
       category: input.isFree ? 'free_items' : input.category,
       priceInr: finalPrice,
-      originalPriceInr: originalPrice,
       isFree: input.isFree,
-      condition: input.condition ?? null,
-      contactPreference: input.contactPreference ?? 'in_app_inquiry',
       media: uploadedMedia,
       localityId: snapshot.id,
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
-      status: 'active',
-      expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
+      status: 'active' as const,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+
+    try {
+      await setDoc(listingRef, {
+        ...basePayload,
+        ...(originalPrice !== null ? { originalPriceInr: originalPrice } : {}),
+        ...(input.condition ? { condition: input.condition } : {}),
+        ...(input.contactPreference ? { contactPreference: input.contactPreference } : {}),
+        expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/permission|insufficient/i.test(msg)) {
+        await setDoc(listingRef, basePayload);
+      } else {
+        throw err;
+      }
+    }
     return listingRef.id;
   }
 
@@ -600,10 +624,12 @@ export class WebCommunityService {
         ...(d.data() as Omit<WebBusinessProfile, 'id'>),
       }));
     } catch {
-      const fallback = await getDocs(query(ref, limit(maxItems)));
+      const fallback = await getDocs(
+        query(ref, where('status', '==', 'active'), limit(maxItems))
+      );
       return fallback.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<WebBusinessProfile, 'id'>) }))
-        .filter((b) => b.status === 'active');
+        .sort((a, b) => (b.recommendationCount ?? 0) - (a.recommendationCount ?? 0));
     }
   }
 
@@ -711,15 +737,33 @@ export class WebCommunityService {
       websiteUrl?: string | null;
       openingHours?: string | null;
       services?: string[];
+      logoFile?: File | null;
+      coverFile?: File | null;
       galleryFiles?: File[];
+      existingLogoUrl?: string | null;
+      existingCoverUrl?: string | null;
       existingGallery?: MediaAttachment[];
     }
-  ): Promise<void> {
+  ): Promise<{
+    logoUrl: string | null;
+    coverUrl: string | null;
+    gallery: MediaAttachment[];
+  }> {
     if (!this.appSettings.featureFlags().businessesEnabled) {
       throw new Error('Local Faves & Businesses feature is disabled.');
     }
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
+
+    let logoUrl = input.existingLogoUrl ?? null;
+    if (input.logoFile) {
+      logoUrl = (await this.uploadImageToR2(input.logoFile, 'business_image', businessId)).url;
+    }
+
+    let coverUrl = input.existingCoverUrl ?? null;
+    if (input.coverFile) {
+      coverUrl = (await this.uploadImageToR2(input.coverFile, 'business_image', businessId)).url;
+    }
 
     const gallery = [...(input.existingGallery ?? [])];
     for (const file of (input.galleryFiles ?? []).slice(0, Math.max(0, 10 - gallery.length))) {
@@ -735,9 +779,13 @@ export class WebCommunityService {
       websiteUrl: input.websiteUrl?.trim() || null,
       openingHours: input.openingHours?.trim() || null,
       services: (input.services ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+      logoUrl,
+      coverUrl,
       gallery,
       updatedAt: Date.now(),
     });
+
+    return { logoUrl, coverUrl, gallery };
   }
 
   async fetchBusinessPrivateContact(businessId: string): Promise<BusinessPrivateContact | null> {

@@ -426,6 +426,38 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.equal(jsonParsed.samples.length, 1);
     assert.equal(jsonParsed.samples[0]?.canonicalUrl, 'https://news.example.com/ponda-water-supply');
 
+    const wpJsonParsed = parseJsonApiFeed({
+      apiUrl: 'https://digitalgoa.com/wp-json/wp/v2/posts?per_page=10&_embed=1',
+      jsonText: JSON.stringify([
+        {
+          id: 901,
+          date_gmt: '2026-12-24T10:15:00',
+          link: 'https://digitalgoa.com/eight-councillors-quit/',
+          title: { rendered: 'Eight councillors aligned with Milind Naik quit BJP' },
+          excerpt: { rendered: '<p>Political development reported in Mormugao municipal council.</p>' },
+          author: 4,
+          _embedded: {
+            author: [{ name: 'Digital Goa Desk' }],
+            'wp:featuredmedia': [{ source_url: 'https://digitalgoa.com/wp-content/uploads/council.jpg' }],
+            'wp:term': [[{ name: 'Politics' }, { name: 'Vasco' }]],
+          },
+        },
+      ]),
+    });
+    assert.equal(wpJsonParsed.errors.length, 0);
+    assert.equal(wpJsonParsed.samples.length, 1);
+    assert.equal(wpJsonParsed.samples[0]?.title, 'Eight councillors aligned with Milind Naik quit BJP');
+    assert.equal(
+      wpJsonParsed.samples[0]?.description,
+      'Political development reported in Mormugao municipal council.'
+    );
+    assert.ok(!wpJsonParsed.samples[0]!.description.includes('[object Object]'));
+    assert.equal(
+      wpJsonParsed.samples[0]?.thumbnailUrl,
+      'https://digitalgoa.com/wp-content/uploads/council.jpg'
+    );
+    assert.equal(wpJsonParsed.samples[0]?.author, 'Digital Goa Desk');
+
     const articleHtml = `
       <html><head>
         <meta property="og:title" content="Goa Coastal Trail Signage Installed in Calangute" />

@@ -27,7 +27,10 @@ import {
   LoadingSkeleton,
   useTheme,
 } from '../../../design-system';
-import { pickSingleImageFromLibrary } from '../../../services/mediaPickerHelpers';
+import {
+  pickMultipleImagesFromLibrary,
+  pickSingleImageFromLibrary,
+} from '../../../services/mediaPickerHelpers';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
@@ -59,6 +62,8 @@ export function BusinessesScreen(): React.JSX.Element {
   const [bizPrivateEmail, setBizPrivateEmail] = useState('');
   const [bizPrivatePhone, setBizPrivatePhone] = useState('');
   const [logoUri, setLogoUri] = useState<string | null>(null);
+  const [coverUri, setCoverUri] = useState<string | null>(null);
+  const [galleryUris, setGalleryUris] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitMsg, setSubmitMsg] = useState('');
 
@@ -122,6 +127,16 @@ export function BusinessesScreen(): React.JSX.Element {
     if (asset) setLogoUri(asset.uri);
   };
 
+  const handlePickCover = async () => {
+    const asset = await pickSingleImageFromLibrary();
+    if (asset) setCoverUri(asset.uri);
+  };
+
+  const handlePickGallery = async () => {
+    const assets = await pickMultipleImagesFromLibrary(6);
+    if (assets.length > 0) setGalleryUris(assets.map((a) => a.uri));
+  };
+
   const handleSubmitBusiness = async () => {
     if (!profile || bizName.trim().length < 2) {
       setSubmitMsg('Enter a business name (2+ characters).');
@@ -148,6 +163,8 @@ export function BusinessesScreen(): React.JSX.Element {
         ownerEmail: bizPrivateEmail,
         ownerPhone: bizPrivatePhone,
         logoUri,
+        coverUri,
+        galleryUris,
       });
       setBizName('');
       setBizDesc('');
@@ -157,6 +174,8 @@ export function BusinessesScreen(): React.JSX.Element {
       setBizPrivateEmail('');
       setBizPrivatePhone('');
       setLogoUri(null);
+      setCoverUri(null);
+      setGalleryUris([]);
       setAddOpen(false);
       setSubmitMsg('Submitted for Admin approval (unverified until approved).');
       void queryClient.invalidateQueries({ queryKey: ['businesses'] });
@@ -308,9 +327,19 @@ export function BusinessesScreen(): React.JSX.Element {
           <AppInput label="Description" value={bizDesc} onChangeText={setBizDesc} multiline />
 
           <AppButton
-            title={logoUri ? 'Logo Selected ✓' : 'Select Logo Image'}
+            title={logoUri ? 'Logo Selected ✓' : 'Select Brand Logo'}
             variant="outline"
             onPress={() => void handlePickLogo()}
+          />
+          <AppButton
+            title={coverUri ? 'Cover Photo Selected ✓' : 'Select Cover Banner'}
+            variant="outline"
+            onPress={() => void handlePickCover()}
+          />
+          <AppButton
+            title={galleryUris.length > 0 ? `Gallery Photos (${galleryUris.length})` : 'Add Gallery Photos'}
+            variant="outline"
+            onPress={() => void handlePickGallery()}
           />
 
           {submitMsg ? (

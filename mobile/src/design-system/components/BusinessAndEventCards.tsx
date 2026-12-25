@@ -1,14 +1,48 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Award, Calendar, MapPin, ThumbsUp } from 'lucide-react-native';
+import {
+  Award,
+  Briefcase,
+  Building2,
+  Calendar,
+  Compass,
+  Droplets,
+  HeartPulse,
+  Home,
+  MapPin,
+  Store,
+  ThumbsUp,
+  Utensils,
+  Wrench,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react-native';
 import {
   formatIndianDateTime,
+  getBusinessBrandTheme,
   isBusinessVerified,
+  resolveBusinessCoverImage,
+  resolveBusinessLogoUrl,
+  type BusinessCategory,
   type BusinessProfile,
   type EventItem,
 } from "../../shared";
+
+const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
+  restaurants: Utensils,
+  hotels: Building2,
+  shops: Store,
+  electricians: Zap,
+  plumbers: Droplets,
+  mechanics: Wrench,
+  healthcare: HeartPulse,
+  travel_operators: Compass,
+  local_professionals: Briefcase,
+  home_services: Home,
+};
 import { useTheme } from '../ThemeContext';
 import { AppButton } from './AppButton';
+import { BusinessBrandLogo } from './BusinessBrandLogo';
 import { CachedImage } from './CachedImage';
 import { CategoryImage } from './CategoryImage';
 import { CategoryChip } from './CategoryChip';
@@ -32,6 +66,10 @@ export function BusinessCard({
   onPressRecommend,
 }: BusinessCardProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const brand = getBusinessBrandTheme(business.category, business.name);
+  const coverUri = resolveBusinessCoverImage(business);
+  const logoUri = resolveBusinessLogoUrl(business);
+  const CategoryIcon = BUSINESS_CATEGORY_ICONS[business.category] ?? Store;
 
   return (
     <Pressable
@@ -43,57 +81,91 @@ export function BusinessCard({
           backgroundColor: colors.surface,
           borderColor: colors.border,
           borderRadius: radii.card,
-          padding: spacing.lg,
+          overflow: 'hidden',
         },
       ]}
     >
-      <View style={styles.row}>
-        <UserAvatar name={business.name} uri={business.logoUrl} size="lg" />
-        <View style={{ flex: 1, marginLeft: spacing.md }}>
-          <View style={styles.nameRow}>
-            <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
-              {business.name}
+      <View
+        style={[
+          styles.businessCover,
+          {
+            backgroundColor: brand.brandId ? brand.heroStartHex : brand.tintHex,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        {coverUri ? (
+          <CachedImage uri={coverUri} recyclingKey={business.id} style={styles.businessCoverImg} />
+        ) : brand.brandId ? (
+          <View style={styles.businessBrandBanner}>
+            <BusinessBrandLogo theme={brand} size={38} borderRadius={10} />
+            <Text style={[typography.caption, { color: brand.heroTextHex, fontWeight: '800' }]}>
+              {brand.brandName ?? brand.categoryLabel}
             </Text>
-            {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
           </View>
-          <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
-            {business.serviceAreaText}
-          </Text>
-          <View style={[styles.chipRow, { marginTop: spacing.xs }]}>
-            <CategoryChip label={business.category.replace(/_/g, ' ')} />
+        ) : (
+          <View style={styles.businessBrandBanner}>
+            <CategoryIcon size={22} color={brand.accentHex} />
+            <Text style={[typography.caption, { color: brand.accentHex, fontWeight: '700' }]}>
+              {brand.categoryLabel}
+            </Text>
           </View>
-        </View>
+        )}
       </View>
 
-      <Text
-        style={[typography.bodySmall, { color: colors.textSecondary, marginTop: spacing.sm }]}
-        numberOfLines={2}
-      >
-        {business.description}
-      </Text>
-
-      <View style={[styles.businessFooter, { marginTop: spacing.md }]}>
-        <View style={styles.recCount}>
-          <Award size={15} color={colors.primary} />
-          <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
-            {business.recommendationCount} recommendations
-          </Text>
+      <View style={{ padding: spacing.lg }}>
+        <View style={styles.row}>
+          {logoUri ? (
+            <UserAvatar name={business.name} uri={logoUri} size="lg" />
+          ) : (
+            <BusinessBrandLogo theme={brand} size={52} />
+          )}
+          <View style={{ flex: 1, marginLeft: spacing.md }}>
+            <View style={styles.nameRow}>
+              <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+                {business.name}
+              </Text>
+              {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
+            </View>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
+              {business.serviceAreaText}
+            </Text>
+            <View style={[styles.chipRow, { marginTop: spacing.xs }]}>
+              <CategoryChip label={business.category.replace(/_/g, ' ')} />
+            </View>
+          </View>
         </View>
 
-        {onPressRecommend ? (
-          <AppButton
-            title={recommended ? 'Recommended' : 'Recommend'}
-            variant={recommended ? 'primary' : 'secondary'}
-            size="sm"
-            leftIcon={
-              <ThumbsUp
-                size={14}
-                color={recommended ? colors.onPrimary : colors.textPrimary}
-              />
-            }
-            onPress={onPressRecommend}
-          />
-        ) : null}
+        <Text
+          style={[typography.bodySmall, { color: colors.textSecondary, marginTop: spacing.sm }]}
+          numberOfLines={2}
+        >
+          {business.description}
+        </Text>
+
+        <View style={[styles.businessFooter, { marginTop: spacing.md }]}>
+          <View style={styles.recCount}>
+            <Award size={15} color={colors.primary} />
+            <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
+              {business.recommendationCount} recommendations
+            </Text>
+          </View>
+
+          {onPressRecommend ? (
+            <AppButton
+              title={recommended ? 'Recommended' : 'Recommend'}
+              variant={recommended ? 'primary' : 'secondary'}
+              size="sm"
+              leftIcon={
+                <ThumbsUp
+                  size={14}
+                  color={recommended ? colors.onPrimary : colors.textPrimary}
+                />
+              }
+              onPress={onPressRecommend}
+            />
+          ) : null}
+        </View>
       </View>
     </Pressable>
   );
@@ -202,5 +274,35 @@ const styles = StyleSheet.create({
   eventCover: {
     width: '100%',
     aspectRatio: 16 / 9,
+  },
+  businessCover: {
+    width: '100%',
+    height: 98,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  businessCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  businessBrandBanner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  brandLogoFallback: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandMonogram: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
 });
