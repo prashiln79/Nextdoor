@@ -19,7 +19,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
           @for (shape of shapes; track $index) {
             @switch (shape.kind) {
               @case ('rect') {
-                <rect
+                <svg:rect
                   [attr.x]="shape.x"
                   [attr.y]="shape.y"
                   [attr.width]="shape.width"
@@ -31,7 +31,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
                 />
               }
               @case ('circle') {
-                <circle
+                <svg:circle
                   [attr.cx]="shape.cx"
                   [attr.cy]="shape.cy"
                   [attr.r]="shape.r"
@@ -41,7 +41,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
                 />
               }
               @case ('path') {
-                <path
+                <svg:path
                   [attr.d]="shape.d"
                   [attr.fill]="shape.fill ?? 'none'"
                   [attr.stroke]="shape.stroke ?? null"
@@ -51,7 +51,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
                 />
               }
               @case ('polygon') {
-                <polygon
+                <svg:polygon
                   [attr.points]="shape.points"
                   [attr.fill]="shape.fill"
                   [attr.stroke]="shape.stroke ?? null"
@@ -59,7 +59,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
                 />
               }
               @case ('text') {
-                <text
+                <svg:text
                   [attr.x]="shape.x"
                   [attr.y]="shape.y"
                   [attr.fill]="shape.fill"
@@ -70,7 +70,7 @@ import type { BusinessBrandTheme } from '../utils/communityCommerce';
                   font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
                 >
                   {{ shape.content }}
-                </text>
+                </svg:text>
               }
             }
           }

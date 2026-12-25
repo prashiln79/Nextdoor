@@ -12,6 +12,7 @@ import {
   filterAndSortMarketplaceListings,
   getBusinessBrandTheme,
   getBusinessInitials,
+  getEventPlaceholderTheme,
   getMarketplaceDiscountPercent,
   isBusinessVerified,
   isDiscountedListing,
@@ -19,6 +20,7 @@ import {
   marketplaceInquiryMessageSchema,
   resolveBusinessCoverImage,
   resolveBusinessLogoUrl,
+  resolveEventCoverUrl,
   REMOTE_CONFIG_DEFAULTS,
   type BusinessProfile,
   type MarketplaceListing,
@@ -355,4 +357,16 @@ assert.equal(nonBrandLocal.brandId, null);
 assert.equal(nonBrandLocal.svgShapes, null);
 assert.equal(nonBrandLocal.initials, 'BC');
 
-console.log('PASS 6: Business cover image fallback & famous brand vector icon theme verified');
+// Event Placeholder Fallback Theme & Date Badge
+const shigmoEvent = getEventPlaceholderTheme('festivals', 'Ponda Shigmo Parade', new Date(2026, 2, 18).getTime());
+assert.equal(shigmoEvent.categoryLabel, 'Festivals & Zatras');
+assert.equal(shigmoEvent.lucideIcon, 'Sparkles');
+assert.equal(shigmoEvent.monthShort, 'MAR');
+assert.equal(shigmoEvent.dayNum, '18');
+
+const fallbackInferredEvent = getEventPlaceholderTheme(undefined, 'Sao Joao Feast Panaji', null);
+assert.equal(fallbackInferredEvent.materialIcon, 'celebration');
+assert.equal(resolveEventCoverUrl({ coverUrl: '', featuredImageUrl: null }), null);
+assert.equal(resolveEventCoverUrl({ coverUrl: 'https://cdn.example.com/ev.jpg' }), 'https://cdn.example.com/ev.jpg');
+
+console.log('PASS 6: Business & event cover placeholders and famous brand vector icons verified');

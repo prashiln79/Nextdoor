@@ -30,6 +30,7 @@ import {
   buildLocalitySnapshot,
   getBusinessBrandTheme,
   getDeterministicPublisherAlertId,
+  getEventPlaceholderTheme,
   inferAlertSeverityFromText,
   isExpiredTimestamp,
   resolveExpiryTimestampFromDate,
@@ -365,5 +366,10 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const localCafe = getBusinessBrandTheme('restaurants', 'Fontainhas Tea House');
   assert.equal(localCafe.brandId, null);
   assert.equal(localCafe.svgShapes, null);
-  console.log('PASS 9: Famous brand fallback icons (Dominoz, KFC) verified');
+
+  const evtTheme = getEventPlaceholderTheme('music', 'Panaji Konkani Jazz Night', new Date(2026, 11, 25).getTime());
+  assert.equal(evtTheme.materialIcon, 'music_note');
+  assert.equal(evtTheme.monthShort, 'DEC');
+  assert.equal(evtTheme.dayNum, '25');
+  console.log('PASS 9: Famous brand & event placeholder themes verified');
 }

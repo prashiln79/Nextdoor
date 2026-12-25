@@ -1,17 +1,25 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Award,
   Briefcase,
   Building2,
   Calendar,
+  CalendarDays,
+  Church,
   Compass,
+  Drama,
   Droplets,
+  GraduationCap,
   HeartPulse,
   Home,
   MapPin,
+  Music2,
+  Sparkles,
   Store,
   ThumbsUp,
+  Trophy,
+  Users,
   Utensils,
   Wrench,
   Zap,
@@ -20,13 +28,28 @@ import {
 import {
   formatIndianDateTime,
   getBusinessBrandTheme,
+  getEventPlaceholderTheme,
   isBusinessVerified,
   resolveBusinessCoverImage,
   resolveBusinessLogoUrl,
+  resolveEventCoverUrl,
   type BusinessCategory,
   type BusinessProfile,
   type EventItem,
+  type EventLucideIconName,
 } from "../../shared";
+
+const EVENT_CATEGORY_ICONS: Record<EventLucideIconName, LucideIcon> = {
+  Sparkles,
+  Drama,
+  Trophy,
+  Wrench,
+  Music2,
+  Users,
+  Church,
+  GraduationCap,
+  CalendarDays,
+};
 
 const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
   restaurants: Utensils,
@@ -188,6 +211,14 @@ export function EventCard({
   onPressRsvp,
 }: EventCardProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const coverUri = resolveEventCoverUrl(event);
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [coverUri, event.id]);
+
+  const eventTheme = getEventPlaceholderTheme(event.category, event.title, event.startAt);
+  const EventIcon = EVENT_CATEGORY_ICONS[eventTheme.lucideIcon] ?? CalendarDays;
 
   return (
     <Pressable
@@ -203,13 +234,51 @@ export function EventCard({
         },
       ]}
     >
-      <CategoryImage
-        uri={event.coverUrl}
-        category={event.category}
-        recyclingKey={event.id}
-        accessibilityLabel={event.title}
-        style={styles.eventCover}
-      />
+      {coverUri && !coverFailed ? (
+        <CategoryImage
+          uri={coverUri}
+          category={event.category}
+          recyclingKey={event.id}
+          accessibilityLabel={event.title}
+          onError={() => setCoverFailed(true)}
+          style={styles.eventCover}
+        />
+      ) : (
+        <View
+          accessibilityLabel={`${event.title} (${eventTheme.categoryLabel})`}
+          style={[
+            styles.eventCover,
+            styles.eventPlaceholderBanner,
+            {
+              backgroundColor: eventTheme.tintHex,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          {eventTheme.monthShort && eventTheme.dayNum ? (
+            <View
+              style={[
+                styles.eventDatePill,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: eventTheme.borderHex,
+                },
+              ]}
+            >
+              <Text style={[styles.eventDateMonth, { color: eventTheme.accentHex }]}>
+                {eventTheme.monthShort}
+              </Text>
+              <Text style={[styles.eventDateDay, { color: colors.textPrimary }]}>
+                {eventTheme.dayNum}
+              </Text>
+            </View>
+          ) : null}
+          <EventIcon size={30} color={eventTheme.accentHex} strokeWidth={1.9} />
+          <Text style={[typography.label, { color: eventTheme.accentHex, fontWeight: '800' }]}>
+            {eventTheme.categoryLabel}
+          </Text>
+        </View>
+      )}
 
       <View style={{ padding: spacing.lg }}>
         <View style={styles.row}>
@@ -304,5 +373,33 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     letterSpacing: 0.5,
+  },
+  eventPlaceholderBanner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    position: 'relative',
+  },
+  eventDatePill: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    minWidth: 42,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  eventDateMonth: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  eventDateDay: {
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 18,
   },
 });

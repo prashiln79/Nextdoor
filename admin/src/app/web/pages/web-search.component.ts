@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   BusinessBrandLogoComponent,
+  EventCoverPlaceholderComponent,
   getBusinessBrandTheme,
   resolveBusinessLogoUrl,
 } from '../../shared';
@@ -26,7 +27,13 @@ import {
   selector: 'app-web-search',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, BusinessBrandLogoComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    BusinessBrandLogoComponent,
+    EventCoverPlaceholderComponent,
+  ],
   template: `
     <div class="stack max-w-4xl">
       <div class="card stack">
@@ -145,6 +152,14 @@ import {
                   [alt]="ev.title"
                   loading="lazy"
                   class="event-thumb"
+                />
+              } @else {
+                <app-event-cover-placeholder
+                  [category]="ev.category"
+                  [title]="ev.title"
+                  [startAt]="ev.startAt"
+                  mode="thumb"
+                  [size]="48"
                 />
               }
               <div class="event-meta">
