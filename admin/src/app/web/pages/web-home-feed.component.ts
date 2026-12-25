@@ -4,7 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
-import { isExpiredTimestamp, type LocalityAlert } from '../../shared';
+import {
+  EventCoverPlaceholderComponent,
+  isExpiredTimestamp,
+  type LocalityAlert,
+} from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
 import { WebCommunityService } from '../services/web-community.service';
@@ -20,7 +24,7 @@ import {
 @Component({
   selector: 'app-web-home-feed',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, EventCoverPlaceholderComponent],
   template: `
     <div class="home-grid">
       <div class="feed-wrap">
@@ -218,6 +222,14 @@ import {
                     [alt]="ev.title"
                     loading="lazy"
                     class="w-11 h-11 rounded-lg object-cover shrink-0 border border-[#edf2ed]"
+                  />
+                } @else {
+                  <app-event-cover-placeholder
+                    [category]="ev.category"
+                    [title]="ev.title"
+                    [startAt]="ev.startAt"
+                    mode="thumb"
+                    [size]="44"
                   />
                 }
                 <div class="min-w-0">
