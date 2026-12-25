@@ -13,6 +13,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { Store } from '@ngrx/store';
 import {
   BUSINESS_CLAIM_RELATIONSHIPS,
+  BusinessBrandLogoComponent,
   buildBusinessDiscoverySections,
   canUserManageBusiness,
   canUserRecommendBusiness,
@@ -45,7 +46,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
   selector: 'app-web-local-faves',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, BusinessBrandLogoComponent],
   template: `
     <div class="flex flex-col gap-5">
       <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -161,6 +162,11 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               <div class="biz-cover" [style.background]="brandGradient(biz)">
                 @if (coverImage(biz); as cover) {
                   <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                } @else if (brandTheme(biz).brandId) {
+                  <div class="biz-cover-brand" [style.color]="brandTheme(biz).heroTextHex">
+                    <app-business-brand-logo [theme]="brandTheme(biz)" [size]="42" />
+                    <span>{{ brandTheme(biz).brandName }}</span>
+                  </div>
                 } @else {
                   <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
                     <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
@@ -170,18 +176,17 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               </div>
               <div class="biz-card-body">
                 <div class="flex items-start gap-3">
-                  <div
-                    class="logo-box"
-                    [style.background]="brandTheme(biz).tintHex"
-                    [style.color]="brandTheme(biz).accentHex"
-                    [style.borderColor]="brandTheme(biz).borderHex"
-                  >
-                    @if (logoImage(biz); as logo) {
+                  @if (logoImage(biz); as logo) {
+                    <div
+                      class="logo-box"
+                      [style.background]="brandTheme(biz).tintHex"
+                      [style.borderColor]="brandTheme(biz).borderHex"
+                    >
                       <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
-                    } @else {
-                      <span class="monogram">{{ brandTheme(biz).initials }}</span>
-                    }
-                  </div>
+                    </div>
+                  } @else {
+                    <app-business-brand-logo [theme]="brandTheme(biz)" [size]="46" />
+                  }
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <h2 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h2>
@@ -226,6 +231,11 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                     <div class="biz-cover" [style.background]="brandGradient(biz)">
                       @if (coverImage(biz); as cover) {
                         <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                      } @else if (brandTheme(biz).brandId) {
+                        <div class="biz-cover-brand" [style.color]="brandTheme(biz).heroTextHex">
+                          <app-business-brand-logo [theme]="brandTheme(biz)" [size]="42" />
+                          <span>{{ brandTheme(biz).brandName }}</span>
+                        </div>
                       } @else {
                         <div class="biz-cover-brand" [style.color]="brandTheme(biz).accentHex">
                           <mat-icon>{{ brandTheme(biz).materialIcon }}</mat-icon>
@@ -235,18 +245,17 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                     </div>
                     <div class="biz-card-body">
                       <div class="flex items-start gap-3">
-                        <div
-                          class="logo-box"
-                          [style.background]="brandTheme(biz).tintHex"
-                          [style.color]="brandTheme(biz).accentHex"
-                          [style.borderColor]="brandTheme(biz).borderHex"
-                        >
-                          @if (logoImage(biz); as logo) {
+                        @if (logoImage(biz); as logo) {
+                          <div
+                            class="logo-box"
+                            [style.background]="brandTheme(biz).tintHex"
+                            [style.borderColor]="brandTheme(biz).borderHex"
+                          >
                             <img [src]="logo" [alt]="biz.name" class="w-full h-full object-cover" />
-                          } @else {
-                            <span class="monogram">{{ brandTheme(biz).initials }}</span>
-                          }
-                        </div>
+                          </div>
+                        } @else {
+                          <app-business-brand-logo [theme]="brandTheme(biz)" [size]="46" />
+                        }
                         <div class="flex-1 min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <h3 class="m-0 text-base font-bold truncate text-[#111827]">{{ biz.name }}</h3>
@@ -460,7 +469,7 @@ export class WebLocalFavesComponent implements OnInit {
 
   brandGradient(biz: WebBusinessProfile): string {
     const t = this.brandTheme(biz);
-    return `linear-gradient(135deg, ${t.bgHex} 0%, ${t.tintHex} 100%)`;
+    return `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
   }
 
   coverImage(biz: WebBusinessProfile): string | null {
@@ -484,7 +493,7 @@ export class WebLocalFavesComponent implements OnInit {
   selector: 'app-web-business-detail',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, BusinessBrandLogoComponent],
   template: `
     <div class="max-w-4xl flex flex-col gap-5">
       <a routerLink="/local-faves" class="text-sm font-semibold text-[var(--gc-primary)] no-underline">
@@ -504,6 +513,11 @@ export class WebLocalFavesComponent implements OnInit {
           <div class="h-48 w-full flex items-center justify-center overflow-hidden" [style.background]="detailBrandGradient()">
             @if (detailCoverUrl(); as cover) {
               <img [src]="cover" [alt]="business()!.name" class="w-full h-full object-cover" />
+            } @else if (detailTheme().brandId) {
+              <div class="flex flex-col items-center gap-2" [style.color]="detailTheme().heroTextHex">
+                <app-business-brand-logo [theme]="detailTheme()" [size]="56" />
+                <span class="text-xs font-bold uppercase tracking-wide">{{ detailTheme().brandName }} · Goa Connect Local Fave</span>
+              </div>
             } @else {
               <div class="flex flex-col items-center gap-1" [style.color]="detailTheme().accentHex">
                 <mat-icon style="font-size: 44px; width: 44px; height: 44px;">{{ detailTheme().materialIcon }}</mat-icon>
@@ -514,18 +528,17 @@ export class WebLocalFavesComponent implements OnInit {
           <div class="p-5 flex flex-col gap-4">
             <div class="flex items-start justify-between gap-3 flex-wrap">
               <div class="flex items-center gap-3">
-                <div
-                  class="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center border font-extrabold text-xl"
-                  [style.background]="detailTheme().tintHex"
-                  [style.color]="detailTheme().accentHex"
-                  [style.borderColor]="detailTheme().borderHex"
-                >
-                  @if (detailLogoUrl(); as logo) {
+                @if (detailLogoUrl(); as logo) {
+                  <div
+                    class="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center border"
+                    [style.background]="detailTheme().tintHex"
+                    [style.borderColor]="detailTheme().borderHex"
+                  >
                     <img [src]="logo" [alt]="business()!.name" class="w-full h-full object-cover" />
-                  } @else {
-                    <span>{{ detailTheme().initials }}</span>
-                  }
-                </div>
+                  </div>
+                } @else {
+                  <app-business-brand-logo [theme]="detailTheme()" [size]="64" />
+                }
                 <div>
                   <div class="flex items-center gap-2 flex-wrap">
                     <h1 class="m-0 text-2xl font-bold">{{ business()!.name }}</h1>
@@ -827,7 +840,7 @@ export class WebBusinessDetailComponent implements OnInit {
 
   detailBrandGradient(): string {
     const t = this.detailTheme();
-    return `linear-gradient(135deg, ${t.bgHex} 0%, ${t.tintHex} 100%)`;
+    return `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
   }
 
   detailCoverUrl(): string | null {

@@ -7,3 +7,4 @@ export * from './utils/formatters';
 export * from './utils/accountCapabilities';
 export * from './utils/cmsRbac';
 export * from './utils/communityCommerce';
+export * from './components/business-brand-logo.component';

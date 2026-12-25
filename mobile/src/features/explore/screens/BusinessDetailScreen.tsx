@@ -47,6 +47,7 @@ import {
 import {
   AppButton,
   AppInput,
+  BusinessBrandLogo,
   CachedImage,
   CategoryChip,
   EmptyState,
@@ -328,9 +329,21 @@ export function BusinessDetailScreen(): React.JSX.Element {
         style={[styles.container, { backgroundColor: colors.background }]}
         contentContainerStyle={{ paddingBottom: spacing.xxxl }}
       >
-        <View style={[styles.coverWrap, { backgroundColor: brandTheme.tintHex }]}>
+        <View
+          style={[
+            styles.coverWrap,
+            { backgroundColor: brandTheme.brandId ? brandTheme.heroStartHex : brandTheme.tintHex },
+          ]}
+        >
           {coverUri ? (
             <CachedImage uri={coverUri} style={styles.cover} />
+          ) : brandTheme.brandId ? (
+            <View style={styles.brandHeroCover}>
+              <BusinessBrandLogo theme={brandTheme} size={50} />
+              <Text style={[typography.label, { color: brandTheme.heroTextHex }]}>
+                {brandTheme.brandName} · Goa Connect Local Fave
+              </Text>
+            </View>
           ) : (
             <View style={styles.brandHeroCover}>
               <CategoryIcon size={34} color={brandTheme.accentHex} />
@@ -346,19 +359,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
             {logoUri ? (
               <UserAvatar name={business.name} uri={logoUri} size="lg" />
             ) : (
-              <View
-                style={[
-                  styles.brandLogoBadge,
-                  {
-                    backgroundColor: brandTheme.tintHex,
-                    borderColor: brandTheme.borderHex,
-                  },
-                ]}
-              >
-                <Text style={[styles.brandLogoText, { color: brandTheme.accentHex }]}>
-                  {brandTheme.initials}
-                </Text>
-              </View>
+              <BusinessBrandLogo theme={brandTheme} size={54} />
             )}
             <View style={{ flex: 1, marginLeft: spacing.md }}>
               <View style={styles.badgeRow}>
