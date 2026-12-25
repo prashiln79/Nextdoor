@@ -90,7 +90,7 @@ export function MarketplaceScreen({
   const { t } = useTranslation();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { profile, capabilities, isGuest, guardAction } = useAuth();
+  const { profile, claims, capabilities, isGuest, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
 
   const [tab, setTab] = useState<MarketplaceTab>('all');
@@ -227,7 +227,10 @@ export function MarketplaceScreen({
   };
 
   const handleSaveListing = async () => {
-    if (!profile) return;
+    if (!guardAction('marketplace', 'Marketplace')) {
+      setComposerOpen(false);
+      return;
+    }
     setSavingListing(true);
     setComposerError('');
     try {
@@ -235,6 +238,7 @@ export function MarketplaceScreen({
       const origInr = originalPriceText.trim() ? Number(originalPriceText) : null;
       if (editingListing) {
         await updateMarketplaceListingMobile(editingListing.id, profile, {
+          tokenBadges: claims?.badges,
           title,
           description,
           category,
@@ -250,6 +254,7 @@ export function MarketplaceScreen({
       } else {
         await createMarketplaceListingMobile({
           seller: profile,
+          tokenBadges: claims?.badges,
           title,
           description,
           category,
@@ -582,7 +587,12 @@ export function MarketplaceScreen({
         <Modal visible={composerOpen} animationType="slide" onRequestClose={() => setComposerOpen(false)}>
           <ScrollView
             style={[styles.container, { backgroundColor: colors.background }]}
-            contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl }}
+            contentContainerStyle={{
+              padding: spacing.lg,
+              paddingTop: spacing.xxxl,
+              gap: spacing.md,
+              paddingBottom: spacing.xxxl,
+            }}
           >
             <View style={styles.headerRow}>
               <Text style={[typography.h2, { color: colors.textPrimary }]}>

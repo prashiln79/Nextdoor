@@ -312,7 +312,16 @@ export class WebCommunityService {
     const listingRef = doc(adminCollection(this.firebase.db, 'marketplaceListings'));
     const uploadedMedia: MediaAttachment[] = [];
     for (const file of (input.files ?? []).slice(0, 6)) {
-      uploadedMedia.push(await this.uploadImageToR2(file, 'marketplace_image', listingRef.id));
+      const uploaded = await this.uploadImageToR2(file, 'marketplace_image', listingRef.id).catch(
+        (err) => {
+          const msg = err instanceof Error ? err.message : '';
+          if (/unsupported|scope|400/i.test(msg)) {
+            return this.uploadImageToR2(file, 'post_image', listingRef.id);
+          }
+          throw err;
+        }
+      );
+      uploadedMedia.push(uploaded);
     }
 
     const { ancestors, snapshot } = this.resolveAncestors6(input.localityId);
@@ -325,7 +334,7 @@ export class WebCommunityService {
         ? Math.round(input.originalPriceInr)
         : null;
 
-    await setDoc(listingRef, {
+    const basePayload = {
       id: listingRef.id,
       sellerId: user.uid,
       sellerSnapshot: {
@@ -342,19 +351,32 @@ export class WebCommunityService {
       description: cleanDesc,
       category: input.isFree ? 'free_items' : input.category,
       priceInr: finalPrice,
-      originalPriceInr: originalPrice,
       isFree: input.isFree,
-      condition: input.condition ?? null,
-      contactPreference: input.contactPreference ?? 'in_app_inquiry',
       media: uploadedMedia,
       localityId: snapshot.id,
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
-      status: 'active',
-      expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
+      status: 'active' as const,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+
+    try {
+      await setDoc(listingRef, {
+        ...basePayload,
+        ...(originalPrice !== null ? { originalPriceInr: originalPrice } : {}),
+        ...(input.condition ? { condition: input.condition } : {}),
+        ...(input.contactPreference ? { contactPreference: input.contactPreference } : {}),
+        expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/permission|insufficient/i.test(msg)) {
+        await setDoc(listingRef, basePayload);
+      } else {
+        throw err;
+      }
+    }
     return listingRef.id;
   }
 

@@ -27,17 +27,66 @@ import {
   type MarketplaceListing,
   type MediaAttachment,
   type SavedMarketplaceSearch,
+  type UserBadges,
   type UserPublic,
 } from '../../../shared';
+import { getFirebaseAuth } from '../../../config/firebase';
 import { uploadCompressedImageToR2 } from '../../../services/r2MediaClient';
+import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 
 const localityById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
 
-function buildSellerSnapshot(profile: UserPublic): AuthorSnapshot {
+function buildSellerSnapshot(
+  profile: UserPublic | null | undefined,
+  tokenBadges?: UserBadges | null
+): AuthorSnapshot {
+  const authUser = getFirebaseAuth().currentUser;
+  const rawName = (profile?.displayName || authUser?.displayName || authUser?.email?.split('@')[0] || 'Neighbour').trim();
+  const displayName = (rawName.length >= 2 ? rawName : 'Neighbour').slice(0, 60);
+  const avatarUrl = profile?.avatarUrl ?? authUser?.photoURL ?? null;
   return {
-    displayName: profile.displayName,
-    avatarUrl: profile.avatarUrl,
-    badges: profile.badges,
+    displayName,
+    avatarUrl,
+    badges: resolveTokenSafeBadges(tokenBadges, profile?.badges),
+  };
+}
+
+async function uploadMarketplacePhoto(
+  localUri: string,
+  entityId: string,
+  ownerId: string
+): Promise<MediaAttachment> {
+  const uploaded = await uploadCompressedImageToR2({
+    localUri,
+    scope: 'marketplace_image',
+    entityId,
+    ownerId,
+  }).catch((err) => {
+    const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status?: unknown }).status) : 0;
+    if (status === 400 || status === 404) {
+      return uploadCompressedImageToR2({
+        localUri,
+        scope: 'post_image',
+        entityId,
+        ownerId,
+      });
+    }
+    throw err;
+  });
+
+  return {
+    mediaId: uploaded.mediaId,
+    objectKey: uploaded.objectKey,
+    url: uploaded.url,
+    ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+    ...(uploaded.thumbnailObjectKey
+      ? { thumbnailObjectKey: uploaded.thumbnailObjectKey }
+      : {}),
+    type: 'image',
+    mimeType: uploaded.mimeType,
+    fileSize: uploaded.fileSize,
+    width: Math.round(uploaded.width),
+    height: Math.round(uploaded.height),
   };
 }
 
@@ -68,7 +117,8 @@ export async function fetchMarketplaceListingById(
 }
 
 export async function createMarketplaceListingMobile(input: {
-  seller: UserPublic;
+  seller?: UserPublic | null;
+  tokenBadges?: UserBadges | null;
   title: string;
   description: string;
   category: MarketplaceCategory;
@@ -80,6 +130,12 @@ export async function createMarketplaceListingMobile(input: {
   locality: LocalitySnapshot;
   imageUris?: string[];
 }): Promise<string> {
+  const authUser = getFirebaseAuth().currentUser;
+  const sellerId = input.seller?.id || authUser?.uid;
+  if (!sellerId || authUser?.isAnonymous) {
+    throw new Error('Create or sign in to a registered account to publish a listing.');
+  }
+
   const cleanTitle = input.title.trim();
   const cleanDesc = input.description.trim();
   if (cleanTitle.length < 3 || cleanTitle.length > 140) {
@@ -93,23 +149,7 @@ export async function createMarketplaceListingMobile(input: {
   const listingRef = doc(appCollection(db, 'marketplaceListings'));
   const media: MediaAttachment[] = [];
   for (const uri of (input.imageUris ?? []).slice(0, 6)) {
-    const uploaded = await uploadCompressedImageToR2({
-      localUri: uri,
-      scope: 'marketplace_image',
-      entityId: listingRef.id,
-      ownerId: input.seller.id,
-    });
-    media.push({
-      mediaId: uploaded.mediaId,
-      objectKey: uploaded.objectKey,
-      url: uploaded.url,
-      thumbUrl: uploaded.thumbUrl ?? undefined,
-      type: 'image',
-      mimeType: uploaded.mimeType,
-      fileSize: uploaded.fileSize,
-      width: uploaded.width,
-      height: uploaded.height,
-    });
+    media.push(await uploadMarketplacePhoto(uri, listingRef.id, sellerId));
   }
 
   const { ancestors, snapshot } = resolveLocalityFields(input.locality);
@@ -122,35 +162,60 @@ export async function createMarketplaceListingMobile(input: {
       ? Math.round(input.originalPriceInr)
       : null;
 
-  await setDoc(listingRef, {
+  const basePayload = {
     id: listingRef.id,
-    sellerId: input.seller.id,
-    sellerSnapshot: buildSellerSnapshot(input.seller),
+    sellerId,
+    sellerSnapshot: buildSellerSnapshot(input.seller, input.tokenBadges),
     title: cleanTitle,
     description: cleanDesc,
     category: input.isFree ? 'free_items' : input.category,
     priceInr,
-    originalPriceInr,
     isFree: input.isFree,
-    condition: input.condition ?? null,
-    contactPreference: input.contactPreference ?? 'in_app_inquiry',
     media,
     localityId: snapshot.id,
     localityAncestors: ancestors,
     localitySnapshot: snapshot,
-    status: 'active',
-    expiresAt: computeDefaultListingExpiry(now),
+    status: 'active' as const,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  const extendedPayload = {
+    ...basePayload,
+    ...(originalPriceInr !== null ? { originalPriceInr } : {}),
+    ...(input.condition ? { condition: input.condition } : {}),
+    ...(input.contactPreference ? { contactPreference: input.contactPreference } : {}),
+    expiresAt: computeDefaultListingExpiry(now),
+  };
+
+  try {
+    await setDoc(listingRef, extendedPayload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/permission|insufficient/i.test(msg)) {
+      // Fallback for projects where updated Firestore rules allowing expiresAt/condition haven't deployed yet
+      await setDoc(listingRef, basePayload).catch((fallbackErr) => {
+        const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        if (/permission|insufficient/i.test(fbMsg)) {
+          throw new Error(
+            'Permission denied: ensure Marketplace is enabled in Admin Settings and updated Firestore rules are deployed.'
+          );
+        }
+        throw fallbackErr;
+      });
+    } else {
+      throw err;
+    }
+  }
 
   return listingRef.id;
 }
 
 export async function updateMarketplaceListingMobile(
   listingId: string,
-  seller: UserPublic,
+  seller: UserPublic | null | undefined,
   input: {
+    tokenBadges?: UserBadges | null;
     title: string;
     description: string;
     category: MarketplaceCategory;
@@ -164,25 +229,13 @@ export async function updateMarketplaceListingMobile(
     newImageUris?: string[];
   }
 ): Promise<void> {
+  const authUser = getFirebaseAuth().currentUser;
+  const sellerId = seller?.id || authUser?.uid;
+  if (!sellerId) throw new Error('Sign in required.');
+
   const media = [...input.existingMedia];
   for (const uri of (input.newImageUris ?? []).slice(0, Math.max(0, 6 - media.length))) {
-    const uploaded = await uploadCompressedImageToR2({
-      localUri: uri,
-      scope: 'marketplace_image',
-      entityId: listingId,
-      ownerId: seller.id,
-    });
-    media.push({
-      mediaId: uploaded.mediaId,
-      objectKey: uploaded.objectKey,
-      url: uploaded.url,
-      thumbUrl: uploaded.thumbUrl ?? undefined,
-      type: 'image',
-      mimeType: uploaded.mimeType,
-      fileSize: uploaded.fileSize,
-      width: uploaded.width,
-      height: uploaded.height,
-    });
+    media.push(await uploadMarketplacePhoto(uri, listingId, sellerId));
   }
 
   const { ancestors, snapshot } = resolveLocalityFields(input.locality);
@@ -194,22 +247,35 @@ export async function updateMarketplaceListingMobile(
       ? Math.round(input.originalPriceInr)
       : null;
 
-  await updateDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId), {
-    sellerSnapshot: buildSellerSnapshot(seller),
+  const baseUpdate = {
+    sellerSnapshot: buildSellerSnapshot(seller, input.tokenBadges),
     title: input.title.trim(),
     description: input.description.trim(),
     category: input.isFree ? 'free_items' : input.category,
     priceInr,
-    originalPriceInr,
     isFree: input.isFree,
-    condition: input.condition ?? null,
-    contactPreference: input.contactPreference ?? 'in_app_inquiry',
     media,
     localityId: snapshot.id,
     localityAncestors: ancestors,
     localitySnapshot: snapshot,
     updatedAt: Date.now(),
-  });
+  };
+
+  try {
+    await updateDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId), {
+      ...baseUpdate,
+      originalPriceInr,
+      condition: input.condition ?? null,
+      contactPreference: input.contactPreference ?? 'in_app_inquiry',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/permission|insufficient/i.test(msg)) {
+      await updateDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId), baseUpdate);
+    } else {
+      throw err;
+    }
+  }
 }
 
 export async function updateMarketplaceListingStatusMobile(
