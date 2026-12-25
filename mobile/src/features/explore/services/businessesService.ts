@@ -119,12 +119,13 @@ export async function createBusinessSubmissionMobile(input: {
       mediaId: up.mediaId,
       objectKey: up.objectKey,
       url: up.url,
-      thumbUrl: up.thumbUrl ?? undefined,
+      ...(up.thumbUrl ? { thumbUrl: up.thumbUrl } : {}),
+      ...(up.thumbnailObjectKey ? { thumbnailObjectKey: up.thumbnailObjectKey } : {}),
       type: 'image',
       mimeType: up.mimeType,
       fileSize: up.fileSize,
-      width: up.width,
-      height: up.height,
+      width: Math.round(up.width),
+      height: Math.round(up.height),
     });
   }
 
@@ -228,12 +229,13 @@ export async function updateBusinessProfileMobile(
       mediaId: up.mediaId,
       objectKey: up.objectKey,
       url: up.url,
-      thumbUrl: up.thumbUrl ?? undefined,
+      ...(up.thumbUrl ? { thumbUrl: up.thumbUrl } : {}),
+      ...(up.thumbnailObjectKey ? { thumbnailObjectKey: up.thumbnailObjectKey } : {}),
       type: 'image',
       mimeType: up.mimeType,
       fileSize: up.fileSize,
-      width: up.width,
-      height: up.height,
+      width: Math.round(up.width),
+      height: Math.round(up.height),
     });
   }
 
