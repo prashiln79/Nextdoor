@@ -511,6 +511,7 @@ export interface BusinessBrandTheme {
   categoryLabel: string;
   brandId: string | null;
   brandName: string | null;
+  brandAssetPath: string | null;
   heroStartHex: string;
   heroEndHex: string;
   heroTextHex: string;
@@ -520,6 +521,7 @@ export interface BusinessBrandTheme {
 interface FamousBrandPreset {
   id: string;
   brandName: string;
+  assetPath?: string;
   aliases: string[];
   bgHex: string;
   tintHex: string;
@@ -586,6 +588,7 @@ const FAMOUS_BRAND_PRESETS: FamousBrandPreset[] = [
   {
     id: 'dominos',
     brandName: "Domino's Pizza",
+    assetPath: 'brands/dominos.png',
     aliases: ['dominos', 'dominoz', 'domino s', 'domino pizza', 'dominos pizza', 'dominoz pizza'],
     bgHex: '#EFF6FF',
     tintHex: '#006491',
@@ -607,6 +610,7 @@ const FAMOUS_BRAND_PRESETS: FamousBrandPreset[] = [
   {
     id: 'kfc',
     brandName: 'KFC',
+    assetPath: 'brands/kfc.png',
     aliases: ['kfc', 'kentucky fried chicken'],
     bgHex: '#FEF2F2',
     tintHex: '#E4002B',
@@ -1158,7 +1162,7 @@ const BUSINESS_BRAND_PALETTES: Record<
   BusinessCategory,
   Omit<
     BusinessBrandTheme,
-    'initials' | 'brandId' | 'brandName' | 'svgShapes'
+    'initials' | 'brandId' | 'brandName' | 'brandAssetPath' | 'svgShapes'
   >
 > = {
   restaurants: {
@@ -1303,6 +1307,7 @@ export function getBusinessBrandTheme(
       categoryLabel: famous.brandName,
       brandId: famous.id,
       brandName: famous.brandName,
+      brandAssetPath: famous.assetPath ?? null,
       heroStartHex: famous.heroStartHex,
       heroEndHex: famous.heroEndHex,
       heroTextHex: famous.heroTextHex,
@@ -1314,6 +1319,7 @@ export function getBusinessBrandTheme(
     initials: getBusinessInitials(name),
     brandId: null,
     brandName: null,
+    brandAssetPath: null,
     svgShapes: null,
   };
 }
@@ -1559,4 +1565,165 @@ export function resolveEventCoverUrl(
     return event.featuredImageUrl.trim();
   }
   return null;
+}
+
+export interface PublicAgencyPlaceholderTheme {
+  initials: string;
+  departmentLabel: string;
+  materialIcon: string;
+  bgHex: string;
+  tintHex: string;
+  accentHex: string;
+  borderHex: string;
+  heroStartHex: string;
+  heroEndHex: string;
+  heroTextHex: string;
+}
+
+export function getPublicAgencyPlaceholderTheme(
+  sourceType?: string | null,
+  name?: string | null,
+  id?: string | null
+): PublicAgencyPlaceholderTheme {
+  const hay = `${sourceType ?? ''} ${id ?? ''} ${name ?? ''}`.toLowerCase();
+  const initials = getBusinessInitials(name || 'Goa Govt');
+
+  if (hay.includes('police')) {
+    return {
+      initials: 'GP',
+      departmentLabel: 'Law & Civic Safety',
+      materialIcon: 'local_police',
+      bgHex: '#EFF6FF',
+      tintHex: '#DBEAFE',
+      accentHex: '#1E3A8A',
+      borderHex: '#93C5FD',
+      heroStartHex: '#1E3A8A',
+      heroEndHex: '#1D4ED8',
+      heroTextHex: '#FEF08A',
+    };
+  }
+  if (hay.includes('electricity')) {
+    return {
+      initials: 'GED',
+      departmentLabel: 'Power & Electricity',
+      materialIcon: 'bolt',
+      bgHex: '#FEFCE8',
+      tintHex: '#FEF3C7',
+      accentHex: '#B45309',
+      borderHex: '#FCD34D',
+      heroStartHex: '#B45309',
+      heroEndHex: '#F59E0B',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('wrd') || hay.includes('water resources')) {
+    return {
+      initials: 'WRD',
+      departmentLabel: 'Water Resources',
+      materialIcon: 'water_drop',
+      bgHex: '#ECFEFF',
+      tintHex: '#CFFAFE',
+      accentHex: '#0E7490',
+      borderHex: '#67E8F9',
+      heroStartHex: '#0E7490',
+      heroEndHex: '#0284C7',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('pwd') || hay.includes('public works')) {
+    return {
+      initials: 'PWD',
+      departmentLabel: 'Roads & Public Works',
+      materialIcon: 'engineering',
+      bgHex: '#FFF7ED',
+      tintHex: '#FFEDD5',
+      accentHex: '#C2410C',
+      borderHex: '#FDBA74',
+      heroStartHex: '#9A3412',
+      heroEndHex: '#EA580C',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('tourism')) {
+    return {
+      initials: 'GT',
+      departmentLabel: 'Goa Tourism',
+      materialIcon: 'beach_access',
+      bgHex: '#F0FDFA',
+      tintHex: '#CCFBF1',
+      accentHex: '#0F766E',
+      borderHex: '#5EEAD4',
+      heroStartHex: '#0F766E',
+      heroEndHex: '#14B8A6',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('electoral') || hay.includes('ceo')) {
+    return {
+      initials: 'CEO',
+      departmentLabel: 'Electoral Office',
+      materialIcon: 'how_to_vote',
+      bgHex: '#EEF2FF',
+      tintHex: '#E0E7FF',
+      accentHex: '#3730A3',
+      borderHex: '#A5B4FC',
+      heroStartHex: '#312E81',
+      heroEndHex: '#4F46E5',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('district_administration') || hay.includes('collectorate')) {
+    return {
+      initials,
+      departmentLabel: 'District Administration',
+      materialIcon: 'location_city',
+      bgHex: '#EFF6FF',
+      tintHex: '#DBEAFE',
+      accentHex: '#1D4ED8',
+      borderHex: '#93C5FD',
+      heroStartHex: '#1E40AF',
+      heroEndHex: '#2563EB',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('news_publisher')) {
+    return {
+      initials,
+      departmentLabel: 'Verified Press Source',
+      materialIcon: 'newspaper',
+      bgHex: '#F8FAFC',
+      tintHex: '#E2E8F0',
+      accentHex: '#0F172A',
+      borderHex: '#CBD5E1',
+      heroStartHex: '#1E293B',
+      heroEndHex: '#334155',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  if (hay.includes('weather')) {
+    return {
+      initials,
+      departmentLabel: 'Weather Advisory',
+      materialIcon: 'thunderstorm',
+      bgHex: '#ECFEFF',
+      tintHex: '#E0F2FE',
+      accentHex: '#0369A1',
+      borderHex: '#7DD3FC',
+      heroStartHex: '#0369A1',
+      heroEndHex: '#0EA5E9',
+      heroTextHex: '#FFFFFF',
+    };
+  }
+  return {
+    initials,
+    departmentLabel: 'Official Govt Portal',
+    materialIcon: 'account_balance',
+    bgHex: '#ECFDF5',
+    tintHex: '#D1FAE5',
+    accentHex: '#065F46',
+    borderHex: '#6EE7B7',
+    heroStartHex: '#065F46',
+    heroEndHex: '#047857',
+    heroTextHex: '#FEF3C7',
+  };
 }
