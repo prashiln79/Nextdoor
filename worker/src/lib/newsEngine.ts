@@ -1739,12 +1739,21 @@ export async function syncPublisherSource(params: {
         if (existing) {
           duplicates += 1;
           if (!existing.isWithdrawn) {
-            const titleChanged = Boolean(sample.title && sample.title !== existing.title);
-            const descChanged = Boolean(
-              sample.description && sample.description !== existing.description
+            const existingTitleCorrupt = /\[object Object\]/i.test(existing.title || '');
+            const existingDescCorrupt = /\[object Object\]/i.test(existing.description || '');
+            const cleanSampleTitle = sample.title.replace(/\[object Object\]/gi, '').trim();
+            const cleanSampleDesc = sample.description.replace(/\[object Object\]/gi, '').trim();
+            const cleanExistingTitle = (existing.title || '').replace(/\[object Object\]/gi, '').trim();
+            const cleanExistingDesc = (existing.description || '').replace(/\[object Object\]/gi, '').trim();
+
+            const titleChanged = Boolean(
+              existingTitleCorrupt || (cleanSampleTitle && cleanSampleTitle !== existing.title)
             );
-            const nextTitle = sample.title || existing.title;
-            const nextDesc = sample.description || existing.description;
+            const descChanged = Boolean(
+              existingDescCorrupt || (cleanSampleDesc && cleanSampleDesc !== existing.description)
+            );
+            const nextTitle = cleanSampleTitle || cleanExistingTitle || existing.title;
+            const nextDesc = cleanSampleDesc || cleanExistingDesc;
 
             const hasGenericLocality =
               existing.localityIds.length === 0 ||
