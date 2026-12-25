@@ -17,6 +17,7 @@ import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
   CONTENT_LIMITS,
   createCommentSchema,
+  sanitizeNewsDisplayText,
   type AuthorSnapshot,
   type Bookmark,
   type Comment,
@@ -148,7 +149,14 @@ export async function fetchNewsFeedPage(params: {
     }
 
     let filteredBatch = docs
-      .map((d) => d.data() as NewsItem)
+      .map((d) => {
+        const raw = d.data() as NewsItem;
+        return {
+          ...raw,
+          headline: sanitizeNewsDisplayText(raw.headline),
+          excerpt: sanitizeNewsDisplayText(raw.excerpt),
+        };
+      })
       .filter((item) => !seenIds.has(item.id))
       .filter((item) => shouldShowNewsInPublicFeed(item))
       .filter((item) => {
@@ -219,7 +227,12 @@ export async function fetchNewsById(newsId: string): Promise<NewsItem | null> {
   const db = getFirebaseDb();
   const snap = await getDoc(appDoc(db, 'news', newsId));
   if (!snap.exists()) return null;
-  const item = snap.data() as NewsItem;
+  const raw = snap.data() as NewsItem;
+  const item: NewsItem = {
+    ...raw,
+    headline: sanitizeNewsDisplayText(raw.headline),
+    excerpt: sanitizeNewsDisplayText(raw.excerpt),
+  };
   return shouldShowNewsInPublicFeed(item) ? item : null;
 }
 

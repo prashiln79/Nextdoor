@@ -369,7 +369,10 @@ export class WebHomeFeedComponent implements OnInit {
             avatarUrl: null,
           },
           type: 'cms_feed',
-          body: item.excerpt ? `${item.headline}\n\n${item.excerpt}` : item.headline,
+          body:
+            item.excerpt && item.excerpt !== item.headline
+              ? `${item.headline}\n\n${item.excerpt}`
+              : item.headline,
           media: item.thumbnailUrl ? [{ url: item.thumbnailUrl, type: 'image' }] : [],
           localityId: item.localityId || 'loc_in_ga',
           localitySnapshot: item.localitySnapshot,

@@ -292,6 +292,25 @@ const altinhoSnap = buildLocalitySnapshot(altinho, byId);
     ['herald_goa', 'digital_goa', 'prudent_media', 'herald_goa', 'herald_goa']
   );
 
+  // Guard against corrupt "[object Object]" excerpts appearing in Home feed CMS cards
+  const corruptFeedItems = mapCmsNewsItemsToFeedPosts({
+    newsItems: [
+      {
+        ...makeNews('d_corrupt', 'digital_goa', 9500),
+        categoryLabel: 'Local Updates',
+        headline: 'Eight councillors quit BJP ahead of induction',
+        excerpt: '[object Object]',
+      },
+    ],
+    existingPostIds: new Set<string>(),
+    filter: 'for_you',
+    activeLocalityId: 'loc_in_ga',
+    activeAncestors: ['loc_in', 'loc_in_ga'],
+  });
+  assert.equal(corruptFeedItems.length, 1);
+  assert.equal(corruptFeedItems[0]?.body, 'Eight councillors quit BJP ahead of induction');
+  assert.ok(!corruptFeedItems[0]?.body.includes('[object Object]'));
+
   const carousel = selectLocalCarouselNews(skewed, 'loc_in_ga', ['loc_in', 'loc_in_ga'], 3);
   assert.deepEqual(
     carousel.map((n) => n.publisherId),

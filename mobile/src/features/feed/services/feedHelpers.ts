@@ -7,7 +7,11 @@ import type {
   PostType,
   UserBadges,
 } from "../../../shared";
-import { GOA_LOCALITIES_SEED, resolveCanonicalLocalityId } from "../../../shared";
+import {
+  GOA_LOCALITIES_SEED,
+  resolveCanonicalLocalityId,
+  sanitizeNewsDisplayText,
+} from "../../../shared";
 import { shouldShowNewsInPublicFeed, sortNewsArticles } from '../../news/services/newsHelpers';
 
 const seedAncestorsById = new Map(
@@ -355,6 +359,8 @@ export function mapCmsNewsItemsToFeedPosts(params: {
           ? 'recommendation'
           : 'text';
 
+    const cleanHeadline = sanitizeNewsDisplayText(item.headline);
+    const cleanExcerpt = sanitizeNewsDisplayText(item.excerpt);
     mapped.push({
       id: item.id,
       authorId: item.authorId || `publisher:${item.publisherId ?? 'editorial'}`,
@@ -368,7 +374,10 @@ export function mapCmsNewsItemsToFeedPosts(params: {
         },
       },
       type: postType,
-      body: item.excerpt ? `${item.headline}\n\n${item.excerpt}` : item.headline,
+      body:
+        cleanExcerpt && cleanExcerpt !== cleanHeadline
+          ? `${cleanHeadline}\n\n${cleanExcerpt}`
+          : cleanHeadline,
       media: item.thumbnailUrl
         ? [
             {

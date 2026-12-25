@@ -231,3 +231,18 @@ export function buildLocalityAlertFromNewsInput(params: {
     createdAt: now,
   };
 }
+
+export function sanitizeNewsDisplayText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    const candidate =
+      rec.rendered ?? rec['#text'] ?? rec.text ?? rec.value ?? rec.summary ?? rec.title;
+    return candidate !== undefined ? sanitizeNewsDisplayText(candidate) : '';
+  }
+  const text = String(raw)
+    .replace(/\[object Object\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text;
+}
