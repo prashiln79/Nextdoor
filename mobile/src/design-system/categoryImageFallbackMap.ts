@@ -13,6 +13,7 @@ const CATEGORY_ICON_NAME_MAP: Record<string, string> = {
   education: 'GraduationCap',
   educational: 'BookOpen',
   tourism: 'Palmtree',
+  food: 'Utensils',
   environment: 'Leaf',
   business: 'BriefcaseBusiness',
   agriculture: 'Sprout',

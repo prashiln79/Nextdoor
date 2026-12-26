@@ -284,7 +284,7 @@ export function useLocalNewsCarouselQuery() {
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   return useQuery({
     queryKey: queryKeys.news.carousel(activeLocality.id),
-    queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 6),
+    queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 12),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
     refetchOnMount: 'always',
@@ -296,7 +296,7 @@ export function useLocalNewsCarouselQuery() {
 export function useHomeCmsFeedQuery() {
   return useQuery({
     queryKey: ['homeCmsFeed'],
-    queryFn: () => fetchHomeCmsFeedNews(50),
+    queryFn: () => fetchHomeCmsFeedNews(80),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
     refetchOnMount: 'always',

@@ -997,14 +997,14 @@ export function subscribeToAuthorPosts(params: {
 
 export async function fetchLocalNewsCarousel(
   localityId: string,
-  maxItems = 6
+  maxItems = 12
 ): Promise<NewsItem[]> {
   const db = getFirebaseDb();
   const canonicalId = resolveCanonicalLocalityId(localityId);
   const ancestors = getSeedLocalityAncestors(canonicalId);
 
   try {
-    const candidateLimit = Math.max(maxItems * 6, 40);
+    const candidateLimit = Math.max(maxItems * 6, 48);
     const localQ = query(
       appCollection(db, 'news'),
       where('status', 'in', ['published', 'corrected']),
@@ -1027,14 +1027,25 @@ export async function fetchLocalNewsCarousel(
   }
 
   try {
-    const recentQ = query(
-      appCollection(db, 'news'),
-      orderBy('sourcePublishedAt', 'desc'),
-      limit(120)
-    );
-    const recentSnap = await getDocs(recentQ);
+    const [recentSnap, createdSnap] = await Promise.all([
+      getDocs(
+        query(appCollection(db, 'news'), orderBy('sourcePublishedAt', 'desc'), limit(120))
+      ),
+      getDocs(
+        query(appCollection(db, 'news'), orderBy('createdAt', 'desc'), limit(40))
+      ).catch(() => null),
+    ]);
+    const byId = new Map<string, NewsItem>();
+    for (const d of recentSnap.docs) {
+      byId.set(d.id, d.data() as NewsItem);
+    }
+    for (const d of createdSnap?.docs ?? []) {
+      if (!byId.has(d.id)) {
+        byId.set(d.id, d.data() as NewsItem);
+      }
+    }
     return selectLocalCarouselNews(
-      recentSnap.docs.map((d) => d.data() as NewsItem),
+      Array.from(byId.values()),
       canonicalId,
       ancestors,
       maxItems
@@ -1043,8 +1054,8 @@ export async function fetchLocalNewsCarousel(
     try {
       const fallbackQ = query(
         appCollection(db, 'news'),
-        where('status', 'in', ['published', 'corrected']),
-        limit(60)
+        orderBy('createdAt', 'desc'),
+        limit(80)
       );
       const fallbackSnap = await getDocs(fallbackQ);
       return selectLocalCarouselNews(
@@ -1059,8 +1070,9 @@ export async function fetchLocalNewsCarousel(
   }
 }
 
-export async function fetchHomeCmsFeedNews(maxItems = 50): Promise<NewsItem[]> {
+export async function fetchHomeCmsFeedNews(maxItems = 80): Promise<NewsItem[]> {
   const db = getFirebaseDb();
+  let primaryItems: NewsItem[] = [];
   try {
     const q = query(
       appCollection(db, 'news'),
@@ -1069,24 +1081,38 @@ export async function fetchHomeCmsFeedNews(maxItems = 50): Promise<NewsItem[]> {
       limit(maxItems)
     );
     const snap = await getDocs(q);
-    return sortNewsArticles(
-      snap.docs.map((d) => d.data() as NewsItem).filter((item) => shouldShowNewsInPublicFeed(item))
-    );
+    primaryItems = snap.docs.map((d) => d.data() as NewsItem);
   } catch {
     try {
       const fallbackQ = query(
         appCollection(db, 'news'),
-        where('status', 'in', ['published', 'corrected']),
-        limit(Math.max(maxItems, 60))
+        orderBy('sourcePublishedAt', 'desc'),
+        limit(200)
       );
       const snap = await getDocs(fallbackQ);
-      return sortNewsArticles(
-        snap.docs.map((d) => d.data() as NewsItem).filter((item) => shouldShowNewsInPublicFeed(item))
-      );
+      primaryItems = snap.docs.map((d) => d.data() as NewsItem);
     } catch {
-      return [];
+      primaryItems = [];
     }
   }
+
+  let recentCreatedItems: NewsItem[] = [];
+  try {
+    const createdSnap = await getDocs(
+      query(appCollection(db, 'news'), orderBy('createdAt', 'desc'), limit(40))
+    );
+    recentCreatedItems = createdSnap.docs.map((d) => d.data() as NewsItem);
+  } catch {
+    recentCreatedItems = [];
+  }
+
+  const byId = new Map<string, NewsItem>();
+  for (const item of [...primaryItems, ...recentCreatedItems]) {
+    if (!byId.has(item.id) && shouldShowNewsInPublicFeed(item)) {
+      byId.set(item.id, item);
+    }
+  }
+  return sortNewsArticles(Array.from(byId.values())).slice(0, Math.max(maxItems, 100));
 }
 
 export async function fetchPostComments(postId: string): Promise<Comment[]> {

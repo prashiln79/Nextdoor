@@ -1005,7 +1005,7 @@ service cloud.firestore {
         isValidString(data.excerpt, 1, 500) &&
         data.category in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
         ] &&
         (!('categoryLabel' in data) || isValidString(data.categoryLabel, 1, 80)) &&
         data.label in ['verified_news', 'official_update', 'citizen_report', 'under_review', 'sponsored'] &&
@@ -1088,7 +1088,7 @@ service cloud.firestore {
         isValidNullableString(data.author, 1, 140) &&
         data.categoryId in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
         ] &&
         isValidString(data.categoryLabel, 1, 80) &&
         isValidStringList10(data.localityIds, 1, 10, 2, 120) &&
@@ -1147,7 +1147,8 @@ service cloud.firestore {
           'id', 'jobId', 'executionId', 'publisherId', 'publisherName',
           'sourceId', 'sourceUrl', 'startedAt', 'completedAt',
           'articlesDiscovered', 'articlesImported', 'articlesPublished',
-          'articlesQueuedForReview', 'duplicatesSkipped', 'errors', 'executionStatus'
+          'articlesQueuedForReview', 'duplicatesSkipped', 'errors', 'executionStatus',
+          'httpStatus', 'responseTimeMs', 'retryAttempts', 'failureCategory'
         ]) &&
         data.id == logId &&
         isValidString(data.id, 3, 120) &&
@@ -1165,7 +1166,11 @@ service cloud.firestore {
         isNonNegativeInt(data.articlesQueuedForReview) &&
         isNonNegativeInt(data.duplicatesSkipped) &&
         data.errors is list && data.errors.size() <= 50 &&
-        data.executionStatus in ['running', 'success', 'partial', 'failed', 'paused'];
+        data.executionStatus in ['running', 'success', 'partial', 'failed', 'paused'] &&
+        (!('httpStatus' in data) || data.httpStatus == null || (data.httpStatus is int && data.httpStatus >= 100 && data.httpStatus <= 599)) &&
+        (!('responseTimeMs' in data) || data.responseTimeMs == null || (data.responseTimeMs is int && data.responseTimeMs >= 0)) &&
+        (!('retryAttempts' in data) || data.retryAttempts == null || (data.retryAttempts is int && data.retryAttempts >= 0)) &&
+        (!('failureCategory' in data) || data.failureCategory == null || data.failureCategory in ['none', 'temporary', 'permanent', 'unknown']);
     }
 
     function isValidNewsCategoryConfig(data, categoryId) {
@@ -1183,7 +1188,7 @@ service cloud.firestore {
         isValidString(data.label, 2, 80) &&
         data.mappedFeedCategory in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
         ] &&
         data.isDefault is bool &&
         data.isActive is bool &&
