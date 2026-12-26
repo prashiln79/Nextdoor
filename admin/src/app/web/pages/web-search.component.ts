@@ -92,7 +92,11 @@ import {
         <div class="card stack">
           <h2 class="sub">News &amp; Notices ({{ matchedNews().length }})</h2>
           @for (item of matchedNews(); track item.id) {
-            <a [routerLink]="['/news', item.id]" class="result-row">
+            <a
+              [routerLink]="['/news', item.id]"
+              [state]="{ backTo: '/search', backLabel: '← Back to Search' }"
+              class="result-row"
+            >
               <strong>{{ item.headline }}</strong>
               <span class="muted small">{{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} · {{ item.category }}</span>
             </a>
@@ -186,7 +190,11 @@ import {
         <div class="card stack">
           <h2 class="sub">Community Posts ({{ matchedPosts().length }})</h2>
           @for (p of matchedPosts(); track p.id) {
-            <a [routerLink]="['/post', p.id]" class="result-row">
+            <a
+              [routerLink]="['/post', p.id]"
+              [state]="{ backTo: '/search', backLabel: '← Back to Search' }"
+              class="result-row"
+            >
               <strong>{{ p.body.slice(0, 120) }}</strong>
               <span class="muted small">{{ p.authorSnapshot?.displayName || 'Neighbour' }} · {{ p.localitySnapshot?.name || 'Goa' }}</span>
             </a>

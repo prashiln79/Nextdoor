@@ -92,7 +92,11 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
             </a>
           </div>
           @for (n of officialNotices(); track n.id) {
-            <a [routerLink]="['/news', n.id]" class="py-2 border-t border-[#f1f3f1] no-underline text-inherit flex flex-col gap-0.5">
+            <a
+              [routerLink]="['/news', n.id]"
+              [state]="{ backTo: '/public-agencies', backLabel: '← Back to Public Agencies' }"
+              class="py-2 border-t border-[#f1f3f1] no-underline text-inherit flex flex-col gap-0.5"
+            >
               <strong class="text-sm">{{ n.headline }}</strong>
               <span class="text-xs text-[var(--gc-text-secondary)]">
                 {{ n.publisherSnapshot?.name || n.sourceName || 'Official Notice' }} ·
