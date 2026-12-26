@@ -35,8 +35,12 @@ import {
   type SupportedLanguage,
 } from '../../shared';
 import {
+  buildCmsContentDedupeKeys,
   buildLocalFavBusinessProfileLocal,
+  buildLocalFavDedupeKeys,
+  buildMarketplaceDedupeKeys,
   buildSeededMarketplaceListingLocal,
+  findDuplicateMatch,
 } from '../../core/services/admin-firestore-helpers';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 import { AdminNewsService } from '../news/admin-news.service';
@@ -127,8 +131,11 @@ const LAUNCH_SEEDING_TARGETS: readonly SeedingTargetBucket[] = [
 
 interface JsonImportPreviewRow {
   index: number;
+  explicitId?: string;
   valid: boolean;
   error?: string;
+  duplicateOf?: string;
+  duplicateSource?: 'existing' | 'batch';
   title: string;
   contentType: CmsContentType;
   mappedFeedCategory: NewsCategory;
@@ -149,15 +156,21 @@ interface JsonImportPreviewRow {
 
 interface LocalFavJsonPreviewRow {
   index: number;
+  explicitId?: string;
   valid: boolean;
   error?: string;
+  duplicateOf?: string;
+  duplicateSource?: 'existing' | 'batch';
   profile: BusinessProfile | null;
 }
 
 interface MarketplaceJsonPreviewRow {
   index: number;
+  explicitId?: string;
   valid: boolean;
   error?: string;
+  duplicateOf?: string;
+  duplicateSource?: 'existing' | 'batch';
   listing: MarketplaceListing | null;
 }
 
@@ -298,7 +311,9 @@ interface MarketplaceJsonPreviewRow {
           </button>
           @if (activePreviewCount > 0) {
             <span class="muted small">
-              Valid: <strong>{{ activeValidJsonCount }}</strong> · Invalid: <strong>{{ activeInvalidJsonCount }}</strong>
+              New (Ready): <strong>{{ activeValidJsonCount }}</strong> ·
+              Duplicates (Skipped): <strong>{{ activeDuplicateJsonCount }}</strong> ·
+              Invalid: <strong>{{ activeInvalidJsonCount }}</strong>
             </span>
           }
         </div>
@@ -318,10 +333,19 @@ interface MarketplaceJsonPreviewRow {
                   </div>
                   @if (!row.valid && row.error) {
                     <div class="error-text small">{{ row.error }}</div>
+                  } @else if (row.duplicateOf) {
+                    <div class="warn-text small">
+                      {{ row.duplicateSource === 'batch' ? 'Duplicate in JSON' : 'Already exists' }}: {{ row.duplicateOf }}
+                    </div>
                   }
                 </div>
-                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
-                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                <span
+                  class="count-pill"
+                  [class.done]="row.valid && !row.duplicateOf"
+                  [class.duplicate]="row.valid && !!row.duplicateOf"
+                  [class.invalid]="!row.valid"
+                >
+                  {{ !row.valid ? 'Invalid' : row.duplicateOf ? 'Duplicate' : 'Ready' }}
                 </span>
               </div>
             }
@@ -373,10 +397,19 @@ interface MarketplaceJsonPreviewRow {
                   </div>
                   @if (!row.valid && row.error) {
                     <div class="error-text small">{{ row.error }}</div>
+                  } @else if (row.duplicateOf) {
+                    <div class="warn-text small">
+                      {{ row.duplicateSource === 'batch' ? 'Duplicate in JSON' : 'Already exists' }}: {{ row.duplicateOf }}
+                    </div>
                   }
                 </div>
-                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
-                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                <span
+                  class="count-pill"
+                  [class.done]="row.valid && !row.duplicateOf"
+                  [class.duplicate]="row.valid && !!row.duplicateOf"
+                  [class.invalid]="!row.valid"
+                >
+                  {{ !row.valid ? 'Invalid' : row.duplicateOf ? 'Duplicate' : 'Ready' }}
                 </span>
               </div>
             }
@@ -437,10 +470,19 @@ interface MarketplaceJsonPreviewRow {
                   </div>
                   @if (!row.valid && row.error) {
                     <div class="error-text small">{{ row.error }}</div>
+                  } @else if (row.duplicateOf) {
+                    <div class="warn-text small">
+                      {{ row.duplicateSource === 'batch' ? 'Duplicate in JSON' : 'Already exists' }}: {{ row.duplicateOf }}
+                    </div>
                   }
                 </div>
-                <span class="count-pill" [class.done]="row.valid" [class.invalid]="!row.valid">
-                  {{ row.valid ? 'Ready' : 'Invalid' }}
+                <span
+                  class="count-pill"
+                  [class.done]="row.valid && !row.duplicateOf"
+                  [class.duplicate]="row.valid && !!row.duplicateOf"
+                  [class.invalid]="!row.valid"
+                >
+                  {{ !row.valid ? 'Invalid' : row.duplicateOf ? 'Duplicate' : 'Ready' }}
                 </span>
               </div>
             }
@@ -1023,10 +1065,12 @@ interface MarketplaceJsonPreviewRow {
       .target-title { font-weight: 700; font-size: 15px; }
       .count-pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e2e8f0; color: #0f172a; white-space: nowrap; }
       .count-pill.done { background: #dcfce7; color: #166534; }
+      .count-pill.duplicate { background: #fef3c7; color: #92400e; }
       .count-pill.invalid { background: #fee2e2; color: #991b1b; }
       .json-upload-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
       .preview-list { max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 12px; }
       .error-text { color: #b91c1c; margin: 0; }
+      .warn-text { color: #b45309; margin: 0; }
       .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
       .checks { display: flex; gap: 16px; flex-wrap: wrap; }
       .filter-controls { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -1424,12 +1468,22 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   get activeValidJsonCount(): number {
     if (this.jsonImportMode === 'local_faves') {
-      return this.localFavJsonPreviewRows.filter((r) => r.valid).length;
+      return this.localFavJsonPreviewRows.filter((r) => r.valid && !r.duplicateOf).length;
     }
     if (this.jsonImportMode === 'marketplace') {
-      return this.marketplaceJsonPreviewRows.filter((r) => r.valid).length;
+      return this.marketplaceJsonPreviewRows.filter((r) => r.valid && !r.duplicateOf).length;
     }
-    return this.jsonPreviewRows.filter((r) => r.valid).length;
+    return this.jsonPreviewRows.filter((r) => r.valid && !r.duplicateOf).length;
+  }
+
+  get activeDuplicateJsonCount(): number {
+    if (this.jsonImportMode === 'local_faves') {
+      return this.localFavJsonPreviewRows.filter((r) => r.valid && Boolean(r.duplicateOf)).length;
+    }
+    if (this.jsonImportMode === 'marketplace') {
+      return this.marketplaceJsonPreviewRows.filter((r) => r.valid && Boolean(r.duplicateOf)).length;
+    }
+    return this.jsonPreviewRows.filter((r) => r.valid && Boolean(r.duplicateOf)).length;
   }
 
   get activeInvalidJsonCount(): number {
@@ -1762,10 +1816,12 @@ export class InitialContentSeedingPageComponent implements OnInit {
     reader.onload = () => {
       this.jsonRawInput = typeof reader.result === 'string' ? reader.result : '';
       this.parseJsonInput();
+      if (input) input.value = '';
       this.cdr.detectChanges();
     };
     reader.onerror = () => {
       this.jsonParseError = 'Failed to read the selected JSON file.';
+      if (input) input.value = '';
       this.cdr.detectChanges();
     };
     reader.readAsText(file);
@@ -1826,20 +1882,140 @@ export class InitialContentSeedingPageComponent implements OnInit {
     }
 
     if (this.jsonImportMode === 'local_faves') {
-      this.localFavJsonPreviewRows = list.map((entry, index) =>
-        this.normalizeLocalFavJsonRow(entry, index)
-      );
+      const existingMap = this.buildLocalFavExistingKeyMap(this.businesses);
+      const batchMap = new Map<string, string>();
+      this.localFavJsonPreviewRows = list.map((entry, index) => {
+        const row = this.normalizeLocalFavJsonRow(entry, index);
+        if (row.valid && row.profile) {
+          const keys = buildLocalFavDedupeKeys({
+            id: row.explicitId,
+            name: row.profile.name,
+            localityId: row.profile.localityId,
+            contactPhone: row.profile.contactPhone,
+          });
+          const dup = findDuplicateMatch(keys, existingMap, batchMap);
+          if (dup) {
+            row.duplicateOf = dup.matchedLabel;
+            row.duplicateSource = dup.source;
+          } else {
+            const label = `row #${index + 1} (${row.profile.name})`;
+            for (const key of keys) batchMap.set(key, label);
+          }
+        }
+        return row;
+      });
     } else if (this.jsonImportMode === 'marketplace') {
-      this.marketplaceJsonPreviewRows = list.map((entry, index) =>
-        this.normalizeMarketplaceJsonRow(entry, index)
-      );
+      const existingMap = this.buildMarketplaceExistingKeyMap(this.marketplaceListings);
+      const batchMap = new Map<string, string>();
+      this.marketplaceJsonPreviewRows = list.map((entry, index) => {
+        const row = this.normalizeMarketplaceJsonRow(entry, index);
+        if (row.valid && row.listing) {
+          const keys = buildMarketplaceDedupeKeys({
+            id: row.explicitId,
+            title: row.listing.title,
+            localityId: row.listing.localityId,
+            priceInr: row.listing.priceInr,
+            isFree: row.listing.isFree,
+            description: row.listing.description,
+          });
+          const dup = findDuplicateMatch(keys, existingMap, batchMap);
+          if (dup) {
+            row.duplicateOf = dup.matchedLabel;
+            row.duplicateSource = dup.source;
+          } else {
+            const label = `row #${index + 1} (${row.listing.title})`;
+            for (const key of keys) batchMap.set(key, label);
+          }
+        }
+        return row;
+      });
     } else {
-      this.jsonPreviewRows = list.map((entry, index) => this.normalizeJsonRow(entry, index));
+      const existingMap = this.buildCmsExistingKeyMap(this.cmsItems);
+      const batchMap = new Map<string, string>();
+      this.jsonPreviewRows = list.map((entry, index) => {
+        const row = this.normalizeJsonRow(entry, index);
+        if (row.valid) {
+          const keys = buildCmsContentDedupeKeys({
+            id: row.explicitId,
+            title: row.title,
+            contentType: row.contentType,
+            primaryLocalityId: row.localityIds[0] ?? this.selectedLocalityId,
+            localityIds: row.localityIds,
+            sourceUrl: row.sourceUrl,
+          });
+          const dup = findDuplicateMatch(keys, existingMap, batchMap);
+          if (dup) {
+            row.duplicateOf = dup.matchedLabel;
+            row.duplicateSource = dup.source;
+          } else {
+            const label = `row #${index + 1} (${row.title})`;
+            for (const key of keys) batchMap.set(key, label);
+          }
+        }
+        return row;
+      });
     }
+  }
+
+  private buildCmsExistingKeyMap(items: readonly Record<string, unknown>[]): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const item of items) {
+      const label = `${String(item['title'] ?? item['id'] ?? 'existing item')} [${String(item['contentType'] ?? '')}]`;
+      const keys = buildCmsContentDedupeKeys({
+        id: item['id'],
+        title: item['title'],
+        contentType: item['contentType'],
+        primaryLocalityId: item['primaryLocalityId'],
+        localityIds: item['localityIds'],
+        sourceUrl: item['sourceUrl'],
+      });
+      for (const key of keys) {
+        if (!map.has(key)) map.set(key, label);
+      }
+    }
+    return map;
+  }
+
+  private buildLocalFavExistingKeyMap(items: readonly BusinessProfile[]): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const biz of items) {
+      const label = `${biz.name} (${biz.localitySnapshot?.name || biz.localityId})`;
+      const keys = buildLocalFavDedupeKeys({
+        id: biz.id,
+        name: biz.name,
+        localityId: biz.localityId,
+        contactPhone: biz.contactPhone,
+      });
+      for (const key of keys) {
+        if (!map.has(key)) map.set(key, label);
+      }
+    }
+    return map;
+  }
+
+  private buildMarketplaceExistingKeyMap(items: readonly MarketplaceListing[]): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const l of items) {
+      const label = `${l.title} (${l.localitySnapshot?.name || l.localityId})`;
+      const keys = buildMarketplaceDedupeKeys({
+        id: l.id,
+        title: l.title,
+        localityId: l.localityId,
+        priceInr: l.priceInr,
+        isFree: l.isFree,
+        description: l.description,
+      });
+      for (const key of keys) {
+        if (!map.has(key)) map.set(key, label);
+      }
+    }
+    return map;
   }
 
   private normalizeLocalFavJsonRow(entry: unknown, index: number): LocalFavJsonPreviewRow {
     const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const explicitId =
+      typeof obj['id'] === 'string' && obj['id'].trim().length >= 3 ? obj['id'].trim() : undefined;
     const rawLocs = Array.isArray(obj['localityIds'])
       ? obj['localityIds'].filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
       : [];
@@ -1850,7 +2026,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
     try {
       const profile = buildLocalFavBusinessProfileLocal({
-        id: typeof obj['id'] === 'string' ? obj['id'] : undefined,
+        id: explicitId,
         ownerId: 'staff_preview',
         name: obj['name'] ?? obj['title'],
         category: obj['category'] ?? 'local_professionals',
@@ -1867,10 +2043,11 @@ export class InitialContentSeedingPageComponent implements OnInit {
         isVerified: obj['isVerified'],
         status: obj['status'],
       });
-      return { index, valid: true, profile };
+      return { index, explicitId, valid: true, profile };
     } catch (err) {
       return {
         index,
+        explicitId,
         valid: false,
         error: err instanceof Error ? err.message : 'Invalid business entry',
         profile: null,
@@ -1880,13 +2057,15 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   private normalizeMarketplaceJsonRow(entry: unknown, index: number): MarketplaceJsonPreviewRow {
     const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const explicitId =
+      typeof obj['id'] === 'string' && obj['id'].trim().length >= 3 ? obj['id'].trim() : undefined;
     const localityId =
       typeof obj['localityId'] === 'string' && obj['localityId'].trim()
         ? obj['localityId'].trim()
         : this.selectedLocalityId;
     try {
       const listing = buildSeededMarketplaceListingLocal({
-        id: typeof obj['id'] === 'string' ? obj['id'] : undefined,
+        id: explicitId,
         sellerId: 'staff_preview',
         sellerName: typeof obj['sellerName'] === 'string' ? obj['sellerName'] : 'Goa Connect Local Seller',
         title: obj['title'],
@@ -1901,10 +2080,11 @@ export class InitialContentSeedingPageComponent implements OnInit {
         imageUrl: obj['imageUrl'],
         status: obj['status'],
       });
-      return { index, valid: true, listing };
+      return { index, explicitId, valid: true, listing };
     } catch (err) {
       return {
         index,
+        explicitId,
         valid: false,
         error: err instanceof Error ? err.message : 'Invalid marketplace entry',
         listing: null,
@@ -1913,21 +2093,36 @@ export class InitialContentSeedingPageComponent implements OnInit {
   }
 
   async importLocalFavJsonItems(activateNow: boolean, verifyNow = false): Promise<void> {
-    const validRows = this.localFavJsonPreviewRows.filter((r) => r.valid && r.profile);
-    if (validRows.length === 0) return;
+    const candidateRows = this.localFavJsonPreviewRows.filter((r) => r.valid && r.profile);
+    if (candidateRows.length === 0) return;
 
     this.importing = true;
     this.jsonImportedCount = 0;
     let succeeded = 0;
+    let skippedDupes = 0;
     let failed = 0;
     this.cdr.detectChanges();
 
     try {
-      for (const row of validRows) {
+      const latestBusinesses = await this.cms.fetchBusinessesForCms(500).catch(() => this.businesses);
+      const existingMap = this.buildLocalFavExistingKeyMap(latestBusinesses);
+      const batchMap = new Map<string, string>();
+
+      for (const row of candidateRows) {
         const p = row.profile!;
+        const keys = buildLocalFavDedupeKeys({
+          id: row.explicitId,
+          name: p.name,
+          localityId: p.localityId,
+          contactPhone: p.contactPhone,
+        });
+        if (row.duplicateOf || findDuplicateMatch(keys, existingMap, batchMap)) {
+          skippedDupes += 1;
+          continue;
+        }
         try {
           await this.cms.saveLocalFavBusiness({
-            id: p.id,
+            id: row.explicitId,
             name: p.name,
             category: p.category,
             description: p.description,
@@ -1943,6 +2138,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
             activateNow,
             verifyNow: verifyNow && (p.isVerified || this.jsonConfirmVerified),
           });
+          for (const key of keys) batchMap.set(key, p.name);
           succeeded += 1;
         } catch {
           failed += 1;
@@ -1951,8 +2147,10 @@ export class InitialContentSeedingPageComponent implements OnInit {
         this.cdr.detectChanges();
       }
 
+      const dupeNote = skippedDupes > 0 ? `, ${skippedDupes} duplicate(s) skipped` : '';
+      const failNote = failed > 0 ? `, ${failed} failed` : '';
       this.snack.open(
-        `Local Faves JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        `Local Faves JSON import complete: ${succeeded} added${dupeNote}${failNote}.`,
         'OK',
         { duration: 4500 }
       );
@@ -1971,21 +2169,40 @@ export class InitialContentSeedingPageComponent implements OnInit {
   }
 
   async importMarketplaceJsonItems(): Promise<void> {
-    const validRows = this.marketplaceJsonPreviewRows.filter((r) => r.valid && r.listing);
-    if (validRows.length === 0) return;
+    const candidateRows = this.marketplaceJsonPreviewRows.filter((r) => r.valid && r.listing);
+    if (candidateRows.length === 0) return;
 
     this.importing = true;
     this.jsonImportedCount = 0;
     let succeeded = 0;
+    let skippedDupes = 0;
     let failed = 0;
     this.cdr.detectChanges();
 
     try {
-      for (const row of validRows) {
+      const latestListings = await this.cms
+        .fetchMarketplaceListingsForCms(500)
+        .catch(() => this.marketplaceListings);
+      const existingMap = this.buildMarketplaceExistingKeyMap(latestListings);
+      const batchMap = new Map<string, string>();
+
+      for (const row of candidateRows) {
         const l = row.listing!;
+        const keys = buildMarketplaceDedupeKeys({
+          id: row.explicitId,
+          title: l.title,
+          localityId: l.localityId,
+          priceInr: l.priceInr,
+          isFree: l.isFree,
+          description: l.description,
+        });
+        if (row.duplicateOf || findDuplicateMatch(keys, existingMap, batchMap)) {
+          skippedDupes += 1;
+          continue;
+        }
         try {
           await this.cms.saveSeededMarketplaceListing({
-            id: l.id,
+            id: row.explicitId,
             title: l.title,
             description: l.description,
             category: l.category,
@@ -1998,6 +2215,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
             media: l.media,
             status: l.status,
           });
+          for (const key of keys) batchMap.set(key, l.title);
           succeeded += 1;
         } catch {
           failed += 1;
@@ -2006,8 +2224,10 @@ export class InitialContentSeedingPageComponent implements OnInit {
         this.cdr.detectChanges();
       }
 
+      const dupeNote = skippedDupes > 0 ? `, ${skippedDupes} duplicate(s) skipped` : '';
+      const failNote = failed > 0 ? `, ${failed} failed` : '';
       this.snack.open(
-        `Marketplace JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        `Marketplace JSON import complete: ${succeeded} added${dupeNote}${failNote}.`,
         'OK',
         { duration: 4500 }
       );
@@ -2026,6 +2246,8 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
   private normalizeJsonRow(entry: unknown, index: number): JsonImportPreviewRow {
     const obj = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const explicitId =
+      typeof obj['id'] === 'string' && obj['id'].trim().length >= 3 ? obj['id'].trim() : undefined;
     const errors: string[] = [];
 
     const title = typeof obj['title'] === 'string' ? obj['title'].trim() : '';
@@ -2068,6 +2290,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
 
     return {
       index,
+      explicitId,
       valid: errors.length === 0,
       error: errors.length > 0 ? errors.join('; ') : undefined,
       title,
@@ -2103,19 +2326,37 @@ export class InitialContentSeedingPageComponent implements OnInit {
   }
 
   async importJsonItems(publishNow: boolean): Promise<void> {
-    const validRows = this.jsonPreviewRows.filter((r) => r.valid);
-    if (validRows.length === 0) return;
+    const candidateRows = this.jsonPreviewRows.filter((r) => r.valid);
+    if (candidateRows.length === 0) return;
 
     this.importing = true;
     this.jsonImportedCount = 0;
     let succeeded = 0;
+    let skippedDupes = 0;
     let failed = 0;
     this.cdr.detectChanges();
 
     try {
-      for (const row of validRows) {
+      const latestCms = await this.cms.fetchContentList().catch(() => this.cmsItems);
+      const existingMap = this.buildCmsExistingKeyMap(latestCms);
+      const batchMap = new Map<string, string>();
+
+      for (const row of candidateRows) {
+        const keys = buildCmsContentDedupeKeys({
+          id: row.explicitId,
+          title: row.title,
+          contentType: row.contentType,
+          primaryLocalityId: row.localityIds[0] ?? this.selectedLocalityId,
+          localityIds: row.localityIds,
+          sourceUrl: row.sourceUrl,
+        });
+        if (row.duplicateOf || findDuplicateMatch(keys, existingMap, batchMap)) {
+          skippedDupes += 1;
+          continue;
+        }
         try {
           const saved = await this.cms.saveContentDraft({
+            ...(row.explicitId ? { id: row.explicitId } : {}),
             contentType: row.contentType,
             mappedFeedCategory: row.mappedFeedCategory,
             language: row.language,
@@ -2143,6 +2384,7 @@ export class InitialContentSeedingPageComponent implements OnInit {
               note: 'Verified and published from JSON Initial Content Seeding',
             });
           }
+          for (const key of keys) batchMap.set(key, row.title);
           succeeded += 1;
         } catch {
           failed += 1;
@@ -2151,8 +2393,10 @@ export class InitialContentSeedingPageComponent implements OnInit {
         this.cdr.detectChanges();
       }
 
+      const dupeNote = skippedDupes > 0 ? `, ${skippedDupes} duplicate(s) skipped` : '';
+      const failNote = failed > 0 ? `, ${failed} failed` : '';
       this.snack.open(
-        `JSON import complete: ${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ''}.`,
+        `JSON import complete: ${succeeded} added${dupeNote}${failNote}.`,
         'OK',
         { duration: 4500 }
       );
