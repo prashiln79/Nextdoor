@@ -83,7 +83,11 @@ import {
                   <span class="yt-pill"><app-youtube-icon [size]="12" /> YouTube</span>
                 </button>
               } @else {
-                <a [routerLink]="['/news', item.id]" class="thumb-wrap">
+                <a
+                  [routerLink]="['/news', item.id]"
+                  [state]="{ backTo: '/news', backLabel: '← Back to Local News', backCategory: category() }"
+                  class="thumb-wrap"
+                >
                   <img [src]="thumb" [alt]="item.headline" loading="lazy" class="thumb" />
                 </a>
               }
@@ -103,7 +107,13 @@ import {
                 </span>
                 <span class="muted small">· {{ data.formatRelativeTime(item.sourcePublishedAt) }}</span>
               </div>
-              <a [routerLink]="['/news', item.id]" class="headline">{{ item.headline }}</a>
+              <a
+                [routerLink]="['/news', item.id]"
+                [state]="{ backTo: '/news', backLabel: '← Back to Local News', backCategory: category() }"
+                class="headline"
+              >
+                {{ item.headline }}
+              </a>
               <p class="excerpt">{{ item.excerpt }}</p>
               <div class="btn-row">
                 @if (youtubeVideoId(item)) {
@@ -113,9 +123,21 @@ import {
                       Play inline
                     </button>
                   }
-                  <a [routerLink]="['/news', item.id]" class="btn-outline">Open video &amp; comments</a>
+                  <a
+                    [routerLink]="['/news', item.id]"
+                    [state]="{ backTo: '/news', backLabel: '← Back to Local News', backCategory: category() }"
+                    class="btn-outline"
+                  >
+                    Open video &amp; comments
+                  </a>
                 } @else {
-                  <a [routerLink]="['/news', item.id]" class="btn-outline">Read summary</a>
+                  <a
+                    [routerLink]="['/news', item.id]"
+                    [state]="{ backTo: '/news', backLabel: '← Back to Local News', backCategory: category() }"
+                    class="btn-outline"
+                  >
+                    Read summary
+                  </a>
                 }
                 @if (item.sourceUrl) {
                   <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer" [class]="youtubeVideoId(item) ? 'btn-outline' : 'btn-primary'">
@@ -373,7 +395,7 @@ export class WebNewsComponent implements OnInit {
   imports: [CommonModule, FormsModule, RouterLink, YouTubeIconComponent],
   template: `
     <div class="stack">
-      <a routerLink="/" class="back-link">← Back to Feed</a>
+      <a [routerLink]="backRoute()" [queryParams]="backQueryParams()" class="back-link">{{ backLabel() }}</a>
       @if (loading()) {
         <div class="card skeleton"></div>
       } @else if (!item()) {
@@ -513,9 +535,26 @@ export class WebNewsDetailComponent implements OnInit {
   readonly comments = signal<WebComment[]>([]);
   readonly loading = signal(true);
   readonly feedback = signal('');
+  readonly backRoute = signal<string>('/');
+  readonly backQueryParams = signal<Record<string, string> | null>(null);
+  readonly backLabel = signal<string>('← Back to Feed');
   newComment = '';
 
   async ngOnInit(): Promise<void> {
+    const navState =
+      typeof window !== 'undefined'
+        ? (window.history.state as { backTo?: string; backLabel?: string; backCategory?: string } | null)
+        : null;
+    if (navState?.backTo && navState.backTo.startsWith('/')) {
+      this.backRoute.set(navState.backTo);
+      this.backLabel.set(
+        navState.backLabel ||
+          (navState.backTo === '/news' ? '← Back to Local News' : '← Back')
+      );
+      if (navState.backCategory && navState.backCategory !== 'all') {
+        this.backQueryParams.set({ category: navState.backCategory });
+      }
+    }
     const newsId = this.route.snapshot.paramMap.get('newsId') ?? '';
     try {
       const [doc, comments] = await Promise.all([
