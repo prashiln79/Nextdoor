@@ -38,6 +38,7 @@ import {
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_ONBOARDING_CATEGORIES,
   SUGGESTED_GOA_PUBLISHERS,
+  SYNC_FREQUENCY_OPTIONS,
   type SuggestedGoaPublisherPreset,
   formatLocalityLabel,
   formatTimestampSafe,
@@ -251,8 +252,12 @@ import {
           }
 
           <mat-form-field appearance="outline">
-            <mat-label>Sync Frequency (minutes)</mat-label>
-            <input matInput type="number" min="5" max="1440" [(ngModel)]="ytSyncMinutes" />
+            <mat-label>Sync Frequency (Days)</mat-label>
+            <mat-select [(ngModel)]="ytSyncMinutes">
+              @for (opt of syncFrequencyOptions; track opt.minutes) {
+                <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
+              }
+            </mat-select>
           </mat-form-field>
         </div>
 
@@ -622,8 +627,12 @@ import {
               </mat-form-field>
 
               <mat-form-field appearance="outline">
-                <mat-label>Sync Frequency (minutes)</mat-label>
-                <input matInput type="number" min="5" max="1440" [(ngModel)]="wizSyncMinutes" />
+                <mat-label>Sync Frequency (Days)</mat-label>
+                <mat-select [(ngModel)]="wizSyncMinutes">
+                  @for (opt of syncFrequencyOptions; track opt.minutes) {
+                    <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
+                  }
+                </mat-select>
               </mat-form-field>
             </div>
 
@@ -863,128 +872,7 @@ import {
                       {{ pub.publishingMode ?? 'REVIEW_REQUIRED' }}
                     </span>
                     @if (pub.publishingMode === 'AUTO_PUBLISH') {
-                      @if (youtubeOpen) {
-      <mat-card class="panel wizard-card">
-        <div class="row-between">
-          <div>
-            <h2>Add a YouTube Channel (RSS Video Feed)</h2>
-            <p class="muted" style="margin: 2px 0 8px;">
-              Register any public YouTube channel using its Channel URL, <code>&#64;handle</code>,
-              <code>UC...</code> Channel ID, or <code>feeds/videos.xml?channel_id=...</code> URL.
-              Latest public videos are fetched via YouTube RSS feeds automatically.
-            </p>
-          </div>
-          <button mat-button type="button" (click)="youtubeOpen = false">Close</button>
-        </div>
-
-        <div class="form-grid">
-          <mat-form-field appearance="outline" class="span-2">
-            <mat-label>YouTube Channel URL, Handle, Channel ID, or RSS URL *</mat-label>
-            <input
-              matInput
-              [(ngModel)]="ytChannelInput"
-              (ngModelChange)="ytTestResult = null"
-              placeholder="e.g. https://www.youtube.com/@HeraldGoa or UC... or https://www.youtube.com/feeds/videos.xml?channel_id=UC..."
-            />
-          </mat-form-field>
-
-          <mat-form-field appearance="outline">
-            <mat-label>Target Publisher</mat-label>
-            <mat-select [(ngModel)]="ytTargetPublisherId">
-              <mat-option value="__new__">+ Create New Publisher for Channel</mat-option>
-              @for (p of publishers; track p.id) {
-                <mat-option [value]="p.id">{{ p.name }}</mat-option>
-              }
-            </mat-select>
-          </mat-form-field>
-
-          @if (ytTargetPublisherId === '__new__') {
-            <mat-form-field appearance="outline">
-              <mat-label>New Publisher Name (auto-filled if empty)</mat-label>
-              <input matInput [(ngModel)]="ytNewPublisherName" placeholder="e.g. Prudent Media Goa" />
-            </mat-form-field>
-          }
-
-          <mat-form-field appearance="outline">
-            <mat-label>Sync Frequency (minutes)</mat-label>
-            <input matInput type="number" min="5" max="1440" [(ngModel)]="ytSyncMinutes" />
-          </mat-form-field>
-        </div>
-
-        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0;">
-          <mat-checkbox [(ngModel)]="ytAutoSyncEnabled">
-            Automatically fetch latest public videos via scheduled cron
-          </mat-checkbox>
-          <mat-checkbox [(ngModel)]="ytSyncImmediately">
-            Fetch latest videos immediately after registering
-          </mat-checkbox>
-        </div>
-
-        <div class="btn-row">
-          <button
-            mat-stroked-button
-            color="primary"
-            type="button"
-            [disabled]="ytTesting || !ytChannelInput.trim()"
-            (click)="testYouTubeChannel()"
-          >
-            <mat-icon>play_circle</mat-icon>
-            {{ ytTesting ? 'Resolving & Testing...' : 'Resolve & Preview Videos' }}
-          </button>
-          <button
-            mat-flat-button
-            color="primary"
-            type="button"
-            [disabled]="ytSaving || ytTesting || !ytChannelInput.trim()"
-            (click)="registerYouTubeChannel()"
-          >
-            <mat-icon>add_circle</mat-icon>
-            {{ ytSaving ? 'Registering & Fetching...' : 'Register YouTube Channel' }}
-          </button>
-        </div>
-
-        @if (ytTestResult; as tr) {
-          <div class="stack" style="margin-top: 12px;">
-            <div class="row-between">
-              <div>
-                <span class="pill ok">YouTube RSS</span>
-                <span class="pill">{{ tr.contentClassification }}</span>
-                <strong>{{ tr.feedTitle || tr.feedUrl }}</strong>
-                <div class="muted">
-                  RSS Feed: <code>{{ tr.feedUrl }}</code> · Channel: <code>{{ tr.sourceUrl }}</code>
-                </div>
-              </div>
-            </div>
-            @if (tr.errors.length > 0) {
-              <div class="error-box">
-                @for (e of tr.errors; track e) {
-                  <div>{{ e }}</div>
-                }
-              </div>
-            }
-            @for (sample of tr.samples.slice(0, 4); track sample.originalUrl) {
-              <mat-card class="sub-card">
-                <div class="sample-row">
-                  @if (sample.thumbnailUrl) {
-                    <img [src]="sample.thumbnailUrl" alt="video thumbnail" class="sample-thumb" />
-                  }
-                  <div class="flex-1">
-                    <strong>{{ sample.title }}</strong>
-                    <p class="muted">{{ sample.description || '(No video description)' }}</p>
-                    <div class="muted">
-                      Published: {{ formatTime(sample.publishedAt) }} ·
-                      <a [href]="sample.originalUrl" target="_blank" rel="noopener">Watch on YouTube ↗</a>
-                    </div>
-                  </div>
-                </div>
-              </mat-card>
-            }
-          </div>
-        }
-      </mat-card>
-    }
-
-    @if (globalPaused) {
+                      @if (globalPaused) {
                         <div class="warn-text">Blocked: Global Pause ON</div>
                       } @else if ((pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) !== 'verified' || (pub.trustLevel !== 'VERIFIED' && pub.trustLevel !== 'TRUSTED')) {
                         <div class="warn-text">Blocked: Needs VERIFIED/TRUSTED</div>
@@ -1412,6 +1300,8 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   directorySelected: Record<string, boolean> = {};
   addingDirectory = false;
 
+  readonly syncFrequencyOptions = SYNC_FREQUENCY_OPTIONS;
+
   // Add YouTube Channel panel state
   youtubeOpen = false;
   ytTesting = false;
@@ -1419,7 +1309,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   ytChannelInput = '';
   ytTargetPublisherId = '__new__';
   ytNewPublisherName = '';
-  ytSyncMinutes = 30;
+  ytSyncMinutes = 1440;
   ytAutoSyncEnabled = true;
   ytSyncImmediately = true;
   ytTestResult: SourceTestResponse | null = null;
@@ -1457,7 +1347,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   wizTrustLevel: PublisherTrustLevel = 'UNVERIFIED';
   wizAutoPublishAuthorized = false;
   wizMaxPerSync = 20;
-  wizSyncMinutes = 30;
+  wizSyncMinutes = 1440;
   wizCategories: string[] = ['goa_news', 'local_news'];
   wizLocalities: string[] = ['loc_in_ga'];
   geoLevelFilter: LocalityLevel | 'all' = 'all';
