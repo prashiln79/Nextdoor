@@ -525,6 +525,17 @@ const ADMIN_NEWS_CATEGORY_RULES: ReadonlyArray<{
     ],
   },
   {
+    categoryId: 'food',
+    categoryLabel: 'Food & Dining',
+    keywords: [
+      'food', 'foodie', 'dining', 'dine', 'restaurant', 'restaurants', 'cafe', 'cafes',
+      'bakery', 'cuisine', 'culinary', 'chef', 'recipe', 'recipes', 'thali',
+      'fish curry', 'seafood', 'street food', 'xacuti', 'vindaloo', 'sorpotel',
+      'bebinca', 'cafreal', 'ros omelette', 'poi', 'sannas', 'brunch', 'breakfast',
+      'lunch', 'dinner', 'biryani', 'tiffin', 'eatery', 'eateries',
+    ],
+  },
+  {
     categoryId: 'tourism',
     categoryLabel: 'Tourism',
     keywords: [
@@ -621,6 +632,14 @@ export function detectNewsCategoryLocal(params: {
   if (rawLower) {
     let explicitCategory: { categoryId: NewsCategory; categoryLabel: string } | null = null;
     if (
+      rawLower.includes('food') ||
+      rawLower.includes('dining') ||
+      rawLower.includes('cuisine') ||
+      rawLower.includes('restaurant') ||
+      rawLower.includes('culinary')
+    ) {
+      explicitCategory = { categoryId: 'food', categoryLabel: 'Food & Dining' };
+    } else if (
       rawLower.includes('tour') ||
       rawLower.includes('travel') ||
       rawLower.includes('hospitality') ||

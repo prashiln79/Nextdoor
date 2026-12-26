@@ -75,6 +75,7 @@ export interface WebNewsItem {
   headline: string;
   excerpt: string;
   category: NewsCategory | string;
+  categoryLabel?: string;
   label?: string;
   publisherId?: string;
   sourceName?: string;
@@ -446,6 +447,23 @@ export class WebDataService {
         hasMoreRemote = false;
       }
 
+      if (!cursorObj && attempt === 0) {
+        try {
+          const recentlyPublishedSnap = await getDocs(
+            query(ref, orderBy('createdAt', 'desc'), limit(40))
+          );
+          if (recentlyPublishedSnap.docs.length > 0) {
+            const existingDocIds = new Set(docs.map((d) => d.id));
+            docs = [
+              ...docs,
+              ...recentlyPublishedSnap.docs.filter((d) => !existingDocIds.has(d.id)),
+            ];
+          }
+        } catch {
+          // Ignore optional supplementary recency fetch errors
+        }
+      }
+
       const now = Date.now();
       const baseItems = docs
         .map((d) => {
@@ -476,7 +494,9 @@ export class WebDataService {
 
       let batchItems = baseItems;
       if (localityId !== 'loc_in_ga') {
-        const localMatches = baseItems.filter((item) => {
+        const localMatches: WebNewsItem[] = [];
+        const statewideInterest: WebNewsItem[] = [];
+        for (const item of baseItems) {
           const ancestors = item.localityAncestors ?? [];
           const itemLocId = item.localityId ?? '';
           const matchesId =
@@ -485,15 +505,25 @@ export class WebDataService {
             ancestors.includes(localityId) ||
             activeAncestors.has(itemLocId) ||
             itemLocId.startsWith(`${localityId}_`);
-          if (matchesId) return true;
-          if (localityNeedle && localityNeedle.length >= 3) {
+          let matchesText = false;
+          if (!matchesId && localityNeedle && localityNeedle.length >= 3) {
             const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
-            return text.includes(localityNeedle);
+            matchesText = text.includes(localityNeedle);
           }
-          return false;
-        });
+          if (matchesId || matchesText) {
+            localMatches.push(item);
+          } else if (
+            params.category !== 'local_news' &&
+            (item.category === 'tourism' || item.category === 'goa_news')
+          ) {
+            statewideInterest.push(item);
+          }
+        }
         if (localMatches.length > 0) {
-          batchItems = localMatches;
+          batchItems =
+            statewideInterest.length > 0
+              ? [...localMatches, ...statewideInterest]
+              : localMatches;
         }
       }
 

@@ -28,6 +28,7 @@ export type NewsFeedCategory =
   | 'roads'
   | 'education'
   | 'tourism'
+  | 'food'
   | 'environment'
   | 'business'
   | 'agriculture'
@@ -704,6 +705,15 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
     return { categoryId: 'education', categoryLabel: clean };
   }
   if (
+    lower.includes('food') ||
+    lower.includes('dining') ||
+    lower.includes('cuisine') ||
+    lower.includes('restaurant') ||
+    lower.includes('culinary')
+  ) {
+    return { categoryId: 'food', categoryLabel: clean || 'Food & Dining' };
+  }
+  if (
     lower.includes('tour') ||
     lower.includes('travel') ||
     lower.includes('hospitality') ||
@@ -775,6 +785,17 @@ const NEWS_CATEGORY_RULES: readonly CategoryKeywordRule[] = [
       'education', 'school', 'college', 'university', 'goa university', 'gbshse',
       'ssc', 'hssc', 'exam', 'exams', 'student', 'students', 'teacher', 'teachers',
       'scholarship', 'admission', 'neet', 'jee', 'iit', 'nit', 'campus',
+    ],
+  },
+  {
+    categoryId: 'food',
+    categoryLabel: 'Food & Dining',
+    keywords: [
+      'food', 'foodie', 'dining', 'dine', 'restaurant', 'restaurants', 'cafe', 'cafes',
+      'bakery', 'cuisine', 'culinary', 'chef', 'recipe', 'recipes', 'thali',
+      'fish curry', 'seafood', 'street food', 'xacuti', 'vindaloo', 'sorpotel',
+      'bebinca', 'cafreal', 'ros omelette', 'poi', 'sannas', 'brunch', 'breakfast',
+      'lunch', 'dinner', 'biryani', 'tiffin', 'eatery', 'eateries',
     ],
   },
   {
