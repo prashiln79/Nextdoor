@@ -181,12 +181,86 @@ export async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
+export const TEMPORARY_HTTP_FAILURE_STATUSES = new Set([429, 500, 502, 503, 504]);
+export const DEFAULT_FEED_USER_AGENT =
+  'GoaConnectFeedBot/1.1 (+https://prashiln79.github.io/Nextdoor/; rss-atom-validator)';
+
+const SENSITIVE_QUERY_KEYS = new Set([
+  'token',
+  'access_token',
+  'api_key',
+  'apikey',
+  'key',
+  'secret',
+  'auth',
+  'password',
+  'sig',
+  'signature',
+]);
+
+export function isTemporaryHttpStatus(status: number | null | undefined): boolean {
+  return typeof status === 'number' && TEMPORARY_HTTP_FAILURE_STATUSES.has(status);
+}
+
+export function sanitizeUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.username = '';
+    parsed.password = '';
+    const kept = new URLSearchParams();
+    parsed.searchParams.forEach((value, key) => {
+      if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+        kept.set(key, '[REDACTED]');
+      } else {
+        kept.set(key, value);
+      }
+    });
+    const qs = kept.toString();
+    return `${parsed.origin}${parsed.pathname}${qs ? `?${qs}` : ''}`;
+  } catch {
+    return '[invalid-url]';
+  }
+}
+
+export function calculateBackoffDelayMs(
+  attempt: number,
+  options?: {
+    baseBackoffMs?: number;
+    maxBackoffMs?: number;
+    retryAfterHeader?: string | null;
+    randomFn?: () => number;
+  }
+): number {
+  const baseMs = Math.max(50, options?.baseBackoffMs ?? 350);
+  const maxMs = Math.max(baseMs, options?.maxBackoffMs ?? 2500);
+  const retryAfterRaw = options?.retryAfterHeader?.trim() ?? '';
+  if (/^\d+$/.test(retryAfterRaw)) {
+    const headerMs = Number(retryAfterRaw) * 1000;
+    if (Number.isFinite(headerMs) && headerMs > 0) {
+      return Math.min(maxMs, headerMs);
+    }
+  }
+  const expMs = Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
+  const jitterRatio = Math.max(0, Math.min(1, (options?.randomFn ?? Math.random)())) * 0.25;
+  return Math.min(maxMs, Math.round(expMs * (1 + jitterRatio)));
+}
+
+export interface FetchAttemptTelemetry {
+  attempt: number;
+  status: number | null;
+  durationMs: number;
+  backoffMs: number;
+}
+
 export interface BoundedFetchResult {
   finalUrl: string;
   status: number;
   contentType: string;
   text: string;
   truncated?: boolean;
+  responseTimeMs: number;
+  retryAttempts: number;
+  attemptLogs?: FetchAttemptTelemetry[];
 }
 
 async function readStreamBounded(
@@ -240,7 +314,8 @@ async function readStreamBounded(
 
 /**
  * Performs a bounded HTTP GET with manual redirect verification (blocking SSRF redirects
- * into private/loopback targets), streaming body cap, and request timeout.
+ * into private/loopback targets), streaming body cap, request timeout, descriptive User-Agent,
+ * and optional bounded exponential backoff + jitter for temporary HTTP failures (429/5xx).
  */
 export async function fetchBoundedExternalText(params: {
   url: string;
@@ -249,6 +324,12 @@ export async function fetchBoundedExternalText(params: {
   truncateOnLimit?: boolean;
   timeoutMs?: number;
   maxRedirects?: number;
+  maxRetries?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+  retryOnStatuses?: ReadonlySet<number>;
+  sleepFn?: (ms: number) => Promise<void>;
+  randomFn?: () => number;
   accept?: string;
   userAgent?: string;
   customHeaders?: Record<string, string>;
@@ -257,68 +338,159 @@ export async function fetchBoundedExternalText(params: {
   const maxBytes = params.maxBytes ?? 2 * 1024 * 1024;
   const timeoutMs = params.timeoutMs ?? 10_000;
   const maxRedirects = params.maxRedirects ?? 4;
+  const maxRetries = Math.max(0, Math.min(4, Math.floor(params.maxRetries ?? 0)));
+  const retryStatuses = params.retryOnStatuses ?? TEMPORARY_HTTP_FAILURE_STATUSES;
+  const sleepFn =
+    params.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const userAgent = (params.userAgent?.trim() || DEFAULT_FEED_USER_AGENT);
+  const safeLogUrl = sanitizeUrlForLog(params.url);
 
-  let currentUrl = assertSafeExternalUrl(params.url).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const attemptLogs: FetchAttemptTelemetry[] = [];
+  const overallStartedAt = Date.now();
+  let lastTransientError: PolicyError | null = null;
 
-  try {
-    for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      assertSafeExternalUrl(currentUrl);
-      const res = await fetcher(currentUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          Accept:
-            params.accept ??
-            'application/rss+xml, application/atom+xml, application/xml, text/xml, application/json, text/html;q=0.8',
-          'User-Agent':
-            params.userAgent ??
-            'GoaConnectNewsBot/1.0 (+https://prashiln79.github.io/Nextdoor/)',
-          ...(params.customHeaders ?? {}),
-        },
+  for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
+    const attemptStartedAt = Date.now();
+    let currentUrl = assertSafeExternalUrl(params.url).toString();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      let attemptResult: Omit<BoundedFetchResult, 'responseTimeMs' | 'retryAttempts' | 'attemptLogs'> | null =
+        null;
+      let retryAfterHeader: string | null = null;
+
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        assertSafeExternalUrl(currentUrl);
+        const res = await fetcher(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            Accept:
+              params.accept ??
+              'application/atom+xml, application/rss+xml, application/xml, text/xml;q=0.9, application/json;q=0.8, text/html;q=0.7',
+            'Accept-Language': 'en-US,en;q=0.8',
+            'User-Agent': userAgent,
+            ...(params.customHeaders ?? {}),
+          },
+        });
+
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get('location');
+          if (!location) {
+            throw new PolicyError(502, `Redirect (${res.status}) missing Location header.`);
+          }
+          const resolved = new URL(location, currentUrl).toString();
+          assertSafeExternalUrl(resolved);
+          currentUrl = resolved;
+          continue;
+        }
+
+        retryAfterHeader = res.headers.get('retry-after');
+        const contentType = res.headers.get('content-type') ?? '';
+        const { text, truncated } = await readStreamBounded(
+          res.body,
+          maxBytes,
+          Boolean(params.truncateOnLimit)
+        );
+        attemptResult = {
+          finalUrl: currentUrl,
+          status: res.status,
+          contentType,
+          text,
+          truncated,
+        };
+        break;
+      }
+
+      if (!attemptResult) {
+        throw new PolicyError(502, `Exceeded maximum ${maxRedirects} redirects for ${params.url}`);
+      }
+
+      const attemptDurationMs = Date.now() - attemptStartedAt;
+      const shouldRetry =
+        attempt <= maxRetries && retryStatuses.has(attemptResult.status);
+      const backoffMs = shouldRetry
+        ? calculateBackoffDelayMs(attempt, {
+            baseBackoffMs: params.baseBackoffMs,
+            maxBackoffMs: params.maxBackoffMs,
+            retryAfterHeader,
+            randomFn: params.randomFn,
+          })
+        : 0;
+
+      attemptLogs.push({
+        attempt,
+        status: attemptResult.status,
+        durationMs: attemptDurationMs,
+        backoffMs,
       });
 
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) {
-          throw new PolicyError(502, `Redirect (${res.status}) missing Location header.`);
-        }
-        const resolved = new URL(location, currentUrl).toString();
-        assertSafeExternalUrl(resolved);
-        currentUrl = resolved;
+      if (shouldRetry) {
+        console.warn(
+          `[feed-fetch] temporary HTTP ${attemptResult.status} on attempt ${attempt}/${maxRetries + 1} (${attemptDurationMs}ms, backoff=${backoffMs}ms) url=${safeLogUrl}`
+        );
+        await sleepFn(backoffMs);
         continue;
       }
 
-      const contentType = res.headers.get('content-type') ?? '';
-      const { text, truncated } = await readStreamBounded(
-        res.body,
-        maxBytes,
-        Boolean(params.truncateOnLimit)
+      const totalDurationMs = Date.now() - overallStartedAt;
+      console.info(
+        `[feed-fetch] completed status=${attemptResult.status} durationMs=${totalDurationMs} retries=${attempt - 1} url=${safeLogUrl}`
       );
       return {
-        finalUrl: currentUrl,
-        status: res.status,
-        contentType,
-        text,
-        truncated,
+        ...attemptResult,
+        responseTimeMs: totalDurationMs,
+        retryAttempts: attempt - 1,
+        attemptLogs,
       };
-    }
+    } catch (err) {
+      const attemptDurationMs = Date.now() - attemptStartedAt;
+      let policyErr: PolicyError;
+      if (err instanceof PolicyError) {
+        policyErr = err;
+      } else if (err instanceof Error && err.name === 'AbortError') {
+        policyErr = new PolicyError(504, `Timed out fetching external URL (${timeoutMs} ms).`);
+      } else {
+        policyErr = new PolicyError(
+          502,
+          err instanceof Error ? `External fetch failed: ${err.message}` : 'External fetch failed.'
+        );
+      }
 
-    throw new PolicyError(502, `Exceeded maximum ${maxRedirects} redirects for ${params.url}`);
-  } catch (err) {
-    if (err instanceof PolicyError) throw err;
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new PolicyError(504, `Timed out fetching external URL (${timeoutMs} ms).`);
+      const canRetryTransient =
+        attempt <= maxRetries && retryStatuses.has(policyErr.status);
+      const backoffMs = canRetryTransient
+        ? calculateBackoffDelayMs(attempt, {
+            baseBackoffMs: params.baseBackoffMs,
+            maxBackoffMs: params.maxBackoffMs,
+            randomFn: params.randomFn,
+          })
+        : 0;
+
+      attemptLogs.push({
+        attempt,
+        status: policyErr.status,
+        durationMs: attemptDurationMs,
+        backoffMs,
+      });
+
+      if (canRetryTransient) {
+        lastTransientError = policyErr;
+        console.warn(
+          `[feed-fetch] transient error (${policyErr.status}) on attempt ${attempt}/${maxRetries + 1} (${attemptDurationMs}ms, backoff=${backoffMs}ms) url=${safeLogUrl}`
+        );
+        await sleepFn(backoffMs);
+        continue;
+      }
+      throw policyErr;
+    } finally {
+      clearTimeout(timer);
     }
-    throw new PolicyError(
-      502,
-      err instanceof Error ? `External fetch failed: ${err.message}` : 'External fetch failed.'
-    );
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw lastTransientError ?? new PolicyError(503, 'External fetch exhausted retries.');
 }
 
 export interface RobotsPolicyResult {

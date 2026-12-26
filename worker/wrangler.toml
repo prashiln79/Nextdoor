@@ -9,7 +9,7 @@ R2_PRIVATE_BUCKET_NAME = "goa-connect-media-private"
 # Production custom CDN domain recommended once DNS is bound (e.g. https://media.goaconnect.app)
 R2_PUBLIC_BASE_URL = "https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev"
 ALLOWED_ORIGINS = "https://prashiln79.github.io,http://localhost:4200,http://localhost:8081"
-NEWS_BOT_USER_AGENT = "GoaConnectNewsBot/1.0 (+https://prashiln79.github.io/Nextdoor/)"
+NEWS_BOT_USER_AGENT = "GoaConnectFeedBot/1.1 (+https://prashiln79.github.io/Nextdoor/; rss-atom-validator)"
 DAILY_REQUEST_WARNING = "70000"
 DAILY_REQUEST_CRITICAL = "85000"
 CPU_MS_WARNING = "7"

@@ -4,6 +4,8 @@ import {
   canonicalizeArticleUrl,
   checkRobotsTxtForUrl,
   fetchBoundedExternalText,
+  isTemporaryHttpStatus,
+  sanitizeUrlForLog,
 } from './urlSecurity';
 
 export type WorkerSourceType =
@@ -60,8 +62,11 @@ export interface ParsedFeedArticleSample {
   keywordsRaw?: string | null;
   articleSource: string;
   isAudioEnclosure: boolean;
+  ytVideoId?: string | null;
   parseWarnings: string[];
 }
+
+export type ValidationFailureCategory = 'none' | 'temporary' | 'permanent';
 
 export interface FeedTestResult {
   sourceUrl: string;
@@ -72,6 +77,12 @@ export interface FeedTestResult {
   feedDescription: string;
   robotsAllowed: boolean;
   validStructure: boolean;
+  failureCategory?: ValidationFailureCategory;
+  httpStatus?: number | null;
+  responseTimeMs?: number | null;
+  retryAttempts?: number;
+  retryable?: boolean;
+  channelIdValid?: boolean;
   errors: string[];
   warnings: string[];
   samples: ParsedFeedArticleSample[];
@@ -272,6 +283,11 @@ export async function resolveYouTubeChannelFeed(params: {
   input: string;
   fetcher?: typeof fetch;
   userAgent?: string;
+  maxRetries?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
+  randomFn?: () => number;
 }): Promise<{ channelId: string | null; feedUrl: string; sourceUrl: string }> {
   const raw = params.input.trim();
   const directChannelId = extractYouTubeChannelIdFromInput(raw);
@@ -311,9 +327,20 @@ export async function resolveYouTubeChannelFeed(params: {
     fetcher: params.fetcher,
     maxBytes: 1536 * 1024,
     truncateOnLimit: true,
+    maxRetries: params.maxRetries ?? 2,
+    baseBackoffMs: params.baseBackoffMs,
+    maxBackoffMs: params.maxBackoffMs,
+    sleepFn: params.sleepFn,
+    randomFn: params.randomFn,
     userAgent: params.userAgent,
   });
-  if (pageRes.status < 200 || pageRes.status >= 300) {
+  if (pageRes.status !== 200) {
+    if (isTemporaryHttpStatus(pageRes.status)) {
+      throw new PolicyError(
+        pageRes.status,
+        `YouTube channel page temporarily returned HTTP ${pageRes.status} (${pageRes.responseTimeMs}ms, retries=${pageRes.retryAttempts}). Retry shortly or paste the UC... channel ID directly.`
+      );
+    }
     throw new PolicyError(400, `Could not open YouTube channel page (HTTP ${pageRes.status}).`);
   }
 
@@ -431,7 +458,7 @@ export function parseRssOrAtomFeed(params: {
   samples: ParsedFeedArticleSample[];
 } {
   const xml = params.xml.trim();
-  const isAtom = /<feed[\s>]/i.test(xml) && /<entry[\s>]/i.test(xml);
+  const isAtom = /<feed[\s>]/i.test(xml) && /<\/feed>/i.test(xml);
   const detectedType: 'rss' | 'atom' = isAtom ? 'atom' : 'rss';
 
   if (
@@ -465,7 +492,7 @@ export function parseRssOrAtomFeed(params: {
 
   for (const block of blocks) {
     const parseWarnings: string[] = [];
-    const title = stripHtmlToExcerpt(readFirstTagText(block, ['title']), 180);
+    const title = stripHtmlToExcerpt(readFirstTagText(block, ['title', 'media:title']), 180);
 
     const ytVideoIdRaw = readFirstTagText(block, ['yt:videoId']).trim();
     const ytVideoId = YOUTUBE_VIDEO_ID_RE.test(ytVideoIdRaw) ? ytVideoIdRaw : '';
@@ -582,6 +609,7 @@ export function parseRssOrAtomFeed(params: {
       keywordsRaw,
       articleSource,
       isAudioEnclosure,
+      ytVideoId: ytVideoId || null,
       parseWarnings,
     });
   }
@@ -1015,17 +1043,57 @@ export async function testExternalNewsSource(params: {
   respectRobotsTxt?: boolean;
   userAgent?: string;
   fetcher?: typeof fetch;
+  maxRetries?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
+  randomFn?: () => number;
 }): Promise<FeedTestResult> {
   let targetUrl = params.feedUrl.trim();
   let resolvedSourceUrl: string | null = null;
+  let directChannelId = extractYouTubeChannelIdFromInput(targetUrl);
+
   if (params.sourceType !== 'manual_url' && params.sourceType !== 'api' && isYouTubeChannelInput(targetUrl)) {
-    const resolvedYt = await resolveYouTubeChannelFeed({
-      input: targetUrl,
-      fetcher: params.fetcher,
-      userAgent: params.userAgent,
-    });
-    targetUrl = resolvedYt.feedUrl;
-    resolvedSourceUrl = resolvedYt.sourceUrl;
+    try {
+      const resolvedYt = await resolveYouTubeChannelFeed({
+        input: targetUrl,
+        fetcher: params.fetcher,
+        userAgent: params.userAgent,
+        maxRetries: params.maxRetries,
+        baseBackoffMs: params.baseBackoffMs,
+        maxBackoffMs: params.maxBackoffMs,
+        sleepFn: params.sleepFn,
+        randomFn: params.randomFn,
+      });
+      targetUrl = resolvedYt.feedUrl;
+      resolvedSourceUrl = resolvedYt.sourceUrl;
+      if (resolvedYt.channelId) {
+        directChannelId = resolvedYt.channelId;
+      }
+    } catch (err) {
+      if (err instanceof PolicyError && (isTemporaryHttpStatus(err.status) || err.status === 502 || err.status === 504)) {
+        return {
+          sourceUrl: targetUrl,
+          feedUrl: targetUrl,
+          sourceType: params.sourceType ?? 'atom',
+          contentClassification: isYouTubeChannelInput(targetUrl) ? 'video' : 'unknown',
+          feedTitle: '',
+          feedDescription: '',
+          robotsAllowed: true,
+          validStructure: false,
+          failureCategory: 'temporary',
+          httpStatus: err.status,
+          responseTimeMs: null,
+          retryAttempts: params.maxRetries ?? 2,
+          retryable: true,
+          channelIdValid: Boolean(directChannelId),
+          errors: [err.message],
+          warnings: [],
+          samples: [],
+        };
+      }
+      throw err;
+    }
   }
 
   const safeUrl = assertSafeExternalUrl(targetUrl).toString();
@@ -1049,6 +1117,11 @@ export async function testExternalNewsSource(params: {
       feedDescription: '',
       robotsAllowed: false,
       validStructure: false,
+      failureCategory: 'permanent',
+      httpStatus: null,
+      responseTimeMs: null,
+      retryAttempts: 0,
+      retryable: false,
       errors: ['Access disallowed by publisher robots.txt policy.'],
       warnings: [],
       samples: [],
@@ -1057,26 +1130,93 @@ export async function testExternalNewsSource(params: {
 
   const isJsonTarget = params.sourceType === 'api';
   const maxFeedBytes = isJsonTarget ? 4 * 1024 * 1024 : 3 * 1024 * 1024;
-  const res = await fetchBoundedExternalText({
-    url: safeUrl,
-    fetcher: params.fetcher,
-    maxBytes: maxFeedBytes,
-    truncateOnLimit: !isJsonTarget,
-    userAgent: params.userAgent,
-    customHeaders: params.adapter?.customHeaders,
-  });
+  const maxRetries = params.maxRetries ?? 2;
+  let res: Awaited<ReturnType<typeof fetchBoundedExternalText>>;
+  try {
+    res = await fetchBoundedExternalText({
+      url: safeUrl,
+      fetcher: params.fetcher,
+      maxBytes: maxFeedBytes,
+      truncateOnLimit: !isJsonTarget,
+      maxRetries,
+      baseBackoffMs: params.baseBackoffMs,
+      maxBackoffMs: params.maxBackoffMs,
+      sleepFn: params.sleepFn,
+      randomFn: params.randomFn,
+      userAgent: params.userAgent,
+      customHeaders: params.adapter?.customHeaders,
+    });
+  } catch (err) {
+    if (
+      err instanceof PolicyError &&
+      (isTemporaryHttpStatus(err.status) || err.status === 502 || err.status === 504)
+    ) {
+      const channelIdValid = Boolean(
+        directChannelId || extractYouTubeChannelIdFromInput(safeUrl)
+      );
+      console.warn(
+        `[source-validation] temporary fetch exception status=${err.status} channelIdValid=${channelIdValid} retries=${maxRetries} url=${sanitizeUrlForLog(safeUrl)}`
+      );
+      return {
+        sourceUrl: resolvedSourceUrl ?? safeUrl,
+        feedUrl: safeUrl,
+        sourceType: params.sourceType ?? (skipRobotsForOfficialYouTubeFeed ? 'atom' : 'rss'),
+        contentClassification: skipRobotsForOfficialYouTubeFeed ? 'video' : 'unknown',
+        feedTitle: '',
+        feedDescription: '',
+        robotsAllowed: true,
+        validStructure: false,
+        failureCategory: 'temporary',
+        httpStatus: err.status,
+        responseTimeMs: null,
+        retryAttempts: maxRetries,
+        retryable: true,
+        channelIdValid,
+        errors: [
+          channelIdValid
+            ? `YouTube channel ID (${directChannelId}) is valid, but YouTube RSS is temporarily unavailable (${err.message}). Please retry shortly.`
+            : `Temporary fetch failure (${err.message}). Please retry shortly.`,
+        ],
+        warnings: [],
+        samples: [],
+      };
+    }
+    throw err;
+  }
 
-  if (res.status < 200 || res.status >= 300) {
+  // Parse feed/XML ONLY after receiving HTTP 200.
+  if (res.status !== 200) {
+    const temporary = isTemporaryHttpStatus(res.status);
+    const channelIdValid = Boolean(
+      directChannelId || extractYouTubeChannelIdFromInput(res.finalUrl || safeUrl)
+    );
+    const isYtTarget = skipRobotsForOfficialYouTubeFeed || isYouTubeFeedUrl(res.finalUrl);
+    const failureCategory: ValidationFailureCategory = temporary ? 'temporary' : 'permanent';
+    console.warn(
+      `[source-validation] non-200 status=${res.status} category=${failureCategory} durationMs=${res.responseTimeMs} retries=${res.retryAttempts} channelIdValid=${channelIdValid} url=${sanitizeUrlForLog(res.finalUrl)}`
+    );
+    const errorMsg = temporary && isYtTarget && channelIdValid
+      ? `YouTube channel ID (${directChannelId}) is valid, but YouTube RSS temporarily returned HTTP ${res.status} after ${res.retryAttempts} retry attempt(s) (${res.responseTimeMs}ms). Please retry shortly.`
+      : temporary
+        ? `Source temporarily returned HTTP ${res.status} after ${res.retryAttempts} retry attempt(s) (${res.responseTimeMs}ms). Please retry shortly.`
+        : `Source returned HTTP ${res.status} (permanent error, ${res.responseTimeMs}ms).`;
+
     return {
-      sourceUrl: safeUrl,
+      sourceUrl: resolvedSourceUrl ?? safeUrl,
       feedUrl: res.finalUrl,
-      sourceType: params.sourceType ?? 'rss',
-      contentClassification: 'unknown',
+      sourceType: params.sourceType ?? (isYtTarget ? 'atom' : 'rss'),
+      contentClassification: isYtTarget ? 'video' : 'unknown',
       feedTitle: '',
       feedDescription: '',
       robotsAllowed: true,
       validStructure: false,
-      errors: [`Source returned HTTP ${res.status}.`],
+      failureCategory,
+      httpStatus: res.status,
+      responseTimeMs: res.responseTimeMs,
+      retryAttempts: res.retryAttempts,
+      retryable: temporary,
+      channelIdValid,
+      errors: [errorMsg],
       warnings: [],
       samples: [],
     };
@@ -1094,6 +1234,11 @@ export async function testExternalNewsSource(params: {
       feedDescription: sample.description,
       robotsAllowed: true,
       validStructure,
+      failureCategory: validStructure ? 'none' : 'permanent',
+      httpStatus: res.status,
+      responseTimeMs: res.responseTimeMs,
+      retryAttempts: res.retryAttempts,
+      retryable: false,
       errors: validStructure ? [] : ['Could not extract article headline from target page.'],
       warnings: sample.parseWarnings,
       samples: validStructure ? [sample] : [],
@@ -1113,6 +1258,7 @@ export async function testExternalNewsSource(params: {
       adapter: params.adapter,
     });
     const host = new URL(res.finalUrl).hostname;
+    const validStructure = parsedApi.errors.length === 0 && parsedApi.samples.length > 0;
     return {
       sourceUrl: safeUrl,
       feedUrl: res.finalUrl,
@@ -1121,7 +1267,12 @@ export async function testExternalNewsSource(params: {
       feedTitle: `${host} API`,
       feedDescription: 'JSON API News Adapter',
       robotsAllowed: true,
-      validStructure: parsedApi.errors.length === 0 && parsedApi.samples.length > 0,
+      validStructure,
+      failureCategory: validStructure ? 'none' : 'permanent',
+      httpStatus: res.status,
+      responseTimeMs: res.responseTimeMs,
+      retryAttempts: res.retryAttempts,
+      retryable: false,
       errors: parsedApi.errors,
       warnings: [],
       samples: parsedApi.samples,
@@ -1150,9 +1301,11 @@ export async function testExternalNewsSource(params: {
             fetcher: params.fetcher,
             maxBytes: maxFeedBytes,
             truncateOnLimit: true,
+            maxRetries: 1,
+            sleepFn: params.sleepFn,
             userAgent: params.userAgent,
           });
-          if (childRes.status >= 200 && childRes.status < 300) {
+          if (childRes.status === 200) {
             const childParsed = parseSitemapXml({ xml: childRes.text, sitemapUrl: childRes.finalUrl });
             samples = [...samples, ...childParsed.samples].slice(0, MAX_ITEMS_PER_PARSE);
           }
@@ -1162,6 +1315,7 @@ export async function testExternalNewsSource(params: {
       }
     }
 
+    const validStructure = parsedSitemap.errors.length === 0 && samples.length > 0;
     return {
       sourceUrl: safeUrl,
       feedUrl: res.finalUrl,
@@ -1170,7 +1324,12 @@ export async function testExternalNewsSource(params: {
       feedTitle: `${new URL(res.finalUrl).hostname} Sitemap`,
       feedDescription: 'XML Sitemap article discovery',
       robotsAllowed: true,
-      validStructure: parsedSitemap.errors.length === 0 && samples.length > 0,
+      validStructure,
+      failureCategory: validStructure ? 'none' : 'permanent',
+      httpStatus: res.status,
+      responseTimeMs: res.responseTimeMs,
+      retryAttempts: res.retryAttempts,
+      retryable: false,
       errors: parsedSitemap.errors,
       warnings: res.truncated
         ? [
@@ -1182,7 +1341,7 @@ export async function testExternalNewsSource(params: {
     };
   }
 
-  // RSS / Atom feed parse + podcast distinction
+  // RSS / Atom feed parse + podcast distinction (HTTP 200 confirmed)
   const parsedFeed = parseRssOrAtomFeed({
     xml: trimmed,
     feedUrl: res.finalUrl,
@@ -1198,6 +1357,10 @@ export async function testExternalNewsSource(params: {
     samples: parsedFeed.samples,
   });
 
+  const validStructure = parsedFeed.errors.length === 0 && parsedFeed.samples.length > 0;
+  const channelIdValid = Boolean(
+    directChannelId || extractYouTubeChannelIdFromInput(res.finalUrl || safeUrl)
+  );
   return {
     sourceUrl: resolvedSourceUrl ?? safeUrl,
     feedUrl: res.finalUrl,
@@ -1206,7 +1369,13 @@ export async function testExternalNewsSource(params: {
     feedTitle: parsedFeed.feedTitle,
     feedDescription: parsedFeed.feedDescription,
     robotsAllowed: true,
-    validStructure: parsedFeed.errors.length === 0 && parsedFeed.samples.length > 0,
+    validStructure,
+    failureCategory: validStructure ? 'none' : 'permanent',
+    httpStatus: res.status,
+    responseTimeMs: res.responseTimeMs,
+    retryAttempts: res.retryAttempts,
+    retryable: false,
+    channelIdValid,
     errors: parsedFeed.errors,
     warnings: res.truncated
       ? [
