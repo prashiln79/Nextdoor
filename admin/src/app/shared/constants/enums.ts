@@ -180,6 +180,7 @@ export const NEWS_CATEGORIES = [
   'roads',
   'education',
   'tourism',
+  'food',
   'environment',
   'business',
   'agriculture',

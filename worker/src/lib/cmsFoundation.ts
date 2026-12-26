@@ -329,6 +329,18 @@ export function buildDefaultCmsCategories(nowMs = Date.now()): CmsCategorySeedDo
       isActive: true,
       updatedAt: nowMs,
     },
+    {
+      id: 'cat_food_dining',
+      slug: 'food-dining',
+      name: 'Food & Dining',
+      localizedNames: { kok: 'खाण आनी जेवण', mr: 'अन्न व खाद्यसंस्कृती' },
+      contentTypes: ['guide', 'editorial_original', 'publisher_news'],
+      mappedFeedCategory: 'food',
+      requiresHumanVerification: false,
+      sortOrder: 11,
+      isActive: true,
+      updatedAt: nowMs,
+    },
   ];
 }
 

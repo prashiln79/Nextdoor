@@ -326,7 +326,11 @@ export function mapCmsNewsItemsToFeedPosts(params: {
     if (params.existingPostIds.has(item.id)) continue;
 
     const catLabel = String(item.categoryLabel ?? '').trim().toLowerCase();
-    if (!catLabel || catLabel === 'news' || catLabel === 'publisher news') {
+    if (
+      catLabel === 'news' ||
+      catLabel === 'publisher news' ||
+      (!catLabel && (!item.category || item.category === 'goa_news'))
+    ) {
       continue;
     }
 
@@ -346,6 +350,8 @@ export function mapCmsNewsItemsToFeedPosts(params: {
         const matchesForYou =
           itemLocId === canonicalActiveId ||
           itemLocId === 'loc_in_ga' ||
+          item.category === 'tourism' ||
+          item.category === 'goa_news' ||
           itemAncs.includes(canonicalActiveId) ||
           activeAncestorsSet.has(itemLocId);
         if (!matchesForYou) continue;

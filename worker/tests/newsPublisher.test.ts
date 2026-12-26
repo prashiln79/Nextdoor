@@ -1154,6 +1154,15 @@ Sitemap: https://news.example.com/sitemap.xml
       'https://www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg&token=%5BREDACTED%5D'
     );
     assert.ok(calculateBackoffDelayMs(2, { baseBackoffMs: 200, maxBackoffMs: 500, randomFn: () => 0 }) >= 400);
+    // 10f. Food & Dining category auto-detection works before tourism overlap
+    const foodDetected = detectNewsCategoryForNews({
+      title: 'Best Goan Fish Curry Thali in Panaji',
+      description: 'Local seafood restaurant guide and authentic bebinca spots for Goa visitors.',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      categoryRaw: 'Food & Dining',
+    });
+    assert.equal(foodDetected.categoryId, 'food');
+
     console.log('PASS 10: Temporary HTTP 429/500/502/503/504 vs permanent failure, backoff, UA & log sanitization verified');
   }
 }

@@ -26,6 +26,16 @@ import {
   type WebPostCategory,
 } from '../services/web-data.service';
 
+const CMS_FEED_ONLY_LABELS = new Set([
+  'community update',
+  'local guide',
+  'editorial original',
+  'official update',
+  'civic service',
+  'sponsored',
+  'event',
+]);
+
 @Component({
   selector: 'app-web-home-feed',
   standalone: true,
@@ -467,21 +477,30 @@ export class WebHomeFeedComponent implements OnInit {
   readonly activeFilter = signal('for_you');
   readonly posts = signal<WebPost[]>([]);
   readonly news = signal<WebNewsItem[]>([]);
+  private isCmsFeedOnlyNews(item: WebNewsItem): boolean {
+    const catLabel = String(item.categoryLabel ?? '').trim().toLowerCase();
+    return item.id.startsWith('cms_') || CMS_FEED_ONLY_LABELS.has(catLabel);
+  }
+
   readonly newsOnly = computed(() =>
-    this.news().filter((item) => {
-      const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? '').toLowerCase();
-      return !catLabel || catLabel === 'news' || catLabel === 'publisher news';
-    })
+    this.news().filter((item) => !this.isCmsFeedOnlyNews(item))
   );
   readonly feedPosts = computed<WebPost[]>(() => {
     const directPosts = this.posts();
     const directIds = new Set(directPosts.map((p) => p.id));
     const filter = this.activeFilter();
+    const stripShownIds =
+      filter === 'for_you'
+        ? new Set(this.newsOnly().slice(0, 3).map((item) => item.id))
+        : new Set<string>();
     const cmsFeedItems: WebPost[] = this.news()
       .filter((item) => {
-        if (directIds.has(item.id)) return false;
-        const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? '').toLowerCase();
-        if (!catLabel || catLabel === 'news' || catLabel === 'publisher news') return false;
+        if (directIds.has(item.id) || stripShownIds.has(item.id)) return false;
+        const catLabel = String(item.categoryLabel ?? '').trim().toLowerCase();
+        const isGenericNewsOnly =
+          !item.id.startsWith('cms_') &&
+          (catLabel === 'news' || catLabel === 'publisher news');
+        if (isGenericNewsOnly) return false;
         if (filter === 'community') return catLabel.includes('community') || catLabel.includes('guide') || catLabel.includes('editorial');
         if (filter === 'public_info') return catLabel.includes('official') || catLabel.includes('service') || item.category === 'government';
         if (filter === 'events') return catLabel.includes('event') || item.category === 'events';
@@ -595,7 +614,7 @@ export class WebHomeFeedComponent implements OnInit {
         }),
         this.data.fetchNewsPage({
           localityId: locId,
-          pageSize: 12,
+          pageSize: 40,
           forceRefresh,
         }),
         this.community.fetchActiveAlerts(4, locId).catch(() => []),

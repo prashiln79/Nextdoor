@@ -15,6 +15,7 @@ export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
   roads: 'Roads & Transport',
   education: 'Education',
   tourism: 'Tourism',
+  food: 'Food & Dining',
   environment: 'Environment',
   business: 'Business',
   agriculture: 'Agriculture',
@@ -154,7 +155,7 @@ export function isNewsRelevantToLocality(
   activeAncestors: readonly string[]
 ): boolean {
   if (activeLocalityId === 'loc_in_ga') return true;
-  if (article.category === 'goa_news') return true;
+  if (article.category === 'goa_news' || article.category === 'tourism') return true;
   if (article.localityId === activeLocalityId) return true;
   if (article.localityAncestors.includes(activeLocalityId)) return true;
   if (activeAncestors.includes(article.localityId)) return true;

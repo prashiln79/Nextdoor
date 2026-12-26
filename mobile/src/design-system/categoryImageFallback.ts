@@ -28,6 +28,7 @@ import {
   Wrench,
   Zap,
   Trash2,
+  Utensils,
 } from 'lucide-react-native';
 import { getCategoryFallbackIconName } from './categoryImageFallbackMap';
 
@@ -60,6 +61,7 @@ const ICONS_BY_NAME: Record<string, LucideIcon> = {
   Wrench,
   Zap,
   Trash2,
+  Utensils,
 };
 
 export function getCategoryFallbackIcon(category?: string | null): LucideIcon {
