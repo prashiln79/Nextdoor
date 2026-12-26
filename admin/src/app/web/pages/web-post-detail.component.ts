@@ -11,7 +11,7 @@ import { WebDataService, type WebComment, type WebPost } from '../services/web-d
   imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="stack">
-      <a routerLink="/" class="back-link">← Back to Feed</a>
+      <a [routerLink]="backRoute()" class="back-link">{{ backLabel() }}</a>
       @if (loading()) {
         <div class="card skeleton"></div>
       } @else if (!post()) {
@@ -105,9 +105,19 @@ export class WebPostDetailComponent implements OnInit {
   readonly comments = signal<WebComment[]>([]);
   readonly loading = signal(true);
   readonly feedback = signal('');
+  readonly backRoute = signal<string>('/');
+  readonly backLabel = signal<string>('← Back to Feed');
   newComment = '';
 
   async ngOnInit(): Promise<void> {
+    const navState =
+      typeof window !== 'undefined'
+        ? (window.history.state as { backTo?: string; backLabel?: string } | null)
+        : null;
+    if (navState?.backTo && navState.backTo.startsWith('/')) {
+      this.backRoute.set(navState.backTo);
+      this.backLabel.set(navState.backLabel || '← Back');
+    }
     const postId = this.route.snapshot.paramMap.get('postId') ?? '';
     try {
       if (postId) {
