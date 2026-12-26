@@ -675,10 +675,84 @@ export class WebDataService {
     }
   }
 
-  async fetchPublicProfile(userId: string): Promise<Record<string, unknown> | null> {
-    const snap = await getDoc(adminDoc(this.firebase.db, 'users', userId));
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() };
+  async fetchPublicProfile(
+    userId: string,
+    opts?: { publisherName?: string | null }
+  ): Promise<Record<string, unknown> | null> {
+    await this.auth.ensureSignedInOrGuest();
+    const cleanId = userId.trim();
+    if (!cleanId) return null;
+
+    if (cleanId === 'goa_connect_editorial' || cleanId.startsWith('publisher:')) {
+      const pubId = cleanId.startsWith('publisher:') ? cleanId.slice('publisher:'.length) : '';
+      let publisherData: Record<string, unknown> | null = null;
+      if (pubId && pubId !== 'editorial') {
+        const pubSnap = await getDoc(adminDoc(this.firebase.db, 'publishers', pubId)).catch(() => null);
+        if (pubSnap?.exists()) {
+          publisherData = { id: pubSnap.id, ...pubSnap.data() };
+        }
+      }
+
+      const recentPage = await this.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 30 }).catch(
+        () => ({ items: [] as WebNewsItem[], cursor: null, hasMore: false })
+      );
+      const requestedName = opts?.publisherName?.trim().toLowerCase() ?? '';
+      const filteredItems = recentPage.items.filter((item) => {
+        if (pubId && pubId !== 'editorial' && item.publisherId === pubId) return true;
+        if (requestedName) {
+          const itemPub = String(item.publisherSnapshot?.name || item.sourceName || '').trim().toLowerCase();
+          return itemPub === requestedName;
+        }
+        return !pubId || pubId === 'editorial';
+      });
+
+      const firstMatch = filteredItems[0];
+      const verified = publisherData
+        ? Boolean(
+            publisherData['isVerified'] ?? publisherData['verificationStatus'] === 'verified'
+          )
+        : Boolean(firstMatch?.publisherSnapshot?.isVerified ?? true);
+      return {
+        id: cleanId,
+        isPublisherProfile: true,
+        displayName:
+          String(publisherData?.['name'] ?? '').trim() ||
+          opts?.publisherName?.trim() ||
+          firstMatch?.publisherSnapshot?.name ||
+          firstMatch?.sourceName ||
+          'Goa Connect Editorial',
+        bio:
+          String(publisherData?.['description'] ?? '').trim() ||
+          'Verified local news, YouTube video updates, and civic notices published on Goa Connect.',
+        websiteUrl: publisherData?.['websiteUrl'] ?? null,
+        logoUrl: publisherData?.['logoUrl'] ?? firstMatch?.publisherSnapshot?.logoUrl ?? null,
+        isVerified: verified,
+        recentNews: filteredItems.slice(0, 12),
+      };
+    }
+
+    const snap = await getDoc(adminDoc(this.firebase.db, 'users', cleanId)).catch(() => null);
+    if (snap?.exists()) {
+      return { id: snap.id, ...snap.data() };
+    }
+
+    const fallbackPub = await getDoc(adminDoc(this.firebase.db, 'publishers', cleanId)).catch(() => null);
+    if (fallbackPub?.exists()) {
+      return {
+        id: fallbackPub.id,
+        isPublisherProfile: true,
+        displayName: fallbackPub.data()['name'] || 'Goa Connect Publisher',
+        bio: fallbackPub.data()['description'] || 'Verified news publisher on Goa Connect.',
+        websiteUrl: fallbackPub.data()['websiteUrl'] ?? null,
+        logoUrl: fallbackPub.data()['logoUrl'] ?? null,
+        isVerified: Boolean(
+          fallbackPub.data()['isVerified'] ?? fallbackPub.data()['verificationStatus'] === 'verified'
+        ),
+        recentNews: [],
+      };
+    }
+
+    return null;
   }
 
   async fetchNotifications(uid: string): Promise<Record<string, unknown>[]> {
