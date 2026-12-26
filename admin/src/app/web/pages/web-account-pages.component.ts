@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
-import { WebDataService } from '../services/web-data.service';
+import { WebDataService, type WebNewsItem } from '../services/web-data.service';
 
 @Component({
   selector: 'app-web-notifications',
@@ -57,37 +57,97 @@ export class WebNotificationsComponent implements OnInit {
 @Component({
   selector: 'app-web-profile',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],
   template: `
-    <div class="card">
-      @if (loading()) {
-        <p class="muted">Loading profile...</p>
-      } @else if (!profile()) {
-        <h2>Profile not found</h2>
-      } @else {
-        <h1 class="title">{{ profile()!['displayName'] || 'Neighbour' }}</h1>
-        <p class="muted">{{ profile()!['bio'] || 'Goa Connect community member.' }}</p>
+    <div class="stack">
+      <a routerLink="/" class="link">← Back to Feed</a>
+      <div class="card">
+        @if (loading()) {
+          <p class="muted">Loading profile...</p>
+        } @else if (!profile()) {
+          <h2>Profile not found</h2>
+          <p class="muted">This profile may no longer be available.</p>
+        } @else {
+          <div class="pub-head">
+            @if (profile()!['logoUrl']) {
+              <img [src]="$any(profile()!['logoUrl'])" [alt]="profile()!['displayName']" class="logo-img" />
+            } @else {
+              <div class="logo-fallback">{{ (profile()!['displayName'] + '').slice(0, 2).toUpperCase() || 'GC' }}</div>
+            }
+            <div>
+              <div class="name-row">
+                <h1 class="title">{{ profile()!['displayName'] || 'Neighbour' }}</h1>
+                @if (profile()!['isPublisherProfile']) {
+                  <span class="badge">{{ profile()!['isVerified'] ? 'Verified Publisher' : 'News & Feeds' }}</span>
+                }
+              </div>
+              <p class="muted">{{ profile()!['bio'] || 'Goa Connect community member.' }}</p>
+              @if (profile()!['websiteUrl']) {
+                <p class="muted" style="margin-top: 6px;">
+                  <a [href]="$any(profile()!['websiteUrl'])" target="_blank" rel="noopener noreferrer" class="link">
+                    {{ profile()!['websiteUrl'] }} ↗
+                  </a>
+                </p>
+              }
+            </div>
+          </div>
+        }
+      </div>
+
+      @if (recentNews().length > 0) {
+        <div class="card stack">
+          <div class="row-between">
+            <h2 class="sub">Recent Updates ({{ recentNews().length }})</h2>
+            <a routerLink="/news" class="link">Browse all Local News →</a>
+          </div>
+          @for (item of recentNews(); track item.id) {
+            <a [routerLink]="['/news', item.id]" class="news-item-link">
+              <strong>{{ item.headline }}</strong>
+              <span class="muted">
+                {{ item.localitySnapshot?.name || 'Goa' }} · {{ data.formatRelativeTime(item.sourcePublishedAt) }}
+              </span>
+            </a>
+          }
+        </div>
       }
     </div>
   `,
   styles: [
     `
+      .stack { display: flex; flex-direction: column; gap: 12px; }
       .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 18px; }
+      .pub-head { display: flex; gap: 14px; align-items: flex-start; }
+      .logo-img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; border: 1px solid var(--gc-border); flex-shrink: 0; }
+      .logo-fallback { width: 52px; height: 52px; border-radius: 12px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
+      .name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .title { margin: 0; font-size: 22px; }
+      .sub { margin: 0; font-size: 16px; }
+      .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
       .muted { margin: 6px 0 0; font-size: 13px; color: var(--gc-text-secondary); }
+      .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .link { color: var(--gc-primary); font-weight: 600; font-size: 13px; text-decoration: none; }
+      .news-item-link { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid #f1f4f1; color: inherit; text-decoration: none; font-size: 14px; }
+      .news-item-link:hover strong { color: var(--gc-primary-dark); }
     `,
   ],
 })
 export class WebProfileComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
-  private readonly data = inject(WebDataService);
+  readonly data = inject(WebDataService);
   readonly profile = signal<Record<string, unknown> | null>(null);
+  readonly recentNews = signal<WebNewsItem[]>([]);
   readonly loading = signal(true);
 
   async ngOnInit(): Promise<void> {
     const uid = this.route.snapshot.paramMap.get('userId') ?? '';
+    const publisherName = this.route.snapshot.queryParamMap.get('publisher');
     try {
-      if (uid) this.profile.set(await this.data.fetchPublicProfile(uid));
+      if (uid) {
+        const res = await this.data.fetchPublicProfile(uid, { publisherName });
+        this.profile.set(res);
+        const newsList = res?.['recentNews'];
+        this.recentNews.set(Array.isArray(newsList) ? (newsList as WebNewsItem[]) : []);
+      }
     } finally {
       this.loading.set(false);
     }
