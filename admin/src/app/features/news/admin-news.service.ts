@@ -2161,13 +2161,34 @@ export class AdminNewsService {
             query(
               adminCollection(this.fb.db, 'newsArticles'),
               where('publishingStatus', '==', 'queued'),
+              orderBy('importedAt', 'desc'),
               limit(500)
             )
-          ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))))
-        : getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))),
+          ).catch(() =>
+            getDocs(
+              query(
+                adminCollection(this.fb.db, 'newsArticles'),
+                orderBy('importedAt', 'desc'),
+                limit(500)
+              )
+            ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500))))
+          )
+        : getDocs(
+            query(
+              adminCollection(this.fb.db, 'newsArticles'),
+              orderBy('importedAt', 'desc'),
+              limit(500)
+            )
+          ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(500)))),
       isQueuedOnly
         ? Promise.resolve(null)
-        : getDocs(query(adminCollection(this.fb.db, 'news'), limit(500))),
+        : getDocs(
+            query(
+              adminCollection(this.fb.db, 'news'),
+              orderBy('sourcePublishedAt', 'desc'),
+              limit(500)
+            )
+          ).catch(() => getDocs(query(adminCollection(this.fb.db, 'news'), limit(500)))),
       getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(200))),
       getDocs(query(adminCollection(this.fb.db, 'cmsLocationAliases'), limit(300))).catch(
         () => null
@@ -2225,7 +2246,7 @@ export class AdminNewsService {
         title: cleanTitle,
         description: cleanDescription,
         url: article.originalUrl ?? article.canonicalUrl ?? null,
-        categoryRaw: article.categoryLabel ?? null,
+        categoryRaw: null,
         allowedLocalities,
         customAliases,
         maxLocalities: 5,
@@ -2235,21 +2256,26 @@ export class AdminNewsService {
         title: cleanTitle,
         description: cleanDescription,
         url: article.originalUrl ?? article.canonicalUrl ?? null,
-        categoryRaw: article.categoryLabel ?? null,
+        categoryRaw: null,
       });
 
       const isGenericLocOnly =
         detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
       const isGenericCatOnly = detectedCat.categoryId === 'goa_news';
+      const isManuallyRevised = (article.revisionCount ?? 0) > 0;
 
       const currentIds = (article.localityIds ?? []).map((id) =>
         resolveCanonicalLocalityId(id)
       );
+      const currentIsGenericLoc =
+        currentIds.length === 0 || (currentIds.length === 1 && currentIds[0] === 'loc_in_ga');
       const nextIds = isGenericLocOnly
         ? currentIds.length > 0
           ? currentIds
           : ['loc_in_ga']
-        : detected.localityIds.map((id) => resolveCanonicalLocalityId(id));
+        : isManuallyRevised && !currentIsGenericLoc
+          ? currentIds
+          : detected.localityIds.map((id) => resolveCanonicalLocalityId(id));
       const sameLocalityList =
         isGenericLocOnly ||
         (currentIds.length === nextIds.length &&
@@ -2257,7 +2283,7 @@ export class AdminNewsService {
 
       const canUpgradeCategory =
         !isGenericCatOnly &&
-        (!article.categoryId || article.categoryId === 'goa_news') &&
+        (!article.categoryId || article.categoryId === 'goa_news' || !isManuallyRevised) &&
         article.categoryId !== detectedCat.categoryId;
 
       const nextCategoryId = canUpgradeCategory ? detectedCat.categoryId : article.categoryId;
@@ -2339,7 +2365,7 @@ export class AdminNewsService {
         title: cleanHeadline,
         description: cleanExcerpt,
         url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
-        categoryRaw: pubItem.categoryLabel ?? null,
+        categoryRaw: null,
         customAliases,
         maxLocalities: 3,
       });
@@ -2347,7 +2373,7 @@ export class AdminNewsService {
         title: cleanHeadline,
         description: cleanExcerpt,
         url: pubItem.sourceUrl ?? pubItem.canonicalUrl ?? null,
-        categoryRaw: pubItem.categoryLabel ?? null,
+        categoryRaw: null,
       });
       const isGenericLocOnly =
         detected.localityIds.length === 1 && detected.localityIds[0] === 'loc_in_ga';
