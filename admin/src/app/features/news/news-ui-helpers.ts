@@ -2,10 +2,22 @@ import {
   GOA_LOCALITIES_SEED,
   NEWS_CATEGORIES,
   formatIndianDateTime,
+  type EventCategory,
   type NewsCategory,
   type PublisherSourceType,
   type PublisherType,
 } from '../../shared';
+
+export const EVENT_CATEGORY_OPTIONS: ReadonlyArray<{ value: EventCategory; label: string }> = [
+  { value: 'festivals', label: 'Festivals & Zatras' },
+  { value: 'cultural', label: 'Cultural' },
+  { value: 'music', label: 'Music & Shows' },
+  { value: 'sports', label: 'Sports' },
+  { value: 'workshops', label: 'Workshops & Training' },
+  { value: 'community_meetings', label: 'Community Meetings' },
+  { value: 'religious_social', label: 'Religious & Social' },
+  { value: 'educational', label: 'Educational' },
+];
 
 export interface SuggestedGoaPublisherPreset {
   key: string;

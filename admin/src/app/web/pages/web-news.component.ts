@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import {
   NEWS_CATEGORIES,
+  YouTubeIconComponent,
   buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
@@ -22,7 +23,7 @@ import {
 @Component({
   selector: 'app-web-news',
   standalone: true,
-  imports: [CommonModule, RouterLink, MatIconModule],
+  imports: [CommonModule, RouterLink, MatIconModule, YouTubeIconComponent],
   template: `
     <div class="stack">
       <div class="card">
@@ -63,14 +64,23 @@ import {
                   <span class="yt-play-overlay" aria-label="YouTube video">
                     <mat-icon>play_arrow</mat-icon>
                   </span>
-                  <span class="yt-pill">Video</span>
+                  <span class="yt-pill"><app-youtube-icon [size]="12" /> YouTube</span>
                 }
               </a>
             }
             <div class="news-content">
               <div class="badge-row">
-                <span class="badge">{{ youtubeVideoId(item) ? 'YouTube Video' : formatLabel(item.category) }}</span>
-                <span class="muted small">{{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }}</span>
+                @if (youtubeVideoId(item)) {
+                  <span class="badge yt-badge"><app-youtube-icon [size]="13" /> YouTube Video</span>
+                } @else {
+                  <span class="badge">{{ formatLabel(item.category) }}</span>
+                }
+                <span class="muted small yt-inline">
+                  @if (youtubeVideoId(item)) {
+                    <app-youtube-icon [size]="12" />
+                  }
+                  <span>{{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }}</span>
+                </span>
                 <span class="muted small">· {{ data.formatRelativeTime(item.sourcePublishedAt) }}</span>
               </div>
               <a [routerLink]="['/news', item.id]" class="headline">{{ item.headline }}</a>
@@ -124,10 +134,12 @@ import {
       .thumb-wrap { position: relative; width: 160px; height: 112px; border-radius: 10px; overflow: hidden; flex-shrink: 0; display: block; }
       .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
       .yt-play-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 999px; background: rgba(17, 24, 39, 0.82); color: #fff; display: flex; align-items: center; justify-content: center; }
-      .yt-pill { position: absolute; bottom: 6px; left: 6px; background: rgba(17, 24, 39, 0.84); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 700; }
+      .yt-pill { position: absolute; bottom: 6px; left: 6px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 8px; font-size: 10px; font-weight: 700; }
       .news-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
       .badge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
+      .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .yt-inline { display: inline-flex; align-items: center; gap: 5px; }
       .headline { font-size: 17px; font-weight: 700; color: inherit; text-decoration: none; line-height: 1.3; }
       .headline:hover { color: var(--gc-primary-dark); }
       .excerpt { margin: 0; font-size: 13px; color: #3f4b43; line-height: 1.5; }
@@ -295,7 +307,7 @@ export class WebNewsComponent implements OnInit {
 @Component({
   selector: 'app-web-news-detail',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, YouTubeIconComponent],
   template: `
     <div class="stack">
       <a routerLink="/" class="back-link">← Back to Feed</a>
@@ -319,7 +331,11 @@ export class WebNewsComponent implements OnInit {
             <img [src]="item()!.thumbnailUrl" [alt]="item()!.headline" class="cover" />
           }
           <div class="badge-row">
-            <span class="badge">{{ isYouTubeVideo() ? 'YouTube Video' : item()!.category }}</span>
+            @if (isYouTubeVideo()) {
+              <span class="badge yt-badge"><app-youtube-icon [size]="13" /> YouTube Video</span>
+            } @else {
+              <span class="badge">{{ item()!.category }}</span>
+            }
             <span class="muted">{{ item()!.publisherSnapshot?.name || item()!.sourceName || 'Goa Connect' }}</span>
             <span class="muted">· {{ data.formatRelativeTime(item()!.sourcePublishedAt) }}</span>
           </div>
@@ -397,6 +413,7 @@ export class WebNewsComponent implements OnInit {
       .cover { width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; }
       .badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
+      .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
       .title { margin: 0; font-size: 24px; line-height: 1.25; }
       .sub { margin: 0; font-size: 16px; }
       .excerpt { margin: 0; font-size: 15px; line-height: 1.6; color: #2b352e; white-space: pre-wrap; }

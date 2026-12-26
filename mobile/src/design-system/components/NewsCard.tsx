@@ -22,6 +22,7 @@ import { NewsGraphicCard } from './NewsGraphicCard';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
+import { YouTubeIcon } from './YouTubeIcon';
 import { getCategoryFallbackIcon } from '../categoryImageFallback';
 
 const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
@@ -105,7 +106,11 @@ export function NewsCard({
               ) : null}
             </View>
             <View style={styles.metadataRow}>
-              {!hasImage ? <CategoryIcon size={12} color={colors.primary} strokeWidth={1.8} /> : null}
+              {isYouTube ? (
+                <YouTubeIcon size={14} />
+              ) : !hasImage ? (
+                <CategoryIcon size={12} color={colors.primary} strokeWidth={1.8} />
+              ) : null}
               <Text
                 style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
                 numberOfLines={1}
@@ -135,6 +140,7 @@ export function NewsCard({
           category={article.category}
           aspectRatio={16 / 9}
           recyclingKey={article.id}
+          isYouTube
           onPressPlay={() => (onPressReadOriginal ?? onPressCard)?.()}
         />
       ) : hasImage ? (
@@ -176,12 +182,15 @@ export function NewsCard({
               },
             ]}
           >
-            <Text
-              style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}
-              numberOfLines={1}
-            >
-              Source: {article.sourceName}
-            </Text>
+            <View style={styles.sourceLeft}>
+              {isYouTube ? <YouTubeIcon size={14} /> : null}
+              <Text
+                style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                Source: {article.sourceName}
+              </Text>
+            </View>
             <View style={styles.readOriginalRight}>
               <Text style={[typography.label, { color: colors.primary, marginRight: 4 }]}>
                 {isYouTube ? 'Watch video' : 'Read article'}
@@ -300,6 +309,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
+  },
+  sourceLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginRight: 8,
   },
   readOriginalRight: {
     flexDirection: 'row',

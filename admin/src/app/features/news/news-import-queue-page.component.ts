@@ -11,13 +11,20 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
+  YouTubeIconComponent,
   formatEpochToLocalDateInput,
   formatEpochToLocalTimeInput,
   getDeterministicPublisherAlertId,
+  getDeterministicPublisherEventId,
   inferAlertSeverityFromText,
+  inferEventCategoryFromText,
   isExpiredTimestamp,
+  isYouTubeSourceRecord,
+  resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
   type AlertSeverity,
+  type EventCategory,
+  type EventItem,
   type LocalityAlert,
   type NewsArticle,
   type NewsCategory,
@@ -25,6 +32,7 @@ import {
 } from '../../shared';
 import { AdminNewsService } from './admin-news.service';
 import {
+  EVENT_CATEGORY_OPTIONS,
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_CATEGORY_OPTIONS,
   formatLocalityLabel,
@@ -46,6 +54,7 @@ import {
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
+    YouTubeIconComponent,
   ],
   template: `
     <div class="page-head">
@@ -193,7 +202,11 @@ import {
                     @if (art.publisherVerified) {
                       <span class="badge verified">Verified Publisher</span>
                     }
-                    <span class="badge neutral">{{ art.sourceType }}</span>
+                    @if (isYouTubeArticle(art)) {
+                      <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube</span>
+                    } @else {
+                      <span class="badge neutral">{{ art.sourceType }}</span>
+                    }
                     <span class="badge" [class]="'status-' + art.publishingStatus">
                       {{ art.publishingStatus }}
                     </span>
@@ -211,6 +224,15 @@ import {
                           @if (linkedAlert.expiresAt) {
                             (until {{ formatTime(linkedAlert.expiresAt) }})
                           }
+                        </span>
+                      }
+                    }
+                    @if (getEventForArticle(art.id); as linkedEvent) {
+                      @if (linkedEvent.status === 'cancelled') {
+                        <span class="badge status-rejected">Event Cancelled</span>
+                      } @else {
+                        <span class="badge verified">
+                          Event: {{ linkedEvent.category }} ({{ formatTime(linkedEvent.startAt) }})
                         </span>
                       }
                     }
@@ -407,6 +429,96 @@ import {
               </div>
             }
 
+            <!-- Inline Event Publisher Panel -->
+            @if (eventingId === art.id) {
+              <div class="editor-box">
+                <h3 style="margin: 0 0 10px; font-size: 15px;">
+                  {{ getEventForArticle(art.id) ? 'Update Community Event from News' : 'Create Event from News' }}
+                </h3>
+                <div class="editor-grid">
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Event Title (3-140 chars)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Event Description (5-2500 chars)</mat-label>
+                    <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Event Category</mat-label>
+                    <mat-select [(ngModel)]="eventDraft.category">
+                      @for (ec of eventCategoryOptions; track ec.value) {
+                        <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Target Goa Locality</mat-label>
+                    <mat-select [(ngModel)]="eventDraft.localityId">
+                      @for (loc of goaLocalities; track loc.id) {
+                        <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Venue / Location (2-200 chars)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Start Date *</mat-label>
+                    <input matInput type="date" [(ngModel)]="eventDraft.startDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Start Time (default 09:00)</mat-label>
+                    <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>End Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="eventDraft.endDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>End Time (optional)</mat-label>
+                    <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Cover Image URL (optional)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
+                  </mat-form-field>
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                  <mat-checkbox [(ngModel)]="eventDraft.approveArticle">
+                    Also approve &amp; publish this story to Local News feed
+                  </mat-checkbox>
+                </div>
+
+                <div class="btn-row">
+                  <button
+                    mat-flat-button
+                    color="primary"
+                    type="button"
+                    [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
+                    (click)="publishAsEvent(art)"
+                  >
+                    <mat-icon>event</mat-icon>
+                    Publish to Events &amp; Festivals
+                  </button>
+                  <button mat-stroked-button type="button" [disabled]="busy" (click)="eventingId = null">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            }
+
             <!-- Quick Row Actions -->
             <div class="card-actions">
               <button
@@ -431,6 +543,21 @@ import {
               @if (getAlertForArticle(art.id)?.active) {
                 <button mat-button type="button" [disabled]="busy" (click)="hideLinkedAlert(art)">
                   Hide Alert
+                </button>
+              }
+              <button
+                mat-stroked-button
+                color="primary"
+                type="button"
+                [disabled]="busy"
+                (click)="toggleEventPanel(art)"
+              >
+                <mat-icon>event</mat-icon>
+                {{ isEventActive(art.id) ? 'Edit Event' : 'Create Event' }}
+              </button>
+              @if (isEventActive(art.id)) {
+                <button mat-button type="button" [disabled]="busy" (click)="cancelLinkedEvent(art)">
+                  Cancel Event
                 </button>
               }
               <button
@@ -529,6 +656,14 @@ import {
       .head-left { display: flex; align-items: flex-start; gap: 8px; flex: 1; }
       .pub-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .pub-logo { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; }
+      .yt-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: #fef2f2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+      }
       .small-meta { font-size: 12px; margin-top: 4px; }
       .article-body { display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
       .thumb-img { width: 136px; height: 88px; border-radius: 8px; object-fit: cover; border: 1px solid #e2e8f0; }
@@ -581,6 +716,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly categoryOptions = NEWS_CATEGORY_OPTIONS;
+  readonly eventCategoryOptions = EVENT_CATEGORY_OPTIONS;
   readonly goaLocalities = GOA_ASSIGNABLE_LOCALITIES;
 
   loading = true;
@@ -590,6 +726,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   filtered: NewsArticle[] = [];
   publishers: Publisher[] = [];
   linkedAlerts: Record<string, LocalityAlert> = {};
+  linkedEvents: Record<string, EventItem> = {};
 
   searchText = '';
   statusFilter = 'queued';
@@ -621,6 +758,21 @@ export class NewsImportQueuePageComponent implements OnInit {
     approveArticle: true,
   };
 
+  eventingId: string | null = null;
+  eventDraft = {
+    title: '',
+    description: '',
+    category: 'cultural' as EventCategory,
+    venue: '',
+    localityId: 'loc_in_ga',
+    startDate: '',
+    startTime: '09:00',
+    endDate: '',
+    endTime: '',
+    coverUrl: '',
+    approveArticle: true,
+  };
+
   async ngOnInit(): Promise<void> {
     await this.loadAll();
   }
@@ -629,14 +781,16 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [articles, publishers, alerts] = await Promise.all([
+      const [articles, publishers, alerts, events] = await Promise.all([
         this.newsService.fetchArticles(),
         this.newsService.fetchPublishers(),
         this.newsService.fetchPublisherLinkedAlerts().catch(() => ({} as Record<string, LocalityAlert>)),
+        this.newsService.fetchPublisherLinkedEvents().catch(() => ({} as Record<string, EventItem>)),
       ]);
       this.articles = articles;
       this.publishers = publishers;
       this.linkedAlerts = alerts;
+      this.linkedEvents = events;
       this.selectedMap = {};
       this.applyFilter();
     } catch (err) {
@@ -769,6 +923,7 @@ export class NewsImportQueuePageComponent implements OnInit {
       return;
     }
     this.alertingId = null;
+    this.eventingId = null;
     this.editingId = art.id;
     this.editDraft = {
       title: art.title,
@@ -785,6 +940,15 @@ export class NewsImportQueuePageComponent implements OnInit {
     return this.linkedAlerts[getDeterministicPublisherAlertId(articleId)] ?? null;
   }
 
+  getEventForArticle(articleId: string): EventItem | null {
+    return this.linkedEvents[getDeterministicPublisherEventId(articleId)] ?? null;
+  }
+
+  isEventActive(articleId: string): boolean {
+    const ev = this.getEventForArticle(articleId);
+    return Boolean(ev && ev.status !== 'cancelled');
+  }
+
   isExpired(ms: number | null | undefined): boolean {
     return isExpiredTimestamp(ms);
   }
@@ -795,6 +959,7 @@ export class NewsImportQueuePageComponent implements OnInit {
       return;
     }
     this.editingId = null;
+    this.eventingId = null;
     this.alertingId = art.id;
     const existingAlert = this.getAlertForArticle(art.id);
     const baseExpiry = existingAlert?.expiresAt ?? art.expiresAt ?? null;
@@ -864,6 +1029,100 @@ export class NewsImportQueuePageComponent implements OnInit {
     }
   }
 
+  toggleEventPanel(art: NewsArticle): void {
+    if (this.eventingId === art.id) {
+      this.eventingId = null;
+      return;
+    }
+    this.editingId = null;
+    this.alertingId = null;
+    this.eventingId = art.id;
+    const existingEvent = this.getEventForArticle(art.id);
+    const defaultStartMs = existingEvent?.startAt ?? Date.now() + 86_400_000;
+    const localityId = existingEvent?.localityId ?? art.localityIds?.[0] ?? 'loc_in_ga';
+    this.eventDraft = {
+      title: existingEvent?.title ?? art.title.slice(0, 140),
+      description: existingEvent?.description ?? (art.description || art.title),
+      category:
+        existingEvent?.category ??
+        inferEventCategoryFromText(`${art.title} ${art.description}`),
+      venue: existingEvent?.venue ?? formatLocalityLabel(localityId).replace(/\s*\([^)]+\)$/, ''),
+      localityId,
+      startDate: formatEpochToLocalDateInput(defaultStartMs),
+      startTime: formatEpochToLocalTimeInput(defaultStartMs) || '09:00',
+      endDate: formatEpochToLocalDateInput(existingEvent?.endAt ?? null),
+      endTime: formatEpochToLocalTimeInput(existingEvent?.endAt ?? null),
+      coverUrl: existingEvent?.coverUrl ?? art.thumbnailUrl ?? '',
+      approveArticle: true,
+    };
+  }
+
+  async publishAsEvent(art: NewsArticle): Promise<void> {
+    const startAt = resolveEventTimestampFromDate(
+      this.eventDraft.startDate,
+      this.eventDraft.startTime
+    );
+    if (!startAt) {
+      this.snack.open('Select a valid Start Date for the event.', 'Close', { duration: 3500 });
+      return;
+    }
+    const endAt = this.eventDraft.endDate
+      ? resolveEventTimestampFromDate(
+          this.eventDraft.endDate,
+          this.eventDraft.endTime || this.eventDraft.startTime,
+          18
+        )
+      : null;
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const res = await this.newsService.publishArticleAsEvent(art.id, {
+        approveArticle: this.eventDraft.approveArticle,
+        title: this.eventDraft.title,
+        description: this.eventDraft.description,
+        category: this.eventDraft.category,
+        venue: this.eventDraft.venue,
+        localityId: this.eventDraft.localityId,
+        startAt,
+        endAt,
+        coverUrl: this.eventDraft.coverUrl.trim() || null,
+      });
+      this.linkedEvents = { ...this.linkedEvents, [res.event.id]: res.event };
+      this.articles = this.articles.map((item) =>
+        item.id === res.article.id ? res.article : item
+      );
+      this.applyFilter();
+      this.eventingId = null;
+      this.snack.open('Published to Events & Festivals.', 'OK', { duration: 3500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Event publish failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async cancelLinkedEvent(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const cancelled = await this.newsService.cancelArticleEvent(art.id);
+      if (cancelled) {
+        this.linkedEvents = { ...this.linkedEvents, [cancelled.id]: cancelled };
+      }
+      this.snack.open('Event cancelled and removed from Upcoming Events.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not cancel event', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
   async saveMetadata(art: NewsArticle): Promise<void> {
     await this.decide(art, 'edit_metadata', true);
   }
@@ -919,6 +1178,13 @@ export class NewsImportQueuePageComponent implements OnInit {
 
   openOriginal(url: string): void {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  isYouTubeArticle(art: Pick<NewsArticle, 'originalUrl' | 'canonicalUrl'>): boolean {
+    return isYouTubeSourceRecord({
+      originalUrl: art.originalUrl,
+      canonicalUrl: art.canonicalUrl,
+    });
   }
 
   formatLocalities(ids: string[] | undefined): string {

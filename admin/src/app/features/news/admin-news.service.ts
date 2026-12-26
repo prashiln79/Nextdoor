@@ -24,16 +24,20 @@ import {
 } from '../../core/services/cms-seed-constants';
 import {
   GOA_LOCALITIES_SEED,
+  buildEventFromNewsInput,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
   buildYouTubeChannelFeedUrl,
   buildYouTubeChannelUrl,
   extractYouTubeChannelIdFromInput,
   getDeterministicPublisherAlertId,
+  getDeterministicPublisherEventId,
   resolveCanonicalLocalityId,
 } from '../../shared';
 import type {
   AlertSeverity,
+  EventCategory,
+  EventItem,
   LocalityAlert,
   NewsArticle,
   NewsCategory,
@@ -1646,6 +1650,19 @@ export class AdminNewsService {
       if (linkedAlertSnap?.exists() && (linkedAlertSnap.data() as LocalityAlert).active) {
         batch.update(adminDoc(this.fb.db, 'localityAlerts', linkedAlertId), { active: false });
       }
+      const linkedEventId = getDeterministicPublisherEventId(articleId);
+      const linkedEventSnap = await getDoc(
+        adminDoc(this.fb.db, 'events', linkedEventId)
+      ).catch(() => null);
+      const linkedEventStatus = linkedEventSnap?.exists()
+        ? (linkedEventSnap.data() as Partial<EventItem>).status
+        : null;
+      if (linkedEventStatus === 'upcoming' || linkedEventStatus === 'ongoing') {
+        batch.update(adminDoc(this.fb.db, 'events', linkedEventId), {
+          status: 'cancelled',
+          updatedAt: now,
+        });
+      }
     }
 
     if (payload.action === 'correct') {
@@ -1827,6 +1844,167 @@ export class AdminNewsService {
       targetId: articleId,
       publisherId: null,
       details: `Deactivated publisher alert "${current.title}"`,
+      nowMs: Date.now(),
+    });
+    await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return updated;
+  }
+
+  async fetchPublisherLinkedEvents(): Promise<Record<string, EventItem>> {
+    await requireStaffContext(this.fb);
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'events'), orderBy('createdAt', 'desc'), limit(120))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'events'), limit(120))));
+    const out: Record<string, EventItem> = {};
+    for (const d of snap.docs) {
+      const ev = { id: d.id, ...(d.data() as Omit<EventItem, 'id'>) };
+      out[ev.id] = ev;
+    }
+    return out;
+  }
+
+  async publishArticleAsEvent(
+    articleId: string,
+    payload: {
+      approveArticle?: boolean;
+      title?: string;
+      description?: string;
+      category: EventCategory;
+      venue: string;
+      startAt: number;
+      endAt?: number | null;
+      localityId: string;
+      coverUrl?: string | null;
+      note?: string;
+    }
+  ): Promise<{ event: EventItem; article: NewsArticle }> {
+    const staff = await requireStaffContext(this.fb);
+    const artSnap = await getDoc(adminDoc(this.fb.db, 'newsArticles', articleId));
+    if (!artSnap.exists()) {
+      throw new Error(`Article "${articleId}" not found.`);
+    }
+    const existing = artSnap.data() as NewsArticle;
+    const now = Date.now();
+    const canonicalLocId = resolveCanonicalLocalityId(
+      payload.localityId || existing.localityIds[0] || 'loc_in_ga'
+    );
+    const node = this.seedById.get(canonicalLocId) ?? this.seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(node, this.seedById);
+    const eventId = getDeterministicPublisherEventId(articleId);
+
+    const existingEventSnap = await getDoc(adminDoc(this.fb.db, 'events', eventId)).catch(
+      () => null
+    );
+    const existingEvent = existingEventSnap?.exists()
+      ? (existingEventSnap.data() as Partial<EventItem>)
+      : null;
+
+    const event = buildEventFromNewsInput({
+      eventId,
+      title: payload.title?.trim() || existing.title,
+      description: payload.description?.trim() || existing.description || existing.title,
+      category: payload.category,
+      startAt: payload.startAt,
+      endAt: payload.endAt ?? null,
+      venue: payload.venue?.trim() || node.name,
+      localityNode: node,
+      snapshot,
+      coverUrl:
+        payload.coverUrl !== undefined ? payload.coverUrl : existing.thumbnailUrl ?? null,
+      organizerId: existingEvent?.organizerId ?? staff.uid,
+      organizerName: existing.publisherName || existingEvent?.organizerName || 'Goa Connect',
+      status: 'upcoming',
+      rsvpCount: existingEvent?.rsvpCount ?? 0,
+      createdAt: existingEvent?.createdAt ?? now,
+      nowMs: now,
+    });
+
+    let updatedArticle: NewsArticle = existing;
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'events', event.id), event);
+
+    const shouldPublishNews =
+      Boolean(payload.approveArticle) || existing.publishingStatus === 'published';
+    if (payload.approveArticle) {
+      updatedArticle = {
+        ...existing,
+        publishingStatus: 'published',
+        reviewRequired: false,
+        isWithdrawn: false,
+        publishedAt: existing.publishedAt ?? now,
+        rejectionReason: null,
+        validationStatus: 'valid',
+        updatedAt: now,
+      };
+      batch.set(adminDoc(this.fb.db, 'newsArticles', articleId), updatedArticle);
+
+      if (updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn) {
+        const existingNewsSnap = await getDoc(adminDoc(this.fb.db, 'news', articleId));
+        const existingNewsData = existingNewsSnap.exists()
+          ? (existingNewsSnap.data() as Partial<NewsItem>)
+          : null;
+        const publicNews = this.buildPublicNewsItemFromArticle(updatedArticle);
+        if (existingNewsData) {
+          if (existingNewsData.createdAt !== undefined) {
+            publicNews.createdAt = existingNewsData.createdAt;
+          }
+          if (existingNewsData.engagement) {
+            publicNews.engagement = existingNewsData.engagement;
+          }
+        }
+        batch.set(adminDoc(this.fb.db, 'news', articleId), publicNews);
+      }
+    } else if (shouldPublishNews) {
+      updatedArticle = existing;
+    }
+
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'article_event_published',
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: existing.publisherId,
+      details: `Published event "${event.title}" (${event.category}, start=${event.startAt}). ${payload.note ?? ''}`.trim(),
+      nowMs: now,
+    });
+    await batch.commit();
+
+    const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
+    const isNowPublished =
+      updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn;
+    if (wasPublished !== isNowPublished && existing.publisherId) {
+      await this.adjustPublisherArticleCounts(
+        new Map([[existing.publisherId, { publishedDelta: isNowPublished ? 1 : -1 }]]),
+        now
+      );
+    }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+
+    return { event, article: updatedArticle };
+  }
+
+  async cancelArticleEvent(articleId: string): Promise<EventItem | null> {
+    const staff = await requireStaffContext(this.fb);
+    const eventId = getDeterministicPublisherEventId(articleId);
+    const eventRef = adminDoc(this.fb.db, 'events', eventId);
+    const snap = await getDoc(eventRef);
+    if (!snap.exists()) return null;
+    const current = { id: snap.id, ...(snap.data() as Omit<EventItem, 'id'>) };
+    const updated: EventItem = {
+      ...current,
+      status: 'cancelled',
+      updatedAt: Date.now(),
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(eventRef, updated);
+    addPublisherAuditLogToBatch(batch, this.fb.db, {
+      staff,
+      action: 'article_event_cancelled',
+      targetType: 'article',
+      targetId: articleId,
+      publisherId: null,
+      details: `Cancelled publisher event "${current.title}"`,
       nowMs: Date.now(),
     });
     await batch.commit();
