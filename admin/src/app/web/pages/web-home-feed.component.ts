@@ -192,7 +192,11 @@ import {
             <div class="post-head">
               <div class="avatar">{{ (post.authorSnapshot?.displayName || 'N').slice(0, 1).toUpperCase() }}</div>
               <div class="post-author">
-                <a [routerLink]="['/profile', post.authorId]" class="author-name">
+                <a
+                  [routerLink]="['/profile', post.authorId]"
+                  [queryParams]="authorQueryParams(post)"
+                  class="author-name"
+                >
                   {{ post.authorSnapshot?.displayName || 'Neighbour' }}
                 </a>
                 <div class="meta">
@@ -490,10 +494,10 @@ export class WebHomeFeedComponent implements OnInit {
         const mediaUrl = item.thumbnailUrl || (ytId ? buildYouTubeThumbnailUrl(ytId) : null);
         return {
           id: item.id,
-          authorId: 'goa_connect_editorial',
+          authorId: item.publisherId ? `publisher:${item.publisherId}` : 'goa_connect_editorial',
           authorSnapshot: {
             displayName: item.publisherSnapshot?.name || item.sourceName || 'Goa Connect',
-            avatarUrl: null,
+            avatarUrl: item.publisherSnapshot?.logoUrl ?? null,
           },
           type: 'cms_feed',
           body:
@@ -735,6 +739,11 @@ export class WebHomeFeedComponent implements OnInit {
 
   isYouTubePost(post: WebPost): boolean {
     return Boolean(extractYouTubeVideoId(post.externalUrl)) || Boolean(post.media?.some((m) => m.type === 'video'));
+  }
+
+  authorQueryParams(post: WebPost): { publisher: string } | null {
+    const name = post.authorSnapshot?.displayName?.trim();
+    return post.type === 'cms_feed' && name ? { publisher: name } : null;
   }
 
   isPlayingVideo(id: string): boolean {
