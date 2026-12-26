@@ -4,10 +4,14 @@ import { handleWorkerRequest } from '../src/index';
 import type { WorkerEnv } from '../src/types/env';
 import type { VerifiedFirebaseUser } from '../src/lib/firebaseAuth';
 import {
+  DEFAULT_FEED_USER_AGENT,
   assertSafeExternalUrl,
+  calculateBackoffDelayMs,
   canonicalizeArticleUrl,
   evaluateRobotsTxt,
   fetchBoundedExternalText,
+  isTemporaryHttpStatus,
+  sanitizeUrlForLog,
   sha256Hex,
 } from '../src/lib/urlSecurity';
 import {
@@ -983,6 +987,125 @@ Sitemap: https://news.example.com/sitemap.xml
       true
     );
     console.log('PASS 9: YouTube RSS feed resolution, Atom parsing, classification & cron syncability verified');
+  }
+
+  // 10. YouTube RSS HTTP 503 temporary failure, backoff retry, recovery, permanent error classification & logging safety
+  {
+    const sleepCalls: number[] = [];
+    const instantSleep = async (ms: number) => {
+      sleepCalls.push(ms);
+    };
+
+    const goaTourismFeedUrl = 'https://www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg';
+    const validAtomXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+        <title>Goa Tourism Official</title>
+        <entry>
+          <yt:videoId>AbCdEf12345</yt:videoId>
+          <title>Explore Dudhsagar &amp; Old Goa</title>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=AbCdEf12345"/>
+          <published>2026-12-26T08:00:00+00:00</published>
+          <media:group>
+            <media:thumbnail url="https://i4.ytimg.com/vi/AbCdEf12345/hqdefault.jpg" width="480" height="360"/>
+          </media:group>
+        </entry>
+      </feed>`;
+
+    // 10a. Transient 503 -> 503 -> 200 recovery + User-Agent + XML parse strictly on 200
+    let attemptCount = 0;
+    let capturedUserAgent = '';
+    const recoverFetcher: typeof fetch = async (_input, init) => {
+      attemptCount += 1;
+      const headers = new Headers(init?.headers);
+      capturedUserAgent = headers.get('User-Agent') ?? '';
+      if (attemptCount <= 2) {
+        return new Response('<html><body>Service Unavailable</body></html>', {
+          status: 503,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }
+      return new Response(validAtomXml, {
+        status: 200,
+        headers: { 'Content-Type': 'application/atom+xml; charset=UTF-8' },
+      });
+    };
+
+    const recovered = await testExternalNewsSource({
+      feedUrl: goaTourismFeedUrl,
+      sourceType: 'atom',
+      fetcher: recoverFetcher,
+      maxRetries: 2,
+      baseBackoffMs: 100,
+      maxBackoffMs: 1000,
+      sleepFn: instantSleep,
+      randomFn: () => 0.5,
+    });
+    assert.equal(attemptCount, 3);
+    assert.equal(sleepCalls.length, 2);
+    assert.ok(sleepCalls[0]! >= 100 && sleepCalls[1]! > sleepCalls[0]!);
+    assert.equal(capturedUserAgent, DEFAULT_FEED_USER_AGENT);
+    assert.equal(recovered.validStructure, true);
+    assert.equal(recovered.httpStatus, 200);
+    assert.equal(recovered.retryAttempts, 2);
+    assert.equal(recovered.failureCategory, 'none');
+    assert.equal(recovered.channelIdValid, true);
+    assert.equal(recovered.samples[0]?.ytVideoId, 'AbCdEf12345');
+    assert.equal(recovered.samples[0]?.thumbnailUrl, 'https://i4.ytimg.com/vi/AbCdEf12345/hqdefault.jpg');
+
+    // 10b. Exhausted 503: classified temporary, XML never parsed, channel ID NOT marked invalid
+    for (const tempStatus of [429, 500, 502, 503, 504]) {
+      assert.equal(isTemporaryHttpStatus(tempStatus), true);
+    }
+    assert.equal(isTemporaryHttpStatus(404), false);
+
+    const persistent503Fetcher: typeof fetch = async () =>
+      new Response('<feed><entry><title>Should NOT be parsed on 503</title></entry></feed>', {
+        status: 503,
+        headers: { 'Content-Type': 'application/xml' },
+      });
+    const tempFail = await testExternalNewsSource({
+      feedUrl: goaTourismFeedUrl,
+      sourceType: 'atom',
+      fetcher: persistent503Fetcher,
+      maxRetries: 2,
+      baseBackoffMs: 50,
+      maxBackoffMs: 200,
+      sleepFn: instantSleep,
+    });
+    assert.equal(tempFail.validStructure, false);
+    assert.equal(tempFail.httpStatus, 503);
+    assert.equal(tempFail.failureCategory, 'temporary');
+    assert.equal(tempFail.retryable, true);
+    assert.equal(tempFail.channelIdValid, true);
+    assert.equal(tempFail.samples.length, 0);
+    assert.match(tempFail.errors[0] ?? '', /UCDZ_y9jl_j3niJQB8n4ZXvg.*valid/i);
+
+    // 10c. Permanent 404 failure: not retried, marked permanent
+    let notFoundAttempts = 0;
+    const perm404Fetcher: typeof fetch = async () => {
+      notFoundAttempts += 1;
+      return new Response('Not Found', { status: 404 });
+    };
+    const permFail = await testExternalNewsSource({
+      feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCnonexistent00000000000000',
+      sourceType: 'atom',
+      fetcher: perm404Fetcher,
+      maxRetries: 2,
+      sleepFn: instantSleep,
+    });
+    assert.equal(notFoundAttempts, 1);
+    assert.equal(permFail.validStructure, false);
+    assert.equal(permFail.httpStatus, 404);
+    assert.equal(permFail.failureCategory, 'permanent');
+    assert.equal(permFail.retryable, false);
+
+    // 10d. Log URL sanitization strips query secrets but preserves channel_id
+    assert.equal(
+      sanitizeUrlForLog('https://user:pass@www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg&token=secret123'),
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg&token=%5BREDACTED%5D'
+    );
+    assert.ok(calculateBackoffDelayMs(2, { baseBackoffMs: 200, maxBackoffMs: 500, randomFn: () => 0 }) >= 400);
+    console.log('PASS 10: Temporary HTTP 429/500/502/503/504 vs permanent failure, backoff, UA & log sanitization verified');
   }
 }
 
