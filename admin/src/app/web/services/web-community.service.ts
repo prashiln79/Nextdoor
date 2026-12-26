@@ -474,6 +474,54 @@ export class WebCommunityService {
     });
   }
 
+  private normalizeNullableHttpUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (
+      trimmed.length >= 10 &&
+      trimmed.length <= 600 &&
+      (trimmed.startsWith('https://') || trimmed.startsWith('http://'))
+    ) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  private normalizeInquiryAuthorSnapshot(raw: {
+    displayName?: unknown;
+    avatarUrl?: unknown;
+    badges?: Record<string, unknown> | null;
+  } | null | undefined): {
+    displayName: string;
+    avatarUrl: string | null;
+    badges: {
+      verifiedResident: boolean;
+      verifiedLocalityId: string | null;
+      verifiedPublisher: boolean;
+      verifiedBusiness: boolean;
+    };
+  } {
+    const rawName = typeof raw?.displayName === 'string' ? raw.displayName.trim() : '';
+    const displayName = (rawName.length >= 2 ? rawName : 'Neighbour').slice(0, 60);
+    const rawBadges = raw?.badges ?? {};
+    const verifiedLocalityId =
+      typeof rawBadges['verifiedLocalityId'] === 'string' &&
+      rawBadges['verifiedLocalityId'].trim().length >= 2 &&
+      rawBadges['verifiedLocalityId'].trim().length <= 120
+        ? rawBadges['verifiedLocalityId'].trim()
+        : null;
+    return {
+      displayName,
+      avatarUrl: this.normalizeNullableHttpUrl(raw?.avatarUrl),
+      badges: {
+        verifiedResident: Boolean(rawBadges['verifiedResident']),
+        verifiedLocalityId,
+        verifiedPublisher: Boolean(rawBadges['verifiedPublisher']),
+        verifiedBusiness: Boolean(rawBadges['verifiedBusiness']),
+      },
+    };
+  }
+
   async sendMarketplaceInquiry(
     listing: WebMarketplaceListing,
     messageBody: string
@@ -497,40 +545,34 @@ export class WebCommunityService {
     const inquiryRef = adminDoc(this.firebase.db, 'marketplaceInquiries', inquiryId);
     const msgRef = doc(adminCollection(this.firebase.db, 'marketplaceInquiries', inquiryId, 'messages'));
     const now = Date.now();
-    const buyerName = user.displayName || user.email?.split('@')[0] || 'Neighbour';
-    const existing = await getDoc(inquiryRef);
+    const buyerSnapshot = this.normalizeInquiryAuthorSnapshot({
+      displayName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
+      avatarUrl: user.photoURL ?? null,
+    });
+    const sellerSnapshot = this.normalizeInquiryAuthorSnapshot(
+      listing.sellerSnapshot
+        ? {
+            displayName: listing.sellerSnapshot.displayName || 'Seller',
+            avatarUrl: listing.sellerSnapshot.avatarUrl ?? null,
+            badges: listing.sellerSnapshot.badges as unknown as Record<string, unknown>,
+          }
+        : { displayName: 'Seller' }
+    );
+    const existing = await getDoc(inquiryRef).catch(() => null);
 
-    if (!existing.exists()) {
+    if (!existing || !existing.exists()) {
       const payload: MarketplaceInquiry = {
         id: inquiryId,
         listingId: listing.id,
-        listingTitle: listing.title.slice(0, 140),
-        listingPriceInr: listing.priceInr,
-        listingIsFree: listing.isFree,
-        listingThumbnailUrl: listing.media?.[0]?.url ?? null,
+        listingTitle: (listing.title || 'Marketplace Listing').trim().slice(0, 140) || 'Marketplace Listing',
+        listingPriceInr: Math.max(0, Number(listing.priceInr ?? 0)),
+        listingIsFree: Boolean(listing.isFree),
+        listingThumbnailUrl: this.normalizeNullableHttpUrl(listing.media?.[0]?.url),
         sellerId: listing.sellerId,
         buyerId: user.uid,
         participants: [user.uid, listing.sellerId],
-        buyerSnapshot: {
-          displayName: buyerName,
-          avatarUrl: user.photoURL ?? null,
-          badges: {
-            verifiedResident: false,
-            verifiedLocalityId: null,
-            verifiedPublisher: false,
-            verifiedBusiness: false,
-          },
-        },
-        sellerSnapshot: {
-          displayName: listing.sellerSnapshot?.displayName || 'Seller',
-          avatarUrl: listing.sellerSnapshot?.avatarUrl ?? null,
-          badges: listing.sellerSnapshot?.badges ?? {
-            verifiedResident: false,
-            verifiedLocalityId: null,
-            verifiedPublisher: false,
-            verifiedBusiness: false,
-          },
-        },
+        buyerSnapshot,
+        sellerSnapshot,
         lastMessage: cleanBody,
         lastMessageAt: now,
         status: 'open',
@@ -542,6 +584,7 @@ export class WebCommunityService {
       await updateDoc(inquiryRef, {
         lastMessage: cleanBody,
         lastMessageAt: now,
+        status: 'open',
         updatedAt: now,
       });
     }
@@ -550,13 +593,65 @@ export class WebCommunityService {
       id: msgRef.id,
       inquiryId,
       senderId: user.uid,
-      senderName: buyerName,
+      senderName: buyerSnapshot.displayName,
       body: cleanBody,
       createdAt: now,
     } satisfies MarketplaceInquiryMessage);
 
     const savedSnap = await getDoc(inquiryRef);
     return { id: savedSnap.id, ...(savedSnap.data() as Omit<MarketplaceInquiry, 'id'>) };
+  }
+
+  async replyToMarketplaceInquiry(
+    inquiryId: string,
+    messageBody: string
+  ): Promise<MarketplaceInquiryMessage> {
+    if (!this.appSettings.featureFlags().marketplaceEnabled) {
+      throw new Error('Marketplace is disabled.');
+    }
+    const user = this.auth.user();
+    if (!user || user.isAnonymous) {
+      throw new Error('Create or sign in to reply to buyer messages.');
+    }
+    const cleanBody = messageBody.trim();
+    if (!cleanBody || cleanBody.length > 1000) {
+      throw new Error('Reply must be between 1 and 1000 characters.');
+    }
+    const inquiryRef = adminDoc(this.firebase.db, 'marketplaceInquiries', inquiryId);
+    const inqSnap = await getDoc(inquiryRef);
+    if (!inqSnap.exists()) {
+      throw new Error('Conversation thread not found.');
+    }
+    const inq = inqSnap.data() as MarketplaceInquiry;
+    if (!Array.isArray(inq.participants) || !inq.participants.includes(user.uid)) {
+      throw new Error('You are not a participant in this conversation.');
+    }
+    const senderName = (
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      (user.uid === inq.sellerId ? inq.sellerSnapshot?.displayName : inq.buyerSnapshot?.displayName) ||
+      'Neighbour'
+    )
+      .trim()
+      .slice(0, 100);
+    const now = Date.now();
+    const msgRef = doc(adminCollection(this.firebase.db, 'marketplaceInquiries', inquiryId, 'messages'));
+    const msg: MarketplaceInquiryMessage = {
+      id: msgRef.id,
+      inquiryId,
+      senderId: user.uid,
+      senderName: senderName || 'Neighbour',
+      body: cleanBody,
+      createdAt: now,
+    };
+    await updateDoc(inquiryRef, {
+      lastMessage: cleanBody,
+      lastMessageAt: now,
+      status: 'open',
+      updatedAt: now,
+    });
+    await setDoc(msgRef, msg);
+    return msg;
   }
 
   async fetchMarketplaceInquiriesForUser(): Promise<MarketplaceInquiry[]> {
@@ -575,7 +670,15 @@ export class WebCommunityService {
       .sort((a, b) => b.lastMessageAt - a.lastMessageAt);
   }
 
+  async fetchMarketplaceInquiriesForListing(listingId: string): Promise<MarketplaceInquiry[]> {
+    const all = await this.fetchMarketplaceInquiriesForUser();
+    return all.filter((inq) => inq.listingId === listingId);
+  }
+
   async fetchMarketplaceInquiryMessages(inquiryId: string): Promise<MarketplaceInquiryMessage[]> {
+    const inquiryRef = adminDoc(this.firebase.db, 'marketplaceInquiries', inquiryId);
+    const inqSnap = await getDoc(inquiryRef).catch(() => null);
+    if (!inqSnap || !inqSnap.exists()) return [];
     const snap = await getDocs(
       query(
         adminCollection(this.firebase.db, 'marketplaceInquiries', inquiryId, 'messages'),
