@@ -1,12 +1,14 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   EventCoverPlaceholderComponent,
   YouTubeIconComponent,
+  buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   isExpiredTimestamp,
@@ -112,19 +114,39 @@ import {
           </div>
           <div class="news-strip">
             @for (item of newsOnly().slice(0, activeFilter() === 'local_news' ? 12 : 3); track item.id) {
-              <a [routerLink]="['/news', item.id]" class="news-mini-card">
-                @if (newsThumb(item); as thumb) {
-                  <div class="relative w-full h-[120px] overflow-hidden">
-                    <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
-                    @if (isYouTubeNews(item)) {
+              <div class="news-mini-card">
+                @if (isPlayingVideo(item.id) && getInlineEmbedUrl(item.id); as embedUrl) {
+                  <div class="yt-inline-frame-wrap">
+                    <iframe
+                      [src]="embedUrl"
+                      [title]="item.headline"
+                      class="yt-inline-frame"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowfullscreen
+                    ></iframe>
+                  </div>
+                } @else if (newsThumb(item); as thumb) {
+                  @if (isYouTubeNews(item)) {
+                    <button
+                      type="button"
+                      class="relative w-full h-[120px] overflow-hidden thumb-play-btn"
+                      (click)="playInlineVideo(item.id, item.sourceUrl, $event)"
+                      [attr.aria-label]="'Play YouTube video: ' + item.headline"
+                    >
+                      <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
                       <span class="yt-play-badge">
                         <app-youtube-icon [size]="14" />
-                        <span>YouTube</span>
+                        <span>Play</span>
                       </span>
-                    }
-                  </div>
+                    </button>
+                  } @else {
+                    <a [routerLink]="['/news', item.id]" class="relative w-full h-[120px] overflow-hidden block">
+                      <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
+                    </a>
+                  }
                 }
-                <div class="news-body">
+                <a [routerLink]="['/news', item.id]" class="news-body no-underline text-inherit">
                   @if (isYouTubeNews(item)) {
                     <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube Video</span>
                   } @else {
@@ -140,8 +162,15 @@ import {
                       {{ data.formatRelativeTime(item.sourcePublishedAt) }}
                     </span>
                   </div>
-                </div>
-              </a>
+                </a>
+                @if (isYouTubeNews(item) && item.sourceUrl) {
+                  <div class="news-yt-foot">
+                    <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer" class="yt-ext-link">
+                      Watch on YouTube ↗
+                    </a>
+                  </div>
+                }
+              </div>
             }
           </div>
         </section>
@@ -182,21 +211,49 @@ import {
               <p class="post-body">{{ post.body }}</p>
             </a>
 
-            @if (post.media && post.media.length > 0 && post.media[0].url) {
-              <div class="relative overflow-hidden rounded-[10px]">
-                <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
-                @if (post.media[0].type === 'video') {
+            @if (isPlayingVideo(post.id) && getInlineEmbedUrl(post.id); as embedUrl) {
+              <div class="yt-inline-frame-wrap rounded-[10px]">
+                <iframe
+                  [src]="embedUrl"
+                  [title]="post.body.slice(0, 80)"
+                  class="yt-inline-frame"
+                  referrerpolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowfullscreen
+                ></iframe>
+              </div>
+              @if (post.externalUrl) {
+                <div style="display: flex; justify-content: flex-end;">
+                  <a [href]="post.externalUrl" target="_blank" rel="noopener noreferrer" class="yt-ext-link">
+                    Watch on YouTube ↗
+                  </a>
+                </div>
+              }
+            } @else if (post.media && post.media.length > 0 && post.media[0].url) {
+              @if (isYouTubePost(post)) {
+                <button
+                  type="button"
+                  class="relative overflow-hidden rounded-[10px] thumb-play-btn w-full"
+                  (click)="playInlineVideo(post.id, post.externalUrl, $event)"
+                  aria-label="Play YouTube video"
+                >
+                  <img [src]="post.media[0].url" loading="lazy" alt="YouTube thumbnail" class="post-img" />
                   <span class="yt-play-badge">
-                    @if (isYouTubePost(post)) {
-                      <app-youtube-icon [size]="14" />
-                      <span>YouTube Video</span>
-                    } @else {
+                    <app-youtube-icon [size]="14" />
+                    <span>Play YouTube Video</span>
+                  </span>
+                </button>
+              } @else {
+                <div class="relative overflow-hidden rounded-[10px]">
+                  <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
+                  @if (post.media[0].type === 'video') {
+                    <span class="yt-play-badge">
                       <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
                       <span>Watch Video</span>
-                    }
-                  </span>
-                }
-              </div>
+                    </span>
+                  }
+                </div>
+              }
             }
 
             <div class="post-actions">
@@ -335,9 +392,15 @@ import {
       .section-title { margin: 0; font-size: 16px; }
       .link { font-size: 13px; color: var(--gc-primary); font-weight: 600; text-decoration: none; }
       .news-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-      .news-mini-card { border: 1px solid var(--gc-border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; }
+      .news-mini-card { border: 1px solid var(--gc-border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; background: #fff; }
       .news-thumb { width: 100%; height: 120px; object-fit: cover; display: block; }
-      .yt-play-badge { position: absolute; bottom: 8px; left: 8px; display: inline-flex; align-items: center; gap: 3px; background: rgba(17, 24, 39, 0.84); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; }
+      .thumb-play-btn { border: none; padding: 0; background: #0f172a; cursor: pointer; display: block; text-align: left; }
+      .yt-inline-frame-wrap { width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #0f172a; }
+      .yt-inline-frame { width: 100%; height: 100%; border: 0; display: block; }
+      .news-yt-foot { padding: 0 10px 8px; }
+      .yt-ext-link { font-size: 11px; font-weight: 600; color: #b91c1c; text-decoration: none; }
+      .yt-ext-link:hover { text-decoration: underline; }
+      .yt-play-badge { position: absolute; bottom: 8px; left: 8px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; }
       .news-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
       .news-headline { font-size: 14px; font-weight: 600; line-height: 1.3; }
       .badge { align-self: flex-start; background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
@@ -368,6 +431,10 @@ export class WebHomeFeedComponent implements OnInit {
   readonly appSettings = inject(WebAppSettingsService);
   private readonly community = inject(WebCommunityService);
   private readonly route = inject(ActivatedRoute);
+  private readonly sanitizer = inject(DomSanitizer);
+
+  readonly playingVideoIds = signal<Set<string>>(new Set());
+  private readonly inlineEmbedCache = new Map<string, SafeResourceUrl>();
 
   readonly postCategories = WEB_POST_CATEGORIES;
   readonly recommendedLocalities = this.data.allLocalities
@@ -668,6 +735,34 @@ export class WebHomeFeedComponent implements OnInit {
 
   isYouTubePost(post: WebPost): boolean {
     return Boolean(extractYouTubeVideoId(post.externalUrl)) || Boolean(post.media?.some((m) => m.type === 'video'));
+  }
+
+  isPlayingVideo(id: string): boolean {
+    return this.playingVideoIds().has(id);
+  }
+
+  getInlineEmbedUrl(id: string): SafeResourceUrl | null {
+    return this.inlineEmbedCache.get(id) ?? null;
+  }
+
+  playInlineVideo(id: string, url: string | null | undefined, event?: Event): void {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const ytId = extractYouTubeVideoId(url);
+    if (!ytId) return;
+    if (!this.inlineEmbedCache.has(id)) {
+      this.inlineEmbedCache.set(
+        id,
+        this.sanitizer.bypassSecurityTrustResourceUrl(
+          buildYouTubeEmbedUrl(ytId, { autoplay: true })
+        )
+      );
+    }
+    this.playingVideoIds.update((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
   }
 
   newsThumb(item: WebNewsItem): string | null {
