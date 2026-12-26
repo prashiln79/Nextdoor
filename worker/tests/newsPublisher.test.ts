@@ -678,6 +678,85 @@ Sitemap: https://news.example.com/sitemap.xml
       'goa_news'
     );
 
+    // YouTube channel boilerplate & hashtag dump must NOT pollute category or locality
+    const prudentCricketLoc = detectGoaLocalitiesForNews({
+      title: 'Tennisball Cricket Tournament | Antruz Patrakar Sangh | Ponda | Live | Prudent | 251226',
+      description:
+        'PRUDENT MEDIA GOA | Most Popular Goa News Channel Check out latest news on Goa, Politics, Business, Cricket, Technology, Automobile, Lifestyle & Health and Travel. #Goa_news_channel #konkani_news #prudent #goa #sankhali #cabinet #bjp #tourism #goatourism',
+    });
+    assert.equal(prudentCricketLoc.primary.id, 'loc_in_ga_sg_ponda_ponda_town');
+    assert.ok(!prudentCricketLoc.localityIds.includes('loc_in_ga_ng_bicholim_sanquelim'));
+
+    const prudentCricketCat = detectNewsCategoryForNews({
+      title: 'Tennisball Cricket Tournament | Antruz Patrakar Sangh | Ponda | Live | Prudent | 251226',
+      description:
+        'PRUDENT MEDIA GOA | Most Popular Goa News Channel Check out latest news on Goa, Politics, Business, Cricket, Technology, Automobile, Lifestyle & Health and Travel. #Goa_news_channel #konkani_news #prudent #goa #sankhali #tourism #goatourism',
+    });
+    assert.equal(prudentCricketCat.categoryId, 'sports');
+
+    // Dateline extraction ("MARGAO:") + landmarks (GMC, Zuari Bridge, Fort Aguada)
+    assert.equal(
+      detectGoaLocalitiesForNews({
+        title: 'Civic body approves wholesale market modernisation plan',
+        description: 'MARGAO: Councillors cleared the tender after reviewing stall allocations.',
+      }).primary.id,
+      'loc_in_ga_sg_salcete_margao'
+    );
+    assert.equal(
+      detectGoaLocalitiesForNews({
+        title: 'GMC opens new cardiology wing for emergency patients',
+        description: 'Doctors welcomed the upgraded catheterisation lab.',
+      }).primary.id,
+      'loc_in_ga_ng_tiswadi_bambolim'
+    );
+    assert.equal(
+      detectGoaLocalitiesForNews({
+        title: 'Zuari Bridge lane closure announced for night maintenance',
+        description: 'Motorists advised to use service lanes.',
+      }).primary.id,
+      'loc_in_ga_sg_mormugao_cortalim'
+    );
+    assert.equal(
+      detectGoaLocalitiesForNews({
+        title: 'Fort Aguada coastal restoration trail reopens to visitors',
+        description: 'Heritage walkway upgraded ahead of peak season.',
+      }).primary.id,
+      'loc_in_ga_ng_bardez_candolim'
+    );
+
+    // Word-boundary raw RSS category mapping + ambiguous "Broad" guard + generic tag handling
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'General community notice issued for weekend schedule',
+        description: 'Routine departmental notice.',
+        categoryRaw: 'Broad updates',
+      }).categoryId,
+      'goa_news'
+    );
+    assert.equal(
+      detectNewsCategoryForNews({
+        title: 'Annual heritage trail attracts visitors along coastal belt',
+        description: 'Repair crew cleared a fallen branch on one access lane.',
+        categoryRaw: 'Tourism & Travel',
+      }).categoryId,
+      'tourism'
+    );
+
+    // Out-of-state Nerul guard (Navi Mumbai vs Bardez Goa)
+    assert.equal(
+      detectGoaLocalitiesForNews({
+        title: 'Nerul Metro station escalator repaired in Navi Mumbai',
+        description: 'CIDCO commuter update.',
+      }).primary.id,
+      'loc_in_ga'
+    );
+    assert.ok(
+      detectGoaLocalitiesForNews({
+        title: 'Nerul panchayat near Candolim starts pre-monsoon drain desilting',
+        description: 'Ward members inspected coastal nullahs.',
+      }).localityIds.includes('loc_in_ga_ng_bardez_nerul')
+    );
+
     const validSample = {
       externalArticleId: 'art_good',
       originalUrl: 'https://news.example.com/road-work',

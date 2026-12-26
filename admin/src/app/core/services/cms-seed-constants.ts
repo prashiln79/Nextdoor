@@ -1,4 +1,5 @@
-import type { NewsCategory, NewsPublishingSettings } from '../../shared';
+import type { NewsCategory, NewsPublishingSettings, GoaLocalityHint } from '../../shared';
+export { GOA_LOCALITY_MATCHERS, GOA_STATE_LOC, type GoaLocalityHint } from '../../shared';
 
 export interface PublisherTypeOption {
   id: string;
@@ -533,79 +534,6 @@ export const GOA_ANNUAL_FESTIVALS_SEED = [
     defaultConfirmationStatus: 'confirmed',
   },
 ] as const;
-
-export interface GoaLocalityHint {
-  id: string;
-  name: string;
-  level: string;
-  ancestors: string[];
-  keywords: string[];
-}
-
-export const GOA_STATE_LOC: GoaLocalityHint = {
-  id: 'loc_in_ga',
-  name: 'Goa',
-  level: 'state',
-  ancestors: ['loc_in', 'loc_in_ga'],
-  keywords: ['goa'],
-};
-
-export const GOA_LOCALITY_MATCHERS: readonly GoaLocalityHint[] = [
-  // Panaji & Margao wards
-  { id: 'loc_in_ga_ng_tiswadi_panaji_miramar', name: 'Miramar', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji', 'loc_in_ga_ng_tiswadi_panaji_miramar'], keywords: ['miramar'] },
-  { id: 'loc_in_ga_ng_tiswadi_panaji_caranzalem', name: 'Caranzalem', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji', 'loc_in_ga_ng_tiswadi_panaji_caranzalem'], keywords: ['caranzalem'] },
-  { id: 'loc_in_ga_ng_tiswadi_panaji_altinho', name: 'Altinho', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji', 'loc_in_ga_ng_tiswadi_panaji_altinho'], keywords: ['altinho'] },
-  { id: 'loc_in_ga_ng_tiswadi_panaji_st_inez', name: 'St. Inez', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji', 'loc_in_ga_ng_tiswadi_panaji_st_inez'], keywords: ['st inez', 'st. inez', 'santa inez', 'tonca'] },
-  { id: 'loc_in_ga_sg_salcete_margao_fatorda', name: 'Fatorda', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao', 'loc_in_ga_sg_salcete_margao_fatorda'], keywords: ['fatorda'] },
-  { id: 'loc_in_ga_sg_salcete_margao_gogol', name: 'Gogol', level: 'ward', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao', 'loc_in_ga_sg_salcete_margao_gogol'], keywords: ['gogol'] },
-  // Major towns & villages
-  { id: 'loc_in_ga_ng_tiswadi_panaji', name: 'Panaji', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji'], keywords: ['panaji', 'panjim', 'patto'] },
-  { id: 'loc_in_ga_ng_tiswadi_dona_paula', name: 'Dona Paula', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_dona_paula'], keywords: ['dona paula'] },
-  { id: 'loc_in_ga_ng_tiswadi_bambolim', name: 'Bambolim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_bambolim'], keywords: ['bambolim'] },
-  { id: 'loc_in_ga_ng_tiswadi_taleigao', name: 'Taleigao', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_taleigao'], keywords: ['taleigao', 'taleigaon'] },
-  { id: 'loc_in_ga_ng_tiswadi_old_goa', name: 'Old Goa', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_old_goa'], keywords: ['old goa', 'velha goa'] },
-  { id: 'loc_in_ga_ng_bardez_mapusa', name: 'Mapusa', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_mapusa'], keywords: ['mapusa', 'mapuca'] },
-  { id: 'loc_in_ga_ng_bardez_calangute', name: 'Calangute', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_calangute'], keywords: ['calangute'] },
-  { id: 'loc_in_ga_ng_bardez_candolim', name: 'Candolim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_candolim'], keywords: ['candolim'] },
-  { id: 'loc_in_ga_ng_bardez_anjuna', name: 'Anjuna', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_anjuna'], keywords: ['anjuna'] },
-  { id: 'loc_in_ga_ng_bardez_porvorim', name: 'Porvorim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_porvorim'], keywords: ['porvorim', 'alto porvorim'] },
-  { id: 'loc_in_ga_ng_bardez_siolim', name: 'Siolim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_siolim'], keywords: ['siolim'] },
-  { id: 'loc_in_ga_sg_ponda_ponda_town', name: 'Ponda Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_ponda_town'], keywords: ['ponda'] },
-  { id: 'loc_in_ga_sg_ponda_farmagudi', name: 'Farmagudi', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_farmagudi'], keywords: ['farmagudi'] },
-  { id: 'loc_in_ga_sg_ponda_mardol', name: 'Mardol', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_mardol'], keywords: ['mardol', 'mangueshi', 'mangeshi'] },
-  { id: 'loc_in_ga_sg_ponda_usgao', name: 'Usgao', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_usgao'], keywords: ['usgao', 'usgaon'] },
-  { id: 'loc_in_ga_sg_ponda_siroda_shiroda', name: 'Siroda (Shiroda)', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_siroda_shiroda'], keywords: ['shiroda', 'siroda'] },
-  { id: 'loc_in_ga_ng_pernem_pernem_town', name: 'Pernem Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_pernem', 'loc_in_ga_ng_pernem_pernem_town'], keywords: ['pernem'] },
-  { id: 'loc_in_ga_ng_pernem_mopa', name: 'Mopa', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_pernem', 'loc_in_ga_ng_pernem_mopa'], keywords: ['mopa', 'manohar international airport'] },
-  { id: 'loc_in_ga_ng_pernem_arambol', name: 'Arambol', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_pernem', 'loc_in_ga_ng_pernem_arambol'], keywords: ['arambol', 'harmal'] },
-  { id: 'loc_in_ga_ng_pernem_morjim', name: 'Morjim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_pernem', 'loc_in_ga_ng_pernem_morjim'], keywords: ['morjim'] },
-  { id: 'loc_in_ga_ng_bicholim_bicholim_town', name: 'Bicholim Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bicholim', 'loc_in_ga_ng_bicholim_bicholim_town'], keywords: ['bicholim'] },
-  { id: 'loc_in_ga_ng_bicholim_sanquelim', name: 'Sanquelim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bicholim', 'loc_in_ga_ng_bicholim_sanquelim'], keywords: ['sanquelim', 'sankhali'] },
-  { id: 'loc_in_ga_ng_sattari_valpoi', name: 'Valpoi', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_sattari', 'loc_in_ga_ng_sattari_valpoi'], keywords: ['valpoi'] },
-  { id: 'loc_in_ga_sg_salcete_margao', name: 'Margao', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_margao'], keywords: ['margao', 'madgaon'] },
-  { id: 'loc_in_ga_sg_salcete_colva', name: 'Colva', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_colva'], keywords: ['colva'] },
-  { id: 'loc_in_ga_sg_salcete_benaulim', name: 'Benaulim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_benaulim'], keywords: ['benaulim'] },
-  { id: 'loc_in_ga_sg_salcete_cuncolim', name: 'Cuncolim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_cuncolim'], keywords: ['cuncolim'] },
-  { id: 'loc_in_ga_sg_salcete_verna', name: 'Verna', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete', 'loc_in_ga_sg_salcete_verna'], keywords: ['verna'] },
-  { id: 'loc_in_ga_sg_mormugao_vasco', name: 'Vasco da Gama', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_mormugao', 'loc_in_ga_sg_mormugao_vasco'], keywords: ['vasco da gama', 'vasco', 'mormugao'] },
-  { id: 'loc_in_ga_sg_mormugao_dabolim', name: 'Dabolim', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_mormugao', 'loc_in_ga_sg_mormugao_dabolim'], keywords: ['dabolim'] },
-  { id: 'loc_in_ga_kv_canacona_chaudi', name: 'Canacona', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_canacona', 'loc_in_ga_kv_canacona_chaudi'], keywords: ['canacona', 'chaudi'] },
-  { id: 'loc_in_ga_kv_canacona_palolem', name: 'Palolem', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_canacona', 'loc_in_ga_kv_canacona_palolem'], keywords: ['palolem'] },
-  { id: 'loc_in_ga_kv_quepem_quepem_town', name: 'Quepem Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_quepem', 'loc_in_ga_kv_quepem_quepem_town'], keywords: ['quepem'] },
-  { id: 'loc_in_ga_kv_quepem_curchorem', name: 'Curchorem', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_quepem', 'loc_in_ga_kv_quepem_curchorem'], keywords: ['curchorem'] },
-  { id: 'loc_in_ga_kv_sanguem_sanguem_town', name: 'Sanguem Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_sanguem', 'loc_in_ga_kv_sanguem_sanguem_town'], keywords: ['sanguem'] },
-  { id: 'loc_in_ga_kv_sanguem_sanvordem', name: 'Sanvordem', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_sanguem', 'loc_in_ga_kv_sanguem_sanvordem'], keywords: ['sanvordem'] },
-  { id: 'loc_in_ga_kv_dharbandora_dharbandora_town', name: 'Dharbandora Town', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_dharbandora', 'loc_in_ga_kv_dharbandora_dharbandora_town'], keywords: ['dharbandora'] },
-  { id: 'loc_in_ga_kv_dharbandora_molem', name: 'Molem', level: 'city_village', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv', 'loc_in_ga_kv_dharbandora', 'loc_in_ga_kv_dharbandora_molem'], keywords: ['mollem', 'molem'] },
-  // Talukas & Districts
-  { id: 'loc_in_ga_ng_tiswadi', name: 'Tiswadi', level: 'taluka', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi'], keywords: ['tiswadi', 'ilhas'] },
-  { id: 'loc_in_ga_ng_bardez', name: 'Bardez', level: 'taluka', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez'], keywords: ['bardez'] },
-  { id: 'loc_in_ga_ng_sattari', name: 'Sattari', level: 'taluka', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_sattari'], keywords: ['sattari'] },
-  { id: 'loc_in_ga_sg_salcete', name: 'Salcete', level: 'taluka', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_salcete'], keywords: ['salcete', 'salcette'] },
-  { id: 'loc_in_ga_ng', name: 'North Goa', level: 'district', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng'], keywords: ['north goa', 'north-goa'] },
-  { id: 'loc_in_ga_kv', name: 'Kushavati', level: 'district', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_kv'], keywords: ['kushavati'] },
-  { id: 'loc_in_ga_sg', name: 'South Goa', level: 'district', ancestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg'], keywords: ['south goa', 'south-goa'] },
-];
 
 export const SENSITIVE_ESCALATION_KEYWORDS = [
   'murder',
