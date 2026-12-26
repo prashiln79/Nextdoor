@@ -28,6 +28,8 @@ import {
   VERIFIED_GOA_SOURCE_DIRECTORY,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
+  buildYouTubeChannelFeedUrl,
+  extractYouTubeVideoId,
   getBusinessBrandTheme,
   getDeterministicPublisherAlertId,
   getEventPlaceholderTheme,
@@ -378,5 +380,11 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const policeAgency = getPublicAgencyPlaceholderTheme('police', 'Goa Police Citizen Portal', 'src_goa_police');
   assert.equal(policeAgency.materialIcon, 'local_police');
   assert.equal(policeAgency.initials, 'GP');
-  console.log('PASS 9: Famous brand, event & public agency placeholder themes verified');
+
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(
+    buildYouTubeChannelFeedUrl('UC1234567890123456789012'),
+    'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'
+  );
+  console.log('PASS 9: Famous brand, event, agency & YouTube RSS helpers verified');
 }

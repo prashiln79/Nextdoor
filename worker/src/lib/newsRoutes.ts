@@ -12,6 +12,9 @@ import {
 import { extractBearerToken, type VerifiedFirebaseUser } from './firebaseAuth';
 import {
   discoverPublisherSources,
+  extractYouTubeChannelIdFromInput,
+  isYouTubeFeedUrl,
+  resolveYouTubeChannelFeed,
   testExternalNewsSource,
   type SourceAdapterConfigInput,
   type WorkerSourceType,
@@ -1183,22 +1186,45 @@ export async function handleNewsAdminRoutes(params: {
     const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Target publisher does not exist.');
 
-    const feedUrl = assertSafeExternalUrl(body.feedUrl ?? '').toString();
-    const sourceUrl = body.sourceUrl ? assertSafeExternalUrl(body.sourceUrl).toString() : feedUrl;
+    let rawFeedInput = (body.feedUrl ?? '').trim();
+    let resolvedSourceFromYt: string | null = null;
+    if (
+      body.sourceType !== 'api' &&
+      body.sourceType !== 'manual_url' &&
+      (extractYouTubeChannelIdFromInput(rawFeedInput) ||
+        /^@[A-Za-z0-9._-]{3,50}$/.test(rawFeedInput) ||
+        /youtube\.com/i.test(rawFeedInput))
+    ) {
+      const yt = await resolveYouTubeChannelFeed({
+        input: rawFeedInput,
+        userAgent: env.NEWS_BOT_USER_AGENT,
+      });
+      rawFeedInput = yt.feedUrl;
+      resolvedSourceFromYt = yt.sourceUrl;
+    }
+
+    const feedUrl = assertSafeExternalUrl(rawFeedInput).toString();
+    const sourceUrl = body.sourceUrl
+      ? assertSafeExternalUrl(body.sourceUrl).toString()
+      : resolvedSourceFromYt ?? feedUrl;
     const isPodcast =
       body.sourceType === 'podcast_rss' || body.contentClassification === 'podcast_audio';
+    const isVideoSource =
+      !isPodcast && (body.contentClassification === 'video' || isYouTubeFeedUrl(feedUrl));
+    const effectiveClassification =
+      body.contentClassification ?? (isPodcast ? 'podcast_audio' : isVideoSource ? 'video' : 'news_article');
     const contentTypes = Array.from(
       new Set(
         (body.contentTypes ?? [
-          isPodcast ? 'podcast' : body.contentClassification === 'video' ? 'video' : 'news',
+          isPodcast ? 'podcast' : effectiveClassification === 'video' ? 'video' : 'news',
         ])
           .map((value) => value.trim())
           .filter(Boolean)
       )
     ).slice(0, 10);
-    const newsOnlySource = isSyncableNewsOrAlertSource({
+    const syncableSource = isSyncableNewsOrAlertSource({
       contentTypes,
-      contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
+      contentClassification: effectiveClassification,
     });
 
     const now = Date.now();
@@ -1211,8 +1237,8 @@ export async function handleNewsAdminRoutes(params: {
       publisherName: pub.name,
       sourceUrl,
       feedUrl,
-      sourceType: body.sourceType ?? 'rss',
-      contentClassification: body.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article'),
+      sourceType: body.sourceType ?? (isVideoSource ? 'atom' : 'rss'),
+      contentClassification: effectiveClassification,
       contentTypes,
       verificationStatus: 'pending',
       verificationEvidenceUrl: null,
@@ -1220,8 +1246,8 @@ export async function handleNewsAdminRoutes(params: {
       description: (body.description ?? '').trim().slice(0, 500),
       discoveryStatus: body.discoveryStatus ?? 'confirmed',
       isActive: Boolean(body.isActive ?? true),
-      autoSyncEnabled: newsOnlySource && Boolean(body.autoSyncEnabled ?? true),
-      syncFrequencyMinutes: Math.min(1440, Math.max(5, Number(body.syncFrequencyMinutes ?? 30))),
+      autoSyncEnabled: syncableSource && Boolean(body.autoSyncEnabled ?? true),
+      syncFrequencyMinutes: Math.min(43200, Math.max(5, Number(body.syncFrequencyMinutes ?? 1440))),
       robotsAllowed: true,
       ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
       lastTestedAt: now,
@@ -1348,14 +1374,14 @@ export async function handleNewsAdminRoutes(params: {
           : null
         : source.verificationEvidenceUrl;
 
-    const newsOnlySource = isSyncableNewsOrAlertSource({
+    const syncableSource = isSyncableNewsOrAlertSource({
       contentTypes: nextContentTypes,
       contentClassification: nextClassification,
     });
-    if (!newsOnlySource && body.autoSyncEnabled === true) {
+    if (!syncableSource && body.autoSyncEnabled === true) {
       throw new PolicyError(
         400,
-        'Only written news, government notice, and public alert sources can be enabled for automated sync.'
+        'Only written news, video/YouTube, government notice, and public alert sources can be enabled for automated sync.'
       );
     }
 
@@ -1388,14 +1414,14 @@ export async function handleNewsAdminRoutes(params: {
         body.description !== undefined ? body.description.trim().slice(0, 500) : source.description,
       updatedAt: now,
       isActive: typeof body.isActive === 'boolean' ? body.isActive : source.isActive,
-      autoSyncEnabled: newsOnlySource
+      autoSyncEnabled: syncableSource
         ? typeof body.autoSyncEnabled === 'boolean'
           ? body.autoSyncEnabled
           : source.autoSyncEnabled
         : false,
       syncFrequencyMinutes:
         typeof body.syncFrequencyMinutes === 'number'
-          ? Math.round(Math.min(1440, Math.max(5, body.syncFrequencyMinutes)))
+          ? Math.round(Math.min(43200, Math.max(5, body.syncFrequencyMinutes)))
           : Math.round(source.syncFrequencyMinutes),
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
@@ -1855,7 +1881,7 @@ export async function handleNewsAdminRoutes(params: {
         ? { communityPostSchedulingEnabled: body.communityPostSchedulingEnabled }
         : {}),
       ...(typeof body.defaultSyncFrequencyMinutes === 'number'
-        ? { defaultSyncFrequencyMinutes: Math.min(1440, Math.max(5, body.defaultSyncFrequencyMinutes)) }
+        ? { defaultSyncFrequencyMinutes: Math.min(43200, Math.max(5, body.defaultSyncFrequencyMinutes)) }
         : {}),
       ...(typeof body.defaultMaxArticlesPerSync === 'number'
         ? { defaultMaxArticlesPerSync: Math.min(100, Math.max(1, body.defaultMaxArticlesPerSync)) }

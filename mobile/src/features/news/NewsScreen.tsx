@@ -14,6 +14,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Newspaper } from 'lucide-react-native';
 import {
   NEWS_CATEGORIES,
+  extractYouTubeVideoId,
   type NewsCategory,
   type NewsItem,
 } from '../../shared';
@@ -46,6 +47,7 @@ export function NewsScreen(): React.JSX.Element {
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
   const [followedOnly, setFollowedOnly] = useState(false);
+  const [videosOnly, setVideosOnly] = useState(false);
   const [ancestors, setAncestors] = useState<string[]>([
     'loc_in',
     'loc_in_ga',
@@ -89,12 +91,13 @@ export function NewsScreen(): React.JSX.Element {
     for (const page of newsQuery.data?.pages ?? []) {
       for (const item of page.items) {
         if (seen.has(item.id)) continue;
+        if (videosOnly && !extractYouTubeVideoId(item.sourceUrl)) continue;
         seen.add(item.id);
         merged.push(item);
       }
     }
     return merged;
-  }, [newsQuery.data]);
+  }, [newsQuery.data, videosOnly]);
 
   const likedMap = useMemo(() => {
     const merged: Record<string, boolean> = {};
@@ -191,10 +194,19 @@ export function NewsScreen(): React.JSX.Element {
             onPress={() => setFollowedOnly((v) => !v)}
           />
           <CategoryChip
+            label="Videos"
+            selected={videosOnly}
+            onPress={() => {
+              setVideosOnly((v) => !v);
+              setSelectedCategory('all');
+            }}
+          />
+          <CategoryChip
             label="All News"
-            selected={!followedOnly && selectedCategory === 'all'}
+            selected={!followedOnly && !videosOnly && selectedCategory === 'all'}
             onPress={() => {
               setFollowedOnly(false);
+              setVideosOnly(false);
               setSelectedCategory('all');
             }}
           />
@@ -202,9 +214,10 @@ export function NewsScreen(): React.JSX.Element {
             <CategoryChip
               key={category}
               label={NEWS_CATEGORY_LABELS[category]}
-              selected={!followedOnly && selectedCategory === category}
+              selected={!followedOnly && !videosOnly && selectedCategory === category}
               onPress={() => {
                 setFollowedOnly(false);
+                setVideosOnly(false);
                 setSelectedCategory(category);
               }}
             />
@@ -263,12 +276,13 @@ export function NewsScreen(): React.JSX.Element {
                     : `No stories match ${selectedCategory === 'all' ? 'this filter' : NEWS_CATEGORY_LABELS[selectedCategory]} in ${activeLocality.name} right now.`
                 }
                 icon={<Newspaper size={24} color={colors.primary} />}
-                actionLabel={selectedCategory !== 'all' || followedOnly ? 'Show all news' : undefined}
+                actionLabel={selectedCategory !== 'all' || followedOnly || videosOnly ? 'Show all news' : undefined}
                 onAction={
-                  selectedCategory !== 'all' || followedOnly
+                  selectedCategory !== 'all' || followedOnly || videosOnly
                     ? () => {
                         setSelectedCategory('all');
                         setFollowedOnly(false);
+                        setVideosOnly(false);
                       }
                     : undefined
                 }

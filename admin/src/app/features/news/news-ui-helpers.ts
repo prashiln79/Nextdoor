@@ -138,3 +138,46 @@ export function formatTimestampSafe(ts: number | null | undefined): string {
 export function listSupportedCategoryIds(): readonly NewsCategory[] {
   return NEWS_CATEGORIES;
 }
+
+export interface SyncFrequencyOption {
+  minutes: number;
+  label: string;
+}
+
+export const SYNC_FREQUENCY_OPTIONS: readonly SyncFrequencyOption[] = [
+  { minutes: 1440, label: '1 day (Daily)' },
+  { minutes: 2880, label: '2 days' },
+  { minutes: 4320, label: '3 days' },
+  { minutes: 5760, label: '4 days' },
+  { minutes: 7200, label: '5 days' },
+  { minutes: 10080, label: '7 days (Weekly)' },
+  { minutes: 20160, label: '14 days' },
+  { minutes: 43200, label: '30 days (Monthly)' },
+  { minutes: 720, label: '12 hours' },
+  { minutes: 360, label: '6 hours' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 30, label: '30 minutes' },
+  { minutes: 15, label: '15 minutes' },
+];
+
+export function hasPresetSyncFrequency(minutes: number | null | undefined): boolean {
+  const m = Math.round(Number(minutes ?? 1440));
+  return SYNC_FREQUENCY_OPTIONS.some((o) => o.minutes === m);
+}
+
+export function formatSyncFrequencyLabel(minutes: number | null | undefined): string {
+  const mins = Math.max(5, Math.round(Number(minutes ?? 1440)));
+  if (mins % 1440 === 0) {
+    const days = mins / 1440;
+    return days === 1 ? '1 day' : `${days} days`;
+  }
+  if (mins >= 1440) {
+    const days = Math.round((mins / 1440) * 10) / 10;
+    return `${days} days`;
+  }
+  if (mins % 60 === 0) {
+    const hours = mins / 60;
+    return hours === 1 ? '1 hour' : `${hours} hours`;
+  }
+  return `${mins}m`;
+}
