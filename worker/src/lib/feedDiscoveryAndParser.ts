@@ -283,6 +283,7 @@ export async function resolveYouTubeChannelFeed(params: {
   input: string;
   fetcher?: typeof fetch;
   userAgent?: string;
+  allowLinkedWebpageDiscovery?: boolean;
   maxRetries?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -307,6 +308,58 @@ export async function resolveYouTubeChannelFeed(params: {
   const safePageUrl = assertSafeExternalUrl(normalizedUrl);
   const host = safePageUrl.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
   if (host !== 'youtube.com') {
+    if (params.allowLinkedWebpageDiscovery) {
+      const pageRes = await fetchBoundedExternalText({
+        url: safePageUrl.toString(),
+        fetcher: params.fetcher,
+        maxBytes: 1536 * 1024,
+        truncateOnLimit: true,
+        maxRetries: 1,
+        baseBackoffMs: params.baseBackoffMs,
+        maxBackoffMs: params.maxBackoffMs,
+        sleepFn: params.sleepFn,
+        randomFn: params.randomFn,
+        userAgent: params.userAgent,
+      });
+      if (pageRes.status === 200) {
+        const directFeedMatch =
+          /(?:https?:\/\/(?:www\.|m\.)?youtube\.com)?\/feeds\/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]{20,30})/i.exec(
+            pageRes.text
+          ) ||
+          /https?:\/\/(?:www\.|m\.)?youtube\.com\/channel\/(UC[A-Za-z0-9_-]{20,30})/i.exec(
+            pageRes.text
+          );
+        if (directFeedMatch?.[1] && YOUTUBE_CHANNEL_ID_RE.test(directFeedMatch[1])) {
+          const cid = directFeedMatch[1];
+          return {
+            channelId: cid,
+            feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(cid)}`,
+            sourceUrl: `https://www.youtube.com/channel/${encodeURIComponent(cid)}`,
+          };
+        }
+        const linkedChannelMatch =
+          /https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9._-]{3,50}|c\/[A-Za-z0-9._-]{2,80}|user\/[A-Za-z0-9._-]{2,80})/i.exec(
+            pageRes.text
+          );
+        if (linkedChannelMatch?.[0]) {
+          return resolveYouTubeChannelFeed({
+            input: linkedChannelMatch[0],
+            fetcher: params.fetcher,
+            userAgent: params.userAgent,
+            allowLinkedWebpageDiscovery: false,
+            maxRetries: params.maxRetries,
+            baseBackoffMs: params.baseBackoffMs,
+            maxBackoffMs: params.maxBackoffMs,
+            sleepFn: params.sleepFn,
+            randomFn: params.randomFn,
+          });
+        }
+      }
+      throw new PolicyError(
+        400,
+        'No public YouTube channel link or Channel ID was found on that webpage. Enter a youtube.com/@handle, youtube.com/channel/UC..., UC... Channel ID, or feeds/videos.xml?channel_id=... URL.'
+      );
+    }
     throw new PolicyError(400, 'Enter a valid youtube.com channel URL, @handle, UC channel ID, or YouTube RSS URL.');
   }
 
@@ -1039,6 +1092,7 @@ export function extractHtmlArticleMetadata(
 export async function testExternalNewsSource(params: {
   feedUrl: string;
   sourceType?: WorkerSourceType;
+  youtubeMode?: boolean;
   adapter?: SourceAdapterConfigInput;
   respectRobotsTxt?: boolean;
   userAgent?: string;
@@ -1053,12 +1107,17 @@ export async function testExternalNewsSource(params: {
   let resolvedSourceUrl: string | null = null;
   let directChannelId = extractYouTubeChannelIdFromInput(targetUrl);
 
-  if (params.sourceType !== 'manual_url' && params.sourceType !== 'api' && isYouTubeChannelInput(targetUrl)) {
+  if (
+    params.sourceType !== 'manual_url' &&
+    params.sourceType !== 'api' &&
+    (params.youtubeMode || isYouTubeChannelInput(targetUrl))
+  ) {
     try {
       const resolvedYt = await resolveYouTubeChannelFeed({
         input: targetUrl,
         fetcher: params.fetcher,
         userAgent: params.userAgent,
+        allowLinkedWebpageDiscovery: Boolean(params.youtubeMode),
         maxRetries: params.maxRetries,
         baseBackoffMs: params.baseBackoffMs,
         maxBackoffMs: params.maxBackoffMs,
@@ -1087,6 +1146,27 @@ export async function testExternalNewsSource(params: {
           retryAttempts: params.maxRetries ?? 2,
           retryable: true,
           channelIdValid: Boolean(directChannelId),
+          errors: [err.message],
+          warnings: [],
+          samples: [],
+        };
+      }
+      if (params.youtubeMode && err instanceof PolicyError) {
+        return {
+          sourceUrl: targetUrl,
+          feedUrl: targetUrl,
+          sourceType: params.sourceType ?? 'atom',
+          contentClassification: 'unknown',
+          feedTitle: '',
+          feedDescription: '',
+          robotsAllowed: true,
+          validStructure: false,
+          failureCategory: 'permanent',
+          httpStatus: err.status,
+          responseTimeMs: null,
+          retryAttempts: 0,
+          retryable: false,
+          channelIdValid: false,
           errors: [err.message],
           warnings: [],
           samples: [],

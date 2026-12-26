@@ -910,6 +910,7 @@ export class AdminNewsService {
   async testSourceConnection(input: {
     feedUrl: string;
     sourceType?: PublisherSourceType;
+    youtubeMode?: boolean;
     adapterConfig?: PublisherSourceAdapterConfig;
     respectRobotsTxt?: boolean;
   }): Promise<SourceTestResponse> {

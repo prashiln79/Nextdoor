@@ -429,6 +429,7 @@ export async function handleNewsAdminRoutes(params: {
     const body = await parseJson<{
       feedUrl?: string;
       sourceType?: WorkerSourceType;
+      youtubeMode?: boolean;
       adapterConfig?: SourceAdapterConfigInput;
       respectRobotsTxt?: boolean;
     }>(request);
@@ -438,6 +439,7 @@ export async function handleNewsAdminRoutes(params: {
     const result = await testExternalNewsSource({
       feedUrl: body.feedUrl,
       sourceType: body.sourceType,
+      youtubeMode: Boolean(body.youtubeMode),
       adapter: body.adapterConfig,
       respectRobotsTxt: body.respectRobotsTxt ?? true,
       userAgent: env.NEWS_BOT_USER_AGENT,
