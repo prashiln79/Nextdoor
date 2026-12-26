@@ -18,8 +18,12 @@ import {
 } from '../src/app/web/store/web-cache.selectors';
 import { appRoutes } from '../src/app/app.routes';
 import {
+  buildCmsContentDedupeKeys,
   buildLocalFavBusinessProfileLocal,
+  buildLocalFavDedupeKeys,
+  buildMarketplaceDedupeKeys,
   buildSeededMarketplaceListingLocal,
+  findDuplicateMatch,
 } from '../src/app/core/services/admin-firestore-helpers';
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
@@ -432,4 +436,101 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(Object.keys(builtEv).length, 18);
   assert.equal(builtEv.status, 'upcoming');
   console.log('PASS 9: Famous brand, event, agency, News-to-Event & YouTube RSS helpers verified');
+}
+
+// 10. Initial Content Seeding JSON duplicate prevention (CMS, Local Faves, Marketplace)
+{
+  // CMS Content duplicate detection across existing & batch entries
+  const existingCmsMap = new Map<string, string>();
+  for (const k of buildCmsContentDedupeKeys({
+    id: 'cmsc_1',
+    title: 'Ponda Municipal Market & Bus Stand Guide',
+    contentType: 'local_guide',
+    primaryLocalityId: 'loc_in_ga_sg_ponda',
+    sourceUrl: 'https://www.goa.gov.in/market?utm_source=test',
+  })) {
+    existingCmsMap.set(k, 'Ponda Municipal Market & Bus Stand Guide');
+  }
+  const cmsBatchMap = new Map<string, string>();
+  const cmsDupKeys = buildCmsContentDedupeKeys({
+    title: '  ponda municipal market  bus stand guide! ',
+    contentType: 'local_guide',
+    primaryLocalityId: 'loc_in_ga_sg_ponda',
+  });
+  const cmsDup = findDuplicateMatch(cmsDupKeys, existingCmsMap, cmsBatchMap);
+  assert.equal(cmsDup?.source, 'existing');
+
+  const cmsNewKeys = buildCmsContentDedupeKeys({
+    title: 'Margao KTC Bus Stand Guide',
+    contentType: 'local_guide',
+    primaryLocalityId: 'loc_in_ga_sg_salcete_margao',
+  });
+  assert.equal(findDuplicateMatch(cmsNewKeys, existingCmsMap, cmsBatchMap), null);
+  for (const k of cmsNewKeys) cmsBatchMap.set(k, 'row #2');
+  assert.equal(
+    findDuplicateMatch(
+      buildCmsContentDedupeKeys({
+        title: 'Margao KTC Bus Stand Guide',
+        contentType: 'local_guide',
+        primaryLocalityId: 'loc_in_ga_sg_salcete_margao',
+      }),
+      existingCmsMap,
+      cmsBatchMap
+    )?.source,
+    'batch'
+  );
+
+  // Local Faves duplicate detection (same town matches, other town allowed)
+  const existingBizMap = new Map<string, string>();
+  for (const k of buildLocalFavDedupeKeys({
+    id: 'biz_1',
+    name: 'Spice Garden Cafe',
+    localityId: 'loc_in_ga_sg_ponda',
+    contactPhone: '0832-2310000',
+  })) {
+    existingBizMap.set(k, 'Spice Garden Cafe (Ponda)');
+  }
+  assert.equal(
+    findDuplicateMatch(
+      buildLocalFavDedupeKeys({ name: 'spice garden cafe!', localityId: 'loc_in_ga_sg_ponda' }),
+      existingBizMap,
+      new Map()
+    )?.source,
+    'existing'
+  );
+  assert.equal(
+    findDuplicateMatch(
+      buildLocalFavDedupeKeys({ name: 'Spice Garden Cafe', localityId: 'loc_in_ga_ng_tiswadi_panaji' }),
+      existingBizMap,
+      new Map()
+    ),
+    null
+  );
+
+  // Marketplace duplicate detection (same listing title + locality + price/description)
+  const existingMktMap = new Map<string, string>();
+  for (const k of buildMarketplaceDedupeKeys({
+    id: 'mkt_1',
+    title: 'Teak Wood Study Table',
+    localityId: 'loc_in_ga_sg_ponda',
+    priceInr: 3500,
+    isFree: false,
+    description: 'Solid teak wood table in good condition',
+  })) {
+    existingMktMap.set(k, 'Teak Wood Study Table (Ponda)');
+  }
+  assert.equal(
+    findDuplicateMatch(
+      buildMarketplaceDedupeKeys({
+        title: 'teak wood study table',
+        localityId: 'loc_in_ga_sg_ponda',
+        priceInr: 3500,
+        isFree: false,
+      }),
+      existingMktMap,
+      new Map()
+    )?.source,
+    'existing'
+  );
+  console.log('PASS 10: Initial Content Seeding JSON duplicate prevention verified across all 3 modes');
 }
