@@ -434,7 +434,12 @@ export function MarketplaceScreen({
               {(inquiriesQuery.data ?? []).map((inq) => (
                 <Pressable
                   key={inq.id}
-                  onPress={() => navigation.navigate('MarketplaceListingDetail', { listingId: inq.listingId })}
+                  onPress={() =>
+                    navigation.navigate('MarketplaceListingDetail', {
+                      listingId: inq.listingId,
+                      inquiryId: inq.id,
+                    })
+                  }
                   style={[
                     styles.cardRow,
                     { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md },

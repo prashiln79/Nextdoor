@@ -396,6 +396,40 @@ export async function deleteSavedSearchMobile(userId: string, searchId: string):
   await deleteDoc(appDoc(getFirebaseDb(), 'users', userId, 'savedSearches', searchId));
 }
 
+function normalizeNullableHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 10 &&
+    trimmed.length <= 600 &&
+    (trimmed.startsWith('https://') || trimmed.startsWith('http://'))
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function normalizeInquirySnapshot(raw: Partial<AuthorSnapshot> | null | undefined, fallbackName = 'Neighbour'): AuthorSnapshot {
+  const rawName = typeof raw?.displayName === 'string' ? raw.displayName.trim() : '';
+  const displayName = (rawName.length >= 2 ? rawName : fallbackName).slice(0, 60);
+  const locId =
+    typeof raw?.badges?.verifiedLocalityId === 'string' &&
+    raw.badges.verifiedLocalityId.trim().length >= 2 &&
+    raw.badges.verifiedLocalityId.trim().length <= 120
+      ? raw.badges.verifiedLocalityId.trim()
+      : null;
+  return {
+    displayName,
+    avatarUrl: normalizeNullableHttpUrl(raw?.avatarUrl),
+    badges: {
+      verifiedResident: Boolean(raw?.badges?.verifiedResident),
+      verifiedLocalityId: locId,
+      verifiedPublisher: Boolean(raw?.badges?.verifiedPublisher),
+      verifiedBusiness: Boolean(raw?.badges?.verifiedBusiness),
+    },
+  };
+}
+
 export async function fetchMarketplaceInquiriesMobile(
   userId: string
 ): Promise<MarketplaceInquiry[]> {
@@ -412,12 +446,23 @@ export async function fetchMarketplaceInquiriesMobile(
     .sort((a, b) => b.lastMessageAt - a.lastMessageAt);
 }
 
+export async function fetchListingInquiriesForUserMobile(
+  userId: string,
+  listingId: string
+): Promise<MarketplaceInquiry[]> {
+  const all = await fetchMarketplaceInquiriesMobile(userId);
+  return all.filter((inq) => inq.listingId === listingId);
+}
+
 export async function fetchInquiryMessagesMobile(
   inquiryId: string
 ): Promise<MarketplaceInquiryMessage[]> {
+  const db = getFirebaseDb();
+  const inqSnap = await getDoc(appDoc(db, 'marketplaceInquiries', inquiryId)).catch(() => null);
+  if (!inqSnap || !inqSnap.exists()) return [];
   const snap = await getDocs(
     query(
-      appCollection(getFirebaseDb(), 'marketplaceInquiries', inquiryId, 'messages'),
+      appCollection(db, 'marketplaceInquiries', inquiryId, 'messages'),
       orderBy('createdAt', 'asc'),
       limit(60)
     )
@@ -446,21 +491,23 @@ export async function sendMarketplaceInquiryMobile(
   const inquiryRef = appDoc(db, 'marketplaceInquiries', inquiryId);
   const msgRef = doc(appCollection(db, 'marketplaceInquiries', inquiryId, 'messages'));
   const now = Date.now();
-  const existing = await getDoc(inquiryRef);
+  const existing = await getDoc(inquiryRef).catch(() => null);
+  const buyerSnapshot = normalizeInquirySnapshot(buildSellerSnapshot(buyer), 'Neighbour');
+  const sellerSnapshot = normalizeInquirySnapshot(listing.sellerSnapshot, 'Seller');
 
-  if (!existing.exists()) {
+  if (!existing || !existing.exists()) {
     await setDoc(inquiryRef, {
       id: inquiryId,
       listingId: listing.id,
-      listingTitle: listing.title.slice(0, 140),
-      listingPriceInr: listing.priceInr,
-      listingIsFree: listing.isFree,
-      listingThumbnailUrl: listing.media?.[0]?.url ?? null,
+      listingTitle: (listing.title || 'Marketplace Listing').trim().slice(0, 140) || 'Marketplace Listing',
+      listingPriceInr: Math.max(0, Number(listing.priceInr ?? 0)),
+      listingIsFree: Boolean(listing.isFree),
+      listingThumbnailUrl: normalizeNullableHttpUrl(listing.media?.[0]?.url),
       sellerId: listing.sellerId,
       buyerId: buyer.id,
       participants: [buyer.id, listing.sellerId],
-      buyerSnapshot: buildSellerSnapshot(buyer),
-      sellerSnapshot: listing.sellerSnapshot,
+      buyerSnapshot,
+      sellerSnapshot,
       lastMessage: cleanBody,
       lastMessageAt: now,
       status: 'open',
@@ -471,6 +518,7 @@ export async function sendMarketplaceInquiryMobile(
     await updateDoc(inquiryRef, {
       lastMessage: cleanBody,
       lastMessageAt: now,
+      status: 'open',
       updatedAt: now,
     });
   }
@@ -479,13 +527,53 @@ export async function sendMarketplaceInquiryMobile(
     id: msgRef.id,
     inquiryId,
     senderId: buyer.id,
-    senderName: buyer.displayName,
+    senderName: buyerSnapshot.displayName,
     body: cleanBody,
     createdAt: now,
   } satisfies MarketplaceInquiryMessage);
 
   const snap = await getDoc(inquiryRef);
   return { id: snap.id, ...(snap.data() as Omit<MarketplaceInquiry, 'id'>) };
+}
+
+export async function replyToMarketplaceInquiryMobile(
+  inquiryId: string,
+  sender: UserPublic,
+  bodyText: string
+): Promise<MarketplaceInquiryMessage> {
+  const cleanBody = bodyText.trim();
+  if (!cleanBody || cleanBody.length > 1000) {
+    throw new Error('Reply must be between 1 and 1000 characters.');
+  }
+  const db = getFirebaseDb();
+  const inquiryRef = appDoc(db, 'marketplaceInquiries', inquiryId);
+  const inqSnap = await getDoc(inquiryRef);
+  if (!inqSnap.exists()) {
+    throw new Error('Conversation thread not found.');
+  }
+  const inq = inqSnap.data() as MarketplaceInquiry;
+  if (!Array.isArray(inq.participants) || !inq.participants.includes(sender.id)) {
+    throw new Error('You are not a participant in this conversation.');
+  }
+  const senderName = (sender.displayName || 'Neighbour').trim().slice(0, 100) || 'Neighbour';
+  const now = Date.now();
+  const msgRef = doc(appCollection(db, 'marketplaceInquiries', inquiryId, 'messages'));
+  const message: MarketplaceInquiryMessage = {
+    id: msgRef.id,
+    inquiryId,
+    senderId: sender.id,
+    senderName,
+    body: cleanBody,
+    createdAt: now,
+  };
+  await updateDoc(inquiryRef, {
+    lastMessage: cleanBody,
+    lastMessageAt: now,
+    status: 'open',
+    updatedAt: now,
+  });
+  await setDoc(msgRef, message);
+  return message;
 }
 
 export async function reportMarketplaceListingMobile(input: {

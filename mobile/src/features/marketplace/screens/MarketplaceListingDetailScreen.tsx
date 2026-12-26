@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -32,9 +32,11 @@ import { useAuth } from '../../auth/context/AuthContext';
 import {
   deleteMarketplaceListingMobile,
   fetchInquiryMessagesMobile,
+  fetchListingInquiriesForUserMobile,
   fetchMarketplaceListingById,
   fetchSavedListingIdsMobile,
   renewMarketplaceListingMobile,
+  replyToMarketplaceInquiryMobile,
   reportMarketplaceListingMobile,
   sendMarketplaceInquiryMobile,
   toggleSavedListingMobile,
@@ -47,11 +49,15 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
   const queryClient = useQueryClient();
   const { colors, radii, spacing, typography } = useTheme();
   const { profile, isGuest, guardAction } = useAuth();
-  const { listingId } = route.params;
+  const { listingId, inquiryId: requestedInquiryId } = route.params;
 
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
-  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [inquiryOpen, setInquiryOpen] = useState(Boolean(requestedInquiryId));
+  const [selectedSellerInquiryId, setSelectedSellerInquiryId] = useState<string>(
+    requestedInquiryId ?? ''
+  );
   const [inquiryText, setInquiryText] = useState('Hi! Is this item still available?');
+  const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -66,15 +72,38 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
     queryFn: () => fetchSavedListingIdsMobile(profile!.id),
   });
 
-  const inquiryId =
-    profile?.id && listingQuery.data
-      ? `inq_${listingQuery.data.id}_${profile.id}`.slice(0, 128)
+  const isSeller = Boolean(
+    profile?.id && listingQuery.data && listingQuery.data.sellerId === profile.id
+  );
+
+  const sellerInquiriesQuery = useQuery({
+    queryKey: ['marketplaceListingInquiries', listingId, profile?.id ?? 'guest'],
+    enabled: Boolean(profile?.id && !isGuest && isSeller),
+    queryFn: () => fetchListingInquiriesForUserMobile(profile!.id, listingId),
+  });
+
+  useEffect(() => {
+    const threads = sellerInquiriesQuery.data ?? [];
+    if (!threads.length) return;
+    if (requestedInquiryId && threads.some((t) => t.id === requestedInquiryId)) {
+      setSelectedSellerInquiryId(requestedInquiryId);
+      return;
+    }
+    if (!selectedSellerInquiryId || !threads.some((t) => t.id === selectedSellerInquiryId)) {
+      setSelectedSellerInquiryId(threads[0]!.id);
+    }
+  }, [requestedInquiryId, selectedSellerInquiryId, sellerInquiriesQuery.data]);
+
+  const activeThreadId = isSeller
+    ? selectedSellerInquiryId
+    : profile?.id && listingQuery.data
+      ? requestedInquiryId || `inq_${listingQuery.data.id}_${profile.id}`.slice(0, 128)
       : '';
 
   const messagesQuery = useQuery({
-    queryKey: ['marketplaceInquiryMessages', inquiryId],
-    enabled: Boolean(inquiryId && inquiryOpen),
-    queryFn: () => fetchInquiryMessagesMobile(inquiryId),
+    queryKey: ['marketplaceInquiryMessages', activeThreadId],
+    enabled: Boolean(activeThreadId && (isSeller || inquiryOpen)),
+    queryFn: () => fetchInquiryMessagesMobile(activeThreadId),
   });
 
   if (listingQuery.isLoading) {
@@ -113,7 +142,6 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
     );
   }
 
-  const isSeller = Boolean(profile?.id && listing.sellerId === profile.id);
   const isSaved = (savedIdsQuery.data ?? []).includes(listing.id);
   const discountPct = getMarketplaceDiscountPercent(listing);
   const expired = isMarketplaceListingExpired(listing);
@@ -135,8 +163,26 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
       setInquiryText('');
       setStatusMessage('Message sent to seller.');
       await messagesQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Unable to send message.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendSellerReply = async () => {
+    if (!guardAction('marketplace', 'MarketplaceListingDetail') || !profile || !activeThreadId) return;
+    setSending(true);
+    setStatusMessage('');
+    try {
+      await replyToMarketplaceInquiryMobile(activeThreadId, profile, replyText);
+      setReplyText('');
+      setStatusMessage('Reply sent.');
+      await Promise.all([messagesQuery.refetch(), sellerInquiriesQuery.refetch()]);
+      void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Unable to send reply.');
     } finally {
       setSending(false);
     }
@@ -322,11 +368,13 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
           ]}
         >
           <Text style={[typography.h3, { color: colors.textPrimary }]}>
-            Message {listing.sellerSnapshot.displayName}
+            Message {listing.sellerSnapshot?.displayName ?? 'Seller'}
           </Text>
           {(messagesQuery.data ?? []).map((msg) => (
             <View key={msg.id} style={{ paddingVertical: 4 }}>
-              <Text style={[typography.label, { color: colors.textPrimary }]}>{msg.senderName}:</Text>
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {msg.senderName} · {formatRelativeTime(msg.createdAt)}
+              </Text>
               <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>{msg.body}</Text>
             </View>
           ))}
@@ -341,6 +389,70 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
             loading={sending}
             onPress={() => void handleSendInquiry()}
           />
+        </View>
+      ) : null}
+
+      {isSeller ? (
+        <View
+          style={[
+            styles.inquiryBox,
+            { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md, gap: spacing.sm },
+          ]}
+        >
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>
+            Buyer Messages ({(sellerInquiriesQuery.data ?? []).length})
+          </Text>
+          {(sellerInquiriesQuery.data ?? []).length === 0 ? (
+            <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
+              No buyers have messaged about this listing yet.
+            </Text>
+          ) : (
+            <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {(sellerInquiriesQuery.data ?? []).map((inq) => {
+                  const selected = activeThreadId === inq.id;
+                  return (
+                    <Pressable
+                      key={inq.id}
+                      onPress={() => setSelectedSellerInquiryId(inq.id)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: selected ? colors.primary : colors.border,
+                        backgroundColor: selected ? colors.primaryLight : colors.background,
+                      }}
+                    >
+                      <Text style={[typography.label, { color: selected ? colors.primaryDark : colors.textPrimary }]}>
+                        {inq.buyerSnapshot?.displayName ?? 'Buyer'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              {(messagesQuery.data ?? []).map((msg) => (
+                <View key={msg.id} style={{ paddingVertical: 4 }}>
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>
+                    {msg.senderName} · {formatRelativeTime(msg.createdAt)}
+                  </Text>
+                  <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>{msg.body}</Text>
+                </View>
+              ))}
+              <AppInput
+                value={replyText}
+                onChangeText={setReplyText}
+                placeholder="Write a reply to buyer..."
+                multiline
+              />
+              <AppButton
+                title={sending ? 'Sending...' : 'Send Reply'}
+                loading={sending}
+                disabled={sending || !replyText.trim()}
+                onPress={() => void handleSendSellerReply()}
+              />
+            </>
+          )}
         </View>
       ) : null}
 
