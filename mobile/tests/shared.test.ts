@@ -4,11 +4,15 @@ import {
   FIRESTORE_NAMESPACE_PREFIX,
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
+  buildEventFromNewsInput,
   buildYouTubeChannelFeedUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeChannelIdFromInput,
   extractYouTubeVideoId,
+  getDeterministicPublisherEventId,
+  inferEventCategoryFromText,
+  isYouTubeSourceRecord,
   createCitizenReportSchema,
   createNewsSchema,
   createPostSchema,
@@ -284,5 +288,50 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
     buildYouTubeThumbnailUrl('dQw4w9WgXcQ'),
     'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
   );
+  assert.equal(
+    isYouTubeSourceRecord({
+      feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${cid}`,
+      contentClassification: 'video',
+    }),
+    true
+  );
+  assert.equal(
+    isYouTubeSourceRecord({ originalUrl: 'https://youtu.be/dQw4w9WgXcQ' }),
+    true
+  );
+  assert.equal(
+    isYouTubeSourceRecord({
+      feedUrl: 'https://www.heraldgoa.in/feed',
+      contentClassification: 'news_article',
+    }),
+    false
+  );
   console.log('PASS 7: YouTube Channel RSS & video ID helpers verified');
+
+  // 8. Verify News-to-Event Builder & Category Inference
+  const eventId = getDeterministicPublisherEventId('art:carnival/2026');
+  assert.equal(eventId, 'pubevent_art_carnival_2026');
+  assert.equal(inferEventCategoryFromText('Goa Carnival Float Parade in Panaji'), 'festivals');
+  assert.equal(inferEventCategoryFromText('Konkani Tiatr & Jazz Music Concert'), 'music');
+  const panajiNode = GOA_LOCALITIES_SEED.find((l) => l.name.toLowerCase().includes('panaji')) ?? GOA_LOCALITIES_SEED[0]!;
+  const localityById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+  const builtEvent = buildEventFromNewsInput({
+    eventId,
+    title: 'Goa Carnival Parade',
+    description: 'Annual parade along DB Marg.',
+    category: 'festivals',
+    startAt: Date.now() + 86_400_000,
+    venue: 'DB Marg, Panaji',
+    localityNode: panajiNode,
+    snapshot: buildLocalitySnapshot(panajiNode, localityById),
+    organizerId: 'admin_1',
+    organizerName: 'Herald Goa',
+  });
+  assert.equal(builtEvent.id, eventId);
+  assert.equal(builtEvent.status, 'upcoming');
+  assert.equal(builtEvent.rsvpCount, 0);
+  assert.equal(builtEvent.groupId, null);
+  assert.ok(builtEvent.description.includes('Source: Herald Goa'));
+  assert.equal(Object.keys(builtEvent).length, 18);
+  console.log('PASS 8: News-to-Event builder & category inference verified');
 }

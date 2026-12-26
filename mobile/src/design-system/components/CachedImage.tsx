@@ -4,6 +4,7 @@ import { Image, type ImageContentFit, type ImageStyle } from 'expo-image';
 import { Play } from 'lucide-react-native';
 import { useTheme } from '../ThemeContext';
 import { CategoryImage } from './CategoryImage';
+import { YouTubeIcon } from './YouTubeIcon';
 
 const DEFAULT_BLURHASH_PLACEHOLDER = 'L8R{+M~q00t7~qIUWBofIUxuj[t7';
 
@@ -105,6 +106,7 @@ export interface CachedVideoPosterProps {
   durationSec?: number;
   aspectRatio?: number;
   recyclingKey?: string;
+  isYouTube?: boolean;
   onPressPlay?: () => void;
   style?: StyleProp<ImageStyle>;
 }
@@ -127,6 +129,7 @@ export function CachedVideoPoster({
   durationSec,
   aspectRatio = 16 / 9,
   recyclingKey,
+  isYouTube = false,
   onPressPlay,
   style,
 }: CachedVideoPosterProps): React.JSX.Element {
@@ -152,8 +155,9 @@ export function CachedVideoPoster({
           <Play size={22} color="#FFFFFF" fill="#FFFFFF" />
         </View>
         <View style={styles.durationPill}>
+          {isYouTube ? <YouTubeIcon size={14} /> : null}
           <Text style={[typography.caption, { color: '#FFFFFF', fontWeight: '600' }]}>
-            {formatDuration(durationSec)}
+            {isYouTube && !durationSec ? 'YouTube' : formatDuration(durationSec)}
           </Text>
         </View>
       </View>
@@ -193,6 +197,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 10,
     right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: 'rgba(0,0,0,0.72)',
     paddingHorizontal: 8,
     paddingVertical: 3,

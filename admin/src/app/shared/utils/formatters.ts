@@ -2,10 +2,11 @@ import {
   CITIZEN_REPORT_TRANSITIONS,
   type AlertSeverity,
   type CitizenReportStatus,
+  type EventCategory,
   type NotificationType,
 } from '../constants/enums';
 import type { LocalitySeedNode } from '../constants/goaLocalitiesSeed';
-import type { LocalityAlert, LocalitySnapshot } from '../types/models';
+import type { EventItem, LocalityAlert, LocalitySnapshot } from '../types/models';
 
 const inrFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -160,6 +161,167 @@ export function resolveExpiryTimestampFromDate(
   const dt = new Date(year, month - 1, day, hour, minute, 59, 999);
   const ms = dt.getTime();
   return Number.isFinite(ms) ? ms : null;
+}
+
+export function resolveEventTimestampFromDate(
+  dateStr?: string | null,
+  timeStr?: string | null,
+  defaultHour = 9
+): number | null {
+  const cleanDate = dateStr?.trim() ?? '';
+  if (!cleanDate) return null;
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleanDate);
+  if (!dateMatch) return null;
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  let hour = Math.min(23, Math.max(0, defaultHour));
+  let minute = 0;
+  const cleanTime = timeStr?.trim() ?? '';
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(cleanTime);
+  if (timeMatch) {
+    hour = Math.min(23, Math.max(0, Number(timeMatch[1])));
+    minute = Math.min(59, Math.max(0, Number(timeMatch[2])));
+  }
+  const dt = new Date(year, month - 1, day, hour, minute, 0, 0);
+  const ms = dt.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function inferEventCategoryFromText(text: string): EventCategory {
+  const lower = text.toLowerCase();
+  if (/\b(carnival|shigmo|sao joao|diwali|christmas|navratri|zatra|jatra|feast|festival|iffi|serendipity)\b/.test(lower)) {
+    return 'festivals';
+  }
+  if (/\b(concert|music|jazz|dj|band|symphony|recital|tiatr|singing|live performance)\b/.test(lower)) {
+    return 'music';
+  }
+  if (/\b(football|cricket|marathon|run|cycling|tournament|championship|match|regatta|sports|badminton|swim)\b/.test(lower)) {
+    return 'sports';
+  }
+  if (/\b(workshop|training|bootcamp|hackathon|seminar|symposium|class|masterclass)\b/.test(lower)) {
+    return 'workshops';
+  }
+  if (/\b(school|college|university|student|exam|science fair|lecture|education|literary|book fair)\b/.test(lower)) {
+    return 'educational';
+  }
+  if (/\b(temple|church|chapel|mosque|parish|feast mass|novena|puja|aarti|procession|devotional)\b/.test(lower)) {
+    return 'religious_social';
+  }
+  if (/\b(gram sabha|panchayat|municipal|town hall|citizen meeting|clean-?up|blood donation|health camp|vaccination camp)\b/.test(lower)) {
+    return 'community_meetings';
+  }
+  return 'cultural';
+}
+
+export function getDeterministicPublisherEventId(articleId: string): string {
+  const safe = articleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+  return `pubevent_${safe || 'item'}`;
+}
+
+export function formatEventDescriptionWithSource(
+  rawDescription: string,
+  title: string,
+  publisherName?: string | null
+): string {
+  let text = (rawDescription || title).trim();
+  const cleanPub = publisherName?.trim();
+  if (cleanPub && !text.toLowerCase().includes(cleanPub.toLowerCase())) {
+    const suffix = `\n\nSource: ${cleanPub}`;
+    if (text.length + suffix.length <= 2500) {
+      text = `${text}${suffix}`;
+    }
+  }
+  if (text.length < 5) {
+    text = `${title.trim()} — Goa Connect Event`.trim();
+  }
+  if (text.length < 5) {
+    text = text.padEnd(5, '.');
+  }
+  return text.slice(0, 2500);
+}
+
+function normalizeNullableHttpUrl(rawUrl?: string | null): string | null {
+  const value = rawUrl?.trim() ?? '';
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? value.slice(0, 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildEventFromNewsInput(params: {
+  eventId: string;
+  title: string;
+  description: string;
+  category: EventCategory;
+  startAt: number;
+  endAt?: number | null;
+  venue: string;
+  localityNode: Pick<LocalitySeedNode, 'id' | 'name' | 'level' | 'ancestors'>;
+  snapshot: LocalitySnapshot;
+  coverUrl?: string | null;
+  organizerId: string;
+  organizerName: string;
+  status?: EventItem['status'];
+  rsvpCount?: number;
+  createdAt?: number;
+  nowMs?: number;
+}): EventItem {
+  const now = params.nowMs ?? Date.now();
+  let cleanTitle = params.title.trim().slice(0, 140);
+  if (cleanTitle.length < 3) {
+    cleanTitle = `${cleanTitle || 'Goa'} Event`.slice(0, 140);
+  }
+  const cleanDesc = formatEventDescriptionWithSource(
+    params.description,
+    cleanTitle,
+    params.organizerName
+  );
+  let cleanVenue = (params.venue || params.localityNode.name || 'Goa').trim().slice(0, 200);
+  if (cleanVenue.length < 2) {
+    cleanVenue = (params.localityNode.name || 'Goa').slice(0, 200);
+  }
+  let cleanOrgName = (params.organizerName || 'Goa Connect').trim().slice(0, 80);
+  if (cleanOrgName.length < 2) {
+    cleanOrgName = 'Goa Connect';
+  }
+  const ancestors = Array.from(
+    new Set(
+      (params.localityNode.ancestors.length > 0
+        ? params.localityNode.ancestors
+        : ['loc_in', 'loc_in_ga', params.localityNode.id]
+      ).slice(0, 6)
+    )
+  );
+  const startAt = Number.isFinite(params.startAt) && params.startAt > 0 ? params.startAt : now + 3600_000;
+  const endAt =
+    typeof params.endAt === 'number' && Number.isFinite(params.endAt) && params.endAt >= startAt
+      ? params.endAt
+      : null;
+
+  return {
+    id: params.eventId.slice(0, 120),
+    title: cleanTitle,
+    description: cleanDesc,
+    category: params.category,
+    startAt,
+    endAt,
+    venue: cleanVenue,
+    localityId: params.localityNode.id,
+    localityAncestors: ancestors,
+    localitySnapshot: params.snapshot,
+    coverUrl: normalizeNullableHttpUrl(params.coverUrl),
+    organizerId: params.organizerId.slice(0, 128),
+    organizerName: cleanOrgName,
+    groupId: null,
+    status: params.status ?? 'upcoming',
+    rsvpCount: Math.max(0, Math.floor(params.rsvpCount ?? 0)),
+    createdAt: params.createdAt ?? now,
+    updatedAt: now,
+  };
 }
 
 export function inferAlertSeverityFromText(text: string): AlertSeverity {
