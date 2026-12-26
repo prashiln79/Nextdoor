@@ -12,20 +12,24 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
-import type {
-  NewsCategory,
-  Publisher,
-  PublisherSource,
-  PublisherSourceAdapterConfig,
-  PublisherSourceType,
-  PublisherVerificationStatus,
-  SourceContentClassification,
+import {
+  isYouTubeFeedUrl,
+  type NewsCategory,
+  type Publisher,
+  type PublisherSource,
+  type PublisherSourceAdapterConfig,
+  type PublisherSourceType,
+  type PublisherVerificationStatus,
+  type SourceContentClassification,
 } from '../../shared';
 import { AdminNewsService, type SourceTestResponse } from './admin-news.service';
 import {
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_CATEGORY_OPTIONS,
+  SYNC_FREQUENCY_OPTIONS,
+  formatSyncFrequencyLabel,
   formatTimestampSafe,
+  hasPresetSyncFrequency,
 } from './news-ui-helpers';
 
 @Component({
@@ -55,6 +59,10 @@ import {
         </p>
       </div>
       <div class="btn-row">
+        <button mat-stroked-button type="button" (click)="selectYouTubePreset()">
+          <mat-icon style="color: #dc2626;">smart_display</mat-icon>
+          Add YouTube Channel
+        </button>
         <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
           <mat-icon>refresh</mat-icon>
           Refresh
@@ -98,9 +106,10 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Source Type</mat-label>
-            <mat-select [(ngModel)]="newSourceType" (ngModelChange)="onSourceTypeChange($event)">
+            <mat-select [(ngModel)]="newSourcePreset" (ngModelChange)="onSourceTypeChange($event)">
               <mat-option value="rss">RSS 2.0</mat-option>
               <mat-option value="atom">Atom 1.0</mat-option>
+              <mat-option value="youtube_channel">YouTube Channel (RSS Videos)</mat-option>
               <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
               <mat-option value="api">JSON API Adapter</mat-option>
               <mat-option value="podcast_rss">Podcast RSS (Isolated Audio)</mat-option>
@@ -117,18 +126,32 @@ import {
           </mat-form-field>
 
           <mat-form-field appearance="outline" class="span-2">
-            <mat-label>Feed / Sitemap / API Endpoint URL</mat-label>
+            <mat-label>
+              {{
+                newSourcePreset === 'youtube_channel'
+                  ? 'YouTube Channel URL, @handle, UC... ID, or YouTube RSS Feed URL'
+                  : 'Feed / Sitemap / API Endpoint URL'
+              }}
+            </mat-label>
             <input
               matInput
               [(ngModel)]="newFeedUrl"
               (ngModelChange)="newTestPreview = null"
-              placeholder="https://publisher.example/feed"
+              [placeholder]="
+                newSourcePreset === 'youtube_channel'
+                  ? 'https://www.youtube.com/@HeraldGoa or UC... or https://www.youtube.com/feeds/videos.xml?channel_id=UC...'
+                  : 'https://publisher.example/feed'
+              "
             />
           </mat-form-field>
 
           <mat-form-field appearance="outline">
-            <mat-label>Sync Frequency (minutes)</mat-label>
-            <input matInput type="number" min="5" max="1440" [(ngModel)]="newSyncMinutes" />
+            <mat-label>Sync Frequency (Days)</mat-label>
+            <mat-select [(ngModel)]="newSyncMinutes">
+              @for (opt of syncFrequencyOptions; track opt.minutes) {
+                <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
+              }
+            </mat-select>
           </mat-form-field>
 
           @if (newSourceType === 'api') {
@@ -189,19 +212,24 @@ import {
               <div class="err-text">{{ e }}</div>
             }
             @if (tr.samples.length > 0) {
-              <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px;">
+              <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
                 @for (sample of tr.samples.slice(0, 3); track sample.canonicalUrl || sample.title) {
-                  <div class="muted" style="font-size: 12px;">
-                    <strong>{{ sample.title }}</strong>
-                    @if (sample.suggestedCategoryLabel || sample.suggestedLocalityNames?.length) {
-                      — Detected:
-                      @if (sample.suggestedCategoryLabel) {
-                        [{{ sample.suggestedCategoryLabel }}]
-                      }
-                      @if (sample.suggestedLocalityNames?.length) {
-                        {{ sample.suggestedLocalityNames?.join(', ') }}
-                      }
+                  <div class="muted" style="font-size: 12px; display: flex; align-items: center; gap: 8px;">
+                    @if (sample.thumbnailUrl) {
+                      <img [src]="sample.thumbnailUrl" alt="thumbnail" style="width: 56px; height: 34px; object-fit: cover; border-radius: 4px; flex-shrink: 0;" />
                     }
+                    <div>
+                      <strong>{{ sample.title }}</strong>
+                      @if (sample.suggestedCategoryLabel || sample.suggestedLocalityNames?.length) {
+                        — Detected:
+                        @if (sample.suggestedCategoryLabel) {
+                          [{{ sample.suggestedCategoryLabel }}]
+                        }
+                        @if (sample.suggestedLocalityNames?.length) {
+                          {{ sample.suggestedLocalityNames?.join(', ') }}
+                        }
+                      }
+                    </div>
                   </div>
                 }
               </div>
@@ -314,20 +342,20 @@ import {
           >
             <div class="row-between">
               <div class="flex-1">
-                <span class="pill">{{ src.sourceType }}</span>
+                <span class="pill">{{ isYouTubeSource(src) ? 'YouTube RSS' : src.sourceType }}</span>
                 <span class="pill">{{ (src.contentTypes ?? ['news']).join(', ') }}</span>
                 <span class="pill">Verification: {{ src.verificationStatus ?? 'pending' }}</span>
                 <span
                   class="pill"
                   [class.warn]="src.contentClassification === 'podcast_audio'"
-                  [class.ok]="src.contentClassification === 'news_article'"
+                  [class.ok]="src.contentClassification === 'news_article' || src.contentClassification === 'video'"
                 >
                   {{ src.contentClassification }}
                 </span>
                 <span class="pill" [class.ok]="src.isActive" [class.warn]="!src.isActive">
                   {{ src.isActive ? 'active' : 'paused' }}
                 </span>
-                <span class="pill">Every {{ src.syncFrequencyMinutes }}m</span>
+                <span class="pill">Every {{ formatSyncFrequency(src.syncFrequencyMinutes) }}</span>
                 <strong>{{ src.publisherName || src.publisherId }} — {{ src.title }}</strong>
                 <div class="muted">
                   Feed URL: <code>{{ src.feedUrl }}</code> · Discovery: {{ src.discoveryStatus }} ·
@@ -448,8 +476,17 @@ import {
                   </mat-form-field>
 
                   <mat-form-field appearance="outline">
-                    <mat-label>Sync Frequency (minutes)</mat-label>
-                    <input matInput type="number" min="5" max="1440" [(ngModel)]="editSyncMinutes" />
+                    <mat-label>Sync Frequency (Days)</mat-label>
+                    <mat-select [(ngModel)]="editSyncMinutes">
+                      @if (!hasPresetFrequency(editSyncMinutes)) {
+                        <mat-option [value]="editSyncMinutes">
+                          Every {{ formatSyncFrequency(editSyncMinutes) }}
+                        </mat-option>
+                      }
+                      @for (opt of syncFrequencyOptions; track opt.minutes) {
+                        <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
+                      }
+                    </mat-select>
                   </mat-form-field>
 
                   <mat-form-field appearance="outline" class="span-2">
@@ -644,6 +681,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
 
   readonly categories = NEWS_CATEGORY_OPTIONS;
   readonly localityOptions = GOA_ASSIGNABLE_LOCALITIES;
+  readonly syncFrequencyOptions = SYNC_FREQUENCY_OPTIONS;
   contentTypes: { id: string; label: string; isActive: boolean; isSystem: boolean }[] = [];
 
   loading = false;
@@ -659,10 +697,11 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
 
   // New source form
   newPublisherId = '';
+  newSourcePreset: PublisherSourceType | 'youtube_channel' = 'rss';
   newSourceType: PublisherSourceType = 'rss';
   newContentType = 'news';
   newFeedUrl = '';
-  newSyncMinutes = 30;
+  newSyncMinutes = 1440;
   apiItemsPath = '';
   apiTitleField = 'title';
   apiUrlField = 'url';
@@ -688,7 +727,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   editContentTypes: string[] = ['news'];
   editFeedUrl = '';
   editSourceUrl = '';
-  editSyncMinutes = 30;
+  editSyncMinutes = 1440;
   editVerificationStatus: PublisherVerificationStatus = 'pending';
   editVerificationEvidenceUrl = '';
   editIsActive = true;
@@ -829,10 +868,29 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  onSourceTypeChange(sourceType: PublisherSourceType): void {
+  selectYouTubePreset(): void {
+    this.newSourcePreset = 'youtube_channel';
+    this.onSourceTypeChange('youtube_channel');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  isYouTubeSource(src: Pick<PublisherSource, 'feedUrl' | 'contentClassification'>): boolean {
+    return src.contentClassification === 'video' || isYouTubeFeedUrl(src.feedUrl);
+  }
+
+  onSourceTypeChange(sourceType: PublisherSourceType | 'youtube_channel'): void {
     this.newTestPreview = null;
+    this.newSourcePreset = sourceType;
+    if (sourceType === 'youtube_channel') {
+      this.newSourceType = 'atom';
+      this.newContentType = 'video';
+      return;
+    }
+    this.newSourceType = sourceType;
     if (sourceType === 'podcast_rss') this.newContentType = 'podcast';
-    else if (this.newContentType === 'podcast') this.newContentType = 'news';
+    else if (this.newContentType === 'podcast' || this.newContentType === 'video') this.newContentType = 'news';
   }
 
   onEditSourceTypeChange(sourceType: PublisherSourceType): void {
@@ -854,12 +912,19 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   }
 
   isNewsOnlySource(source: Pick<PublisherSource, 'contentClassification' | 'contentTypes'>): boolean {
+    const syncableClass =
+      source.contentClassification === 'news_article' ||
+      source.contentClassification === 'video';
     return (
-      source.contentClassification === 'news_article' &&
+      syncableClass &&
       (!source.contentTypes ||
         source.contentTypes.length === 0 ||
         source.contentTypes.every(
-          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+          (t) =>
+            t === 'news' ||
+            t === 'video' ||
+            t === 'public_alert' ||
+            t === 'government_notice'
         ))
     );
   }
@@ -954,27 +1019,43 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
           sourceType: this.newSourceType,
           adapterConfig,
         }));
-      await this.newsService.registerSource({
+      const isYt =
+        this.newSourcePreset === 'youtube_channel' ||
+        tested.contentClassification === 'video' ||
+        isYouTubeFeedUrl(tested.feedUrl);
+      const savedSource = await this.newsService.registerSource({
         publisherId: this.newPublisherId,
-        sourceUrl: this.newFeedUrl.trim(),
+        sourceUrl: tested.sourceUrl || this.newFeedUrl.trim(),
         feedUrl: tested.feedUrl || this.newFeedUrl.trim(),
         sourceType: tested.sourceType,
-        contentClassification: tested.contentClassification,
-        contentTypes: [this.newContentType],
+        contentClassification: isYt ? 'video' : tested.contentClassification,
+        contentTypes: [isYt ? 'video' : this.newContentType],
         title: tested.feedTitle || this.newFeedUrl.trim(),
         description: tested.feedDescription,
         syncFrequencyMinutes: this.newSyncMinutes,
         autoSyncEnabled:
-          ['news', 'government_notice', 'public_alert'].includes(this.newContentType) &&
-          tested.contentClassification === 'news_article',
+          (isYt || ['news', 'government_notice', 'public_alert'].includes(this.newContentType)) &&
+          (tested.contentClassification === 'news_article' ||
+            tested.contentClassification === 'video'),
         isActive: true,
         discoveryStatus: 'confirmed',
         adapterConfig,
       });
+      let syncMsg = isYt ? 'YouTube channel connected!' : 'News source connected!';
+      if (isYt) {
+        try {
+          const syncRes = await this.newsService.syncSourceNow(savedSource.id);
+          syncMsg = `YouTube channel connected! Synced ${syncRes.published} published, ${syncRes.queued} queued.`;
+        } catch {
+          syncMsg = 'YouTube channel connected! Click Sync Now if initial fetch is needed.';
+        }
+      }
       this.newFeedUrl = '';
+      this.newSourcePreset = 'rss';
+      this.newSourceType = 'rss';
       this.newContentType = 'news';
       this.newTestPreview = null;
-      this.snack.open('News source connected!', 'OK', { duration: 2500 });
+      this.snack.open(syncMsg, 'OK', { duration: 3500 });
       await this.loadAll();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed saving source', 'Close', {
@@ -1168,5 +1249,13 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
 
   formatTime(ts: number | null | undefined): string {
     return formatTimestampSafe(ts);
+  }
+
+  formatSyncFrequency(minutes: number | null | undefined): string {
+    return formatSyncFrequencyLabel(minutes);
+  }
+
+  hasPresetFrequency(minutes: number | null | undefined): boolean {
+    return hasPresetSyncFrequency(minutes);
   }
 }

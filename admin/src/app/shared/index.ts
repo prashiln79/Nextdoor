@@ -7,6 +7,7 @@ export * from './utils/formatters';
 export * from './utils/accountCapabilities';
 export * from './utils/cmsRbac';
 export * from './utils/communityCommerce';
+export * from './utils/youtubeHelpers';
 export * from './components/business-brand-logo.component';
 export * from './components/event-cover-placeholder.component';
 export * from './components/agency-placeholder-badge.component';

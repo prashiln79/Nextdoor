@@ -221,6 +221,127 @@ function resolveOptionalThumbnail(rawUrl: string | null, baseUrl: string): strin
   }
 }
 
+const YOUTUBE_CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{20,30}$/;
+const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+export function isYouTubeFeedUrl(url: string | null | undefined): boolean {
+  const raw = String(url ?? '').trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    return host === 'youtube.com' && parsed.pathname.toLowerCase().startsWith('/feeds/videos.xml');
+  } catch {
+    return false;
+  }
+}
+
+export function extractYouTubeChannelIdFromInput(input: string): string | null {
+  const raw = String(input ?? '').trim();
+  if (!raw) return null;
+  if (YOUTUBE_CHANNEL_ID_RE.test(raw)) return raw;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    if (host !== 'youtube.com') return null;
+    const qId = parsed.searchParams.get('channel_id')?.trim();
+    if (qId && YOUTUBE_CHANNEL_ID_RE.test(qId)) return qId;
+    const m = /^\/channel\/(UC[A-Za-z0-9_-]{20,30})(?:\/|$)/i.exec(parsed.pathname);
+    if (m?.[1] && YOUTUBE_CHANNEL_ID_RE.test(m[1])) return m[1];
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isYouTubeChannelInput(input: string): boolean {
+  const raw = String(input ?? '').trim();
+  if (!raw) return false;
+  if (YOUTUBE_CHANNEL_ID_RE.test(raw) || /^@[A-Za-z0-9._-]{3,50}$/.test(raw)) return true;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    if (host !== 'youtube.com') return false;
+    return !parsed.pathname.toLowerCase().startsWith('/watch');
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveYouTubeChannelFeed(params: {
+  input: string;
+  fetcher?: typeof fetch;
+  userAgent?: string;
+}): Promise<{ channelId: string | null; feedUrl: string; sourceUrl: string }> {
+  const raw = params.input.trim();
+  const directChannelId = extractYouTubeChannelIdFromInput(raw);
+  if (directChannelId) {
+    return {
+      channelId: directChannelId,
+      feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(directChannelId)}`,
+      sourceUrl: `https://www.youtube.com/channel/${encodeURIComponent(directChannelId)}`,
+    };
+  }
+
+  const normalizedUrl = /^@[A-Za-z0-9._-]{3,50}$/.test(raw)
+    ? `https://www.youtube.com/${raw}`
+    : /^https?:\/\//i.test(raw)
+      ? raw
+      : `https://${raw}`;
+  const safePageUrl = assertSafeExternalUrl(normalizedUrl);
+  const host = safePageUrl.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+  if (host !== 'youtube.com') {
+    throw new PolicyError(400, 'Enter a valid youtube.com channel URL, @handle, UC channel ID, or YouTube RSS URL.');
+  }
+
+  if (safePageUrl.pathname.toLowerCase().startsWith('/feeds/videos.xml')) {
+    const userParam = safePageUrl.searchParams.get('user')?.trim();
+    if (userParam) {
+      return {
+        channelId: null,
+        feedUrl: safePageUrl.toString(),
+        sourceUrl: `https://www.youtube.com/user/${encodeURIComponent(userParam)}`,
+      };
+    }
+    throw new PolicyError(400, 'YouTube RSS URL must include channel_id=UC... or user=...');
+  }
+
+  const pageRes = await fetchBoundedExternalText({
+    url: safePageUrl.toString(),
+    fetcher: params.fetcher,
+    maxBytes: 1536 * 1024,
+    truncateOnLimit: true,
+    userAgent: params.userAgent,
+  });
+  if (pageRes.status < 200 || pageRes.status >= 300) {
+    throw new PolicyError(400, `Could not open YouTube channel page (HTTP ${pageRes.status}).`);
+  }
+
+  const html = pageRes.text;
+  const patterns: RegExp[] = [
+    /feeds\/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]{20,30})/i,
+    /<meta[^>]+itemprop=["']channelId["'][^>]+content=["'](UC[A-Za-z0-9_-]{20,30})["']/i,
+    /"(?:channelId|externalId|browseId)"\s*:\s*"(UC[A-Za-z0-9_-]{20,30})"/,
+    /https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{20,30})/i,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(html);
+    if (match?.[1] && YOUTUBE_CHANNEL_ID_RE.test(match[1])) {
+      const cid = match[1];
+      return {
+        channelId: cid,
+        feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(cid)}`,
+        sourceUrl: `https://www.youtube.com/channel/${encodeURIComponent(cid)}`,
+      };
+    }
+  }
+
+  throw new PolicyError(
+    400,
+    'Could not resolve a YouTube Channel ID (UC...) from that URL. Paste the https://www.youtube.com/channel/UC... URL or https://www.youtube.com/feeds/videos.xml?channel_id=UC... directly.'
+  );
+}
+
 export function classifyFeedSource(params: {
   feedUrl: string;
   title: string;
@@ -233,6 +354,17 @@ export function classifyFeedSource(params: {
   const raw = params.rawXml ?? '';
   const urlLower = params.feedUrl.toLowerCase();
   const titleDescLower = `${params.title} ${params.description}`.toLowerCase();
+
+  const isYouTubeXml =
+    isYouTubeFeedUrl(params.feedUrl) ||
+    /xmlns:yt=|<yt:videoId>|<yt:channelId>/i.test(raw);
+  if (isYouTubeXml) {
+    return {
+      sourceType: 'atom',
+      contentClassification: 'video',
+      warnings,
+    };
+  }
 
   const hasItunesTags = /xmlns:itunes|<itunes:(author|summary|image|type|category|duration|explicit)|<podcast:/i.test(raw);
   const samples = params.samples ?? [];
@@ -335,6 +467,9 @@ export function parseRssOrAtomFeed(params: {
     const parseWarnings: string[] = [];
     const title = stripHtmlToExcerpt(readFirstTagText(block, ['title']), 180);
 
+    const ytVideoIdRaw = readFirstTagText(block, ['yt:videoId']).trim();
+    const ytVideoId = YOUTUBE_VIDEO_ID_RE.test(ytVideoIdRaw) ? ytVideoIdRaw : '';
+
     let rawLink = '';
     if (isAtom) {
       const linkMatches = block.match(/<link\b[^>]*>/gi) ?? [];
@@ -345,6 +480,9 @@ export function parseRssOrAtomFeed(params: {
           if (rawLink) break;
         }
       }
+    }
+    if (!rawLink && ytVideoId) {
+      rawLink = `https://www.youtube.com/watch?v=${ytVideoId}`;
     }
     if (!rawLink) {
       rawLink = readFirstTagText(block, ['link', 'guid', 'id']);
@@ -363,12 +501,13 @@ export function parseRssOrAtomFeed(params: {
       parseWarnings.push('Missing article link');
     }
 
-    const rawGuid = readFirstTagText(block, ['guid', 'id']) || canonicalUrl || title;
+    const rawGuid = readFirstTagText(block, ['guid', 'id']) || (ytVideoId ? `yt:video:${ytVideoId}` : '') || canonicalUrl || title;
     const rawDesc = readFirstTagText(block, [
       'description',
       'summary',
       'content:encoded',
       'content',
+      'media:description',
       'itunes:summary',
     ]);
     const description = stripHtmlToExcerpt(rawDesc, MAX_EXCERPT_CHARS);
@@ -420,6 +559,9 @@ export function parseRssOrAtomFeed(params: {
     if (!rawThumb && rawDesc) {
       const imgMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(decodeHtmlEntities(rawDesc));
       if (imgMatch?.[1]) rawThumb = imgMatch[1];
+    }
+    if (!rawThumb && ytVideoId) {
+      rawThumb = `https://i.ytimg.com/vi/${ytVideoId}/hqdefault.jpg`;
     }
 
     const thumbnailUrl = resolveOptionalThumbnail(rawThumb, params.feedUrl);
@@ -874,18 +1016,32 @@ export async function testExternalNewsSource(params: {
   userAgent?: string;
   fetcher?: typeof fetch;
 }): Promise<FeedTestResult> {
-  const safeUrl = assertSafeExternalUrl(params.feedUrl).toString();
-  const robots = params.respectRobotsTxt === false
-    ? { allowed: true, sitemaps: [] }
-    : await checkRobotsTxtForUrl({
-        targetUrl: safeUrl,
-        fetcher: params.fetcher,
-        userAgent: params.userAgent,
-      });
+  let targetUrl = params.feedUrl.trim();
+  let resolvedSourceUrl: string | null = null;
+  if (params.sourceType !== 'manual_url' && params.sourceType !== 'api' && isYouTubeChannelInput(targetUrl)) {
+    const resolvedYt = await resolveYouTubeChannelFeed({
+      input: targetUrl,
+      fetcher: params.fetcher,
+      userAgent: params.userAgent,
+    });
+    targetUrl = resolvedYt.feedUrl;
+    resolvedSourceUrl = resolvedYt.sourceUrl;
+  }
+
+  const safeUrl = assertSafeExternalUrl(targetUrl).toString();
+  const skipRobotsForOfficialYouTubeFeed = isYouTubeFeedUrl(safeUrl);
+  const robots =
+    params.respectRobotsTxt === false || skipRobotsForOfficialYouTubeFeed
+      ? { allowed: true, sitemaps: [] }
+      : await checkRobotsTxtForUrl({
+          targetUrl: safeUrl,
+          fetcher: params.fetcher,
+          userAgent: params.userAgent,
+        });
 
   if (!robots.allowed) {
     return {
-      sourceUrl: safeUrl,
+      sourceUrl: resolvedSourceUrl ?? safeUrl,
       feedUrl: safeUrl,
       sourceType: params.sourceType ?? 'rss',
       contentClassification: 'unknown',
@@ -1043,7 +1199,7 @@ export async function testExternalNewsSource(params: {
   });
 
   return {
-    sourceUrl: safeUrl,
+    sourceUrl: resolvedSourceUrl ?? safeUrl,
     feedUrl: res.finalUrl,
     sourceType: classified.sourceType,
     contentClassification: classified.contentClassification,
@@ -1076,6 +1232,40 @@ export async function discoverPublisherSources(params: {
   robotsAllowed: boolean;
   sources: DiscoveredSourceCandidate[];
 }> {
+  if (isYouTubeChannelInput(params.websiteUrl)) {
+    const resolved = await resolveYouTubeChannelFeed({
+      input: params.websiteUrl,
+      fetcher: params.fetcher,
+      userAgent: params.userAgent,
+    });
+    const tested = await testExternalNewsSource({
+      feedUrl: resolved.feedUrl,
+      sourceType: 'atom',
+      respectRobotsTxt: params.respectRobotsTxt,
+      userAgent: params.userAgent,
+      fetcher: params.fetcher,
+    });
+    return {
+      websiteUrl: resolved.sourceUrl,
+      robotsAllowed: true,
+      sources: [
+        {
+          sourceUrl: resolved.sourceUrl,
+          feedUrl: tested.feedUrl || resolved.feedUrl,
+          sourceType: 'atom',
+          contentClassification: 'video',
+          title: tested.feedTitle || 'YouTube Channel',
+          description: tested.feedDescription,
+          discoveryStatus: tested.validStructure ? 'detected' : 'error',
+          lastTestedAt: Date.now(),
+          robotsAllowed: true,
+          warnings: tested.warnings,
+          sampleCount: tested.samples.length,
+        },
+      ],
+    };
+  }
+
   const parsedHome = assertSafeExternalUrl(params.websiteUrl);
   const homeUrl = parsedHome.toString();
   const origin = `${parsedHome.protocol}//${parsedHome.host}`;

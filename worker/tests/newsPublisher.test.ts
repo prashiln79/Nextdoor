@@ -14,9 +14,11 @@ import {
   classifyFeedSource,
   extractHtmlAlternateFeeds,
   extractHtmlArticleMetadata,
+  extractYouTubeChannelIdFromInput,
   parseJsonApiFeed,
   parseRssOrAtomFeed,
   parseSitemapXml,
+  resolveYouTubeChannelFeed,
   testExternalNewsSource,
 } from '../src/lib/feedDiscoveryAndParser';
 import {
@@ -905,6 +907,82 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.equal(alertProjection['expiresAt'], 1700086400000);
     assert.equal(alertProjection['localityId'], 'loc_in_ga_sg_ponda');
     console.log('PASS 8: Publisher news-to-alert projection & expiry preserved');
+
+    // 9. YouTube Channel RSS resolution, parsing, classification & cron syncability
+    const ytAtomXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+        <title>Prudent Media Goa</title>
+        <entry>
+          <id>yt:video:dQw4w9WgXcQ</id>
+          <yt:videoId>dQw4w9WgXcQ</yt:videoId>
+          <yt:channelId>UC1234567890123456789012</yt:channelId>
+          <title>Goa Tonight Bulletin - Panaji Smart City Update</title>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"/>
+          <author><name>Prudent Media Goa</name></author>
+          <published>2026-12-25T14:00:00+00:00</published>
+          <media:group>
+            <media:thumbnail url="https://i4.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" width="480" height="360"/>
+            <media:description>Latest updates from Panaji Smart City and Mapusa market.</media:description>
+          </media:group>
+        </entry>
+      </feed>`;
+    const mockYtFetcher: typeof fetch = async (input) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.includes('/@prudentgoa')) {
+        return new Response(
+          '<html><head><link rel="alternate" type="application/rss+xml" href="https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012"></head></html>',
+          { status: 200 }
+        );
+      }
+      if (u.includes('feeds/videos.xml?channel_id=UC1234567890123456789012')) {
+        return new Response(ytAtomXml, {
+          status: 200,
+          headers: { 'Content-Type': 'application/atom+xml' },
+        });
+      }
+      return new Response('Disallowed', { status: 403 });
+    };
+    assert.equal(
+      extractYouTubeChannelIdFromInput('https://www.youtube.com/channel/UC1234567890123456789012'),
+      'UC1234567890123456789012'
+    );
+    const resolvedYt = await resolveYouTubeChannelFeed({
+      input: 'https://www.youtube.com/@prudentgoa',
+      fetcher: mockYtFetcher,
+    });
+    assert.equal(
+      resolvedYt.feedUrl,
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'
+    );
+    assert.equal(
+      resolvedYt.sourceUrl,
+      'https://www.youtube.com/channel/UC1234567890123456789012'
+    );
+
+    const ytTest = await testExternalNewsSource({
+      feedUrl: 'https://www.youtube.com/@prudentgoa',
+      sourceType: 'atom',
+      respectRobotsTxt: true,
+      fetcher: mockYtFetcher,
+    });
+    assert.equal(ytTest.validStructure, true);
+    assert.equal(ytTest.sourceType, 'atom');
+    assert.equal(ytTest.contentClassification, 'video');
+    assert.equal(ytTest.samples.length, 1);
+    assert.equal(ytTest.samples[0]?.canonicalUrl, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    assert.equal(
+      ytTest.samples[0]?.description,
+      'Latest updates from Panaji Smart City and Mapusa market.'
+    );
+    assert.equal(
+      ytTest.samples[0]?.thumbnailUrl,
+      'https://i4.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+    );
+    assert.equal(
+      isSyncableNewsOrAlertSource({ contentClassification: 'video', contentTypes: ['video'] }),
+      true
+    );
+    console.log('PASS 9: YouTube RSS feed resolution, Atom parsing, classification & cron syncability verified');
   }
 }
 

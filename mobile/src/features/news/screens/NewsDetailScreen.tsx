@@ -24,6 +24,8 @@ import {
   Share2,
 } from 'lucide-react-native';
 import {
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
   formatIndianDateTime,
   formatRelativeTime,
   type Comment,
@@ -31,6 +33,7 @@ import {
 import {
   AppButton,
   AppInput,
+  CachedVideoPoster,
   CategoryImage,
   EmptyState,
   ErrorState,
@@ -205,6 +208,13 @@ export function NewsDetailScreen(): React.JSX.Element {
   }
 
   const labelMeta = NEWS_LABEL_META[article.label];
+  const ytVideoId = extractYouTubeVideoId(article.sourceUrl);
+  const ytPosterUri =
+    article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim())
+      ? article.thumbnailUrl
+      : ytVideoId
+        ? buildYouTubeThumbnailUrl(ytVideoId)
+        : null;
 
   return (
     <KeyboardAvoidingView
@@ -263,7 +273,15 @@ export function NewsDetailScreen(): React.JSX.Element {
           {/* Headline & Permitted Excerpt */}
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
 
-          {article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim()) && !heroImageFailed ? (
+          {ytVideoId ? (
+            <CachedVideoPoster
+              thumbnailUri={ytPosterUri}
+              category={article.category}
+              aspectRatio={16 / 9}
+              recyclingKey={article.id}
+              onPressPlay={handleOpenOriginal}
+            />
+          ) : article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim()) && !heroImageFailed ? (
             <CategoryImage
               uri={article.thumbnailUrl}
               category={article.category}
@@ -339,7 +357,11 @@ export function NewsDetailScreen(): React.JSX.Element {
 
             {article.sourceUrl ? (
               <AppButton
-                title={`Read full article on ${article.publisherSnapshot.name}`}
+                title={
+                  ytVideoId
+                    ? `Watch Video on YouTube · ${article.publisherSnapshot.name}`
+                    : `Read full article on ${article.publisherSnapshot.name}`
+                }
                 variant="outline"
                 fullWidth
                 onPress={handleOpenOriginal}

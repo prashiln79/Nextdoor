@@ -9,6 +9,8 @@ import type {
 } from "../../../shared";
 import {
   GOA_LOCALITIES_SEED,
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
   resolveCanonicalLocalityId,
   sanitizeNewsDisplayText,
 } from "../../../shared";
@@ -361,6 +363,8 @@ export function mapCmsNewsItemsToFeedPosts(params: {
 
     const cleanHeadline = sanitizeNewsDisplayText(item.headline);
     const cleanExcerpt = sanitizeNewsDisplayText(item.excerpt);
+    const ytId = extractYouTubeVideoId(item.sourceUrl);
+    const thumbUrl = item.thumbnailUrl || (ytId ? buildYouTubeThumbnailUrl(ytId) : null);
     mapped.push({
       id: item.id,
       authorId: item.authorId || `publisher:${item.publisherId ?? 'editorial'}`,
@@ -378,13 +382,15 @@ export function mapCmsNewsItemsToFeedPosts(params: {
         cleanExcerpt && cleanExcerpt !== cleanHeadline
           ? `${cleanHeadline}\n\n${cleanExcerpt}`
           : cleanHeadline,
-      media: item.thumbnailUrl
+      externalLinks: ytId && item.sourceUrl ? [item.sourceUrl] : undefined,
+      media: thumbUrl
         ? [
             {
               mediaId: `cms_thumb_${item.id}`,
               objectKey: '',
-              url: item.thumbnailUrl,
-              type: 'image',
+              url: ytId && item.sourceUrl ? item.sourceUrl : thumbUrl,
+              thumbUrl,
+              type: ytId ? 'video' : 'image',
               mimeType: 'image/jpeg',
               fileSize: 1,
               width: 1200,

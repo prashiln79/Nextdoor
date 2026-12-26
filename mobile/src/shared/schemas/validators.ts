@@ -219,7 +219,7 @@ export const registerPublisherSourceSchema = z.object({
   sourceType: z.enum(PUBLISHER_SOURCE_TYPES),
   title: z.string().trim().min(1).max(160).default('Primary News Feed'),
   description: z.string().trim().max(500).default(''),
-  syncFrequencyMinutes: z.number().int().min(5).max(1440).default(30),
+  syncFrequencyMinutes: z.number().int().min(5).max(43200).default(1440),
   autoSyncEnabled: z.boolean().default(true),
   isActive: z.boolean().default(false),
 });

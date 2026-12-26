@@ -17,6 +17,7 @@ import {
   GOA_LOCALITIES_SEED,
   PUBLISHER_TRUST_LEVELS,
   PUBLISHING_MODES,
+  isYouTubeFeedUrl,
   type NewsArticle,
   type LocalityLevel,
   type Publisher,
@@ -85,10 +86,18 @@ import {
           {{ directoryOpen ? 'Hide Goa Directory' : 'Search Goa Publishers' }}
         </button>
         <button
+          mat-stroked-button
+          type="button"
+          (click)="youtubeOpen = !youtubeOpen; wizardOpen = false; selectedPublisher = null"
+        >
+          <mat-icon style="color: #dc2626;">smart_display</mat-icon>
+          {{ youtubeOpen ? 'Close YouTube Form' : 'Add YouTube Channel' }}
+        </button>
+        <button
           mat-flat-button
           color="primary"
           type="button"
-          (click)="wizardOpen = !wizardOpen; selectedPublisher = null"
+          (click)="wizardOpen = !wizardOpen; youtubeOpen = false; selectedPublisher = null"
         >
           <mat-icon>{{ wizardOpen ? 'close' : 'add' }}</mat-icon>
           {{ wizardOpen ? 'Close Add Publisher Wizard' : 'Add Publisher' }}
@@ -196,6 +205,127 @@ import {
             </div>
           }
         </div>
+      </mat-card>
+    }
+
+    @if (youtubeOpen) {
+      <mat-card class="panel wizard-card">
+        <div class="row-between">
+          <div>
+            <h2>Add a YouTube Channel (RSS Video Feed)</h2>
+            <p class="muted" style="margin: 2px 0 8px;">
+              Register any public YouTube channel using its Channel URL, <code>&#64;handle</code>,
+              <code>UC...</code> Channel ID, or <code>feeds/videos.xml?channel_id=...</code> URL.
+              Latest public videos are fetched via YouTube RSS feeds automatically.
+            </p>
+          </div>
+          <button mat-button type="button" (click)="youtubeOpen = false">Close</button>
+        </div>
+
+        <div class="form-grid">
+          <mat-form-field appearance="outline" class="span-2">
+            <mat-label>YouTube Channel URL, Handle, Channel ID, or RSS URL *</mat-label>
+            <input
+              matInput
+              [(ngModel)]="ytChannelInput"
+              (ngModelChange)="ytTestResult = null"
+              placeholder="e.g. https://www.youtube.com/@HeraldGoa or UC... or https://www.youtube.com/feeds/videos.xml?channel_id=UC..."
+            />
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Target Publisher</mat-label>
+            <mat-select [(ngModel)]="ytTargetPublisherId">
+              <mat-option value="__new__">+ Create New Publisher for Channel</mat-option>
+              @for (p of publishers; track p.id) {
+                <mat-option [value]="p.id">{{ p.name }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          @if (ytTargetPublisherId === '__new__') {
+            <mat-form-field appearance="outline">
+              <mat-label>New Publisher Name (auto-filled if empty)</mat-label>
+              <input matInput [(ngModel)]="ytNewPublisherName" placeholder="e.g. Prudent Media Goa" />
+            </mat-form-field>
+          }
+
+          <mat-form-field appearance="outline">
+            <mat-label>Sync Frequency (minutes)</mat-label>
+            <input matInput type="number" min="5" max="1440" [(ngModel)]="ytSyncMinutes" />
+          </mat-form-field>
+        </div>
+
+        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0;">
+          <mat-checkbox [(ngModel)]="ytAutoSyncEnabled">
+            Automatically fetch latest public videos via scheduled cron
+          </mat-checkbox>
+          <mat-checkbox [(ngModel)]="ytSyncImmediately">
+            Fetch latest videos immediately after registering
+          </mat-checkbox>
+        </div>
+
+        <div class="btn-row">
+          <button
+            mat-stroked-button
+            color="primary"
+            type="button"
+            [disabled]="ytTesting || !ytChannelInput.trim()"
+            (click)="testYouTubeChannel()"
+          >
+            <mat-icon>play_circle</mat-icon>
+            {{ ytTesting ? 'Resolving & Testing...' : 'Resolve & Preview Videos' }}
+          </button>
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            [disabled]="ytSaving || ytTesting || !ytChannelInput.trim()"
+            (click)="registerYouTubeChannel()"
+          >
+            <mat-icon>add_circle</mat-icon>
+            {{ ytSaving ? 'Registering & Fetching...' : 'Register YouTube Channel' }}
+          </button>
+        </div>
+
+        @if (ytTestResult; as tr) {
+          <div class="stack" style="margin-top: 12px;">
+            <div class="row-between">
+              <div>
+                <span class="pill ok">YouTube RSS</span>
+                <span class="pill">{{ tr.contentClassification }}</span>
+                <strong>{{ tr.feedTitle || tr.feedUrl }}</strong>
+                <div class="muted">
+                  RSS Feed: <code>{{ tr.feedUrl }}</code> · Channel: <code>{{ tr.sourceUrl }}</code>
+                </div>
+              </div>
+            </div>
+            @if (tr.errors.length > 0) {
+              <div class="error-box">
+                @for (e of tr.errors; track e) {
+                  <div>{{ e }}</div>
+                }
+              </div>
+            }
+            @for (sample of tr.samples.slice(0, 4); track sample.originalUrl) {
+              <mat-card class="sub-card">
+                <div class="sample-row">
+                  @if (sample.thumbnailUrl) {
+                    <img [src]="sample.thumbnailUrl" alt="video thumbnail" class="sample-thumb" />
+                  }
+                  <div class="flex-1">
+                    <strong>{{ sample.title }}</strong>
+                    <p class="muted">{{ sample.description || '(No video description)' }}</p>
+                    <div class="muted">
+                      Published: {{ formatTime(sample.publishedAt) }} ·
+                      <a [href]="sample.originalUrl" target="_blank" rel="noopener">Watch on YouTube ↗</a>
+                    </div>
+                  </div>
+                </div>
+              </mat-card>
+            }
+          </div>
+        }
       </mat-card>
     }
 
@@ -354,7 +484,7 @@ import {
                 <mat-label>Source Adapter Type</mat-label>
                 <mat-select [(ngModel)]="manualFeedType">
                   <mat-option value="rss">RSS 2.0 Feed</mat-option>
-                  <mat-option value="atom">Atom 1.0 Feed</mat-option>
+                  <mat-option value="atom">Atom 1.0 Feed / YouTube RSS</mat-option>
                   <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
                   <mat-option value="api">JSON API Adapter</mat-option>
                   <mat-option value="manual_url">Single Article URL</mat-option>
@@ -733,7 +863,128 @@ import {
                       {{ pub.publishingMode ?? 'REVIEW_REQUIRED' }}
                     </span>
                     @if (pub.publishingMode === 'AUTO_PUBLISH') {
-                      @if (globalPaused) {
+                      @if (youtubeOpen) {
+      <mat-card class="panel wizard-card">
+        <div class="row-between">
+          <div>
+            <h2>Add a YouTube Channel (RSS Video Feed)</h2>
+            <p class="muted" style="margin: 2px 0 8px;">
+              Register any public YouTube channel using its Channel URL, <code>&#64;handle</code>,
+              <code>UC...</code> Channel ID, or <code>feeds/videos.xml?channel_id=...</code> URL.
+              Latest public videos are fetched via YouTube RSS feeds automatically.
+            </p>
+          </div>
+          <button mat-button type="button" (click)="youtubeOpen = false">Close</button>
+        </div>
+
+        <div class="form-grid">
+          <mat-form-field appearance="outline" class="span-2">
+            <mat-label>YouTube Channel URL, Handle, Channel ID, or RSS URL *</mat-label>
+            <input
+              matInput
+              [(ngModel)]="ytChannelInput"
+              (ngModelChange)="ytTestResult = null"
+              placeholder="e.g. https://www.youtube.com/@HeraldGoa or UC... or https://www.youtube.com/feeds/videos.xml?channel_id=UC..."
+            />
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Target Publisher</mat-label>
+            <mat-select [(ngModel)]="ytTargetPublisherId">
+              <mat-option value="__new__">+ Create New Publisher for Channel</mat-option>
+              @for (p of publishers; track p.id) {
+                <mat-option [value]="p.id">{{ p.name }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          @if (ytTargetPublisherId === '__new__') {
+            <mat-form-field appearance="outline">
+              <mat-label>New Publisher Name (auto-filled if empty)</mat-label>
+              <input matInput [(ngModel)]="ytNewPublisherName" placeholder="e.g. Prudent Media Goa" />
+            </mat-form-field>
+          }
+
+          <mat-form-field appearance="outline">
+            <mat-label>Sync Frequency (minutes)</mat-label>
+            <input matInput type="number" min="5" max="1440" [(ngModel)]="ytSyncMinutes" />
+          </mat-form-field>
+        </div>
+
+        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0;">
+          <mat-checkbox [(ngModel)]="ytAutoSyncEnabled">
+            Automatically fetch latest public videos via scheduled cron
+          </mat-checkbox>
+          <mat-checkbox [(ngModel)]="ytSyncImmediately">
+            Fetch latest videos immediately after registering
+          </mat-checkbox>
+        </div>
+
+        <div class="btn-row">
+          <button
+            mat-stroked-button
+            color="primary"
+            type="button"
+            [disabled]="ytTesting || !ytChannelInput.trim()"
+            (click)="testYouTubeChannel()"
+          >
+            <mat-icon>play_circle</mat-icon>
+            {{ ytTesting ? 'Resolving & Testing...' : 'Resolve & Preview Videos' }}
+          </button>
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            [disabled]="ytSaving || ytTesting || !ytChannelInput.trim()"
+            (click)="registerYouTubeChannel()"
+          >
+            <mat-icon>add_circle</mat-icon>
+            {{ ytSaving ? 'Registering & Fetching...' : 'Register YouTube Channel' }}
+          </button>
+        </div>
+
+        @if (ytTestResult; as tr) {
+          <div class="stack" style="margin-top: 12px;">
+            <div class="row-between">
+              <div>
+                <span class="pill ok">YouTube RSS</span>
+                <span class="pill">{{ tr.contentClassification }}</span>
+                <strong>{{ tr.feedTitle || tr.feedUrl }}</strong>
+                <div class="muted">
+                  RSS Feed: <code>{{ tr.feedUrl }}</code> · Channel: <code>{{ tr.sourceUrl }}</code>
+                </div>
+              </div>
+            </div>
+            @if (tr.errors.length > 0) {
+              <div class="error-box">
+                @for (e of tr.errors; track e) {
+                  <div>{{ e }}</div>
+                }
+              </div>
+            }
+            @for (sample of tr.samples.slice(0, 4); track sample.originalUrl) {
+              <mat-card class="sub-card">
+                <div class="sample-row">
+                  @if (sample.thumbnailUrl) {
+                    <img [src]="sample.thumbnailUrl" alt="video thumbnail" class="sample-thumb" />
+                  }
+                  <div class="flex-1">
+                    <strong>{{ sample.title }}</strong>
+                    <p class="muted">{{ sample.description || '(No video description)' }}</p>
+                    <div class="muted">
+                      Published: {{ formatTime(sample.publishedAt) }} ·
+                      <a [href]="sample.originalUrl" target="_blank" rel="noopener">Watch on YouTube ↗</a>
+                    </div>
+                  </div>
+                </div>
+              </mat-card>
+            }
+          </div>
+        }
+      </mat-card>
+    }
+
+    @if (globalPaused) {
                         <div class="warn-text">Blocked: Global Pause ON</div>
                       } @else if ((pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) !== 'verified' || (pub.trustLevel !== 'VERIFIED' && pub.trustLevel !== 'TRUSTED')) {
                         <div class="warn-text">Blocked: Needs VERIFIED/TRUSTED</div>
@@ -1161,6 +1412,18 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   directorySelected: Record<string, boolean> = {};
   addingDirectory = false;
 
+  // Add YouTube Channel panel state
+  youtubeOpen = false;
+  ytTesting = false;
+  ytSaving = false;
+  ytChannelInput = '';
+  ytTargetPublisherId = '__new__';
+  ytNewPublisherName = '';
+  ytSyncMinutes = 30;
+  ytAutoSyncEnabled = true;
+  ytSyncImmediately = true;
+  ytTestResult: SourceTestResponse | null = null;
+
   // Wizard state
   wizardOpen = false;
   savingWizard = false;
@@ -1540,14 +1803,14 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       if (sourceUrlToSave && this.wizSourceConfirmed) {
         await this.newsService.registerSource({
           publisherId: created.id,
-          sourceUrl: this.wizWebsite.trim(),
-          feedUrl: sourceUrlToSave,
+          sourceUrl: this.testResult?.sourceUrl || this.wizWebsite.trim(),
+          feedUrl: this.testResult?.feedUrl || sourceUrlToSave,
           sourceType: this.testResult?.sourceType ?? this.manualFeedType,
           contentClassification: this.testResult?.contentClassification ?? 'news_article',
           contentTypes:
             this.testResult?.contentClassification === 'podcast_audio'
               ? ['podcast']
-              : this.testResult?.contentClassification === 'video'
+              : this.testResult?.contentClassification === 'video' || isYouTubeFeedUrl(this.testResult?.feedUrl || sourceUrlToSave)
                 ? ['video']
                 : ['news'],
           title: this.testResult?.feedTitle || `${created.name} Feed`,
@@ -1569,6 +1832,118 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       });
     } finally {
       this.savingWizard = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async testYouTubeChannel(): Promise<void> {
+    const raw = this.ytChannelInput.trim();
+    if (!raw) return;
+    this.ytTesting = true;
+    this.ytTestResult = null;
+    this.cdr.detectChanges();
+    try {
+      const tested = await this.newsService.testSourceConnection({
+        feedUrl: raw,
+        sourceType: 'atom',
+      });
+      this.ytTestResult = tested;
+      if (this.ytTargetPublisherId === '__new__' && !this.ytNewPublisherName.trim() && tested.feedTitle) {
+        this.ytNewPublisherName = tested.feedTitle;
+      }
+      if (!tested.validStructure) {
+        this.snack.open(tested.errors[0] || 'No public videos found in YouTube RSS feed.', 'Close', {
+          duration: 4500,
+        });
+      }
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not resolve YouTube channel', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.ytTesting = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async registerYouTubeChannel(): Promise<void> {
+    const raw = this.ytChannelInput.trim();
+    if (!raw) return;
+    this.ytSaving = true;
+    this.cdr.detectChanges();
+    try {
+      const tested =
+        this.ytTestResult ??
+        (await this.newsService.testSourceConnection({
+          feedUrl: raw,
+          sourceType: 'atom',
+        }));
+      if (!tested.validStructure || !tested.feedUrl) {
+        throw new Error(tested.errors[0] || 'Could not validate YouTube RSS feed.');
+      }
+
+      let publisherId = this.ytTargetPublisherId;
+      if (!publisherId || publisherId === '__new__') {
+        const channelName = (this.ytNewPublisherName || tested.feedTitle || 'Goa YouTube Channel').trim();
+        const createdPub = await this.newsService.createPublisher({
+          name: channelName,
+          websiteUrl: tested.sourceUrl || tested.feedUrl,
+          logoUrl: null,
+          description: tested.feedDescription || `Official YouTube channel: ${channelName}`,
+          country: 'India',
+          stateId: 'loc_in_ga',
+          districtIds: [],
+          contactEmail: null,
+          contactPhone: null,
+          type: 'podcast_media_creator',
+          allowedCategories: ['goa_news', 'local_news', 'events', 'tourism', 'sports', 'education', 'business', 'environment'],
+          allowedLocalities: ['loc_in_ga'],
+          languages: ['en', 'kok'],
+          supportedContentTypes: ['video', 'news'],
+          supportedContentFormats: ['video'],
+        });
+        publisherId = createdPub.id;
+      }
+
+      const sourceDoc = await this.newsService.registerSource({
+        publisherId,
+        sourceUrl: tested.sourceUrl || tested.feedUrl,
+        feedUrl: tested.feedUrl,
+        sourceType: 'atom',
+        contentClassification: 'video',
+        contentTypes: ['video'],
+        title: tested.feedTitle || 'YouTube Channel Videos',
+        description: tested.feedDescription || 'YouTube channel public videos via RSS',
+        syncFrequencyMinutes: this.ytSyncMinutes,
+        autoSyncEnabled: this.ytAutoSyncEnabled,
+        isActive: true,
+        discoveryStatus: 'confirmed',
+      });
+
+      let syncNote = '';
+      if (this.ytSyncImmediately) {
+        try {
+          const syncRes = await this.newsService.syncSourceNow(sourceDoc.id);
+          syncNote = ` Fetched ${syncRes.discovered} video(s): ${syncRes.published} published, ${syncRes.queued} queued for review.`;
+        } catch (syncErr) {
+          syncNote = ` Connected, initial sync warning: ${syncErr instanceof Error ? syncErr.message : 'check Sync Now'}`;
+        }
+      }
+
+      this.snack.open(`YouTube channel "${sourceDoc.title}" registered.${syncNote}`, 'OK', {
+        duration: 5000,
+      });
+      this.youtubeOpen = false;
+      this.ytChannelInput = '';
+      this.ytNewPublisherName = '';
+      this.ytTestResult = null;
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed registering YouTube channel', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.ytSaving = false;
       this.cdr.detectChanges();
     }
   }
