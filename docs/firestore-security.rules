@@ -3099,7 +3099,10 @@ service cloud.firestore {
 
       // Marketplace buyer-seller inquiries & messages (isolated to participants + staff)
       match /marketplaceInquiries/{inquiryId} {
-        allow read: if (isRegisteredUser() && (request.auth.uid in resource.data.participants)) ||
+        allow get: if (isRegisteredUser() && (resource == null || (request.auth.uid in resource.data.participants))) ||
+          isModeratorOrAdmin();
+
+        allow list: if (isRegisteredUser() && (request.auth.uid in resource.data.participants)) ||
           isModeratorOrAdmin();
 
         allow create: if isRegisteredUser() &&

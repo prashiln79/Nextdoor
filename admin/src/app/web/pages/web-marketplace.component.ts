@@ -214,7 +214,13 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
               </div>
               <p class="m-0 text-sm text-[#1f2937]">Latest: {{ inq.lastMessage }}</p>
               <div class="flex gap-2">
-                <a [routerLink]="['/marketplace/listing', inq.listingId]" class="gc-pill-outline">Open thread</a>
+                <a
+                  [routerLink]="['/marketplace/listing', inq.listingId]"
+                  [queryParams]="{ inquiry: inq.id }"
+                  class="gc-pill-outline"
+                >
+                  Open &amp; Reply
+                </a>
               </div>
             </div>
           } @empty {
@@ -894,14 +900,15 @@ export class WebMarketplaceComponent implements OnInit {
               <button type="button" class="gc-pill-outline" (click)="reportListing()">Report</button>
             </div>
 
-            @if (inquiryOpen()) {
+            @if (inquiryOpen() && auth.user()?.uid !== listing()!.sellerId) {
               <div class="p-3 rounded-xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-2">
                 <strong class="text-xs">Message {{ listing()!.sellerSnapshot?.displayName || 'Seller' }}</strong>
                 @if (messages().length > 0) {
                   <div class="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
                     @for (m of messages(); track m.id) {
-                      <div class="text-xs p-2 rounded-lg bg-white border border-[var(--gc-border)]">
-                        <strong>{{ m.senderName }}:</strong> {{ m.body }}
+                      <div class="text-xs p-2 rounded-lg bg-white border border-[var(--gc-border)] flex justify-between gap-2">
+                        <span><strong>{{ m.senderName }}:</strong> {{ m.body }}</span>
+                        <span class="text-[11px] text-[var(--gc-text-secondary)] shrink-0">{{ data.formatRelativeTime(m.createdAt) }}</span>
                       </div>
                     }
                   </div>
@@ -910,12 +917,58 @@ export class WebMarketplaceComponent implements OnInit {
                   <input
                     class="flex-1 border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-sm"
                     [(ngModel)]="inquiryMessage"
+                    (keyup.enter)="sendInquiry()"
                     placeholder="Hi, is this still available?"
                   />
-                  <button type="button" class="gc-pill-primary" [disabled]="sending()" (click)="sendInquiry()">
+                  <button type="button" class="gc-pill-primary" [disabled]="sending() || !inquiryMessage.trim()" (click)="sendInquiry()">
                     {{ sending() ? 'Sending...' : 'Send' }}
                   </button>
                 </div>
+              </div>
+            }
+
+            @if (auth.user()?.uid === listing()!.sellerId) {
+              <div class="p-3 rounded-xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-2">
+                <strong class="text-xs">Buyer Messages ({{ sellerInquiries().length }})</strong>
+                @if (sellerInquiries().length === 0) {
+                  <p class="m-0 text-xs text-[var(--gc-text-secondary)]">No buyers have messaged about this listing yet.</p>
+                } @else {
+                  <div class="flex flex-wrap gap-1.5">
+                    @for (inq of sellerInquiries(); track inq.id) {
+                      <button
+                        type="button"
+                        class="px-2.5 py-1 rounded-full text-xs border cursor-pointer"
+                        [class.bg-[var(--gc-primary)]]="activeSellerInquiry()?.id === inq.id"
+                        [class.text-white]="activeSellerInquiry()?.id === inq.id"
+                        [class.bg-white]="activeSellerInquiry()?.id !== inq.id"
+                        (click)="selectSellerInquiry(inq)"
+                      >
+                        {{ inq.buyerSnapshot.displayName }}
+                      </button>
+                    }
+                  </div>
+                  @if (activeSellerInquiry(); as thread) {
+                    <div class="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
+                      @for (m of messages(); track m.id) {
+                        <div class="text-xs p-2 rounded-lg bg-white border border-[var(--gc-border)] flex justify-between gap-2">
+                          <span><strong>{{ m.senderName }}:</strong> {{ m.body }}</span>
+                          <span class="text-[11px] text-[var(--gc-text-secondary)] shrink-0">{{ data.formatRelativeTime(m.createdAt) }}</span>
+                        </div>
+                      }
+                    </div>
+                    <div class="flex gap-2">
+                      <input
+                        class="flex-1 border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-sm"
+                        [(ngModel)]="sellerReplyMessage"
+                        (keyup.enter)="sendSellerReply()"
+                        placeholder="Reply to {{ thread.buyerSnapshot.displayName }}..."
+                      />
+                      <button type="button" class="gc-pill-primary" [disabled]="sending() || !sellerReplyMessage.trim()" (click)="sendSellerReply()">
+                        {{ sending() ? 'Sending...' : 'Reply' }}
+                      </button>
+                    </div>
+                  }
+                }
               </div>
             }
 
@@ -948,7 +1001,10 @@ export class WebListingDetailComponent implements OnInit {
   readonly inquiryOpen = signal(false);
   readonly sending = signal(false);
   readonly messages = signal<MarketplaceInquiryMessage[]>([]);
+  readonly sellerInquiries = signal<MarketplaceInquiry[]>([]);
+  readonly activeSellerInquiry = signal<MarketplaceInquiry | null>(null);
   inquiryMessage = 'Hi! Is this item still available?';
+  sellerReplyMessage = '';
 
   private readonly savedListingIds = this.store.selectSignal(selectSavedListingIds);
   readonly savedSet = computed(() => new Set(this.savedListingIds()));
@@ -968,14 +1024,53 @@ export class WebListingDetailComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('listingId') ?? '';
+    const requestedInquiryId = this.route.snapshot.queryParamMap.get('inquiry');
     try {
       const item = id ? await this.community.fetchListingById(id) : null;
       this.listing.set(item);
       if (item) {
         this.data.updatePageMeta(item.title, item.description.slice(0, 150));
+        const uid = this.auth.user()?.uid;
+        if (uid && uid === item.sellerId) {
+          const threads = await this.community.fetchMarketplaceInquiriesForListing(item.id);
+          this.sellerInquiries.set(threads);
+          const initialThread =
+            (requestedInquiryId
+              ? threads.find((t) => t.id === requestedInquiryId)
+              : null) ??
+            threads[0] ??
+            null;
+          if (initialThread) {
+            await this.selectSellerInquiry(initialThread);
+          }
+        } else if (requestedInquiryId && uid) {
+          await this.openContactSeller();
+        }
       }
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  async selectSellerInquiry(inq: MarketplaceInquiry): Promise<void> {
+    this.activeSellerInquiry.set(inq);
+    this.messages.set(await this.community.fetchMarketplaceInquiryMessages(inq.id));
+  }
+
+  async sendSellerReply(): Promise<void> {
+    const thread = this.activeSellerInquiry();
+    if (!thread) return;
+    this.sending.set(true);
+    this.feedback.set('');
+    try {
+      await this.community.replyToMarketplaceInquiry(thread.id, this.sellerReplyMessage);
+      this.messages.set(await this.community.fetchMarketplaceInquiryMessages(thread.id));
+      this.sellerReplyMessage = '';
+      this.feedback.set('Reply sent.');
+    } catch (err) {
+      this.feedback.set(err instanceof Error ? err.message : 'Unable to send reply.');
+    } finally {
+      this.sending.set(false);
     }
   }
 
