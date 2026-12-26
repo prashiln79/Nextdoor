@@ -228,12 +228,36 @@ import {
             <span class="pill" [class.warn]="tr.contentClassification === 'podcast_audio'" [class.ok]="tr.validStructure">
               {{ tr.contentClassification }}
             </span>
+            @if (tr.httpStatus) {
+              <span class="pill" [class.ok]="tr.httpStatus === 200" [class.warn]="tr.httpStatus !== 200">
+                HTTP {{ tr.httpStatus }}
+                @if (tr.responseTimeMs !== null && tr.responseTimeMs !== undefined) {
+                  · {{ tr.responseTimeMs }}ms
+                }
+                @if (tr.retryAttempts) {
+                  · {{ tr.retryAttempts }} retries
+                }
+              </span>
+            }
+            @if (tr.failureCategory === 'temporary') {
+              <span class="pill warn">Temporary upstream failure</span>
+            } @else if (tr.failureCategory === 'permanent') {
+              <span class="pill">Permanent feed error</span>
+            }
             <strong>{{ tr.feedTitle }}</strong> ({{ tr.samples.length }} items extracted)
             @for (w of tr.warnings; track w) {
               <div class="warn-text">{{ w }}</div>
             }
             @for (e of tr.errors; track e) {
               <div class="err-text">{{ e }}</div>
+            }
+            @if (!tr.validStructure || tr.errors.length > 0) {
+              <div class="btn-row" style="margin-top: 8px;">
+                <button mat-stroked-button color="primary" type="button" (click)="testNewSource()" [disabled]="!newFeedUrl.trim()">
+                  <mat-icon>refresh</mat-icon>
+                  Retry Validation
+                </button>
+              </div>
             }
             @if (tr.samples.length > 0) {
               <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
@@ -413,9 +437,21 @@ import {
                   <mat-icon>{{ selectedSource?.id === src.id ? 'close' : 'edit' }}</mat-icon>
                   {{ selectedSource?.id === src.id ? 'Close' : 'Edit' }}
                 </button>
-                <button mat-stroked-button type="button" (click)="syncOne(src)">
+                <button mat-stroked-button type="button" (click)="syncOne(src)" [disabled]="!src.isActive">
                   Sync Now
                 </button>
+                @if (!src.isActive || src.discoveryStatus !== 'confirmed' || src.lastError) {
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    (click)="retryValidateSource(src)"
+                    [disabled]="retryingSourceId === src.id"
+                  >
+                    <mat-icon>refresh</mat-icon>
+                    {{ retryingSourceId === src.id ? 'Retrying...' : 'Retry Validation' }}
+                  </button>
+                }
                 <button mat-stroked-button type="button" (click)="toggleSourceActive(src)">
                   {{ src.isActive ? 'Pause Source' : 'Resume Source' }}
                 </button>
@@ -624,11 +660,30 @@ import {
                         Apply Detected Info
                       </button>
                     </div>
+                    @if (tr.httpStatus) {
+                      <div class="muted">
+                        HTTP {{ tr.httpStatus }} · {{ tr.failureCategory || 'none' }}
+                        @if (tr.responseTimeMs !== null && tr.responseTimeMs !== undefined) {
+                          · {{ tr.responseTimeMs }}ms
+                        }
+                        @if (tr.retryAttempts) {
+                          · {{ tr.retryAttempts }} retries
+                        }
+                      </div>
+                    }
                     @for (w of tr.warnings; track w) {
                       <div class="warn-text">{{ w }}</div>
                     }
                     @for (e of tr.errors; track e) {
                       <div class="err-text">{{ e }}</div>
+                    }
+                    @if (!tr.validStructure || tr.errors.length > 0) {
+                      <div class="btn-row" style="margin-top: 8px;">
+                        <button mat-stroked-button color="primary" type="button" (click)="testEditSource()" [disabled]="testingEdit || !editFeedUrl.trim()">
+                          <mat-icon>refresh</mat-icon>
+                          Retry Validation
+                        </button>
+                      </div>
                     }
                   </div>
                 }
@@ -1067,6 +1122,19 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         this.newSourcePreset === 'youtube_channel' ||
         tested.contentClassification === 'video' ||
         isYouTubeFeedUrl(tested.feedUrl);
+      const isValidated = Boolean(tested.validStructure && tested.robotsAllowed);
+      const isTemporaryError = tested.failureCategory === 'temporary';
+
+      if (!isValidated && tested.failureCategory === 'permanent') {
+        this.newTestPreview = tested;
+        this.snack.open(
+          tested.errors[0] || 'Validation failed permanently. Fix the feed URL and retry.',
+          'Close',
+          { duration: 5000 }
+        );
+        return;
+      }
+
       const savedSource = await this.newsService.registerSource({
         publisherId: this.newPublisherId,
         sourceUrl: tested.sourceUrl || this.newFeedUrl.trim(),
@@ -1078,14 +1146,27 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         description: tested.feedDescription,
         syncFrequencyMinutes: this.newSyncMinutes,
         autoSyncEnabled:
+          isValidated &&
           (isYt || ['news', 'government_notice', 'public_alert'].includes(this.newContentType)) &&
           (tested.contentClassification === 'news_article' ||
             tested.contentClassification === 'video'),
-        isActive: true,
-        discoveryStatus: 'confirmed',
+        isActive: isValidated,
+        discoveryStatus: isValidated ? 'confirmed' : isTemporaryError ? 'detected' : 'error',
+        lastError: isValidated ? null : tested.errors[0] ?? 'Pending feed validation',
+        articleSampleCount: tested.samples.length,
         adapterConfig,
       });
-      let syncMsg = isYt ? 'YouTube channel connected!' : 'News source connected!';
+      if (!isValidated) {
+        this.newTestPreview = tested;
+        this.snack.open(
+          `Saved as INACTIVE pending validation (${tested.errors[0] || 'temporary error'}). Click Retry Validation once YouTube RSS recovers.`,
+          'OK',
+          { duration: 5500 }
+        );
+        await this.loadAll();
+        return;
+      }
+      let syncMsg = isYt ? 'YouTube channel connected & verified!' : 'News source connected & verified!';
       if (isYt) {
         try {
           const syncRes = await this.newsService.syncSourceNow(savedSource.id);
@@ -1270,6 +1351,10 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   }
 
   async toggleSourceActive(src: PublisherSource): Promise<void> {
+    if (!src.isActive && src.discoveryStatus !== 'confirmed') {
+      await this.retryValidateSource(src);
+      return;
+    }
     try {
       await this.newsService.updateSource(src.id, { isActive: !src.isActive });
       await this.loadAll();
@@ -1277,6 +1362,64 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
         duration: 4000,
       });
+    }
+  }
+
+  retryingSourceId: string | null = null;
+
+  async retryValidateSource(src: PublisherSource): Promise<void> {
+    this.retryingSourceId = src.id;
+    this.cdr.detectChanges();
+    try {
+      const tested = await this.newsService.testSourceConnection({
+        feedUrl: src.feedUrl,
+        sourceType: src.sourceType,
+        adapterConfig: src.adapterConfig,
+      });
+      const validated = Boolean(tested.validStructure && tested.robotsAllowed);
+      if (validated) {
+        const isYt = this.isYouTubeSource(src) || tested.contentClassification === 'video';
+        await this.newsService.updateSource(src.id, {
+          title: tested.feedTitle ? tested.feedTitle.slice(0, 160) : src.title,
+          description: tested.feedDescription ? tested.feedDescription.slice(0, 500) : src.description,
+          sourceType: tested.sourceType,
+          contentClassification: isYt ? 'video' : tested.contentClassification,
+          discoveryStatus: 'confirmed',
+          lastTestedAt: Date.now(),
+          lastError: null,
+          consecutiveFailures: 0,
+          articleSampleCount: tested.samples.length || src.articleSampleCount,
+          isActive: true,
+          autoSyncEnabled: isYt || this.isNewsOnlySource(src),
+        });
+        this.snack.open(
+          `Validation succeeded (HTTP ${tested.httpStatus ?? 200}, ${tested.samples.length} items). Source activated!`,
+          'OK',
+          { duration: 4000 }
+        );
+      } else {
+        const isTemp = tested.failureCategory === 'temporary';
+        await this.newsService.updateSource(src.id, {
+          lastTestedAt: Date.now(),
+          lastError: tested.errors[0] || `HTTP ${tested.httpStatus ?? 'error'}`,
+          consecutiveFailures: (src.consecutiveFailures ?? 0) + 1,
+          // Preserve confirmed status during temporary 429/5xx outages; never wipe last successful feed data.
+          discoveryStatus: isTemp && src.discoveryStatus === 'confirmed' ? 'confirmed' : src.discoveryStatus,
+        });
+        this.snack.open(
+          tested.errors[0] || 'Retry validation failed. Source remains paused.',
+          'Close',
+          { duration: 5000 }
+        );
+      }
+      await this.loadAll();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Retry validation failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.retryingSourceId = null;
+      this.cdr.detectChanges();
     }
   }
 

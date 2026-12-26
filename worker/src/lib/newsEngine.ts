@@ -7,6 +7,7 @@ import {
 } from './firebaseRestAdmin';
 import {
   testExternalNewsSource,
+  type FeedTestResult,
   type ParsedFeedArticleSample,
   type SourceAdapterConfigInput,
   type WorkerContentClassification,
@@ -14,6 +15,8 @@ import {
 } from './feedDiscoveryAndParser';
 import {
   canonicalizeArticleUrl,
+  isTemporaryHttpStatus,
+  sanitizeUrlForLog,
   sha256Hex,
 } from './urlSecurity';
 
@@ -1678,6 +1681,7 @@ export async function syncPublisherSource(params: {
   let brokenUrlCount = 0;
   let malformedCount = 0;
   let fetchSucceeded = false;
+  let lastTestedResult: FeedTestResult | null = null;
   const errors: string[] = [];
 
   try {
@@ -1688,6 +1692,7 @@ export async function syncPublisherSource(params: {
       respectRobotsTxt: params.settings.respectRobotsTxt,
       userAgent: params.userAgent,
     });
+    lastTestedResult = tested;
 
     if (tested.contentClassification === 'podcast_audio') {
       errors.push('Podcast audio feed skipped for news ingestion.');
@@ -1946,20 +1951,57 @@ export async function syncPublisherSource(params: {
     : Math.min(12 * 3600_000, 5 * 60_000 * 2 ** (nextConsecutiveFailures - 1));
   const freqMs = Math.max(5, params.source.syncFrequencyMinutes) * 60_000;
 
+  const isTemporaryFailure =
+    !fetchSucceeded &&
+    (lastTestedResult?.failureCategory === 'temporary' ||
+      isTemporaryHttpStatus(lastTestedResult?.httpStatus));
+
+  const preservedTitle =
+    fetchSucceeded && lastTestedResult?.feedTitle
+      ? lastTestedResult.feedTitle.slice(0, 160)
+      : params.source.title;
+  const preservedDescription =
+    fetchSucceeded && lastTestedResult?.feedDescription
+      ? lastTestedResult.feedDescription.slice(0, 500)
+      : params.source.description;
+  const preservedSampleCount = fetchSucceeded
+    ? discovered || params.source.articleSampleCount
+    : params.source.articleSampleCount;
+  const preservedDiscoveryStatus: PublisherSourceRecord['discoveryStatus'] = fetchSucceeded
+    ? 'confirmed'
+    : isTemporaryFailure && params.source.discoveryStatus === 'confirmed'
+      ? 'confirmed'
+      : 'error';
+
+  const errorPrefix =
+    !fetchSucceeded && lastTestedResult?.httpStatus
+      ? `[${isTemporaryFailure ? 'Temporary' : 'Permanent'} HTTP ${lastTestedResult.httpStatus}${lastTestedResult.retryAttempts ? `, retries=${lastTestedResult.retryAttempts}` : ''}${lastTestedResult.responseTimeMs ? `, ${lastTestedResult.responseTimeMs}ms` : ''}] `
+      : '';
+
   const updatedSource: PublisherSourceRecord = {
     ...params.source,
     contentClassification: params.source.contentClassification,
+    title: preservedTitle,
+    description: preservedDescription,
+    articleSampleCount: preservedSampleCount,
     lastAttemptedSyncAt: nowEnd,
     lastSuccessfulSyncAt: fetchSucceeded ? nowEnd : params.source.lastSuccessfulSyncAt,
     nextSyncAt: nowEnd + freqMs,
     consecutiveFailures: nextConsecutiveFailures,
     backoffUntil: backoffMs > 0 ? nowEnd + backoffMs : null,
-    lastError: errors.length > 0 ? errors.join(' | ').slice(0, 500) : null,
-    discoveryStatus: fetchSucceeded ? 'confirmed' : 'error',
+    lastError: errors.length > 0 ? `${errorPrefix}${errors.join(' | ')}`.slice(0, 500) : null,
+    discoveryStatus: preservedDiscoveryStatus,
     updatedAt: nowEnd,
   };
 
+  console.info(
+    `[sync-source] id=${params.source.id} ok=${fetchSucceeded} status=${lastTestedResult?.httpStatus ?? 'n/a'} category=${lastTestedResult?.failureCategory ?? 'none'} retries=${lastTestedResult?.retryAttempts ?? 0} durationMs=${lastTestedResult?.responseTimeMs ?? nowEnd - startedAt} url=${sanitizeUrlForLog(params.source.feedUrl)}`
+  );
+
   await firestorePatchDoc(params.saJson, 'publisherSources', params.source.id, {
+    title: updatedSource.title,
+    description: updatedSource.description,
+    articleSampleCount: updatedSource.articleSampleCount,
     lastAttemptedSyncAt: updatedSource.lastAttemptedSyncAt,
     lastSuccessfulSyncAt: updatedSource.lastSuccessfulSyncAt,
     nextSyncAt: updatedSource.nextSyncAt,
@@ -2029,9 +2071,13 @@ export async function syncPublisherSource(params: {
     publisherId: params.publisher.id,
     publisherName: params.publisher.name,
     sourceId: params.source.id,
-    sourceUrl: params.source.feedUrl,
+    sourceUrl: sanitizeUrlForLog(params.source.feedUrl),
     startedAt,
     completedAt: nowEnd,
+    httpStatus: lastTestedResult?.httpStatus ?? null,
+    responseTimeMs: lastTestedResult?.responseTimeMs ?? nowEnd - startedAt,
+    retryAttempts: lastTestedResult?.retryAttempts ?? 0,
+    failureCategory: lastTestedResult?.failureCategory ?? (fetchSucceeded ? 'none' : 'temporary'),
     articlesDiscovered: discovered,
     articlesImported: imported,
     articlesPublished: published,

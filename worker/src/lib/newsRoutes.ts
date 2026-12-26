@@ -1245,8 +1245,14 @@ export async function handleNewsAdminRoutes(params: {
       title: (body.title ?? feedUrl).trim().slice(0, 160),
       description: (body.description ?? '').trim().slice(0, 500),
       discoveryStatus: body.discoveryStatus ?? 'confirmed',
-      isActive: Boolean(body.isActive ?? true),
-      autoSyncEnabled: syncableSource && Boolean(body.autoSyncEnabled ?? true),
+      isActive:
+        (body.discoveryStatus ?? 'confirmed') === 'confirmed'
+          ? Boolean(body.isActive ?? true)
+          : false,
+      autoSyncEnabled:
+        (body.discoveryStatus ?? 'confirmed') === 'confirmed' &&
+        syncableSource &&
+        Boolean(body.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.min(43200, Math.max(5, Number(body.syncFrequencyMinutes ?? 1440))),
       robotsAllowed: true,
       ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
@@ -1413,12 +1419,18 @@ export async function handleNewsAdminRoutes(params: {
       description:
         body.description !== undefined ? body.description.trim().slice(0, 500) : source.description,
       updatedAt: now,
-      isActive: typeof body.isActive === 'boolean' ? body.isActive : source.isActive,
-      autoSyncEnabled: syncableSource
-        ? typeof body.autoSyncEnabled === 'boolean'
-          ? body.autoSyncEnabled
-          : source.autoSyncEnabled
-        : false,
+      isActive:
+        (body.discoveryStatus ?? source.discoveryStatus) === 'confirmed'
+          ? typeof body.isActive === 'boolean'
+            ? body.isActive
+            : source.isActive
+          : false,
+      autoSyncEnabled:
+        (body.discoveryStatus ?? source.discoveryStatus) === 'confirmed' && syncableSource
+          ? typeof body.autoSyncEnabled === 'boolean'
+            ? body.autoSyncEnabled
+            : source.autoSyncEnabled
+          : false,
       syncFrequencyMinutes:
         typeof body.syncFrequencyMinutes === 'number'
           ? Math.round(Math.min(43200, Math.max(5, body.syncFrequencyMinutes)))
