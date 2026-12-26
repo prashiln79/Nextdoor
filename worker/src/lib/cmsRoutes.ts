@@ -521,7 +521,7 @@ export async function handleCmsFoundationRoutes(params: {
         : ['loc_in_ga_sg_ponda'],
       categoryIds: Array.isArray(body.categoryIds) ? body.categoryIds : ['cat_local_news'],
       ingestionMethod: body.ingestionMethod ?? (body.feedUrl ? 'rss' : 'manual_monitor'),
-      fetchFrequencyMinutes: Math.max(15, Math.min(1440, Number(body.fetchFrequencyMinutes ?? 60))),
+      fetchFrequencyMinutes: Math.max(15, Math.min(43200, Number(body.fetchFrequencyMinutes ?? 60))),
       copyrightPolicy: body.copyrightPolicy ?? 'link_and_excerpt_only',
       attributionRequirement: body.attributionRequirement?.trim() || `Cite ${name} with original URL.`,
       verificationStatus: body.verificationStatus ?? 'pending',

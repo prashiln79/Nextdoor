@@ -19,7 +19,13 @@ import {
   AdminNewsService,
   DEFAULT_ADMIN_NEWS_SETTINGS,
 } from './admin-news.service';
-import { NEWS_CATEGORY_OPTIONS, formatTimestampSafe } from './news-ui-helpers';
+import {
+  NEWS_CATEGORY_OPTIONS,
+  SYNC_FREQUENCY_OPTIONS,
+  formatSyncFrequencyLabel,
+  formatTimestampSafe,
+  hasPresetSyncFrequency,
+} from './news-ui-helpers';
 
 @Component({
   selector: 'app-news-settings-page',
@@ -107,12 +113,17 @@ import { NEWS_CATEGORY_OPTIONS, formatTimestampSafe } from './news-ui-helpers';
 
           <div class="grid-2">
             <mat-form-field appearance="outline">
-              <mat-label>Default Sync Frequency (minutes)</mat-label>
-              <input
-                matInput
-                type="number"
-                [(ngModel)]="settings.defaultSyncFrequencyMinutes"
-              />
+              <mat-label>Default Sync Frequency (Days)</mat-label>
+              <mat-select [(ngModel)]="settings.defaultSyncFrequencyMinutes">
+                @if (!hasPresetFrequency(settings.defaultSyncFrequencyMinutes)) {
+                  <mat-option [value]="settings.defaultSyncFrequencyMinutes">
+                    Every {{ formatSyncFrequency(settings.defaultSyncFrequencyMinutes) }}
+                  </mat-option>
+                }
+                @for (opt of syncFrequencyOptions; track opt.minutes) {
+                  <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
+                }
+              </mat-select>
             </mat-form-field>
             <mat-form-field appearance="outline">
               <mat-label>Default Max Articles Per Sync</mat-label>
@@ -311,6 +322,15 @@ export class NewsSettingsPageComponent implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly feedBuckets = NEWS_CATEGORY_OPTIONS;
+  readonly syncFrequencyOptions = SYNC_FREQUENCY_OPTIONS;
+
+  formatSyncFrequency(minutes: number | null | undefined): string {
+    return formatSyncFrequencyLabel(minutes);
+  }
+
+  hasPresetFrequency(minutes: number | null | undefined): boolean {
+    return hasPresetSyncFrequency(minutes);
+  }
 
   loading = true;
   saving = false;

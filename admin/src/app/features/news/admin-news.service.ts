@@ -26,6 +26,9 @@ import {
   GOA_LOCALITIES_SEED,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
+  buildYouTubeChannelFeedUrl,
+  buildYouTubeChannelUrl,
+  extractYouTubeChannelIdFromInput,
   getDeterministicPublisherAlertId,
   resolveCanonicalLocalityId,
 } from '../../shared';
@@ -944,27 +947,33 @@ export class AdminNewsService {
       throw new Error('Target publisher does not exist.');
     }
     const pub = pubSnap.data() as Publisher;
-    const feedUrl = assertSafeExternalHttpUrl(input.feedUrl);
-    const sourceUrl = input.sourceUrl ? assertSafeExternalHttpUrl(input.sourceUrl) : feedUrl;
+    const rawFeedInput = input.feedUrl.trim();
+    const ytChannelId = extractYouTubeChannelIdFromInput(rawFeedInput);
+    const feedUrl = assertSafeExternalHttpUrl(
+      ytChannelId && !/feeds\/videos\.xml/i.test(rawFeedInput)
+        ? buildYouTubeChannelFeedUrl(ytChannelId)
+        : rawFeedInput
+    );
+    const sourceUrl = input.sourceUrl
+      ? assertSafeExternalHttpUrl(input.sourceUrl)
+      : ytChannelId
+        ? buildYouTubeChannelUrl(ytChannelId)
+        : feedUrl;
     const isPodcast =
       input.sourceType === 'podcast_rss' || input.contentClassification === 'podcast_audio';
+    const isYouTube = /youtube\.com\/feeds\/videos\.xml/i.test(feedUrl);
     const contentTypes = Array.from(
       new Set(
         (input.contentTypes ?? [
-          isPodcast ? 'podcast' : input.contentClassification === 'video' ? 'video' : 'news',
+          isPodcast ? 'podcast' : isYouTube || input.contentClassification === 'video' ? 'video' : 'news',
         ])
           .map((value) => value.trim())
           .filter(Boolean)
       )
     ).slice(0, 10);
     const classification: SourceContentClassification =
-      input.contentClassification ?? (isPodcast ? 'podcast_audio' : 'news_article');
-    const syncableSource =
-      classification === 'news_article' &&
-      (contentTypes.length === 0 ||
-        contentTypes.every(
-          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
-        ));
+      input.contentClassification ?? (isPodcast ? 'podcast_audio' : isYouTube ? 'video' : 'news_article');
+    const syncableSource = this.isSyncableSource(classification, contentTypes);
 
     const now = Date.now();
     const hash = await sha256HexBrowser(`${publisherId}::${feedUrl}`);
@@ -987,7 +996,7 @@ export class AdminNewsService {
       isActive: Boolean(input.isActive ?? true),
       autoSyncEnabled: syncableSource && Boolean(input.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.round(
-        Math.min(1440, Math.max(5, Number(input.syncFrequencyMinutes ?? 30)))
+        Math.min(43200, Math.max(5, Number(input.syncFrequencyMinutes ?? 1440)))
       ),
       robotsAllowed: true,
       ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
@@ -1034,12 +1043,18 @@ export class AdminNewsService {
     contentClassification: SourceContentClassification,
     contentTypes?: string[]
   ): boolean {
+    const syncableClass =
+      contentClassification === 'news_article' || contentClassification === 'video';
     return (
-      contentClassification === 'news_article' &&
+      syncableClass &&
       (!contentTypes ||
         contentTypes.length === 0 ||
         contentTypes.every(
-          (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+          (t) =>
+            t === 'news' ||
+            t === 'video' ||
+            t === 'public_alert' ||
+            t === 'government_notice'
         ))
     );
   }
@@ -1186,7 +1201,7 @@ export class AdminNewsService {
       autoSyncEnabled: nextAutoSync,
       syncFrequencyMinutes:
         typeof patch.syncFrequencyMinutes === 'number'
-          ? Math.round(Math.min(1440, Math.max(5, patch.syncFrequencyMinutes)))
+          ? Math.round(Math.min(43200, Math.max(5, patch.syncFrequencyMinutes)))
           : Math.round(source.syncFrequencyMinutes),
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
@@ -2221,7 +2236,7 @@ export class AdminNewsService {
           ? patch.communityPostSchedulingEnabled
           : current.communityPostSchedulingEnabled,
       defaultSyncFrequencyMinutes: Math.min(
-        1440,
+        43200,
         Math.max(5, Number(patch.defaultSyncFrequencyMinutes ?? current.defaultSyncFrequencyMinutes))
       ),
       defaultMaxArticlesPerSync: Math.min(

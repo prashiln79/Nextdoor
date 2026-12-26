@@ -1,9 +1,16 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnInit, effect, inject, signal, untracked } from '@angular/core';
+import { Component, HostListener, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { NEWS_CATEGORIES, isExpiredTimestamp } from '../../shared';
+import {
+  NEWS_CATEGORIES,
+  buildYouTubeEmbedUrl,
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
+  isExpiredTimestamp,
+} from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
 import {
   WebDataService,
@@ -34,6 +41,7 @@ import {
         </div>
         <div class="chips">
           <button type="button" class="chip" [class.active]="category() === 'all'" (click)="setCategory('all')">All</button>
+          <button type="button" class="chip" [class.active]="category() === 'videos'" (click)="setCategory('videos')">Videos</button>
           @for (cat of categories; track cat) {
             <button type="button" class="chip" [class.active]="category() === cat" (click)="setCategory(cat)">
               {{ formatLabel(cat) }}
@@ -48,22 +56,32 @@ import {
       } @else {
         @for (item of items(); track item.id) {
           <article class="card news-row">
-            @if (item.thumbnailUrl) {
-              <img [src]="item.thumbnailUrl" [alt]="item.headline" loading="lazy" class="thumb" />
+            @if (resolvedThumb(item); as thumb) {
+              <a [routerLink]="['/news', item.id]" class="thumb-wrap">
+                <img [src]="thumb" [alt]="item.headline" loading="lazy" class="thumb" />
+                @if (youtubeVideoId(item)) {
+                  <span class="yt-play-overlay" aria-label="YouTube video">
+                    <mat-icon>play_arrow</mat-icon>
+                  </span>
+                  <span class="yt-pill">Video</span>
+                }
+              </a>
             }
             <div class="news-content">
               <div class="badge-row">
-                <span class="badge">{{ formatLabel(item.category) }}</span>
+                <span class="badge">{{ youtubeVideoId(item) ? 'YouTube Video' : formatLabel(item.category) }}</span>
                 <span class="muted small">{{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }}</span>
                 <span class="muted small">· {{ data.formatRelativeTime(item.sourcePublishedAt) }}</span>
               </div>
               <a [routerLink]="['/news', item.id]" class="headline">{{ item.headline }}</a>
               <p class="excerpt">{{ item.excerpt }}</p>
               <div class="btn-row">
-                <a [routerLink]="['/news', item.id]" class="btn-outline">Read summary</a>
+                <a [routerLink]="['/news', item.id]" class="btn-outline">
+                  {{ youtubeVideoId(item) ? 'Watch video' : 'Read summary' }}
+                </a>
                 @if (item.sourceUrl) {
                   <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer" class="btn-primary">
-                    Original source ↗
+                    {{ youtubeVideoId(item) ? 'Watch on YouTube ↗' : 'Original source ↗' }}
                   </a>
                 }
               </div>
@@ -103,7 +121,10 @@ import {
       .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
       .chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
       .news-row { display: flex; gap: 14px; align-items: flex-start; }
-      .thumb { width: 160px; height: 112px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+      .thumb-wrap { position: relative; width: 160px; height: 112px; border-radius: 10px; overflow: hidden; flex-shrink: 0; display: block; }
+      .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .yt-play-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 999px; background: rgba(17, 24, 39, 0.82); color: #fff; display: flex; align-items: center; justify-content: center; }
+      .yt-pill { position: absolute; bottom: 6px; left: 6px; background: rgba(17, 24, 39, 0.84); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 700; }
       .news-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
       .badge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
@@ -119,7 +140,7 @@ import {
       .load-more-row { display: flex; justify-content: center; padding: 6px 0 12px; }
       @media (max-width: 600px) {
         .news-row { flex-direction: column; }
-        .thumb { width: 100%; height: 180px; }
+        .thumb-wrap { width: 100%; height: 180px; }
       }
     `,
   ],
@@ -183,7 +204,8 @@ export class WebNewsComponent implements OnInit {
 
   async loadNews(forceRefresh = false): Promise<void> {
     const locId = this.data.activeLocalityId();
-    const cached = this.data.getCachedNews(locId, this.category());
+    const fetchCat = this.category() === 'videos' ? 'all' : this.category();
+    const cached = this.data.getCachedNews(locId, fetchCat);
     if (cached.length > 0) {
       this.applyNewsFilter(cached);
       this.loading.set(false);
@@ -194,9 +216,9 @@ export class WebNewsComponent implements OnInit {
     this.hasMore.set(false);
     try {
       const page = await this.data.fetchNewsPage({
-        category: this.category(),
+        category: fetchCat,
         localityId: locId,
-        pageSize: 30,
+        pageSize: this.category() === 'videos' ? 60 : 30,
         forceRefresh,
       });
       this.items.set(this.filterVisibleNews(page.items));
@@ -212,7 +234,7 @@ export class WebNewsComponent implements OnInit {
     this.loadingMore.set(true);
     try {
       const page = await this.data.fetchNewsPage({
-        category: this.category(),
+        category: this.category() === 'videos' ? 'all' : this.category(),
         localityId: this.data.activeLocalityId(),
         pageSize: 30,
         cursor: this.newsCursor,
@@ -243,6 +265,9 @@ export class WebNewsComponent implements OnInit {
     const now = Date.now();
     return list.filter((item) => {
       if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
+      if (this.category() === 'videos' && !extractYouTubeVideoId(item.sourceUrl)) {
+        return false;
+      }
       const catLabel = String(
         (item as unknown as { categoryLabel?: string }).categoryLabel ?? ''
       )
@@ -250,6 +275,16 @@ export class WebNewsComponent implements OnInit {
         .toLowerCase();
       return !nonNewsLabels.has(catLabel);
     });
+  }
+
+  youtubeVideoId(item: WebNewsItem): string | null {
+    return extractYouTubeVideoId(item.sourceUrl);
+  }
+
+  resolvedThumb(item: WebNewsItem): string | null {
+    if (item.thumbnailUrl) return item.thumbnailUrl;
+    const ytId = extractYouTubeVideoId(item.sourceUrl);
+    return ytId ? buildYouTubeThumbnailUrl(ytId) : null;
   }
 
   formatLabel(v: string): string {
@@ -270,11 +305,21 @@ export class WebNewsComponent implements OnInit {
         <div class="card"><h2>Item not found</h2><p class="muted">It may have been removed or unpublished.</p></div>
       } @else {
         <article class="card stack">
-          @if (item()!.thumbnailUrl) {
+          @if (youtubeEmbedUrl(); as embedUrl) {
+            <div class="yt-frame-wrap">
+              <iframe
+                [src]="embedUrl"
+                [title]="item()!.headline"
+                class="yt-iframe"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowfullscreen
+              ></iframe>
+            </div>
+          } @else if (item()!.thumbnailUrl) {
             <img [src]="item()!.thumbnailUrl" [alt]="item()!.headline" class="cover" />
           }
           <div class="badge-row">
-            <span class="badge">{{ item()!.category }}</span>
+            <span class="badge">{{ isYouTubeVideo() ? 'YouTube Video' : item()!.category }}</span>
             <span class="muted">{{ item()!.publisherSnapshot?.name || item()!.sourceName || 'Goa Connect' }}</span>
             <span class="muted">· {{ data.formatRelativeTime(item()!.sourcePublishedAt) }}</span>
           </div>
@@ -282,7 +327,11 @@ export class WebNewsComponent implements OnInit {
           <p class="excerpt">{{ item()!.excerpt }}</p>
           @if (item()!.sourceUrl && !item()!.sourceUrl!.includes('github.io/Nextdoor')) {
             <p class="notice">
-              Goa Connect displays publisher-attributed summaries only. Read the complete article at the original source.
+              {{
+                isYouTubeVideo()
+                  ? 'YouTube RSS video preview synced from the registered channel feed.'
+                  : 'Goa Connect displays publisher-attributed summaries only. Read the complete article at the original source.'
+              }}
             </p>
           }
           <div class="btn-row">
@@ -291,7 +340,11 @@ export class WebNewsComponent implements OnInit {
             </button>
             @if (item()!.sourceUrl && !item()!.sourceUrl!.includes('github.io/Nextdoor')) {
               <a [href]="item()!.sourceUrl" target="_blank" rel="noopener noreferrer" class="btn-primary">
-                Read full article at {{ item()!.publisherSnapshot?.name || 'source' }} ↗
+                {{
+                  isYouTubeVideo()
+                    ? 'Watch on YouTube ↗'
+                    : 'Read full article at ' + (item()!.publisherSnapshot?.name || 'source') + ' ↗'
+                }}
               </a>
             }
             <button type="button" class="btn-outline" (click)="share()">Share</button>
@@ -339,6 +392,8 @@ export class WebNewsComponent implements OnInit {
       .stack { display: flex; flex-direction: column; gap: 12px; }
       .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 18px; }
       .back-link { font-size: 13px; color: var(--gc-primary); font-weight: 600; text-decoration: none; }
+      .yt-frame-wrap { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #0f172a; }
+      .yt-iframe { width: 100%; height: 100%; border: 0; display: block; }
       .cover { width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; }
       .badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
@@ -365,8 +420,15 @@ export class WebNewsDetailComponent implements OnInit {
   readonly data = inject(WebDataService);
   readonly auth = inject(WebAuthService);
   private readonly route = inject(ActivatedRoute);
+  private readonly sanitizer = inject(DomSanitizer);
 
   readonly item = signal<WebNewsItem | null>(null);
+  readonly isYouTubeVideo = computed(() => Boolean(extractYouTubeVideoId(this.item()?.sourceUrl)));
+  readonly youtubeEmbedUrl = computed<SafeResourceUrl | null>(() => {
+    const ytId = extractYouTubeVideoId(this.item()?.sourceUrl);
+    if (!ytId) return null;
+    return this.sanitizer.bypassSecurityTrustResourceUrl(buildYouTubeEmbedUrl(ytId));
+  });
   readonly comments = signal<WebComment[]>([]);
   readonly loading = signal(true);
   readonly feedback = signal('');

@@ -968,7 +968,7 @@ service cloud.firestore {
         data.discoveryStatus in ['detected', 'tested', 'confirmed', 'error'] &&
         data.isActive is bool &&
         data.autoSyncEnabled is bool &&
-        data.syncFrequencyMinutes is int && data.syncFrequencyMinutes >= 5 && data.syncFrequencyMinutes <= 1440 &&
+        data.syncFrequencyMinutes is int && data.syncFrequencyMinutes >= 5 && data.syncFrequencyMinutes <= 43200 &&
         data.robotsAllowed is bool &&
         (!('adapterConfig' in data) || isValidAdapterConfig(data.adapterConfig)) &&
         isValidNullableMillis(data.lastTestedAt) &&
@@ -1225,7 +1225,7 @@ service cloud.firestore {
         docId == 'global' &&
         data.pauseAllAutoPublishing is bool &&
         data.scheduledSyncEnabled is bool &&
-        data.defaultSyncFrequencyMinutes is int && data.defaultSyncFrequencyMinutes >= 5 && data.defaultSyncFrequencyMinutes <= 1440 &&
+        data.defaultSyncFrequencyMinutes is int && data.defaultSyncFrequencyMinutes >= 5 && data.defaultSyncFrequencyMinutes <= 43200 &&
         data.defaultMaxArticlesPerSync is int && data.defaultMaxArticlesPerSync >= 1 && data.defaultMaxArticlesPerSync <= 100 &&
         data.respectRobotsTxt is bool &&
         isValidTrustThresholds(data.trustThresholds) &&

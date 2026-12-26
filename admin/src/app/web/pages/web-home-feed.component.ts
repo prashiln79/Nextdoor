@@ -6,6 +6,8 @@ import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   EventCoverPlaceholderComponent,
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
   isExpiredTimestamp,
   type LocalityAlert,
 } from '../../shared';
@@ -103,11 +105,19 @@ import {
           <div class="news-strip">
             @for (item of newsOnly().slice(0, activeFilter() === 'local_news' ? 12 : 3); track item.id) {
               <a [routerLink]="['/news', item.id]" class="news-mini-card">
-                @if (item.thumbnailUrl) {
-                  <img [src]="item.thumbnailUrl" [alt]="item.headline" loading="lazy" class="news-thumb" />
+                @if (newsThumb(item); as thumb) {
+                  <div class="relative w-full h-[120px] overflow-hidden">
+                    <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
+                    @if (isYouTubeNews(item)) {
+                      <span class="yt-play-badge">
+                        <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
+                        <span>Video</span>
+                      </span>
+                    }
+                  </div>
                 }
                 <div class="news-body">
-                  <span class="badge">{{ formatCategory(item.category) }}</span>
+                  <span class="badge">{{ isYouTubeNews(item) ? 'YouTube Video' : formatCategory(item.category) }}</span>
                   <div class="news-headline">{{ item.headline }}</div>
                   <div class="meta">
                     {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
@@ -153,7 +163,15 @@ import {
             </a>
 
             @if (post.media && post.media.length > 0 && post.media[0].url) {
-              <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
+              <div class="relative overflow-hidden rounded-[10px]">
+                <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
+                @if (post.media[0].type === 'video') {
+                  <span class="yt-play-badge">
+                    <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
+                    <span>Watch Video</span>
+                  </span>
+                }
+              </div>
             }
 
             <div class="post-actions">
@@ -293,7 +311,8 @@ import {
       .link { font-size: 13px; color: var(--gc-primary); font-weight: 600; text-decoration: none; }
       .news-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
       .news-mini-card { border: 1px solid var(--gc-border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; }
-      .news-thumb { width: 100%; height: 120px; object-fit: cover; }
+      .news-thumb { width: 100%; height: 120px; object-fit: cover; display: block; }
+      .yt-play-badge { position: absolute; bottom: 8px; left: 8px; display: inline-flex; align-items: center; gap: 3px; background: rgba(17, 24, 39, 0.84); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; }
       .news-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
       .news-headline { font-size: 14px; font-weight: 600; line-height: 1.3; }
       .badge { align-self: flex-start; background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
@@ -373,6 +392,8 @@ export class WebHomeFeedComponent implements OnInit {
       })
       .map((item) => {
         const catLabel = String((item as unknown as { categoryLabel?: string }).categoryLabel ?? item.category ?? 'update');
+        const ytId = extractYouTubeVideoId(item.sourceUrl);
+        const mediaUrl = item.thumbnailUrl || (ytId ? buildYouTubeThumbnailUrl(ytId) : null);
         return {
           id: item.id,
           authorId: 'goa_connect_editorial',
@@ -385,7 +406,7 @@ export class WebHomeFeedComponent implements OnInit {
             item.excerpt && item.excerpt !== item.headline
               ? `${item.headline}\n\n${item.excerpt}`
               : item.headline,
-          media: item.thumbnailUrl ? [{ url: item.thumbnailUrl, type: 'image' }] : [],
+          media: mediaUrl ? [{ url: mediaUrl, type: ytId ? 'video' : 'image' }] : [],
           localityId: item.localityId || 'loc_in_ga',
           localitySnapshot: item.localitySnapshot,
           categoryTag: catLabel,
@@ -611,5 +632,15 @@ export class WebHomeFeedComponent implements OnInit {
 
   formatCategory(cat: string): string {
     return cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  isYouTubeNews(item: WebNewsItem): boolean {
+    return Boolean(extractYouTubeVideoId(item.sourceUrl));
+  }
+
+  newsThumb(item: WebNewsItem): string | null {
+    if (item.thumbnailUrl) return item.thumbnailUrl;
+    const ytId = extractYouTubeVideoId(item.sourceUrl);
+    return ytId ? buildYouTubeThumbnailUrl(ytId) : null;
   }
 }
