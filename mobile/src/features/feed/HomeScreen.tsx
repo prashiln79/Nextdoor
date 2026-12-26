@@ -16,7 +16,13 @@ import {
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, Newspaper } from 'lucide-react-native';
-import type { MediaAttachment, NewsItem, Post } from "../../shared";
+import {
+  extractYouTubeVideoId,
+  resolveYouTubeWatchUrl,
+  type MediaAttachment,
+  type NewsItem,
+  type Post,
+} from "../../shared";
 import {
   filterVisibleCachedPosts,
   invalidateOnFollowChanged,
@@ -247,6 +253,19 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     [followingActionAuthor, profile, queryClient]
   );
 
+  const handleOpenSourceUrl = useCallback(async (rawUrl: string | null | undefined) => {
+    const resolved = resolveYouTubeWatchUrl(rawUrl);
+    if (!resolved) {
+      Alert.alert('Video link unavailable', 'No valid link was provided for this item.');
+      return;
+    }
+    try {
+      await Linking.openURL(resolved);
+    } catch {
+      Alert.alert('Could not open video', 'Unable to open YouTube or your browser for this link.');
+    }
+  }, []);
+
   const handleOpenAuthor = useCallback(
     (authorId: string) => {
       if (myUid && authorId === myUid) {
@@ -412,7 +431,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 article={article}
                 variant="carousel"
                 onPressCard={() => navigation.navigate('NewsDetail', { newsId: article.id })}
-                onPressReadOriginal={() => void Linking.openURL(article.sourceUrl)}
+                onPressReadOriginal={() => void handleOpenSourceUrl(article.sourceUrl)}
                 onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
                 onPressShare={() => void handleShareNews(article)}
               />
@@ -638,9 +657,16 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                   ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
                   : handleOpenAuthor(item.authorId)
               }
-              onPressMedia={(index) =>
-                setGalleryState({ visible: true, media: item.media, index })
-              }
+              onPressMedia={(index) => {
+                const mediaItem = item.media[index];
+                const candidateUrl =
+                  cmsNews?.sourceUrl ?? item.externalLinks?.[0] ?? mediaItem?.url ?? null;
+                if (mediaItem?.type === 'video' && extractYouTubeVideoId(candidateUrl)) {
+                  void handleOpenSourceUrl(candidateUrl);
+                  return;
+                }
+                setGalleryState({ visible: true, media: item.media, index });
+              }}
               onPressLike={() =>
                 cmsNews
                   ? toggleNewsLike({ article: cmsNews, currentlyLiked: isLiked })

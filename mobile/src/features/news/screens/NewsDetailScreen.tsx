@@ -28,6 +28,7 @@ import {
   extractYouTubeVideoId,
   formatIndianDateTime,
   formatRelativeTime,
+  resolveYouTubeWatchUrl,
   type Comment,
 } from '../../../shared';
 import {
@@ -167,15 +168,15 @@ export function NewsDetailScreen(): React.JSX.Element {
   );
 
   const handleOpenOriginal = async () => {
-    const url = article?.sourceUrl;
-    if (!url || !/^https?:\/\//i.test(url)) {
+    const resolved = resolveYouTubeWatchUrl(article?.sourceUrl);
+    if (!resolved) {
       Alert.alert('Source link unavailable', 'This update was published directly without an external URL.');
       return;
     }
     try {
-      await Linking.openURL(url);
+      await Linking.openURL(resolved);
     } catch {
-      Alert.alert('Cannot open link', 'Unable to launch the publisher website.');
+      Alert.alert('Cannot open link', 'Unable to launch the YouTube video or publisher website.');
     }
   };
 

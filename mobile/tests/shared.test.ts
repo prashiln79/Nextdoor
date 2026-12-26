@@ -13,6 +13,7 @@ import {
   getDeterministicPublisherEventId,
   inferEventCategoryFromText,
   isYouTubeSourceRecord,
+  resolveYouTubeWatchUrl,
   createCitizenReportSchema,
   createNewsSchema,
   createPostSchema,
@@ -282,7 +283,15 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(
     buildYouTubeEmbedUrl('dQw4w9WgXcQ'),
-    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0'
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&playsinline=1&modestbranding=1'
+  );
+  assert.equal(
+    buildYouTubeEmbedUrl('dQw4w9WgXcQ', { autoplay: true }),
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&playsinline=1&modestbranding=1&autoplay=1'
+  );
+  assert.equal(
+    resolveYouTubeWatchUrl('https://youtu.be/dQw4w9WgXcQ?t=12'),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
   );
   assert.equal(
     buildYouTubeThumbnailUrl('dQw4w9WgXcQ'),

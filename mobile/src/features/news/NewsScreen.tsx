@@ -15,6 +15,7 @@ import { Newspaper } from 'lucide-react-native';
 import {
   NEWS_CATEGORIES,
   extractYouTubeVideoId,
+  resolveYouTubeWatchUrl,
   type NewsCategory,
   type NewsItem,
 } from '../../shared';
@@ -108,12 +109,13 @@ export function NewsScreen(): React.JSX.Element {
   }, [newsQuery.data]);
 
   const handleOpenOriginal = useCallback(async (url: string | null) => {
-    if (!url || !/^https?:\/\//i.test(url)) {
+    const resolved = resolveYouTubeWatchUrl(url);
+    if (!resolved) {
       Alert.alert('Source link unavailable', 'No external article link was provided for this item.');
       return;
     }
     try {
-      await Linking.openURL(url);
+      await Linking.openURL(resolved);
     } catch {
       Alert.alert('Could not open link', 'Unable to open the publisher source in your browser.');
     }
