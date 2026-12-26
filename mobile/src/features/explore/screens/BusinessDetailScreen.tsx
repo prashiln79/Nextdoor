@@ -38,6 +38,7 @@ import {
   formatIndianDateTime,
   formatRelativeTime,
   getBusinessBrandTheme,
+  getLocalBusinessDirectionsUrl,
   isBusinessClaimed,
   isBusinessVerified,
   resolveBusinessCoverImage,
@@ -482,6 +483,13 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 {business.address || business.serviceAreaText}
               </Text>
             </View>
+            <AppButton
+              title="Get Directions"
+              size="sm"
+              variant="secondary"
+              leftIcon={<Compass size={14} color={colors.textPrimary} />}
+              onPress={() => void Linking.openURL(getLocalBusinessDirectionsUrl(business))}
+            />
             <View style={styles.infoLine}>
               <Clock size={15} color={colors.primary} />
               <Text style={[typography.bodySmall, { color: colors.textSecondary, flex: 1 }]}>
