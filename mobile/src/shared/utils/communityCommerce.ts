@@ -1674,3 +1674,28 @@ export function getPublicAgencyLocationAndDirections(
     directionsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}`,
   };
 }
+
+export function getLocalBusinessDirectionsUrl(biz: {
+  name?: string | null;
+  address?: string | null;
+  serviceAreaText?: string | null;
+  localitySnapshot?: { name?: string | null } | null;
+}): string {
+  const name = (biz.name ?? '').trim();
+  const locationPart = (biz.address || biz.serviceAreaText || '').trim();
+  const locality = (biz.localitySnapshot?.name ?? '').trim();
+  const parts: string[] = [];
+  if (name) parts.push(name);
+  if (locationPart && !locationPart.toLowerCase().includes(name.toLowerCase())) {
+    parts.push(locationPart);
+  }
+  if (
+    locality &&
+    !locationPart.toLowerCase().includes(locality.toLowerCase()) &&
+    !name.toLowerCase().includes(locality.toLowerCase())
+  ) {
+    parts.push(locality);
+  }
+  parts.push('Goa, India');
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(parts.join(', '))}`;
+}

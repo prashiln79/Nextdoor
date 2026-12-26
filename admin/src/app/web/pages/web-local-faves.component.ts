@@ -20,6 +20,7 @@ import {
   computeBusinessDiscoveryScore,
   formatIndianDateTime,
   getBusinessBrandTheme,
+  getLocalBusinessDirectionsUrl,
   isBusinessClaimed,
   isBusinessVerified,
   resolveBusinessCoverImage,
@@ -199,12 +200,23 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                   {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
                 </div>
                 <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-                <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
                   <span class="fave-pill">
                     <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
                     <span>{{ biz.recommendationCount }} Faves</span>
                   </span>
-                  <span class="text-[var(--gc-primary)]">View Page →</span>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="dir-pill"
+                      (click)="openDirections(biz, $event)"
+                      [attr.aria-label]="'Directions to ' + biz.name"
+                    >
+                      <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #0d6538;">directions</mat-icon>
+                      <span>Directions</span>
+                    </button>
+                    <span class="text-[var(--gc-primary)]">View →</span>
+                  </div>
                 </div>
               </div>
             </a>
@@ -262,12 +274,23 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                         {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
                       </div>
                       <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
-                      <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between text-xs font-semibold">
+                      <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
                         <span class="fave-pill">
                           <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
                           <span>{{ biz.recommendationCount }} Faves</span>
                         </span>
-                        <span class="text-[var(--gc-primary)]">View Page →</span>
+                        <div class="flex items-center gap-2">
+                          <button
+                            type="button"
+                            class="dir-pill"
+                            (click)="openDirections(biz, $event)"
+                            [attr.aria-label]="'Directions to ' + biz.name"
+                          >
+                            <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #0d6538;">directions</mat-icon>
+                            <span>Directions</span>
+                          </button>
+                          <span class="text-[var(--gc-primary)]">View →</span>
+                        </div>
                       </div>
                     </div>
                   </a>
@@ -302,6 +325,8 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .biz-card-body { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
       .logo-box { width: 50px; height: 50px; border-radius: 12px; overflow: hidden; border: 1px solid #e5e8e5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
       .fave-pill { display: inline-flex; align-items: center; gap: 5px; background: var(--gc-primary-light); color: var(--gc-primary-dark); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+      .dir-pill { display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #1b241d; border: 1px solid var(--gc-border); border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+      .dir-pill:hover { background: #f6f8f6; border-color: var(--gc-primary); }
       .claimed-pill { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f3f5f3; color: #374151; border: 1px solid var(--gc-border); }
     `,
   ],
@@ -483,6 +508,13 @@ export class WebLocalFavesComponent implements OnInit {
     this.store.dispatch(WebCacheActions.toggleSavedBusiness({ businessId: id }));
   }
 
+  openDirections(biz: WebBusinessProfile, event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const url = getLocalBusinessDirectionsUrl(biz);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   formatLabel(val: string): string {
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
@@ -561,6 +593,15 @@ export class WebLocalFavesComponent implements OnInit {
                 } @else if (isManager()) {
                   <button type="button" class="gc-pill-outline" (click)="openEditMode()">Manage Profile</button>
                 }
+                <a
+                  [href]="detailDirectionsUrl()"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="gc-pill-outline inline-flex items-center gap-1.5 no-underline text-[#111827]"
+                >
+                  <mat-icon style="font-size: 15px; width: 15px; height: 15px; color: #0d6538;">directions</mat-icon>
+                  <span>Directions ↗</span>
+                </a>
                 @if (!isClaimed() && auth.isRegistered()) {
                   <button type="button" class="gc-pill-outline" (click)="showClaimBox.set(!showClaimBox())">
                     Claim Business
@@ -578,7 +619,17 @@ export class WebLocalFavesComponent implements OnInit {
             <p class="m-0 text-sm leading-relaxed text-[#2b352e]">{{ business()!.description }}</p>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm bg-[#f8faf8] p-4 rounded-xl border border-[var(--gc-border)]">
-              <div><strong>Location &amp; Address:</strong> {{ business()!.address || business()!.serviceAreaText }}</div>
+              <div>
+                <strong>Location &amp; Address:</strong> {{ business()!.address || business()!.serviceAreaText }}
+                <a
+                  [href]="detailDirectionsUrl()"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-[var(--gc-primary)] font-semibold no-underline ml-1.5"
+                >
+                  Get Directions ↗
+                </a>
+              </div>
               <div><strong>Hours:</strong> {{ business()!.openingHours || 'Not listed' }}</div>
               <div>
                 <strong>Public Phone:</strong>
@@ -831,6 +882,11 @@ export class WebBusinessDetailComponent implements OnInit {
   detailTheme(): BusinessBrandTheme {
     const b = this.business();
     return getBusinessBrandTheme(b?.category ?? 'shops', b?.name ?? 'Goa Connect');
+  }
+
+  detailDirectionsUrl(): string {
+    const b = this.business();
+    return b ? getLocalBusinessDirectionsUrl(b) : 'https://www.google.com/maps/search/?api=1&query=Goa+India';
   }
 
   detailBrandGradient(): string {

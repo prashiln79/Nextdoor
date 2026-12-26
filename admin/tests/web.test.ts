@@ -41,6 +41,7 @@ import {
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   getEventPlaceholderTheme,
+  getLocalBusinessDirectionsUrl,
   getPublicAgencyLocationAndDirections,
   getPublicAgencyPlaceholderTheme,
   inferAlertSeverityFromText,
@@ -396,6 +397,15 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const policeMap = getPublicAgencyLocationAndDirections('src_goa_police', 'Goa Police Citizen Portal');
   assert.ok(policeMap.officeAddress.includes('Panaji'));
   assert.ok(policeMap.directionsUrl.startsWith('https://www.google.com/maps/dir/?api=1&destination='));
+
+  const bizDirUrl = getLocalBusinessDirectionsUrl({
+    name: 'Spice Garden Cafe',
+    address: 'Main Market Road',
+    localitySnapshot: { name: 'Ponda' },
+  });
+  assert.ok(bizDirUrl.startsWith('https://www.google.com/maps/dir/?api=1&destination='));
+  assert.ok(bizDirUrl.includes('Spice%20Garden%20Cafe'));
+  assert.ok(bizDirUrl.includes('Ponda'));
 
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(
