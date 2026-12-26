@@ -52,7 +52,7 @@ export type RootStackParamList = {
   Events: undefined;
   Businesses: undefined;
   BusinessDetail: { businessId: string };
-  MarketplaceListingDetail: { listingId: string };
+  MarketplaceListingDetail: { listingId: string; inquiryId?: string };
   AccountUpgrade:
     | {
         focusMode?: 'google' | 'email';
