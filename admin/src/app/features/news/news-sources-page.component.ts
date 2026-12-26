@@ -13,7 +13,9 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
 import {
+  YouTubeIconComponent,
   isYouTubeFeedUrl,
+  isYouTubeSourceRecord,
   type NewsCategory,
   type Publisher,
   type PublisherSource,
@@ -48,6 +50,7 @@ import {
     MatSnackBarModule,
     MatIconModule,
     RouterLink,
+    YouTubeIconComponent,
   ],
   template: `
     <div class="page-head">
@@ -60,7 +63,7 @@ import {
       </div>
       <div class="btn-row">
         <button mat-stroked-button type="button" (click)="selectYouTubePreset()">
-          <mat-icon style="color: #dc2626;">smart_display</mat-icon>
+          <app-youtube-icon [size]="18" />
           Add YouTube Channel
         </button>
         <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
@@ -107,9 +110,26 @@ import {
           <mat-form-field appearance="outline">
             <mat-label>Source Type</mat-label>
             <mat-select [(ngModel)]="newSourcePreset" (ngModelChange)="onSourceTypeChange($event)">
+              <mat-select-trigger>
+                @if (newSourcePreset === 'youtube_channel') {
+                  <span class="yt-inline"><app-youtube-icon [size]="15" /> YouTube Channel (RSS Videos)</span>
+                } @else if (newSourcePreset === 'rss') {
+                  RSS 2.0
+                } @else if (newSourcePreset === 'atom') {
+                  Atom 1.0
+                } @else if (newSourcePreset === 'sitemap') {
+                  XML Sitemap / News Sitemap
+                } @else if (newSourcePreset === 'api') {
+                  JSON API Adapter
+                } @else if (newSourcePreset === 'podcast_rss') {
+                  Podcast RSS (Isolated Audio)
+                }
+              </mat-select-trigger>
               <mat-option value="rss">RSS 2.0</mat-option>
               <mat-option value="atom">Atom 1.0</mat-option>
-              <mat-option value="youtube_channel">YouTube Channel (RSS Videos)</mat-option>
+              <mat-option value="youtube_channel">
+                <span class="yt-inline"><app-youtube-icon [size]="15" /> YouTube Channel (RSS Videos)</span>
+              </mat-option>
               <mat-option value="sitemap">XML Sitemap / News Sitemap</mat-option>
               <mat-option value="api">JSON API Adapter</mat-option>
               <mat-option value="podcast_rss">Podcast RSS (Isolated Audio)</mat-option>
@@ -200,7 +220,11 @@ import {
 
         @if (newTestPreview; as tr) {
           <div class="preview-box">
-            <span class="pill">{{ tr.sourceType }}</span>
+            @if (isYouTubeSource(tr)) {
+              <span class="pill yt-pill"><app-youtube-icon [size]="13" /> YouTube RSS</span>
+            } @else {
+              <span class="pill">{{ tr.sourceType }}</span>
+            }
             <span class="pill" [class.warn]="tr.contentClassification === 'podcast_audio'" [class.ok]="tr.validStructure">
               {{ tr.contentClassification }}
             </span>
@@ -342,7 +366,11 @@ import {
           >
             <div class="row-between">
               <div class="flex-1">
-                <span class="pill">{{ isYouTubeSource(src) ? 'YouTube RSS' : src.sourceType }}</span>
+                @if (isYouTubeSource(src)) {
+                  <span class="pill yt-pill"><app-youtube-icon [size]="13" /> YouTube RSS</span>
+                } @else {
+                  <span class="pill">{{ src.sourceType }}</span>
+                }
                 <span class="pill">{{ (src.contentTypes ?? ['news']).join(', ') }}</span>
                 <span class="pill">Verification: {{ src.verificationStatus ?? 'pending' }}</span>
                 <span
@@ -356,7 +384,12 @@ import {
                   {{ src.isActive ? 'active' : 'paused' }}
                 </span>
                 <span class="pill">Every {{ formatSyncFrequency(src.syncFrequencyMinutes) }}</span>
-                <strong>{{ src.publisherName || src.publisherId }} — {{ src.title }}</strong>
+                <strong class="yt-inline">
+                  @if (isYouTubeSource(src)) {
+                    <app-youtube-icon [size]="16" />
+                  }
+                  <span>{{ src.publisherName || src.publisherId }} — {{ src.title }}</span>
+                </strong>
                 <div class="muted">
                   Feed URL: <code>{{ src.feedUrl }}</code> · Discovery: {{ src.discoveryStatus }} ·
                   Last OK Sync: {{ formatTime(src.lastSuccessfulSyncAt) }} · Failures:
@@ -410,7 +443,12 @@ import {
             @if (selectedSource?.id === src.id) {
               <div class="edit-drawer" (click)="$event.stopPropagation()">
                 <div class="row-between" style="margin-bottom: 10px;">
-                  <h3 style="margin: 0; font-size: 15px;">Edit Source: {{ src.title }}</h3>
+                  <h3 class="yt-inline" style="margin: 0; font-size: 15px;">
+                    @if (isYouTubeSource(src)) {
+                      <app-youtube-icon [size]="16" />
+                    }
+                    <span>Edit Source: {{ src.title }}</span>
+                  </h3>
                   <button mat-button type="button" (click)="closeEditor()">Cancel</button>
                 </div>
 
@@ -568,7 +606,11 @@ import {
                   <div class="preview-box">
                     <div class="row-between">
                       <div>
-                        <span class="pill">{{ tr.sourceType }}</span>
+                        @if (isYouTubeSource(tr)) {
+                          <span class="pill yt-pill"><app-youtube-icon [size]="13" /> YouTube RSS</span>
+                        } @else {
+                          <span class="pill">{{ tr.sourceType }}</span>
+                        }
                         <span
                           class="pill"
                           [class.warn]="tr.contentClassification === 'podcast_audio'"
@@ -656,9 +698,11 @@ import {
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
       .check-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; }
       .flex-1 { flex: 1; min-width: 260px; }
-      .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 6px; }
+      .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 6px; vertical-align: middle; }
       .pill.ok { background: var(--gc-primary-light); color: var(--gc-primary-dark); }
       .pill.warn { background: #fff3e0; color: #a15500; }
+      .pill.yt-pill { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .yt-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
       .muted { font-size: 12px; color: var(--gc-text-secondary); margin-top: 4px; }
       .preview-box { margin-top: 12px; padding: 10px; border-radius: 8px; background: var(--gc-bg); border: 1px solid var(--gc-border); font-size: 13px; }
       .warn-text { color: #a15500; font-size: 12px; margin-top: 4px; }
@@ -876,8 +920,8 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  isYouTubeSource(src: Pick<PublisherSource, 'feedUrl' | 'contentClassification'>): boolean {
-    return src.contentClassification === 'video' || isYouTubeFeedUrl(src.feedUrl);
+  isYouTubeSource(src: { feedUrl?: string | null; sourceUrl?: string | null; contentClassification?: string | null }): boolean {
+    return isYouTubeSourceRecord(src);
   }
 
   onSourceTypeChange(sourceType: PublisherSourceType | 'youtube_channel'): void {

@@ -12,13 +12,20 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
 import {
+  YouTubeIconComponent,
   formatEpochToLocalDateInput,
   formatEpochToLocalTimeInput,
   getDeterministicPublisherAlertId,
+  getDeterministicPublisherEventId,
   inferAlertSeverityFromText,
+  inferEventCategoryFromText,
   isExpiredTimestamp,
+  isYouTubeSourceRecord,
+  resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
   type AlertSeverity,
+  type EventCategory,
+  type EventItem,
   type LocalityAlert,
   type NewsArticle,
   type NewsCategory,
@@ -28,6 +35,7 @@ import {
 } from '../../shared';
 import { AdminNewsService } from './admin-news.service';
 import {
+  EVENT_CATEGORY_OPTIONS,
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_CATEGORY_OPTIONS,
   formatLocalityLabel,
@@ -49,6 +57,7 @@ import {
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
+    YouTubeIconComponent,
   ],
   template: `
     <div class="page-head">
@@ -168,6 +177,34 @@ import {
               </mat-form-field>
             }
           </div>
+
+          <div class="span-2" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+            <mat-checkbox [(ngModel)]="manualForm.alsoPublishEvent">
+              Also create Community Event
+            </mat-checkbox>
+            @if (manualForm.alsoPublishEvent) {
+              <mat-form-field appearance="outline" style="min-width: 190px;">
+                <mat-label>Event Category</mat-label>
+                <mat-select [(ngModel)]="manualForm.eventCategory">
+                  @for (ec of eventCategoryOptions; track ec.value) {
+                    <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline" style="min-width: 200px;">
+                <mat-label>Event Venue</mat-label>
+                <input matInput [(ngModel)]="manualForm.eventVenue" placeholder="e.g. Panaji, Goa" />
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Event Start Date</mat-label>
+                <input matInput type="date" [(ngModel)]="manualForm.eventStartDate" />
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Event Start Time</mat-label>
+                <input matInput type="time" [(ngModel)]="manualForm.eventStartTime" />
+              </mat-form-field>
+            }
+          </div>
         </div>
 
         <button
@@ -233,6 +270,9 @@ import {
                     <img [src]="art.publisherLogoUrl" alt="Logo" class="pub-logo" />
                   }
                   <strong>{{ art.publisherName }}</strong>
+                  @if (isYouTubeArticle(art)) {
+                    <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube</span>
+                  }
                   @if (art.publisherVerified) {
                     <span class="badge verified">Verified</span>
                   }
@@ -262,6 +302,15 @@ import {
                         @if (linkedAlert.expiresAt) {
                           (until {{ formatTime(linkedAlert.expiresAt) }})
                         }
+                      </span>
+                    }
+                  }
+                  @if (getEventForArticle(art.id); as linkedEvent) {
+                    @if (linkedEvent.status === 'cancelled') {
+                      <span class="badge withdrawn">Event Cancelled</span>
+                    } @else {
+                      <span class="badge verified">
+                        Event: {{ linkedEvent.category }} ({{ formatTime(linkedEvent.startAt) }})
                       </span>
                     }
                   }
@@ -437,6 +486,94 @@ import {
               </div>
             }
 
+            @if (eventingId === art.id) {
+              <div class="editor-box">
+                <h3 style="margin: 0 0 10px; font-size: 15px;">
+                  {{ getEventForArticle(art.id) ? 'Update Community Event from Published Story' : 'Create Event from Published Story' }}
+                </h3>
+                <div class="grid-form">
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Event Title (3-140 chars)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Event Description (5-2500 chars)</mat-label>
+                    <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Event Category</mat-label>
+                    <mat-select [(ngModel)]="eventDraft.category">
+                      @for (ec of eventCategoryOptions; track ec.value) {
+                        <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Target Goa Locality</mat-label>
+                    <mat-select [(ngModel)]="eventDraft.localityId">
+                      @for (loc of goaLocalities; track loc.id) {
+                        <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Venue / Location (2-200 chars)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Start Date *</mat-label>
+                    <input matInput type="date" [(ngModel)]="eventDraft.startDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>Start Time (default 09:00)</mat-label>
+                    <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>End Date (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="eventDraft.endDate" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline">
+                    <mat-label>End Time (optional)</mat-label>
+                    <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="span-2">
+                    <mat-label>Cover Image URL (optional)</mat-label>
+                    <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
+                  </mat-form-field>
+                </div>
+
+                <div class="btn-row">
+                  <button
+                    mat-flat-button
+                    color="primary"
+                    type="button"
+                    [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
+                    (click)="publishAsEvent(art)"
+                  >
+                    <mat-icon>event</mat-icon>
+                    Publish / Update Community Event
+                  </button>
+                  @if (isEventActive(art.id)) {
+                    <button mat-stroked-button type="button" [disabled]="busy" (click)="cancelLinkedEvent(art)">
+                      Cancel Event Now
+                    </button>
+                  }
+                  <button mat-button type="button" [disabled]="busy" (click)="eventingId = null">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            }
+
             <div class="card-actions">
               <button
                 mat-stroked-button
@@ -447,6 +584,16 @@ import {
               >
                 <mat-icon>notifications_active</mat-icon>
                 {{ getAlertForArticle(art.id)?.active ? 'Edit Advisory Alert' : 'Create Alert / Advisory' }}
+              </button>
+              <button
+                mat-stroked-button
+                color="primary"
+                type="button"
+                [disabled]="busy"
+                (click)="toggleEventPanel(art)"
+              >
+                <mat-icon>event</mat-icon>
+                {{ isEventActive(art.id) ? 'Edit Event' : 'Create Event' }}
               </button>
               @if (art.publishingStatus === 'published') {
                 <button mat-button type="button" [disabled]="busy" (click)="applyAction(art, 'unpublish', false)">
@@ -577,6 +724,10 @@ import {
       }
       .badge.verified { background: #dcfce7; color: #166534; }
       .badge.neutral { background: #f1f5f9; color: #334155; }
+      .badge.yt-badge {
+        display: inline-flex; align-items: center; gap: 4px;
+        background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;
+      }
       .badge.withdrawn { background: #fee2e2; color: #991b1b; }
       .status-published { background: #dcfce7; color: #166534; }
       .status-corrected { background: #dbeafe; color: #1e40af; }
@@ -603,6 +754,7 @@ export class PublishedNewsPageComponent implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly categoryOptions = NEWS_CATEGORY_OPTIONS;
+  readonly eventCategoryOptions = EVENT_CATEGORY_OPTIONS;
   readonly goaLocalities = GOA_ASSIGNABLE_LOCALITIES;
 
   loading = true;
@@ -615,6 +767,7 @@ export class PublishedNewsPageComponent implements OnInit {
   legacyPublicItems: NewsItem[] = [];
   publishers: Publisher[] = [];
   linkedAlerts: Record<string, LocalityAlert> = {};
+  linkedEvents: Record<string, EventItem> = {};
 
   searchText = '';
   statusFilter = 'ACTIVE';
@@ -642,6 +795,20 @@ export class PublishedNewsPageComponent implements OnInit {
     expiresTime: '',
   };
 
+  eventingId: string | null = null;
+  eventDraft = {
+    title: '',
+    description: '',
+    category: 'cultural' as EventCategory,
+    venue: '',
+    localityId: 'loc_in_ga',
+    startDate: '',
+    startTime: '09:00',
+    endDate: '',
+    endTime: '',
+    coverUrl: '',
+  };
+
   manualForm = {
     headline: '',
     excerpt: '',
@@ -655,6 +822,11 @@ export class PublishedNewsPageComponent implements OnInit {
     expiresTime: '',
     alsoPublishAlert: false,
     alertSeverity: 'advisory' as AlertSeverity,
+    alsoPublishEvent: false,
+    eventCategory: 'cultural' as EventCategory,
+    eventVenue: '',
+    eventStartDate: '',
+    eventStartTime: '09:00',
   };
 
   async ngOnInit(): Promise<void> {
@@ -665,16 +837,18 @@ export class PublishedNewsPageComponent implements OnInit {
     this.loading = true;
     this.cdr.detectChanges();
     try {
-      const [articles, publishers, legacy, alerts] = await Promise.all([
+      const [articles, publishers, legacy, alerts, events] = await Promise.all([
         this.newsService.fetchArticles(),
         this.newsService.fetchPublishers(),
         this.newsService.fetchLegacyPublicNews(),
         this.newsService.fetchPublisherLinkedAlerts().catch(() => ({} as Record<string, LocalityAlert>)),
+        this.newsService.fetchPublisherLinkedEvents().catch(() => ({} as Record<string, EventItem>)),
       ]);
       this.articles = articles;
       this.publishers = publishers;
       this.legacyPublicItems = legacy;
       this.linkedAlerts = alerts;
+      this.linkedEvents = events;
       this.applyFilter();
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed to load published news', 'Close', {
@@ -772,6 +946,15 @@ export class PublishedNewsPageComponent implements OnInit {
     return this.linkedAlerts[getDeterministicPublisherAlertId(articleId)] ?? null;
   }
 
+  getEventForArticle(articleId: string): EventItem | null {
+    return this.linkedEvents[getDeterministicPublisherEventId(articleId)] ?? null;
+  }
+
+  isEventActive(articleId: string): boolean {
+    const ev = this.getEventForArticle(articleId);
+    return Boolean(ev && ev.status !== 'cancelled');
+  }
+
   onManualPublisherChange(pubId: string): void {
     const pub = this.publishers.find((p) => p.id === pubId);
     if (!pub) return;
@@ -792,6 +975,7 @@ export class PublishedNewsPageComponent implements OnInit {
       return;
     }
     this.editingId = null;
+    this.eventingId = null;
     this.alertingId = art.id;
     const existingAlert = this.getAlertForArticle(art.id);
     const baseExpiry = existingAlert?.expiresAt ?? art.expiresAt ?? null;
@@ -860,6 +1044,100 @@ export class PublishedNewsPageComponent implements OnInit {
     }
   }
 
+  toggleEventPanel(art: NewsArticle): void {
+    if (this.eventingId === art.id) {
+      this.eventingId = null;
+      this.cdr.detectChanges();
+      return;
+    }
+    this.editingId = null;
+    this.alertingId = null;
+    this.eventingId = art.id;
+    const existingEvent = this.getEventForArticle(art.id);
+    const defaultStartMs = existingEvent?.startAt ?? Date.now() + 86_400_000;
+    const localityId = existingEvent?.localityId ?? art.localityIds?.[0] ?? 'loc_in_ga';
+    this.eventDraft = {
+      title: existingEvent?.title ?? art.title.slice(0, 140),
+      description: existingEvent?.description ?? (art.description || art.title),
+      category:
+        existingEvent?.category ??
+        inferEventCategoryFromText(`${art.title} ${art.description}`),
+      venue: existingEvent?.venue ?? formatLocalityLabel(localityId).replace(/\s*\([^)]+\)$/, ''),
+      localityId,
+      startDate: formatEpochToLocalDateInput(defaultStartMs),
+      startTime: formatEpochToLocalTimeInput(defaultStartMs) || '09:00',
+      endDate: formatEpochToLocalDateInput(existingEvent?.endAt ?? null),
+      endTime: formatEpochToLocalTimeInput(existingEvent?.endAt ?? null),
+      coverUrl: existingEvent?.coverUrl ?? art.thumbnailUrl ?? '',
+    };
+    this.cdr.detectChanges();
+  }
+
+  async publishAsEvent(art: NewsArticle): Promise<void> {
+    const startAt = resolveEventTimestampFromDate(
+      this.eventDraft.startDate,
+      this.eventDraft.startTime
+    );
+    if (!startAt) {
+      this.snack.open('Select a valid Start Date for the event.', 'Close', { duration: 3500 });
+      return;
+    }
+    const endAt = this.eventDraft.endDate
+      ? resolveEventTimestampFromDate(
+          this.eventDraft.endDate,
+          this.eventDraft.endTime || this.eventDraft.startTime,
+          18
+        )
+      : null;
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const res = await this.newsService.publishArticleAsEvent(art.id, {
+        title: this.eventDraft.title,
+        description: this.eventDraft.description,
+        category: this.eventDraft.category,
+        venue: this.eventDraft.venue,
+        localityId: this.eventDraft.localityId,
+        startAt,
+        endAt,
+        coverUrl: this.eventDraft.coverUrl.trim() || null,
+      });
+      this.linkedEvents = { ...this.linkedEvents, [res.event.id]: res.event };
+      this.articles = this.articles.map((item) =>
+        item.id === res.article.id ? res.article : item
+      );
+      this.applyFilter();
+      this.eventingId = null;
+      this.snack.open('Published to Events & Festivals.', 'OK', { duration: 3500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Event publish failed', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async cancelLinkedEvent(art: NewsArticle): Promise<void> {
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const cancelled = await this.newsService.cancelArticleEvent(art.id);
+      if (cancelled) {
+        this.linkedEvents = { ...this.linkedEvents, [cancelled.id]: cancelled };
+      }
+      this.snack.open('Event cancelled and removed from Upcoming Events.', 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Could not cancel event', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
   async applyAction(
     art: NewsArticle,
     action:
@@ -895,12 +1173,14 @@ export class PublishedNewsPageComponent implements OnInit {
       this.articles = this.articles.map((item) => (item.id === updated.id ? updated : item));
       this.applyFilter();
       this.editingId = null;
-      const [legacy, alerts] = await Promise.all([
+      const [legacy, alerts, events] = await Promise.all([
         this.newsService.fetchLegacyPublicNews().catch(() => this.legacyPublicItems),
         this.newsService.fetchPublisherLinkedAlerts().catch(() => this.linkedAlerts),
+        this.newsService.fetchPublisherLinkedEvents().catch(() => this.linkedEvents),
       ]);
       this.legacyPublicItems = legacy;
       this.linkedAlerts = alerts;
+      this.linkedEvents = events;
       this.snack.open(`Story updated (${action}).`, 'OK', { duration: 3000 });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Operation failed', 'Close', {
@@ -941,15 +1221,33 @@ export class PublishedNewsPageComponent implements OnInit {
               expiresAt,
             }
           : null,
+        alsoPublishEvent: this.manualForm.alsoPublishEvent
+          ? {
+              category: this.manualForm.eventCategory,
+              venue: this.manualForm.eventVenue,
+              startAt:
+                resolveEventTimestampFromDate(
+                  this.manualForm.eventStartDate,
+                  this.manualForm.eventStartTime
+                ) ?? Date.now() + 86_400_000,
+              endAt: expiresAt,
+            }
+          : null,
       });
+      const publishedAlert = this.manualForm.alsoPublishAlert;
+      const publishedEvent = this.manualForm.alsoPublishEvent;
       this.manualForm.headline = '';
       this.manualForm.excerpt = '';
       this.manualForm.expiresDate = '';
       this.manualForm.expiresTime = '';
       this.manualForm.alsoPublishAlert = false;
+      this.manualForm.alsoPublishEvent = false;
+      this.manualForm.eventVenue = '';
+      this.manualForm.eventStartDate = '';
       this.showManualForm = false;
+      const extraMsg = [publishedAlert ? 'Alert' : '', publishedEvent ? 'Event' : ''].filter(Boolean).join(' & ');
       this.snack.open(
-        this.manualForm.alsoPublishAlert ? 'Story & Advisory Alert published.' : 'Manual story published.',
+        extraMsg ? `Story & ${extraMsg} published.` : 'Manual story published.',
         'OK',
         { duration: 3000 }
       );
@@ -991,6 +1289,13 @@ export class PublishedNewsPageComponent implements OnInit {
 
   openUrl(url: string): void {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  isYouTubeArticle(art: Pick<NewsArticle, 'originalUrl' | 'canonicalUrl'>): boolean {
+    return isYouTubeSourceRecord({
+      originalUrl: art.originalUrl,
+      canonicalUrl: art.canonicalUrl,
+    });
   }
 
   formatLocalities(ids: string[] | undefined): string {

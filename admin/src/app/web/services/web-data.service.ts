@@ -57,6 +57,7 @@ export interface WebPost {
   authorSnapshot?: { displayName?: string; avatarUrl?: string | null };
   type?: string;
   body: string;
+  externalUrl?: string | null;
   media?: Array<{ url?: string; thumbnailUrl?: string; type?: string }>;
   localityId: string;
   localityAncestors?: string[];

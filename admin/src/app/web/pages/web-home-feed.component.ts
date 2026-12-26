@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   EventCoverPlaceholderComponent,
+  YouTubeIconComponent,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   isExpiredTimestamp,
@@ -26,7 +27,14 @@ import {
 @Component({
   selector: 'app-web-home-feed',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, EventCoverPlaceholderComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    MatIconModule,
+    EventCoverPlaceholderComponent,
+    YouTubeIconComponent,
+  ],
   template: `
     <div class="home-grid">
       <div class="feed-wrap">
@@ -110,18 +118,27 @@ import {
                     <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
                     @if (isYouTubeNews(item)) {
                       <span class="yt-play-badge">
-                        <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
-                        <span>Video</span>
+                        <app-youtube-icon [size]="14" />
+                        <span>YouTube</span>
                       </span>
                     }
                   </div>
                 }
                 <div class="news-body">
-                  <span class="badge">{{ isYouTubeNews(item) ? 'YouTube Video' : formatCategory(item.category) }}</span>
+                  @if (isYouTubeNews(item)) {
+                    <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube Video</span>
+                  } @else {
+                    <span class="badge">{{ formatCategory(item.category) }}</span>
+                  }
                   <div class="news-headline">{{ item.headline }}</div>
-                  <div class="meta">
-                    {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
-                    {{ data.formatRelativeTime(item.sourcePublishedAt) }}
+                  <div class="meta yt-meta-row">
+                    @if (isYouTubeNews(item)) {
+                      <app-youtube-icon [size]="12" />
+                    }
+                    <span>
+                      {{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }} ·
+                      {{ data.formatRelativeTime(item.sourcePublishedAt) }}
+                    </span>
                   </div>
                 </div>
               </a>
@@ -153,6 +170,9 @@ import {
                   {{ post.localitySnapshot?.name || 'Goa' }} · {{ data.formatRelativeTime(post.createdAt) }}
                 </div>
               </div>
+              @if (isYouTubePost(post)) {
+                <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube</span>
+              }
               @if (post.categoryTag) {
                 <span class="badge">{{ formatCategory(post.categoryTag) }}</span>
               }
@@ -167,8 +187,13 @@ import {
                 <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
                 @if (post.media[0].type === 'video') {
                   <span class="yt-play-badge">
-                    <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
-                    <span>Watch Video</span>
+                    @if (isYouTubePost(post)) {
+                      <app-youtube-icon [size]="14" />
+                      <span>YouTube Video</span>
+                    } @else {
+                      <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
+                      <span>Watch Video</span>
+                    }
                   </span>
                 }
               </div>
@@ -316,6 +341,8 @@ import {
       .news-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
       .news-headline { font-size: 14px; font-weight: 600; line-height: 1.3; }
       .badge { align-self: flex-start; background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
+      .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .yt-meta-row { display: inline-flex; align-items: center; gap: 5px; }
       .meta { font-size: 12px; color: var(--gc-text-secondary); }
       .post-card { display: flex; flex-direction: column; gap: 10px; }
       .post-head { display: flex; align-items: center; gap: 10px; }
@@ -406,6 +433,7 @@ export class WebHomeFeedComponent implements OnInit {
             item.excerpt && item.excerpt !== item.headline
               ? `${item.headline}\n\n${item.excerpt}`
               : item.headline,
+          externalUrl: item.sourceUrl ?? null,
           media: mediaUrl ? [{ url: mediaUrl, type: ytId ? 'video' : 'image' }] : [],
           localityId: item.localityId || 'loc_in_ga',
           localitySnapshot: item.localitySnapshot,
@@ -636,6 +664,10 @@ export class WebHomeFeedComponent implements OnInit {
 
   isYouTubeNews(item: WebNewsItem): boolean {
     return Boolean(extractYouTubeVideoId(item.sourceUrl));
+  }
+
+  isYouTubePost(post: WebPost): boolean {
+    return Boolean(extractYouTubeVideoId(post.externalUrl)) || Boolean(post.media?.some((m) => m.type === 'video'));
   }
 
   newsThumb(item: WebNewsItem): string | null {

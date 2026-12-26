@@ -21,6 +21,7 @@ export * from './components/BusinessAndEventCards';
 export * from './components/ProfileHeader';
 export * from './components/CachedImage';
 export * from './components/CategoryImage';
+export * from './components/YouTubeIcon';
 export * from './categoryImageFallback';
 export * from './hooks/composerLayoutHelpers';
 export * from './hooks/useSafeComposerLayout';

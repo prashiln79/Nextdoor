@@ -7,7 +7,7 @@ import {
   MoreHorizontal,
   Share2,
 } from 'lucide-react-native';
-import { formatRelativeTime, type Post } from "../../shared";
+import { extractYouTubeVideoId, formatRelativeTime, type Post } from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import {
@@ -18,6 +18,7 @@ import { CategoryImage } from './CategoryImage';
 import { StatusPill } from './CategoryChip';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
+import { YouTubeIcon } from './YouTubeIcon';
 
 export interface SocialPostCardProps {
   post: Post;
@@ -63,6 +64,9 @@ export function SocialPostCard({
 
   const isOfficialOrAnnouncement = post.type === 'announcement';
   const showVerifiedResident = post.authorSnapshot.badges.verifiedResident;
+  const isYouTube = Boolean(
+    post.externalLinks?.some((link) => Boolean(extractYouTubeVideoId(link)))
+  );
 
   return (
     <Pressable
@@ -129,12 +133,18 @@ export function SocialPostCard({
       </View>
 
       {/* Optional sync/type/category badges */}
-      {(syncState || post.categoryTag || post.type === 'question' || isOfficialOrAnnouncement) ? (
+      {(syncState || isYouTube || post.categoryTag || post.type === 'question' || isOfficialOrAnnouncement) ? (
         <View style={[styles.tagRow, { marginTop: spacing.sm }]}>
           {syncState === 'pending' ? (
             <StatusPill label="Pending sync (offline)" tone="warning" />
           ) : syncState === 'failed' ? (
             <StatusPill label="Sync failed" tone="error" />
+          ) : null}
+          {isYouTube ? (
+            <View style={styles.youtubeBadge}>
+              <YouTubeIcon size={13} />
+              <Text style={[typography.caption, styles.youtubeBadgeText]}>YouTube</Text>
+            </View>
           ) : null}
           {post.type === 'question' ? (
             <StatusPill label="Question" tone="brand" />
@@ -222,6 +232,7 @@ export function SocialPostCard({
                 16 / 9
               )}
               recyclingKey={post.media[0].mediaId || post.id}
+              isYouTube={isYouTube}
               onPressPlay={() => (onPressMedia ? onPressMedia(0) : onPressCard?.())}
             />
           </View>
@@ -455,5 +466,20 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  youtubeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  youtubeBadgeText: {
+    color: '#B91C1C',
+    fontWeight: '700',
   },
 });

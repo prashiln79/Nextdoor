@@ -17,7 +17,9 @@ import {
   GOA_LOCALITIES_SEED,
   PUBLISHER_TRUST_LEVELS,
   PUBLISHING_MODES,
+  YouTubeIconComponent,
   isYouTubeFeedUrl,
+  isYouTubeSourceRecord,
   type NewsArticle,
   type LocalityLevel,
   type Publisher,
@@ -61,6 +63,7 @@ import {
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
+    YouTubeIconComponent,
   ],
   template: `
     <div class="page-head">
@@ -91,7 +94,7 @@ import {
           type="button"
           (click)="youtubeOpen = !youtubeOpen; wizardOpen = false; selectedPublisher = null"
         >
-          <mat-icon style="color: #dc2626;">smart_display</mat-icon>
+          <app-youtube-icon [size]="18" />
           {{ youtubeOpen ? 'Close YouTube Form' : 'Add YouTube Channel' }}
         </button>
         <button
@@ -445,11 +448,15 @@ import {
                   >
                     <div class="row-between">
                       <div>
-                        <span class="pill">{{ src.sourceType }}</span>
+                        @if (isYouTubeSource(src)) {
+                          <span class="pill yt-pill"><app-youtube-icon [size]="13" /> YouTube RSS</span>
+                        } @else {
+                          <span class="pill">{{ src.sourceType }}</span>
+                        }
                         <span
                           class="pill"
                           [class.warn]="src.contentClassification === 'podcast_audio'"
-                          [class.ok]="src.contentClassification === 'news_article'"
+                          [class.ok]="src.contentClassification === 'news_article' || src.contentClassification === 'video'"
                         >
                           {{ src.contentClassification }}
                         </span>
@@ -849,6 +856,11 @@ import {
                         <strong>{{ pub.name }}</strong>
                         <div class="muted">
                           <span class="pill">{{ publisherTypeLabel(pub.type) }}</span>
+                          @if (hasYouTubeSource(pub.id)) {
+                            <span class="pill yt-pill" title="YouTube channel source connected">
+                              <app-youtube-icon [size]="12" /> YouTube
+                            </span>
+                          }
                           {{ (pub.supportedContentTypes ?? ['news']).join(', ') }}
                         </div>
                         <div class="muted">
@@ -885,7 +897,14 @@ import {
                       <div class="ok-text">Auto-publish ON</div>
                     }
                   </td>
-                  <td>{{ sourceCountFor(pub.id) }}</td>
+                  <td>
+                    <span>{{ sourceCountFor(pub.id) }}</span>
+                    @if (hasYouTubeSource(pub.id)) {
+                      <span class="pill yt-pill" style="margin-left: 6px;" title="YouTube channel source connected">
+                        <app-youtube-icon [size]="12" /> {{ youtubeSourceCountFor(pub.id) }} YT
+                      </span>
+                    }
+                  </td>
                   <td class="muted">{{ formatTime(pub.lastSuccessfulSyncAt) }}</td>
                   <td>{{ importedCountFor(pub) }} / {{ publishedCountFor(pub) }}</td>
                   <td>
@@ -1094,7 +1113,15 @@ import {
           @for (source of sourcesFor(sp.id); track source.id) {
             <div class="row-item row-between">
               <div class="flex-1">
-                <strong>{{ source.title }}</strong>
+                <strong class="yt-inline">
+                  @if (isYouTubeSource(source)) {
+                    <app-youtube-icon [size]="15" />
+                  }
+                  <span>{{ source.title }}</span>
+                </strong>
+                @if (isYouTubeSource(source)) {
+                  <span class="pill yt-pill"><app-youtube-icon [size]="12" /> YouTube RSS</span>
+                }
                 <span class="pill">{{ (source.contentTypes ?? ['news']).join(', ') }}</span>
                 <span class="pill">{{ source.verificationStatus ?? 'pending' }}</span>
                 <div class="muted"><a [href]="source.feedUrl" target="_blank" rel="noopener noreferrer">{{ source.feedUrl }}</a> · {{ source.isActive ? 'Active' : 'Inactive' }}</div>
@@ -1220,9 +1247,11 @@ import {
       .pub-cell { display: flex; align-items: center; gap: 10px; }
       .pub-logo { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
       .pub-avatar { width: 34px; height: 34px; border-radius: 8px; background: var(--gc-primary-light); color: var(--gc-primary-dark); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
-      .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; }
+      .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; vertical-align: middle; }
       .pill.ok { background: var(--gc-primary-light); color: var(--gc-primary-dark); }
       .pill.warn { background: #fff3e0; color: #a15500; }
+      .pill.yt-pill { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .yt-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
       .muted { font-size: 12px; color: var(--gc-text-secondary); }
       .sample-row { display: flex; gap: 12px; align-items: flex-start; }
       .sample-thumb { width: 96px; height: 64px; object-fit: cover; border-radius: 8px; }
@@ -1559,6 +1588,22 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
 
   sourcesFor(pubId: string): PublisherSource[] {
     return this.sources.filter((source) => source.publisherId === pubId);
+  }
+
+  isYouTubeSource(source: {
+    feedUrl?: string | null;
+    sourceUrl?: string | null;
+    contentClassification?: string | null;
+  }): boolean {
+    return isYouTubeSourceRecord(source);
+  }
+
+  hasYouTubeSource(pubId: string): boolean {
+    return this.youtubeSourceCountFor(pubId) > 0;
+  }
+
+  youtubeSourceCountFor(pubId: string): number {
+    return this.sources.filter((s) => s.publisherId === pubId && this.isYouTubeSource(s)).length;
   }
 
   async deleteConnectedSource(source: PublisherSource): Promise<void> {
@@ -2157,7 +2202,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
               contentClassification: tested.contentClassification,
               title: tested.feedTitle || `${item.name} Feed`,
               description: tested.feedDescription || item.description,
-              syncFrequencyMinutes: 30,
+              syncFrequencyMinutes: 1440,
               autoSyncEnabled: tested.contentClassification !== 'podcast_audio',
               isActive: tested.contentClassification !== 'podcast_audio',
               discoveryStatus: 'confirmed',
