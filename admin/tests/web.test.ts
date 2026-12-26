@@ -23,6 +23,8 @@ import {
   buildLocalFavDedupeKeys,
   buildMarketplaceDedupeKeys,
   buildSeededMarketplaceListingLocal,
+  detectGoaLocalitiesLocal,
+  detectNewsCategoryLocal,
   findDuplicateMatch,
 } from '../src/app/core/services/admin-firestore-helpers';
 import {
@@ -548,4 +550,78 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     'existing'
   );
   console.log('PASS 10: Initial Content Seeding JSON duplicate prevention verified across all 3 modes');
+
+  // ── PASS 11: Auto-Detect Localities & Categories benchmarks + Worker parity ──
+  const prudentLoc = detectGoaLocalitiesLocal({
+    title: 'Tennisball Cricket Tournament | Antruz Patrakar Sangh | Ponda | Live | Prudent | 251226',
+    description:
+      'PRUDENT MEDIA GOA | Most Popular Goa News Channel Check out latest news on Goa, Politics, Business, Cricket, Technology, Automobile, Lifestyle & Health and Travel. #Goa_news_channel #konkani_news #prudent #goa #sankhali #tourism #goatourism',
+  });
+  assert.equal(prudentLoc.primary.id, 'loc_in_ga_sg_ponda_ponda_town');
+  assert.ok(!prudentLoc.localityIds.includes('loc_in_ga_ng_bicholim_sanquelim'));
+
+  assert.equal(
+    detectNewsCategoryLocal({
+      title: 'Tennisball Cricket Tournament | Antruz Patrakar Sangh | Ponda | Live | Prudent | 251226',
+      description:
+        'PRUDENT MEDIA GOA | Most Popular Goa News Channel Check out latest news on Goa, Politics, Business, Cricket, Technology, Automobile, Lifestyle & Health and Travel. #Goa_news_channel #konkani_news #prudent #goa #sankhali #tourism #goatourism',
+    }).categoryId,
+    'sports'
+  );
+
+  // Landmarks, datelines, and extended GOA_LOCALITIES_SEED villages (e.g., Nadora)
+  assert.equal(
+    detectGoaLocalitiesLocal({
+      title: 'GMC doctors perform rare surgery in emergency ward',
+      description: 'Health team commended.',
+    }).primary.id,
+    'loc_in_ga_ng_tiswadi_bambolim'
+  );
+  assert.equal(
+    detectGoaLocalitiesLocal({
+      title: 'Panchayat water pipeline work begins',
+      description: 'MARGAO: Ward councillors reviewed the supply schedule.',
+    }).primary.id,
+    'loc_in_ga_sg_salcete_margao'
+  );
+  assert.equal(
+    detectGoaLocalitiesLocal({
+      title: 'Nadora gram sabha approves culvert repair',
+      description: 'Residents in Bardez village discussed monsoon readiness.',
+    }).primary.id,
+    'loc_in_ga_ng_bardez_nadora'
+  );
+
+  // Negative guards: out-of-state Nerul & unrelated word "Broad"
+  assert.equal(
+    detectGoaLocalitiesLocal({
+      title: 'Nerul Metro station escalator repaired in Navi Mumbai',
+      description: 'Commuters faced brief delays.',
+    }).primary.id,
+    'loc_in_ga'
+  );
+  assert.equal(
+    detectNewsCategoryLocal({
+      title: 'General community notice issued for weekend schedule',
+      description: 'Routine update.',
+      categoryRaw: 'Broad updates',
+    }).categoryId,
+    'goa_news'
+  );
+
+  // Worker <-> Admin exact file parity check for newsAutoDetect.ts
+  const adminDetectPath = path.resolve(
+    process.cwd(),
+    'src/app/shared/utils/newsAutoDetect.ts'
+  );
+  const workerDetectPath = path.resolve(
+    process.cwd(),
+    '../worker/src/lib/newsAutoDetect.ts'
+  );
+  assert.equal(
+    fs.readFileSync(adminDetectPath, 'utf8'),
+    fs.readFileSync(workerDetectPath, 'utf8'),
+    'admin/src/app/shared/utils/newsAutoDetect.ts must match worker/src/lib/newsAutoDetect.ts'
+  );
+  console.log('PASS 11: Auto-Detect Localities & Categories benchmarks + Worker parity verified');
 }

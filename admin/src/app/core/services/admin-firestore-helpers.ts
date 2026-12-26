@@ -12,11 +12,15 @@ import type { FirebaseService } from '../firebase/firebase.service';
 import {
   BUSINESS_CATEGORIES,
   GOA_LOCALITIES_SEED,
+  GOA_LOCALITY_MATCHERS,
+  GOA_STATE_LOC,
   MARKETPLACE_CATEGORIES,
   MARKETPLACE_CONDITIONS,
   MARKETPLACE_CONTACT_PREFERENCES,
   buildLocalitySnapshot,
   computeDefaultListingExpiry,
+  detectGoaLocalities,
+  detectNewsCategory,
   hasCmsPermission,
   resolveCanonicalLocalityId,
   resolveEffectiveCmsRole,
@@ -27,6 +31,7 @@ import {
   type CmsPermission,
   type CmsRole,
   type CmsWorkflowState,
+  type GoaLocalityHint,
   type MarketplaceCategory,
   type MarketplaceCondition,
   type MarketplaceContactPreference,
@@ -41,10 +46,7 @@ import {
 export { hasCmsPermission };
 import {
   DEFAULT_PUBLISHING_SETTINGS,
-  GOA_LOCALITY_MATCHERS,
-  GOA_STATE_LOC,
   SENSITIVE_ESCALATION_KEYWORDS,
-  type GoaLocalityHint,
 } from './cms-seed-constants';
 
 export interface StaffActorContext {
@@ -309,22 +311,44 @@ export interface DetectedGoaLocalitiesLocalResult {
   matchedNames: string[];
 }
 
-function escapeRegexLiteralLocal(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const AMBIGUOUS_SEED_TOKENS = new Set([
+  'goa',
+  'cola',
+  'bali',
+  'onda',
+  'querim',
+  'surla',
+  'nerul',
+  'vela',
+  'verem',
+]);
 
-function extractUrlSlugTextLocal(rawUrl: string | null | undefined): string {
-  if (!rawUrl || !rawUrl.trim()) return '';
-  try {
-    const parsed = new URL(rawUrl.trim());
-    return decodeURIComponent(parsed.pathname)
-      .replace(/[-/_+.]+/g, ' ')
-      .toLowerCase()
-      .trim();
-  } catch {
-    return rawUrl.replace(/[-/_+.]+/g, ' ').toLowerCase();
-  }
-}
+const CURATED_LOCALITY_IDS = new Set(GOA_LOCALITY_MATCHERS.map((m) => m.id));
+
+const SEED_EXTRA_LOCALITY_HINTS: readonly GoaLocalityHint[] = GOA_LOCALITIES_SEED.filter(
+  (node) =>
+    node.id !== GOA_STATE_LOC.id &&
+    !CURATED_LOCALITY_IDS.has(node.id) &&
+    (node.level === 'city_village' || node.level === 'ward' || node.level === 'taluka')
+)
+  .map((node): GoaLocalityHint | null => {
+    const rawParts = node.name
+      .split(/[()/]+/)
+      .map((p) => p.trim().toLowerCase())
+      .filter((p) => p.length >= 4 && !AMBIGUOUS_SEED_TOKENS.has(p));
+    const keywords = Array.from(new Set(rawParts));
+    if (keywords.length === 0) return null;
+    const level: GoaLocalityHint['level'] =
+      node.level === 'ward' || node.level === 'taluka' ? node.level : 'city_village';
+    return {
+      id: node.id,
+      name: node.name,
+      level,
+      ancestors: [...node.ancestors],
+      keywords,
+    };
+  })
+  .filter((hint): hint is GoaLocalityHint => hint !== null);
 
 export function detectGoaLocalitiesLocal(params: {
   title: string;
@@ -336,141 +360,10 @@ export function detectGoaLocalitiesLocal(params: {
   customAliases?: ReadonlyArray<{ locationId: string; alias: string }>;
   maxLocalities?: number;
 }): DetectedGoaLocalitiesLocalResult {
-  const titleText = (params.title || '').toLowerCase();
-  const descText = (params.description || '').toLowerCase();
-  const tagsText = [params.keywordsRaw ?? '', params.categoryRaw ?? '']
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  const urlSlugText = extractUrlSlugTextLocal(params.url);
-
-  const scores = new Map<
-    string,
-    { loc: GoaLocalityHint; score: number; matchedKeywords: Set<string>; order: number }
-  >();
-  let orderCounter = 0;
-
-  const recordMatch = (loc: GoaLocalityHint, kw: string, re: RegExp) => {
-    let score = 0;
-    if (titleText && re.test(titleText)) score += 10;
-    if (tagsText && re.test(tagsText)) score += 7;
-    if (descText && re.test(descText)) score += 5;
-    if (urlSlugText && re.test(urlSlugText)) score += 4;
-    if (score === 0) return;
-
-    const bonus =
-      loc.level === 'ward'
-        ? 4
-        : loc.level === 'city_village'
-          ? 3
-          : loc.level === 'taluka'
-            ? 2
-            : 1;
-    score += bonus;
-    const existing = scores.get(loc.id);
-    if (existing) {
-      existing.score += score;
-      existing.matchedKeywords.add(kw);
-    } else {
-      scores.set(loc.id, {
-        loc,
-        score,
-        matchedKeywords: new Set([kw]),
-        order: orderCounter++,
-      });
-    }
-  };
-
-  for (const loc of GOA_LOCALITY_MATCHERS) {
-    for (const kw of loc.keywords) {
-      const re = new RegExp(`\\b${escapeRegexLiteralLocal(kw)}\\b`, 'i');
-      recordMatch(loc, kw, re);
-    }
-  }
-
-  if (Array.isArray(params.customAliases) && params.customAliases.length > 0) {
-    for (const item of params.customAliases) {
-      const alias = (item.alias ?? '').trim().toLowerCase();
-      if (alias.length < 3 || alias === 'goa') continue;
-      const loc = GOA_LOCALITY_MATCHERS.find((m) => m.id === item.locationId);
-      if (!loc || loc.id === GOA_STATE_LOC.id) continue;
-      const re = new RegExp(`\\b${escapeRegexLiteralLocal(alias)}\\b`, 'i');
-      recordMatch(loc, alias, re);
-    }
-  }
-
-  let ranked = Array.from(scores.values());
-  const specificEntries = ranked.filter(
-    (entry) => entry.loc.level === 'city_village' || entry.loc.level === 'ward'
-  );
-  if (specificEntries.length > 0) {
-    const coveredAncestors = new Set<string>();
-    for (const spec of specificEntries) {
-      for (const ancId of spec.loc.ancestors) {
-        if (ancId !== spec.loc.id) coveredAncestors.add(ancId);
-      }
-    }
-    ranked = ranked.filter(
-      (entry) =>
-        !(
-          (entry.loc.level === 'district' || entry.loc.level === 'taluka') &&
-          coveredAncestors.has(entry.loc.id)
-        )
-    );
-  }
-
-  const specificAllowed = (params.allowedLocalities ?? []).filter(
-    (id) => id !== GOA_STATE_LOC.id
-  );
-  if (specificAllowed.length > 0) {
-    const allowedSet = new Set(specificAllowed);
-    const scoped = ranked.filter(
-      (entry) =>
-        allowedSet.has(entry.loc.id) ||
-        entry.loc.ancestors.some((ancId) => allowedSet.has(ancId))
-    );
-    if (scoped.length > 0) {
-      ranked = scoped;
-    } else if (specificAllowed.length === 1) {
-      const exact = GOA_LOCALITY_MATCHERS.find((m) => m.id === specificAllowed[0]);
-      if (exact) {
-        return {
-          primary: exact,
-          localityIds: [exact.id],
-          matchedKeywords: [],
-          matchedNames: [exact.name],
-        };
-      }
-    }
-  }
-
-  if (ranked.length === 0) {
-    return {
-      primary: GOA_STATE_LOC,
-      localityIds: [GOA_STATE_LOC.id],
-      matchedKeywords: [],
-      matchedNames: [GOA_STATE_LOC.name],
-    };
-  }
-
-  ranked.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return a.order - b.order;
+  return detectGoaLocalities({
+    ...params,
+    extraLocalityHints: SEED_EXTRA_LOCALITY_HINTS,
   });
-
-  const cap = Math.max(1, Math.min(10, params.maxLocalities ?? 5));
-  const selected = ranked.slice(0, cap);
-  const kwSet = new Set<string>();
-  for (const item of selected) {
-    for (const kw of item.matchedKeywords) kwSet.add(kw);
-  }
-
-  return {
-    primary: selected[0]!.loc,
-    localityIds: selected.map((s) => s.loc.id),
-    matchedKeywords: [...kwSet],
-    matchedNames: selected.map((s) => s.loc.name),
-  };
 }
 
 export function matchConservativeGoaLocalityLocal(params: {
@@ -481,132 +374,6 @@ export function matchConservativeGoaLocalityLocal(params: {
   return detectGoaLocalitiesLocal(params).primary;
 }
 
-const ADMIN_NEWS_CATEGORY_RULES: ReadonlyArray<{
-  categoryId: NewsCategory;
-  categoryLabel: string;
-  keywords: readonly string[];
-}> = [
-  {
-    categoryId: 'government',
-    categoryLabel: 'Politics & Govt',
-    keywords: [
-      'politics', 'political', 'chief minister', 'minister', 'mla', 'mp',
-      'assembly', 'cabinet', 'election', 'bjp', 'congress', 'aap', 'mgp', 'rgp',
-      'panchayat', 'municipality', 'municipal', 'govt', 'government', 'circular',
-      'notification', 'ordinance', 'high court', 'governor', 'collector', 'budget',
-    ],
-  },
-  {
-    categoryId: 'roads',
-    categoryLabel: 'Roads & Transport',
-    keywords: [
-      'road', 'roads', 'highway', 'nh-66', 'nh66', 'nh-4a', 'traffic', 'bridge',
-      'flyover', 'bypass', 'junction', 'pothole', 'accident', 'bus', 'kadamba',
-      'ktcl', 'ferry', 'roro', 'railway', 'konkan railway', 'airport', 'mopa',
-      'dabolim', 'taxi', 'transport',
-    ],
-  },
-  {
-    categoryId: 'infrastructure',
-    categoryLabel: 'Infrastructure',
-    keywords: [
-      'electricity', 'power', 'feeder', 'transformer', 'substation', 'outage',
-      'water supply', 'pipeline', 'pwd', 'wrd', 'sewage', 'drainage', 'stormwater',
-      'garbage', 'waste', 'smart city', 'streetlight', 'telecom', 'infrastructure',
-    ],
-  },
-  {
-    categoryId: 'education',
-    categoryLabel: 'Education',
-    keywords: [
-      'education', 'school', 'college', 'university', 'goa university', 'gbshse',
-      'ssc', 'hssc', 'exam', 'exams', 'student', 'students', 'teacher', 'teachers',
-      'scholarship', 'admission', 'neet', 'jee', 'iit', 'nit', 'campus',
-    ],
-  },
-  {
-    categoryId: 'food',
-    categoryLabel: 'Food & Dining',
-    keywords: [
-      'food', 'foodie', 'dining', 'dine', 'restaurant', 'restaurants', 'cafe', 'cafes',
-      'bakery', 'cuisine', 'culinary', 'chef', 'recipe', 'recipes', 'thali',
-      'fish curry', 'seafood', 'street food', 'xacuti', 'vindaloo', 'sorpotel',
-      'bebinca', 'cafreal', 'ros omelette', 'poi', 'sannas', 'brunch', 'breakfast',
-      'lunch', 'dinner', 'biryani', 'tiffin', 'eatery', 'eateries',
-    ],
-  },
-  {
-    categoryId: 'tourism',
-    categoryLabel: 'Tourism',
-    keywords: [
-      'tourism', 'tourist', 'tourists', 'travel', 'traveller', 'travellers', 'traveler', 'travelers',
-      'beach', 'beaches', 'shack', 'shacks', 'hotel', 'hotels', 'resort', 'resorts',
-      'cruise', 'cruises', 'charter', 'charters', 'chartered', 'heritage', 'fort', 'forts',
-      'waterfall', 'waterfalls', 'dudhsagar', 'hospitality', 'homestay', 'homestays',
-      'lifeguard', 'lifeguards', 'gtdc', 'drishti', 'visitor', 'visitors',
-      'sightseeing', 'vacation', 'holiday', 'holidaymakers', 'nightlife', 'casino', 'casinos',
-      'water sports', 'watersports', 'parasailing', 'scuba', 'yacht', 'boating',
-      'villa', 'villas', 'guest house', 'guesthouse', 'airbnb', 'ecotourism', 'eco-tourism',
-      'agrotourism', 'agro-tourism', 'hinterland', 'occupancy', 'footfall', 'aguada', 'chapora',
-      'spice plantation',
-    ],
-  },
-  {
-    categoryId: 'environment',
-    categoryLabel: 'Environment',
-    keywords: [
-      'environment', 'forest', 'wildlife', 'tiger', 'sanctuary', 'crz', 'coastal',
-      'pollution', 'mining', 'river', 'mandovi', 'zuari', 'mhadei', 'mahadayi',
-      'flood', 'cyclone', 'rain', 'rainfall', 'imd', 'monsoon', 'landslide', 'climate',
-    ],
-  },
-  {
-    categoryId: 'business',
-    categoryLabel: 'Business',
-    keywords: [
-      'business', 'economy', 'industry', 'industrial', 'idc', 'startup', 'it park',
-      'investment', 'bank', 'gst', 'tax', 'market', 'price', 'fuel', 'petrol',
-      'diesel', 'export', 'pharma', 'revenue', 'trade',
-    ],
-  },
-  {
-    categoryId: 'agriculture',
-    categoryLabel: 'Agriculture',
-    keywords: [
-      'agriculture', 'farmer', 'farmers', 'farming', 'paddy', 'rice', 'cashew',
-      'coconut', 'feni', 'horticulture', 'crop', 'crops', 'irrigation', 'dairy',
-      'fisheries', 'fish production', 'trawler', 'fishermen',
-    ],
-  },
-  {
-    categoryId: 'sports',
-    categoryLabel: 'Sports',
-    keywords: [
-      'sports', 'football', 'soccer', 'isl', 'fc goa', 'churchill', 'dempo',
-      'cricket', 'hockey', 'badminton', 'athletics', 'marathon', 'tournament',
-      'championship', 'medal', 'stadium', 'fatorda',
-    ],
-  },
-  {
-    categoryId: 'events',
-    categoryLabel: 'Events',
-    keywords: [
-      'festival', 'carnival', 'shigmo', 'shigmotsav', 'sao joao', 'chavoth',
-      'ganesh chaturthi', 'zatra', 'feast', 'iffi', 'film festival', 'concert',
-      'exhibition', 'cultural', 'event', 'events',
-    ],
-  },
-  {
-    categoryId: 'local_news',
-    categoryLabel: 'Local News',
-    keywords: [
-      'crime', 'police', 'arrest', 'arrested', 'theft', 'robbery', 'murder',
-      'assault', 'fire', 'rescue', 'hospital', 'opd', 'ward', 'gram sabha',
-      'civic', 'local', 'raid', 'seized',
-    ],
-  },
-];
-
 export function detectNewsCategoryLocal(params: {
   title: string;
   description: string;
@@ -614,117 +381,7 @@ export function detectNewsCategoryLocal(params: {
   categoryRaw?: string | null;
   keywordsRaw?: string | null;
 }): { categoryId: NewsCategory; categoryLabel: string; matchedKeywords: string[] } {
-  const titleText = (params.title || '').toLowerCase();
-  const descText = (params.description || '').toLowerCase();
-  const tagsText = [params.keywordsRaw ?? '', params.categoryRaw ?? '']
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  const urlSlugText = extractUrlSlugTextLocal(params.url);
-
-  const scores = new Map<
-    NewsCategory,
-    { label: string; score: number; matchedKeywords: Set<string>; order: number }
-  >();
-  let orderCounter = 0;
-
-  const rawLower = (params.categoryRaw ?? '').trim().toLowerCase();
-  if (rawLower) {
-    let explicitCategory: { categoryId: NewsCategory; categoryLabel: string } | null = null;
-    if (
-      rawLower.includes('food') ||
-      rawLower.includes('dining') ||
-      rawLower.includes('cuisine') ||
-      rawLower.includes('restaurant') ||
-      rawLower.includes('culinary')
-    ) {
-      explicitCategory = { categoryId: 'food', categoryLabel: 'Food & Dining' };
-    } else if (
-      rawLower.includes('tour') ||
-      rawLower.includes('travel') ||
-      rawLower.includes('hospitality') ||
-      rawLower.includes('vacation')
-    ) {
-      explicitCategory = { categoryId: 'tourism', categoryLabel: 'Tourism' };
-    } else if (rawLower.includes('politic') || rawLower.includes('govt') || rawLower.includes('government')) {
-      explicitCategory = { categoryId: 'government', categoryLabel: 'Politics & Govt' };
-    } else if (rawLower.includes('road') || rawLower.includes('traffic') || rawLower.includes('transport')) {
-      explicitCategory = { categoryId: 'roads', categoryLabel: 'Roads & Transport' };
-    } else if (rawLower.includes('infra')) {
-      explicitCategory = { categoryId: 'infrastructure', categoryLabel: 'Infrastructure' };
-    } else if (rawLower.includes('edu') || rawLower.includes('school') || rawLower.includes('college')) {
-      explicitCategory = { categoryId: 'education', categoryLabel: 'Education' };
-    } else if (rawLower.includes('weather') || rawLower.includes('rain') || rawLower.includes('env') || rawLower.includes('forest')) {
-      explicitCategory = { categoryId: 'environment', categoryLabel: 'Environment' };
-    } else if (rawLower.includes('busi') || rawLower.includes('econ')) {
-      explicitCategory = { categoryId: 'business', categoryLabel: 'Business' };
-    } else if (rawLower.includes('agri') || rawLower.includes('farm')) {
-      explicitCategory = { categoryId: 'agriculture', categoryLabel: 'Agriculture' };
-    } else if (rawLower.includes('sport') || rawLower.includes('football') || rawLower.includes('cricket')) {
-      explicitCategory = { categoryId: 'sports', categoryLabel: 'Sports' };
-    } else if (rawLower.includes('event') || rawLower.includes('entertain') || rawLower.includes('fest')) {
-      explicitCategory = { categoryId: 'events', categoryLabel: 'Events' };
-    } else if (rawLower.includes('crime') || rawLower.includes('local') || rawLower.includes('city')) {
-      explicitCategory = { categoryId: 'local_news', categoryLabel: 'Local News' };
-    }
-    if (explicitCategory) {
-      scores.set(explicitCategory.categoryId, {
-        label: explicitCategory.categoryLabel,
-        score: 12,
-        matchedKeywords: new Set([rawLower]),
-        order: orderCounter++,
-      });
-    }
-  }
-
-  for (const rule of ADMIN_NEWS_CATEGORY_RULES) {
-    let score = 0;
-    const matched = new Set<string>();
-    for (const kw of rule.keywords) {
-      const re = new RegExp(`\\b${escapeRegexLiteralLocal(kw)}\\b`, 'i');
-      let hit = false;
-      if (titleText && re.test(titleText)) {
-        score += 10;
-        hit = true;
-      }
-      if (tagsText && re.test(tagsText)) {
-        score += 7;
-        hit = true;
-      }
-      if (descText && re.test(descText)) {
-        score += 5;
-        hit = true;
-      }
-      if (urlSlugText && re.test(urlSlugText)) {
-        score += 4;
-        hit = true;
-      }
-      if (hit) matched.add(kw);
-    }
-    if (score > 0) {
-      scores.set(rule.categoryId, {
-        label: rule.categoryLabel,
-        score,
-        matchedKeywords: matched,
-        order: orderCounter++,
-      });
-    }
-  }
-
-  if (scores.size === 0) {
-    return { categoryId: 'goa_news', categoryLabel: 'Goa News', matchedKeywords: [] };
-  }
-
-  const ranked = Array.from(scores.entries()).sort((a, b) => {
-    if (b[1].score !== a[1].score) return b[1].score - a[1].score;
-    return a[1].order - b[1].order;
-  });
-  const [bestId, best] = ranked[0]!;
-  return {
-    categoryId: bestId,
-    categoryLabel: best.label,
-    matchedKeywords: [...best.matchedKeywords],
-  };
+  return detectNewsCategory(params);
 }
 
 export function requiresSensitiveEscalationLocal(text: string): {
