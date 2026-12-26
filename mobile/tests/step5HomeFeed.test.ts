@@ -326,16 +326,27 @@ const altinhoSnap = buildLocalitySnapshot(altinho, byId);
     ...makeNews('pub_news_1', 'herald_goa', 9600),
     categoryLabel: 'News',
   };
+  const tourismCrossLocality = {
+    ...makeNews('pub_tourism_1', 'goa_tourism', 9700),
+    category: 'tourism' as const,
+    categoryLabel: 'Tourism',
+    localityId: 'loc_in_ga_ng_bardez_calangute',
+    localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_bardez', 'loc_in_ga_ng_bardez_calangute'],
+  };
+  const manualTourismNoLabel = {
+    ...makeNews('manual_tourism_1', 'editorial', 9800),
+    category: 'tourism' as const,
+  };
   const homeCmsPosts = mapCmsNewsItemsToFeedPosts({
-    newsItems: [cmsGuide, purePublisherNews],
+    newsItems: [cmsGuide, purePublisherNews, tourismCrossLocality, manualTourismNoLabel],
     existingPostIds: new Set<string>(),
     filter: 'for_you',
-    activeLocalityId: 'loc_in_ga',
-    activeAncestors: ['loc_in', 'loc_in_ga'],
+    activeLocalityId: 'loc_in_ga_sg_ponda_ponda_town',
+    activeAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_sg', 'loc_in_ga_sg_ponda', 'loc_in_ga_sg_ponda_ponda_town'],
   });
   assert.deepEqual(
     homeCmsPosts.map((p) => p.id),
-    ['cms_guide_1']
+    ['manual_tourism_1', 'pub_tourism_1', 'cms_guide_1']
   );
   console.log('PASS 6: Multi-publisher news interleaving & CMS Home feed parity verified');
 }

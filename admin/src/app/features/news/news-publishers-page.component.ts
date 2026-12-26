@@ -1884,7 +1884,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
           contactEmail: null,
           contactPhone: null,
           type: 'podcast_media_creator',
-          allowedCategories: ['goa_news', 'local_news', 'events', 'tourism', 'sports', 'education', 'business', 'environment'],
+          allowedCategories: ['goa_news', 'local_news', 'events', 'tourism', 'food', 'sports', 'education', 'business', 'environment'],
           allowedLocalities: ['loc_in_ga'],
           languages: ['en', 'kok'],
           supportedContentTypes: ['video', 'news'],

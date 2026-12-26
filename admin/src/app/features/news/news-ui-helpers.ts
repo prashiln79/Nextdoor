@@ -101,6 +101,7 @@ export const NEWS_CATEGORY_OPTIONS: Array<{ value: NewsCategory; label: string }
   { value: 'roads', label: 'Roads & Transport' },
   { value: 'education', label: 'Education' },
   { value: 'tourism', label: 'Tourism' },
+  { value: 'food', label: 'Food & Dining' },
   { value: 'environment', label: 'Environment & Weather' },
   { value: 'business', label: 'Business' },
   { value: 'agriculture', label: 'Agriculture' },
@@ -119,6 +120,7 @@ export const NEWS_ONBOARDING_CATEGORIES: Array<{ value: NewsCategory; label: str
   { value: 'environment', label: 'Weather & Environment' },
   { value: 'roads', label: 'Roads & Transport' },
   { value: 'tourism', label: 'Tourism' },
+  { value: 'food', label: 'Food & Dining' },
   { value: 'infrastructure', label: 'Infrastructure' },
   { value: 'agriculture', label: 'Agriculture' },
 ];

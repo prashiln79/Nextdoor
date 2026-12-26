@@ -105,6 +105,23 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
   });
   assert.equal(groupPostWithoutId.success, false, 'Group post must require groupId');
 
+  const validFoodNews = createNewsSchema.safeParse({
+    headline: 'Best Goan Fish Curry Thali spots in Panaji',
+    excerpt: 'Exploring authentic seafood thalis and local dining in the capital.',
+    category: 'food',
+    label: 'verified_news',
+    sourceType: 'publisher',
+    publisherId: 'pub_1',
+    sourceName: 'Goa Food Creators',
+    sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    thumbnailUrl: null,
+    localityId: 'loc_in_ga_ng_tiswadi_panaji',
+    localityAncestors: ['loc_in', 'loc_in_ga', 'loc_in_ga_ng', 'loc_in_ga_ng_tiswadi', 'loc_in_ga_ng_tiswadi_panaji'],
+    localitySnapshot: { id: 'loc_in_ga_ng_tiswadi_panaji', name: 'Panaji', level: 'city_village' },
+    sourcePublishedAt: Date.now(),
+  });
+  assert.equal(validFoodNews.success, true, 'Food category must be accepted by createNewsSchema');
+
   const validPub = createPublisherSchema.safeParse({
     name: 'Konkan Local Press',
     websiteUrl: 'https://news.example.com',
