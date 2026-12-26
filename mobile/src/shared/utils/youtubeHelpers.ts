@@ -141,8 +141,34 @@ export function buildYouTubeWatchUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${videoId}`;
 }
 
-export function buildYouTubeEmbedUrl(videoId: string): string {
-  return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`;
+export function resolveYouTubeWatchUrl(urlOrId: string | null | undefined): string | null {
+  const ytId = extractYouTubeVideoId(urlOrId);
+  if (ytId) {
+    return buildYouTubeWatchUrl(ytId);
+  }
+  const raw = String(urlOrId ?? '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildYouTubeEmbedUrl(
+  videoId: string,
+  options?: { autoplay?: boolean }
+): string {
+  const params = new URLSearchParams({
+    rel: '0',
+    playsinline: '1',
+    modestbranding: '1',
+  });
+  if (options?.autoplay) {
+    params.set('autoplay', '1');
+  }
+  return `https://www.youtube.com/embed/${videoId}?${params.toString()}`;
 }
 
 export function isYouTubeSourceRecord(

@@ -30,7 +30,9 @@ import {
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
   buildYouTubeChannelFeedUrl,
+  buildYouTubeEmbedUrl,
   extractYouTubeVideoId,
+  resolveYouTubeWatchUrl,
   getBusinessBrandTheme,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
@@ -387,6 +389,14 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(policeAgency.initials, 'GP');
 
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(
+    buildYouTubeEmbedUrl('dQw4w9WgXcQ'),
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&playsinline=1&modestbranding=1'
+  );
+  assert.equal(
+    resolveYouTubeWatchUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+  );
   assert.equal(
     buildYouTubeChannelFeedUrl('UC1234567890123456789012'),
     'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'
