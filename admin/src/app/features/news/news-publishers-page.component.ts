@@ -310,9 +310,38 @@ import {
             </div>
             @if (tr.errors.length > 0) {
               <div class="error-box">
+                @if (tr.httpStatus) {
+                  <div>
+                    <strong>
+                      {{ tr.failureCategory === 'temporary' ? 'Temporary Upstream Failure' : 'Permanent Feed Error' }}
+                      (HTTP {{ tr.httpStatus }})
+                    </strong>
+                    @if (tr.channelIdValid) {
+                      <span> · Channel ID is valid</span>
+                    }
+                    @if (tr.responseTimeMs !== null && tr.responseTimeMs !== undefined) {
+                      <span> · {{ tr.responseTimeMs }}ms</span>
+                    }
+                    @if (tr.retryAttempts) {
+                      <span> · {{ tr.retryAttempts }} retry attempt(s)</span>
+                    }
+                  </div>
+                }
                 @for (e of tr.errors; track e) {
                   <div>{{ e }}</div>
                 }
+                <div style="margin-top: 8px;">
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    [disabled]="ytTesting || !ytChannelInput.trim()"
+                    (click)="testYouTubeChannel()"
+                  >
+                    <mat-icon>refresh</mat-icon>
+                    Retry Validation
+                  </button>
+                </div>
               </div>
             }
             @for (sample of tr.samples.slice(0, 4); track sample.originalUrl) {
@@ -562,6 +591,18 @@ import {
                     @for (e of testResult.errors; track e) {
                       <div>{{ e }}</div>
                     }
+                    <div style="margin-top: 8px;">
+                      <button
+                        mat-stroked-button
+                        color="primary"
+                        type="button"
+                        [disabled]="testingSource"
+                        (click)="runTestSelectedSource()"
+                      >
+                        <mat-icon>refresh</mat-icon>
+                        Retry Validation
+                      </button>
+                    </div>
                   </div>
                 }
                 @for (w of testResult.warnings; track w) {
@@ -1814,7 +1855,13 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
           sourceType: 'atom',
         }));
       if (!tested.validStructure || !tested.feedUrl) {
-        throw new Error(tested.errors[0] || 'Could not validate YouTube RSS feed.');
+        this.ytTestResult = tested;
+        this.snack.open(
+          tested.errors[0] || 'Could not validate YouTube RSS feed. Source was not activated — click Retry Validation.',
+          'Close',
+          { duration: 5500 }
+        );
+        return;
       }
 
       let publisherId = this.ytTargetPublisherId;

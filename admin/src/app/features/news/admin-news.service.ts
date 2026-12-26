@@ -93,6 +93,7 @@ export interface FeedSampleArticleDto {
   matchedCategoryKeywords?: string[];
   articleSource: string;
   isAudioEnclosure: boolean;
+  ytVideoId?: string | null;
   parseWarnings: string[];
 }
 
@@ -105,6 +106,12 @@ export interface SourceTestResponse {
   feedDescription: string;
   robotsAllowed: boolean;
   validStructure: boolean;
+  failureCategory?: 'none' | 'temporary' | 'permanent';
+  httpStatus?: number | null;
+  responseTimeMs?: number | null;
+  retryAttempts?: number;
+  retryable?: boolean;
+  channelIdValid?: boolean;
   errors: string[];
   warnings: string[];
   samples: FeedSampleArticleDto[];
@@ -932,6 +939,8 @@ export class AdminNewsService {
     autoSyncEnabled: boolean;
     isActive: boolean;
     discoveryStatus: PublisherSource['discoveryStatus'];
+    lastError?: string | null;
+    articleSampleCount?: number;
     adapterConfig?: PublisherSourceAdapterConfig;
   }): Promise<PublisherSource> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
@@ -983,6 +992,9 @@ export class AdminNewsService {
     const hash = await sha256HexBrowser(`${publisherId}::${feedUrl}`);
     const id = `src_${hash.slice(0, 18)}`;
 
+    const discoveryStatus = input.discoveryStatus ?? 'confirmed';
+    const isValidated = discoveryStatus === 'confirmed';
+
     const doc: PublisherSource = {
       id,
       publisherId,
@@ -996,9 +1008,9 @@ export class AdminNewsService {
       verificationEvidenceUrl: null,
       title: (input.title || feedUrl).trim().slice(0, 160),
       description: (input.description || '').trim().slice(0, 500),
-      discoveryStatus: input.discoveryStatus ?? 'confirmed',
-      isActive: Boolean(input.isActive ?? true),
-      autoSyncEnabled: syncableSource && Boolean(input.autoSyncEnabled ?? true),
+      discoveryStatus,
+      isActive: isValidated && Boolean(input.isActive ?? true),
+      autoSyncEnabled: isValidated && syncableSource && Boolean(input.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.round(
         Math.min(43200, Math.max(5, Number(input.syncFrequencyMinutes ?? 1440)))
       ),
@@ -1008,10 +1020,10 @@ export class AdminNewsService {
       lastAttemptedSyncAt: null,
       lastSuccessfulSyncAt: null,
       nextSyncAt: now,
-      consecutiveFailures: 0,
+      consecutiveFailures: isValidated ? 0 : 1,
       backoffUntil: null,
-      lastError: null,
-      articleSampleCount: 0,
+      lastError: input.lastError ? input.lastError.slice(0, 500) : null,
+      articleSampleCount: Math.max(0, Math.floor(input.articleSampleCount ?? 0)),
       createdAt: now,
       updatedAt: now,
     };
@@ -1077,6 +1089,9 @@ export class AdminNewsService {
       verificationEvidenceUrl?: string | null;
       discoveryStatus?: PublisherSource['discoveryStatus'];
       lastTestedAt?: number | null;
+      lastError?: string | null;
+      consecutiveFailures?: number;
+      articleSampleCount?: number;
       isActive?: boolean;
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
@@ -1182,6 +1197,15 @@ export class AdminNewsService {
             ? existingAdapter
             : undefined;
 
+    const nextDiscoveryStatus = patch.discoveryStatus ?? source.discoveryStatus;
+    const isConfirmed = nextDiscoveryStatus === 'confirmed';
+    const nextIsActive = isConfirmed
+      ? typeof patch.isActive === 'boolean'
+        ? patch.isActive
+        : source.isActive
+      : false;
+    const finalAutoSync = isConfirmed ? nextAutoSync : false;
+
     const now = Date.now();
     const updated: PublisherSource = {
       ...baseSource,
@@ -1196,13 +1220,22 @@ export class AdminNewsService {
         ? { verificationStatus: patch.verificationStatus }
         : {}),
       ...(nextEvidenceUrl !== undefined ? { verificationEvidenceUrl: nextEvidenceUrl } : {}),
-      ...(patch.discoveryStatus !== undefined ? { discoveryStatus: patch.discoveryStatus } : {}),
+      discoveryStatus: nextDiscoveryStatus,
       ...(patch.lastTestedAt !== undefined ? { lastTestedAt: patch.lastTestedAt } : {}),
+      ...(patch.lastError !== undefined
+        ? { lastError: patch.lastError ? patch.lastError.slice(0, 500) : null }
+        : {}),
+      ...(patch.consecutiveFailures !== undefined
+        ? { consecutiveFailures: Math.max(0, Math.floor(patch.consecutiveFailures)) }
+        : {}),
+      ...(patch.articleSampleCount !== undefined
+        ? { articleSampleCount: Math.max(0, Math.floor(patch.articleSampleCount)) }
+        : {}),
       title: nextTitle,
       description: nextDescription,
       updatedAt: now,
-      isActive: typeof patch.isActive === 'boolean' ? patch.isActive : source.isActive,
-      autoSyncEnabled: nextAutoSync,
+      isActive: nextIsActive,
+      autoSyncEnabled: finalAutoSync,
       syncFrequencyMinutes:
         typeof patch.syncFrequencyMinutes === 'number'
           ? Math.round(Math.min(43200, Math.max(5, patch.syncFrequencyMinutes)))
