@@ -1502,3 +1502,136 @@ export function buildSeededMarketplaceListingLocal(params: {
     updatedAt: now,
   };
 }
+
+export function normalizeSeedingText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeDedupeUrlValue(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const keepParams = Array.from(parsed.searchParams.entries())
+      .filter(([k]) => !/^utm_|^fbclid$|^gclid$/i.test(k))
+      .sort(([a], [b]) => a.localeCompare(b));
+    const search = keepParams.length > 0 ? `?${new URLSearchParams(keepParams).toString()}` : '';
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '';
+    return `${parsed.protocol.toLowerCase()}//${parsed.hostname.toLowerCase()}${pathname}${search}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+export function buildCmsContentDedupeKeys(item: {
+  id?: unknown;
+  title?: unknown;
+  contentType?: unknown;
+  primaryLocalityId?: unknown;
+  localityIds?: unknown;
+  sourceUrl?: unknown;
+}): string[] {
+  const keys: string[] = [];
+  if (typeof item.id === 'string' && item.id.trim().length >= 3) {
+    keys.push(`id:${item.id.trim()}`);
+  }
+  const titleKey = normalizeSeedingText(item.title);
+  const typeKey = String(item.contentType ?? 'local_guide').trim().toLowerCase();
+  const locs = new Set<string>();
+  if (typeof item.primaryLocalityId === 'string' && item.primaryLocalityId.trim()) {
+    locs.add(resolveCanonicalLocalityId(item.primaryLocalityId.trim()));
+  }
+  if (Array.isArray(item.localityIds)) {
+    for (const loc of item.localityIds) {
+      if (typeof loc === 'string' && loc.trim()) {
+        locs.add(resolveCanonicalLocalityId(loc.trim()));
+      }
+    }
+  }
+  if (locs.size === 0) locs.add('loc_in_ga');
+  if (titleKey) {
+    for (const loc of locs) {
+      keys.push(`cms:${typeKey}:${loc}:${titleKey}`);
+    }
+    const urlKey = normalizeDedupeUrlValue(item.sourceUrl);
+    if (urlKey) {
+      keys.push(`cmsurl:${typeKey}:${urlKey}:${titleKey}`);
+    }
+  }
+  return keys;
+}
+
+export function buildLocalFavDedupeKeys(item: {
+  id?: unknown;
+  name?: unknown;
+  localityId?: unknown;
+  contactPhone?: unknown;
+}): string[] {
+  const keys: string[] = [];
+  if (typeof item.id === 'string' && item.id.trim().length >= 3) {
+    keys.push(`id:${item.id.trim()}`);
+  }
+  const nameKey = normalizeSeedingText(item.name);
+  const locKey =
+    typeof item.localityId === 'string' && item.localityId.trim()
+      ? resolveCanonicalLocalityId(item.localityId.trim())
+      : 'loc_in_ga';
+  if (nameKey) {
+    keys.push(`biz:${locKey}:${nameKey}`);
+    const phoneDigits = String(item.contactPhone ?? '').replace(/\D+/g, '');
+    if (phoneDigits.length >= 6) {
+      keys.push(`bizphone:${nameKey}:${phoneDigits}`);
+    }
+  }
+  return keys;
+}
+
+export function buildMarketplaceDedupeKeys(item: {
+  id?: unknown;
+  title?: unknown;
+  localityId?: unknown;
+  priceInr?: unknown;
+  isFree?: unknown;
+  description?: unknown;
+}): string[] {
+  const keys: string[] = [];
+  if (typeof item.id === 'string' && item.id.trim().length >= 3) {
+    keys.push(`id:${item.id.trim()}`);
+  }
+  const titleKey = normalizeSeedingText(item.title);
+  const locKey =
+    typeof item.localityId === 'string' && item.localityId.trim()
+      ? resolveCanonicalLocalityId(item.localityId.trim())
+      : 'loc_in_ga';
+  const pricePart = item.isFree ? 'free' : String(Math.max(0, Math.round(Number(item.priceInr ?? 0))));
+  if (titleKey) {
+    keys.push(`mkt:${locKey}:${titleKey}:${pricePart}`);
+    const descKey = normalizeSeedingText(item.description);
+    if (descKey) {
+      keys.push(`mktdesc:${locKey}:${titleKey}:${descKey.slice(0, 140)}`);
+    }
+  }
+  return keys;
+}
+
+export function findDuplicateMatch(
+  keys: readonly string[],
+  existingKeyMap: ReadonlyMap<string, string>,
+  batchKeyMap: ReadonlyMap<string, string>
+): { source: 'existing' | 'batch'; matchedLabel: string } | null {
+  for (const key of keys) {
+    const existingLabel = existingKeyMap.get(key);
+    if (existingLabel) {
+      return { source: 'existing', matchedLabel: existingLabel };
+    }
+    const batchLabel = batchKeyMap.get(key);
+    if (batchLabel) {
+      return { source: 'batch', matchedLabel: batchLabel };
+    }
+  }
+  return null;
+}
