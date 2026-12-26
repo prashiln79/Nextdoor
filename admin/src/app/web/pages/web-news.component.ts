@@ -56,17 +56,37 @@ import {
         <div class="card skeleton"></div>
       } @else {
         @for (item of items(); track item.id) {
-          <article class="card news-row">
-            @if (resolvedThumb(item); as thumb) {
-              <a [routerLink]="['/news', item.id]" class="thumb-wrap">
-                <img [src]="thumb" [alt]="item.headline" loading="lazy" class="thumb" />
-                @if (youtubeVideoId(item)) {
+          <article class="card news-row" [class.playing-video-row]="isPlayingInline(item)">
+            @if (isPlayingInline(item) && inlineEmbedUrl(item); as embedUrl) {
+              <div class="yt-inline-wrap">
+                <iframe
+                  [src]="embedUrl"
+                  [title]="item.headline"
+                  class="yt-inline-iframe"
+                  referrerpolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowfullscreen
+                ></iframe>
+              </div>
+            } @else if (resolvedThumb(item); as thumb) {
+              @if (youtubeVideoId(item)) {
+                <button
+                  type="button"
+                  class="thumb-wrap thumb-btn"
+                  (click)="playInline(item, $event)"
+                  [attr.aria-label]="'Play YouTube video: ' + item.headline"
+                >
+                  <img [src]="thumb" [alt]="item.headline" loading="lazy" class="thumb" />
                   <span class="yt-play-overlay" aria-label="YouTube video">
                     <mat-icon>play_arrow</mat-icon>
                   </span>
                   <span class="yt-pill"><app-youtube-icon [size]="12" /> YouTube</span>
-                }
-              </a>
+                </button>
+              } @else {
+                <a [routerLink]="['/news', item.id]" class="thumb-wrap">
+                  <img [src]="thumb" [alt]="item.headline" loading="lazy" class="thumb" />
+                </a>
+              }
             }
             <div class="news-content">
               <div class="badge-row">
@@ -86,11 +106,19 @@ import {
               <a [routerLink]="['/news', item.id]" class="headline">{{ item.headline }}</a>
               <p class="excerpt">{{ item.excerpt }}</p>
               <div class="btn-row">
-                <a [routerLink]="['/news', item.id]" class="btn-outline">
-                  {{ youtubeVideoId(item) ? 'Watch video' : 'Read summary' }}
-                </a>
+                @if (youtubeVideoId(item)) {
+                  @if (!isPlayingInline(item)) {
+                    <button type="button" class="btn-primary" (click)="playInline(item, $event)">
+                      <mat-icon style="font-size: 16px; width: 16px; height: 16px;">play_arrow</mat-icon>
+                      Play inline
+                    </button>
+                  }
+                  <a [routerLink]="['/news', item.id]" class="btn-outline">Open video &amp; comments</a>
+                } @else {
+                  <a [routerLink]="['/news', item.id]" class="btn-outline">Read summary</a>
+                }
                 @if (item.sourceUrl) {
-                  <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer" class="btn-primary">
+                  <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer" [class]="youtubeVideoId(item) ? 'btn-outline' : 'btn-primary'">
                     {{ youtubeVideoId(item) ? 'Watch on YouTube ↗' : 'Original source ↗' }}
                   </a>
                 }
@@ -131,7 +159,11 @@ import {
       .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
       .chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
       .news-row { display: flex; gap: 14px; align-items: flex-start; }
+      .news-row.playing-video-row { flex-direction: column; }
       .thumb-wrap { position: relative; width: 160px; height: 112px; border-radius: 10px; overflow: hidden; flex-shrink: 0; display: block; }
+      .thumb-btn { padding: 0; border: none; background: #0f172a; cursor: pointer; text-align: left; }
+      .yt-inline-wrap { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #0f172a; }
+      .yt-inline-iframe { width: 100%; height: 100%; border: 0; display: block; }
       .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
       .yt-play-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 999px; background: rgba(17, 24, 39, 0.82); color: #fff; display: flex; align-items: center; justify-content: center; }
       .yt-pill { position: absolute; bottom: 6px; left: 6px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 8px; font-size: 10px; font-weight: 700; }
@@ -160,6 +192,7 @@ import {
 export class WebNewsComponent implements OnInit {
   readonly data = inject(WebDataService);
   private readonly route = inject(ActivatedRoute);
+  private readonly sanitizer = inject(DomSanitizer);
 
   readonly categories = NEWS_CATEGORIES;
   readonly category = signal('all');
@@ -167,6 +200,8 @@ export class WebNewsComponent implements OnInit {
   readonly loading = signal(true);
   readonly hasMore = signal(false);
   readonly loadingMore = signal(false);
+  readonly playingVideoIds = signal<Set<string>>(new Set());
+  private readonly inlineEmbedCache = new Map<string, SafeResourceUrl>();
   private newsCursor: WebNewsCursor | null = null;
   private initialized = false;
   private loadedLocalityId: string | null = null;
@@ -293,6 +328,34 @@ export class WebNewsComponent implements OnInit {
     return extractYouTubeVideoId(item.sourceUrl);
   }
 
+  isPlayingInline(item: WebNewsItem): boolean {
+    return this.playingVideoIds().has(item.id);
+  }
+
+  playInline(item: WebNewsItem, event?: Event): void {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const ytId = this.youtubeVideoId(item);
+    if (!ytId) return;
+    if (!this.inlineEmbedCache.has(item.id)) {
+      this.inlineEmbedCache.set(
+        item.id,
+        this.sanitizer.bypassSecurityTrustResourceUrl(
+          buildYouTubeEmbedUrl(ytId, { autoplay: true })
+        )
+      );
+    }
+    this.playingVideoIds.update((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
+  }
+
+  inlineEmbedUrl(item: WebNewsItem): SafeResourceUrl | null {
+    return this.inlineEmbedCache.get(item.id) ?? null;
+  }
+
   resolvedThumb(item: WebNewsItem): string | null {
     if (item.thumbnailUrl) return item.thumbnailUrl;
     const ytId = extractYouTubeVideoId(item.sourceUrl);
@@ -323,7 +386,8 @@ export class WebNewsComponent implements OnInit {
                 [src]="embedUrl"
                 [title]="item()!.headline"
                 class="yt-iframe"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowfullscreen
               ></iframe>
             </div>
@@ -345,7 +409,7 @@ export class WebNewsComponent implements OnInit {
             <p class="notice">
               {{
                 isYouTubeVideo()
-                  ? 'YouTube RSS video preview synced from the registered channel feed.'
+                  ? 'YouTube video synced via public channel RSS. If the channel owner restricted embedding, click "Watch on YouTube ↗" below.'
                   : 'Goa Connect displays publisher-attributed summaries only. Read the complete article at the original source.'
               }}
             </p>

@@ -4,6 +4,7 @@ import {
   Dimensions,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,9 +12,14 @@ import {
   View,
 } from 'react-native';
 import { Play, X } from 'lucide-react-native';
-import type { MediaAttachment } from '../../../shared';
+import {
+  buildYouTubeEmbedUrl,
+  extractYouTubeVideoId,
+  resolveYouTubeWatchUrl,
+  type MediaAttachment,
+} from '../../../shared';
 import { performanceTracker } from '../../../cache/performanceMetrics';
-import { AppButton, CachedImage, CategoryImage, useTheme } from '../../../design-system';
+import { AppButton, CategoryImage, YouTubeIcon, useTheme } from '../../../design-system';
 
 export interface MediaGalleryViewerProps {
   visible: boolean;
@@ -45,8 +51,9 @@ export function MediaGalleryViewer({
   }
 
   const handleOpenVideoStream = async (url: string) => {
+    const resolved = resolveYouTubeWatchUrl(url) ?? url;
     try {
-      await Linking.openURL(url);
+      await Linking.openURL(resolved);
     } catch {
       Alert.alert('Unable to play video', 'Could not open the video stream.');
     }
@@ -85,18 +92,37 @@ export function MediaGalleryViewer({
             >
               {item.type === 'video' ? (
                 <View style={styles.videoCard}>
-                  <CategoryImage
-                    uri={item.thumbUrl ?? item.url}
-                    category={category}
-                    contentFit="contain"
-                    style={styles.videoPoster}
-                    onLoadDurationMs={(ms) => performanceTracker.recordImageLoad(ms)}
-                  />
+                  {Platform.OS === 'web' && extractYouTubeVideoId(item.url) ? (
+                    <View style={styles.webFrameWrap}>
+                      {React.createElement('iframe', {
+                        src: buildYouTubeEmbedUrl(extractYouTubeVideoId(item.url)!, { autoplay: true }),
+                        title: 'YouTube Video',
+                        style: { width: '100%', height: '100%', border: 0 },
+                        referrerPolicy: 'strict-origin-when-cross-origin',
+                        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
+                        allowFullScreen: true,
+                      })}
+                    </View>
+                  ) : (
+                    <CategoryImage
+                      uri={item.thumbUrl ?? item.url}
+                      category={category}
+                      contentFit="contain"
+                      style={styles.videoPoster}
+                      onLoadDurationMs={(ms) => performanceTracker.recordImageLoad(ms)}
+                    />
+                  )}
                   <View style={{ marginTop: 16 }}>
                     <AppButton
-                      title="Stream Video"
+                      title={extractYouTubeVideoId(item.url) ? 'Watch on YouTube' : 'Stream Video'}
                       variant="primary"
-                      leftIcon={<Play size={16} color={colors.onPrimary} />}
+                      leftIcon={
+                        extractYouTubeVideoId(item.url) ? (
+                          <YouTubeIcon size={16} />
+                        ) : (
+                          <Play size={16} color={colors.onPrimary} />
+                        )
+                      }
                       onPress={() => void handleOpenVideoStream(item.url)}
                     />
                   </View>
@@ -158,5 +184,13 @@ const styles = StyleSheet.create({
   videoPoster: {
     width: '100%',
     height: 320,
+  },
+  webFrameWrap: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    maxHeight: 420,
+    backgroundColor: '#000000',
+    borderRadius: 12,
+    overflow: 'hidden',
   },
 });
