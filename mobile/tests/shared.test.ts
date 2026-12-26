@@ -4,6 +4,11 @@ import {
   FIRESTORE_NAMESPACE_PREFIX,
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
+  buildYouTubeChannelFeedUrl,
+  buildYouTubeEmbedUrl,
+  buildYouTubeThumbnailUrl,
+  extractYouTubeChannelIdFromInput,
+  extractYouTubeVideoId,
   createCitizenReportSchema,
   createNewsSchema,
   createPostSchema,
@@ -248,4 +253,36 @@ console.log('--- RUNNING @goa-connect/shared TESTS ---');
     assert.ok(allNames.has(place), `Missing required Goa place: ${place}`);
   }
   console.log('PASS 6: Comprehensive Goa 12-taluka locality coverage verified');
+}
+
+// 7. Verify YouTube Channel RSS & Video ID Helpers
+{
+  const cid = 'UC1234567890123456789012';
+  assert.equal(extractYouTubeChannelIdFromInput(cid), cid);
+  assert.equal(
+    extractYouTubeChannelIdFromInput(`https://www.youtube.com/channel/${cid}?sub_confirmation=1`),
+    cid
+  );
+  assert.equal(
+    extractYouTubeChannelIdFromInput(`https://www.youtube.com/feeds/videos.xml?channel_id=${cid}`),
+    cid
+  );
+  assert.equal(extractYouTubeChannelIdFromInput('https://www.youtube.com/@heraldgoa'), null);
+  assert.equal(
+    buildYouTubeChannelFeedUrl(cid),
+    `https://www.youtube.com/feeds/videos.xml?channel_id=${cid}`
+  );
+
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=12'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(
+    buildYouTubeEmbedUrl('dQw4w9WgXcQ'),
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0'
+  );
+  assert.equal(
+    buildYouTubeThumbnailUrl('dQw4w9WgXcQ'),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  );
+  console.log('PASS 7: YouTube Channel RSS & video ID helpers verified');
 }

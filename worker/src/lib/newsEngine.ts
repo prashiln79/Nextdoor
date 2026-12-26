@@ -197,12 +197,19 @@ export function isNewsOnlyPublisherSource(
 export function isSyncableNewsOrAlertSource(
   source: Pick<PublisherSourceRecord, 'contentClassification' | 'contentTypes'>
 ): boolean {
+  const isSyncableClass =
+    source.contentClassification === 'news_article' ||
+    source.contentClassification === 'video';
   return (
-    source.contentClassification === 'news_article' &&
+    isSyncableClass &&
     (!source.contentTypes ||
       source.contentTypes.length === 0 ||
       source.contentTypes.every(
-        (t) => t === 'news' || t === 'public_alert' || t === 'government_notice'
+        (t) =>
+          t === 'news' ||
+          t === 'video' ||
+          t === 'public_alert' ||
+          t === 'government_notice'
       ))
   );
 }

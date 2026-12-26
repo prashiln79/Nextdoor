@@ -7,9 +7,16 @@ import {
   MessageCircle,
   Share2,
 } from 'lucide-react-native';
-import { formatRelativeTime, type NewsItem, type NewsLabel } from "../../shared";
+import {
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
+  formatRelativeTime,
+  type NewsItem,
+  type NewsLabel,
+} from "../../shared";
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
+import { CachedVideoPoster } from './CachedImage';
 import { CategoryImage } from './CategoryImage';
 import { NewsGraphicCard } from './NewsGraphicCard';
 import { StatusPill, type StatusTone } from './CategoryChip';
@@ -53,7 +60,11 @@ export function NewsCard({
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const labelMeta = LABEL_CONFIG[article.label];
   const isCarousel = variant === 'carousel';
-  const imageUri = getHttpImageUri(article.thumbnailUrl);
+  const ytVideoId = extractYouTubeVideoId(article.sourceUrl);
+  const isYouTube = Boolean(ytVideoId);
+  const imageUri =
+    getHttpImageUri(article.thumbnailUrl) ??
+    (ytVideoId ? buildYouTubeThumbnailUrl(ytVideoId) : null);
   const imageKey = `${article.id}:${imageUri ?? ''}`;
   const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
   const hasImage = Boolean(imageUri) && failedImageKey !== imageKey;
@@ -99,7 +110,7 @@ export function NewsCard({
                 style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
                 numberOfLines={1}
               >
-                {article.categoryLabel || article.category.replace(/_/g, ' ')} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+                {isYouTube ? 'YouTube Video' : (article.categoryLabel || article.category.replace(/_/g, ' '))} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
               </Text>
             </View>
           </View>
@@ -117,8 +128,16 @@ export function NewsCard({
         </Text>
       </View>
 
-      {/* Edge-to-edge Thumbnail or Generated Broadcast Graphic */}
-      {hasImage ? (
+      {/* Edge-to-edge Video Poster, Thumbnail, or Generated Broadcast Graphic */}
+      {isYouTube ? (
+        <CachedVideoPoster
+          thumbnailUri={imageUri}
+          category={article.category}
+          aspectRatio={16 / 9}
+          recyclingKey={article.id}
+          onPressPlay={() => (onPressReadOriginal ?? onPressCard)?.()}
+        />
+      ) : hasImage ? (
         <CategoryImage
           uri={imageUri}
           category={article.category}
@@ -165,7 +184,7 @@ export function NewsCard({
             </Text>
             <View style={styles.readOriginalRight}>
               <Text style={[typography.label, { color: colors.primary, marginRight: 4 }]}>
-                Read article
+                {isYouTube ? 'Watch video' : 'Read article'}
               </Text>
               <ExternalLink size={13} color={colors.primary} />
             </View>
