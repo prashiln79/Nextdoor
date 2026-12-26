@@ -42,6 +42,7 @@ import {
   StatusPill,
   UserAvatar,
   VerificationBadge,
+  YouTubeIcon,
   useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
@@ -242,6 +243,26 @@ export function NewsDetailScreen(): React.JSX.Element {
           {/* Verification Label & Category */}
           <View style={styles.badgeRow}>
             <StatusPill label={labelMeta.title} tone={labelMeta.tone} />
+            {ytVideoId ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: 999,
+                  backgroundColor: '#FEF2F2',
+                  borderWidth: 1,
+                  borderColor: '#FECACA',
+                }}
+              >
+                <YouTubeIcon size={14} />
+                <Text style={[typography.caption, { color: '#B91C1C', fontWeight: '700' }]}>
+                  YouTube Video
+                </Text>
+              </View>
+            ) : null}
             <StatusPill label={NEWS_CATEGORY_LABELS[article.category]} tone="neutral" />
             <StatusPill label={article.localitySnapshot.name} tone="brand" />
           </View>
@@ -279,6 +300,7 @@ export function NewsDetailScreen(): React.JSX.Element {
               category={article.category}
               aspectRatio={16 / 9}
               recyclingKey={article.id}
+              isYouTube
               onPressPlay={handleOpenOriginal}
             />
           ) : article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim()) && !heroImageFailed ? (

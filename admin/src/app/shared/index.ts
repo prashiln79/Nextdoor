@@ -11,3 +11,4 @@ export * from './utils/youtubeHelpers';
 export * from './components/business-brand-logo.component';
 export * from './components/event-cover-placeholder.component';
 export * from './components/agency-placeholder-badge.component';
+export * from './components/youtube-icon.component';

@@ -26,16 +26,21 @@ import {
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
+  buildEventFromNewsInput,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
   buildYouTubeChannelFeedUrl,
   extractYouTubeVideoId,
   getBusinessBrandTheme,
   getDeterministicPublisherAlertId,
+  getDeterministicPublisherEventId,
   getEventPlaceholderTheme,
   getPublicAgencyPlaceholderTheme,
   inferAlertSeverityFromText,
+  inferEventCategoryFromText,
   isExpiredTimestamp,
+  isYouTubeSourceRecord,
+  resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
 } from '../src/app/shared';
 
@@ -386,5 +391,35 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     buildYouTubeChannelFeedUrl('UC1234567890123456789012'),
     'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'
   );
-  console.log('PASS 9: Famous brand, event, agency & YouTube RSS helpers verified');
+  assert.equal(
+    isYouTubeSourceRecord({
+      feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012',
+    }),
+    true
+  );
+  assert.equal(
+    isYouTubeSourceRecord({ feedUrl: 'https://digitalgoa.com/feed/', contentClassification: 'news_article' }),
+    false
+  );
+
+  const evtId = getDeterministicPublisherEventId('art-event-1');
+  assert.equal(evtId, 'pubevent_art-event-1');
+  assert.equal(inferEventCategoryFromText('Shigmo Festival Parade in Mapusa'), 'festivals');
+  const goaNode = GOA_LOCALITIES_SEED.find((l) => l.id === 'loc_in_ga')!;
+  const builtEv = buildEventFromNewsInput({
+    eventId: evtId,
+    title: 'Shigmo Festival Parade',
+    description: 'Traditional float parade through Mapusa market.',
+    category: 'festivals',
+    startAt: resolveEventTimestampFromDate('2026-12-30', '16:30')!,
+    venue: 'Mapusa, Goa',
+    localityNode: goaNode,
+    snapshot: buildLocalitySnapshot(goaNode, new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]))),
+    organizerId: 'staff_1',
+    organizerName: 'Digital Goa',
+  });
+  assert.equal(builtEv.id, evtId);
+  assert.equal(Object.keys(builtEv).length, 18);
+  assert.equal(builtEv.status, 'upcoming');
+  console.log('PASS 9: Famous brand, event, agency, News-to-Event & YouTube RSS helpers verified');
 }

@@ -15,9 +15,11 @@ import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
   REMOTE_CONFIG_DEFAULTS,
+  buildEventFromNewsInput,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
   getDeterministicPublisherAlertId,
+  getDeterministicPublisherEventId,
   isExpiredTimestamp,
   isValidCitizenReportTransition,
   normalizeGuestAccessConfig,
@@ -30,6 +32,7 @@ import {
   type CitizenReportStatusEvent,
   type ContentReport,
   type ContentReportStatus,
+  type EventCategory,
   type Locality,
   type LocalityAlert,
   type LocalityLevel,
@@ -512,6 +515,15 @@ export class AdminDataService {
       title?: string;
       body?: string;
     } | null;
+    alsoPublishEvent?: {
+      category: EventCategory;
+      startAt: number;
+      endAt?: number | null;
+      venue?: string;
+      coverUrl?: string | null;
+      title?: string;
+      description?: string;
+    } | null;
   }): Promise<NewsItem> {
     const now = Date.now();
     const uid = this.fb.auth.currentUser?.uid ?? 'admin';
@@ -571,6 +583,28 @@ export class AdminDataService {
       });
       batch.set(adminDoc(this.fb.db, 'localityAlerts', alertId), alert);
     }
+    if (input.alsoPublishEvent) {
+      const eventId = getDeterministicPublisherEventId(newsId);
+      const ev = buildEventFromNewsInput({
+        eventId,
+        title: input.alsoPublishEvent.title ?? item.headline,
+        description: input.alsoPublishEvent.description ?? item.excerpt,
+        category: input.alsoPublishEvent.category,
+        startAt: input.alsoPublishEvent.startAt,
+        endAt: input.alsoPublishEvent.endAt ?? null,
+        venue: input.alsoPublishEvent.venue?.trim() || node.name,
+        localityNode: node,
+        snapshot,
+        coverUrl:
+          input.alsoPublishEvent.coverUrl !== undefined
+            ? input.alsoPublishEvent.coverUrl
+            : item.thumbnailUrl ?? null,
+        organizerId: uid,
+        organizerName: item.sourceName,
+        nowMs: now,
+      });
+      batch.set(adminDoc(this.fb.db, 'events', eventId), ev);
+    }
     await batch.commit();
     await this.writeAuditLog('news_published', 'news', newsId, item.headline);
     if (input.alsoPublishAlert) {
@@ -578,6 +612,14 @@ export class AdminDataService {
         'locality_alert_published',
         'localityAlert',
         getDeterministicPublisherAlertId(newsId),
+        item.headline
+      );
+    }
+    if (input.alsoPublishEvent) {
+      await this.writeAuditLog(
+        'event_published',
+        'event',
+        getDeterministicPublisherEventId(newsId),
         item.headline
       );
     }
@@ -621,6 +663,11 @@ export class AdminDataService {
       const linkedAlertId = getDeterministicPublisherAlertId(news.id);
       await updateDoc(adminDoc(this.fb.db, 'localityAlerts', linkedAlertId), {
         active: false,
+      }).catch(() => undefined);
+      const linkedEventId = getDeterministicPublisherEventId(news.id);
+      await updateDoc(adminDoc(this.fb.db, 'events', linkedEventId), {
+        status: 'cancelled',
+        updatedAt: now,
       }).catch(() => undefined);
     }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());

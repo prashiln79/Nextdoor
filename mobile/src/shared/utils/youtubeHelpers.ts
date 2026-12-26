@@ -144,3 +144,23 @@ export function buildYouTubeWatchUrl(videoId: string): string {
 export function buildYouTubeEmbedUrl(videoId: string): string {
   return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`;
 }
+
+export function isYouTubeSourceRecord(
+  source: {
+    feedUrl?: string | null;
+    sourceUrl?: string | null;
+    originalUrl?: string | null;
+    canonicalUrl?: string | null;
+    contentClassification?: string | null;
+  } | null | undefined
+): boolean {
+  if (!source) return false;
+  if (source.contentClassification === 'video') return true;
+  if (isYouTubeFeedUrl(source.feedUrl)) return true;
+  if (isYouTubeSourceUrlOrInput(source.feedUrl) || isYouTubeSourceUrlOrInput(source.sourceUrl)) {
+    return true;
+  }
+  return Boolean(
+    extractYouTubeVideoId(source.originalUrl || source.canonicalUrl || source.sourceUrl)
+  );
+}
