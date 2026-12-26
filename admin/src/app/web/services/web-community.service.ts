@@ -20,6 +20,7 @@ import {
   MARKETPLACE_CONDITIONS,
   MARKETPLACE_CONTACT_PREFERENCES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
+  getPublicAgencyLocationAndDirections,
   buildLocalitySnapshot,
   canUserRecommendBusiness,
   computeDefaultListingExpiry,
@@ -84,6 +85,8 @@ export interface WebAgencyDirectoryItem {
   name: string;
   sourceType: string;
   websiteUrl: string;
+  officeAddress: string;
+  directionsUrl: string;
   description: string;
   localityIds: string[];
   categories: string[];
@@ -1123,16 +1126,21 @@ export class WebCommunityService {
   // ===================== PUBLIC AGENCIES =====================
 
   getVerifiedPublicAgencies(): WebAgencyDirectoryItem[] {
-    return VERIFIED_GOA_SOURCE_DIRECTORY.map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      sourceType: entry.sourceType,
-      websiteUrl: entry.websiteUrl,
-      description: entry.notes,
-      localityIds: [...entry.localityIds],
-      categories: [entry.sourceType],
-      verified: entry.verifiedLive,
-    }));
+    return VERIFIED_GOA_SOURCE_DIRECTORY.map((entry) => {
+      const location = getPublicAgencyLocationAndDirections(entry.id, entry.name);
+      return {
+        id: entry.id,
+        name: entry.name,
+        sourceType: entry.sourceType,
+        websiteUrl: entry.websiteUrl,
+        officeAddress: location.officeAddress,
+        directionsUrl: location.directionsUrl,
+        description: entry.notes,
+        localityIds: [...entry.localityIds],
+        categories: [entry.sourceType],
+        verified: entry.verifiedLive,
+      };
+    });
   }
 
   // ===================== ALERTS & CITIZEN REPORTS =====================

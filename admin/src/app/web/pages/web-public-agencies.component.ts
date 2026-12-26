@@ -67,16 +67,31 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
                 @if (agency.verified) { · Official Public Agency }
               </div>
               <p class="m-0 text-xs text-[var(--gc-text-secondary)] leading-relaxed">{{ agency.description }}</p>
-              <div class="mt-auto pt-3 border-t border-[#f1f3f1] flex items-center justify-between">
-                <a
-                  [href]="agency.websiteUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)] no-underline"
-                >
-                  Official portal ↗
-                </a>
-                <span class="text-[11px] text-[var(--gc-text-secondary)]">Verified Link</span>
+              <div class="flex items-start gap-1 text-[11px] text-[#374151]">
+                <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #0D6538; flex-shrink: 0; margin-top: 1px;">location_on</mat-icon>
+                <span>{{ agency.officeAddress }}</span>
+              </div>
+              <div class="mt-auto pt-3 border-t border-[#f1f3f1] flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <a
+                    [href]="agency.websiteUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)] no-underline"
+                  >
+                    Official portal ↗
+                  </a>
+                  <a
+                    [href]="agency.directionsUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold border border-[var(--gc-border)] bg-white text-[#1b241d] no-underline hover:bg-[#f6f8f6]"
+                  >
+                    <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #0D6538;">directions</mat-icon>
+                    <span>Directions ↗</span>
+                  </a>
+                </div>
+                <span class="text-[11px] text-[var(--gc-text-secondary)]">Verified</span>
               </div>
             </div>
           </article>
@@ -129,7 +144,7 @@ export class WebPublicAgenciesComponent implements OnInit {
     return this.agencies.filter((a) => {
       if (t !== 'all' && a.sourceType !== t) return false;
       if (q) {
-        const hay = `${a.name} ${a.description} ${a.categories.join(' ')}`.toLowerCase();
+        const hay = `${a.name} ${a.description} ${a.officeAddress} ${a.categories.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

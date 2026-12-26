@@ -41,6 +41,7 @@ import {
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   getEventPlaceholderTheme,
+  getPublicAgencyLocationAndDirections,
   getPublicAgencyPlaceholderTheme,
   inferAlertSeverityFromText,
   inferEventCategoryFromText,
@@ -391,6 +392,10 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const policeAgency = getPublicAgencyPlaceholderTheme('police', 'Goa Police Citizen Portal', 'src_goa_police');
   assert.equal(policeAgency.materialIcon, 'local_police');
   assert.equal(policeAgency.initials, 'GP');
+
+  const policeMap = getPublicAgencyLocationAndDirections('src_goa_police', 'Goa Police Citizen Portal');
+  assert.ok(policeMap.officeAddress.includes('Panaji'));
+  assert.ok(policeMap.directionsUrl.startsWith('https://www.google.com/maps/dir/?api=1&destination='));
 
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(
