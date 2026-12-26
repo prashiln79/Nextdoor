@@ -300,7 +300,11 @@ import {
           <div class="stack" style="margin-top: 12px;">
             <div class="row-between">
               <div>
-                <span class="pill ok">YouTube RSS</span>
+                @if (tr.contentClassification === 'video' || tr.channelIdValid) {
+                  <span class="pill yt-pill"><app-youtube-icon [size]="12" /> YouTube RSS</span>
+                } @else {
+                  <span class="pill warn">Not a YouTube Feed</span>
+                }
                 <span class="pill">{{ tr.contentClassification }}</span>
                 <strong>{{ tr.feedTitle || tr.feedUrl }}</strong>
                 <div class="muted">
@@ -1822,6 +1826,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       const tested = await this.newsService.testSourceConnection({
         feedUrl: raw,
         sourceType: 'atom',
+        youtubeMode: true,
       });
       this.ytTestResult = tested;
       if (this.ytTargetPublisherId === '__new__' && !this.ytNewPublisherName.trim() && tested.feedTitle) {
@@ -1853,6 +1858,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
         (await this.newsService.testSourceConnection({
           feedUrl: raw,
           sourceType: 'atom',
+          youtubeMode: true,
         }));
       if (!tested.validStructure || !tested.feedUrl) {
         this.ytTestResult = tested;

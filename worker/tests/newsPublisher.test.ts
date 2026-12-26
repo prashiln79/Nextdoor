@@ -1099,7 +1099,56 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.equal(permFail.failureCategory, 'permanent');
     assert.equal(permFail.retryable, false);
 
-    // 10d. Log URL sanitization strips query secrets but preserves channel_id
+    // 10d. Creator directory webpage with linked YouTube handle resolves cleanly in youtubeMode
+    const creatorPageFetcher: typeof fetch = async (input) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.includes('goatonight.com/creators/lesleyingoa')) {
+        return new Response(
+          '<html><body><a href="https://www.youtube.com/@lesleyingoa">YouTube</a></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      if (u.includes('youtube.com/@lesleyingoa')) {
+        return new Response(
+          '<html><head><link rel="canonical" href="https://www.youtube.com/channel/UCB_w3lZ21STJ4j8S6dtD80g"></head></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      if (u.includes('feeds/videos.xml?channel_id=UCB_w3lZ21STJ4j8S6dtD80g')) {
+        return new Response(validAtomXml, {
+          status: 200,
+          headers: { 'Content-Type': 'application/atom+xml' },
+        });
+      }
+      return new Response('<html><body>No youtube link here</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    };
+    const creatorResolved = await testExternalNewsSource({
+      feedUrl: 'https://goatonight.com/creators/lesleyingoa/?utm_source=chatgpt.com',
+      sourceType: 'atom',
+      youtubeMode: true,
+      fetcher: creatorPageFetcher,
+      sleepFn: instantSleep,
+    });
+    assert.equal(creatorResolved.validStructure, true);
+    assert.equal(
+      creatorResolved.feedUrl,
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UCB_w3lZ21STJ4j8S6dtD80g'
+    );
+    const nonYtPage = await testExternalNewsSource({
+      feedUrl: 'https://example.com/about-us',
+      sourceType: 'atom',
+      youtubeMode: true,
+      fetcher: creatorPageFetcher,
+      sleepFn: instantSleep,
+    });
+    assert.equal(nonYtPage.validStructure, false);
+    assert.equal(nonYtPage.failureCategory, 'permanent');
+    assert.match(nonYtPage.errors[0] ?? '', /No public YouTube channel/i);
+
+    // 10e. Log URL sanitization strips query secrets but preserves channel_id
     assert.equal(
       sanitizeUrlForLog('https://user:pass@www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg&token=secret123'),
       'https://www.youtube.com/feeds/videos.xml?channel_id=UCDZ_y9jl_j3niJQB8n4ZXvg&token=%5BREDACTED%5D'

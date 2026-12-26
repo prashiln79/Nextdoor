@@ -1097,6 +1097,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.newTestPreview = await this.newsService.testSourceConnection({
         feedUrl: this.newFeedUrl.trim(),
         sourceType: this.newSourceType,
+        youtubeMode: this.newSourcePreset === 'youtube_channel',
         adapterConfig: this.getNewAdapterConfig(),
       });
     } catch (err) {
@@ -1116,6 +1117,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         (await this.newsService.testSourceConnection({
           feedUrl: this.newFeedUrl.trim(),
           sourceType: this.newSourceType,
+          youtubeMode: this.newSourcePreset === 'youtube_channel',
           adapterConfig,
         }));
       const isYt =
