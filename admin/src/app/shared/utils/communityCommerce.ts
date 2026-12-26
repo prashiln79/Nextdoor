@@ -1597,3 +1597,105 @@ export function getPublicAgencyPlaceholderTheme(
   }
   return { initials, departmentLabel: 'Official Govt Portal', materialIcon: 'account_balance', ...AGENCY_GREEN_PALETTE };
 }
+
+export interface PublicAgencyLocationInfo {
+  officeAddress: string;
+  directionsUrl: string;
+}
+
+const PUBLIC_AGENCY_LOCATIONS: Record<string, { officeAddress: string; mapQuery: string }> = {
+  src_goa_gov_in: {
+    officeAddress: 'Secretariat, Alto Porvorim, Goa 403521',
+    mapQuery: 'Goa Secretariat Porvorim Goa 403521',
+  },
+  src_dip_goa: {
+    officeAddress: 'Udyog Bhavan, Panaji, Goa 403001',
+    mapQuery: 'Department of Information and Publicity Udyog Bhavan Panaji Goa',
+  },
+  src_north_goa_collectorate: {
+    officeAddress: 'Collectorate Building, Panaji, Goa 403001',
+    mapQuery: 'North Goa District Collectorate Panaji Goa',
+  },
+  src_south_goa_collectorate: {
+    officeAddress: 'Matanhy Saldanha Administrative Complex, Margao, Goa 403601',
+    mapQuery: 'South Goa District Collectorate Matanhy Saldanha Complex Margao Goa',
+  },
+  src_kushavati_district: {
+    officeAddress: 'Kushavati Administrative Office, Quepem, Goa 403705',
+    mapQuery: 'Quepem Administrative Complex South Goa 403705',
+  },
+  src_goa_police: {
+    officeAddress: 'Goa Police Headquarters, Panaji, Goa 403001',
+    mapQuery: 'Goa Police Headquarters Panaji Goa',
+  },
+  src_goa_electricity: {
+    officeAddress: 'Vidyut Bhavan, Panaji, Goa 403001',
+    mapQuery: 'Electricity Department Vidyut Bhavan Panaji Goa',
+  },
+  src_goa_pwd: {
+    officeAddress: 'PWD Head Office, Altinho, Panaji, Goa 403001',
+    mapQuery: 'Public Works Department Altinho Panaji Goa',
+  },
+  src_goa_wrd: {
+    officeAddress: 'Sinchai Bhavan, Alto Porvorim, Goa 403521',
+    mapQuery: 'Water Resources Department Sinchai Bhavan Porvorim Goa',
+  },
+  src_goa_tourism: {
+    officeAddress: 'Paryatan Bhavan, Patto, Panaji, Goa 403001',
+    mapQuery: 'Goa Tourism Paryatan Bhavan Patto Panaji Goa',
+  },
+  src_ceo_goa: {
+    officeAddress: 'Altinho, Panaji, Goa 403001',
+    mapQuery: 'Chief Electoral Officer Altinho Panaji Goa',
+  },
+  src_gomantak_times: {
+    officeAddress: 'St. Inez, Panaji, Goa 403001',
+    mapQuery: 'Gomantak Times St Inez Panaji Goa',
+  },
+  src_heraldo_goa: {
+    officeAddress: 'Rua Sao Tome, Panaji, Goa 403001',
+    mapQuery: 'Herald Goa Rua Sao Tome Panaji Goa',
+  },
+  src_navhind_times: {
+    officeAddress: 'Dempo House, Campal, Panaji, Goa 403001',
+    mapQuery: 'The Navhind Times Dempo House Campal Panaji Goa',
+  },
+};
+
+export function getPublicAgencyLocationAndDirections(
+  agencyId: string,
+  agencyName: string
+): PublicAgencyLocationInfo {
+  const matched = PUBLIC_AGENCY_LOCATIONS[agencyId];
+  const officeAddress = matched?.officeAddress ?? 'Goa, India';
+  const query = matched?.mapQuery ?? `${agencyName}, Goa, India`;
+  return {
+    officeAddress,
+    directionsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}`,
+  };
+}
+
+export function getLocalBusinessDirectionsUrl(biz: {
+  name?: string | null;
+  address?: string | null;
+  serviceAreaText?: string | null;
+  localitySnapshot?: { name?: string | null } | null;
+}): string {
+  const name = (biz.name ?? '').trim();
+  const locationPart = (biz.address || biz.serviceAreaText || '').trim();
+  const locality = (biz.localitySnapshot?.name ?? '').trim();
+  const parts: string[] = [];
+  if (name) parts.push(name);
+  if (locationPart && !locationPart.toLowerCase().includes(name.toLowerCase())) {
+    parts.push(locationPart);
+  }
+  if (
+    locality &&
+    !locationPart.toLowerCase().includes(locality.toLowerCase()) &&
+    !name.toLowerCase().includes(locality.toLowerCase())
+  ) {
+    parts.push(locality);
+  }
+  parts.push('Goa, India');
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(parts.join(', '))}`;
+}

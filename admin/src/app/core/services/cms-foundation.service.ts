@@ -368,8 +368,8 @@ export class CmsFoundationService {
   }): Promise<Record<string, unknown>[]> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
     const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'cmsContent'), orderBy('updatedAt', 'desc'), limit(250))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(250))));
+      query(adminCollection(this.fb.db, 'cmsContent'), orderBy('updatedAt', 'desc'), limit(500))
+    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(500))));
     let items = snap.docs.map((d) => d.data() as unknown as CmsContentDoc);
     if (filters?.contentType) {
       items = items.filter((i) => i.contentType === filters.contentType);
@@ -393,7 +393,7 @@ export class CmsFoundationService {
       );
     }
     items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    return items.slice(0, 100) as unknown as Record<string, unknown>[];
+    return items.slice(0, 500) as unknown as Record<string, unknown>[];
   }
 
   async fetchContentItem(id: string): Promise<Record<string, unknown>> {
