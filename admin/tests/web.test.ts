@@ -434,9 +434,25 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const localCafe = getBusinessBrandTheme('restaurants', 'Fontainhas Tea House');
   assert.equal(localCafe.brandId, null);
   assert.equal(localCafe.svgShapes, null);
+  assert.equal(localCafe.coverAssetPath, 'placeholders/fave-food.jpg');
+  const goaBeach = getBusinessBrandTheme('beaches', 'Miramar Beach');
+  assert.equal(goaBeach.coverAssetPath, 'placeholders/fave-goa-places.jpg');
+  const goaMechanic = getBusinessBrandTheme('mechanics', 'Ponda Auto Garage');
+  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-services.jpg');
+  for (const fileName of [
+    'event-festivals.jpg',
+    'event-music.jpg',
+    'event-community.jpg',
+    'fave-food.jpg',
+    'fave-services.jpg',
+    'fave-goa-places.jpg',
+  ]) {
+    assert.ok(fs.existsSync(path.resolve('public', 'placeholders', fileName)), `Missing Web placeholder ${fileName}`);
+  }
 
   const evtTheme = getEventPlaceholderTheme('music', 'Panaji Konkani Jazz Night', new Date(2026, 11, 25).getTime());
   assert.equal(evtTheme.materialIcon, 'music_note');
+  assert.equal(evtTheme.coverAssetPath, 'placeholders/event-music.jpg');
   assert.equal(evtTheme.monthShort, 'DEC');
   assert.equal(evtTheme.dayNum, '25');
 
