@@ -21,12 +21,15 @@ import {
   addCmsAuditLogToBatch,
   assertSafeExternalHttpUrl,
   buildAiEditorialSuggestionLocal,
+  buildCmsEventSeriesDedupeKeys,
+  buildCmsEventSeriesRecordLocal,
   buildLocalFavBusinessProfileLocal,
   buildSeededMarketplaceListingLocal,
   buildMobileAlertProjectionLocal,
   buildMobileNewsProjectionLocal,
   buildMobilePostProjectionLocal,
   buildStoryClustersLocal,
+  findDuplicateMatch,
   hasCmsPermission,
   randomShortId,
   requiredPermissionForTransitionLocal,
@@ -860,6 +863,102 @@ export class CmsFoundationService {
     await batch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { event: record };
+  }
+
+  async importEventsFromJson(
+    rawItems: ReadonlyArray<Record<string, unknown>>
+  ): Promise<{
+    createdCount: number;
+    occurrencesCreatedCount: number;
+    skippedDuplicateCount: number;
+  }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'manage_events' });
+    if (rawItems.length === 0) {
+      return { createdCount: 0, occurrencesCreatedCount: 0, skippedDuplicateCount: 0 };
+    }
+
+    const existingSnap = await getDocs(query(adminCollection(this.fb.db, 'cmsEvents'), limit(300)));
+    const existingKeys = new Map<string, string>();
+    for (const d of existingSnap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const label = String(data['name'] ?? data['title'] ?? d.id);
+      for (const k of buildCmsEventSeriesDedupeKeys({
+        id: d.id,
+        name: data['name'],
+        title: data['title'],
+        typicalMonth: data['typicalMonth'],
+      })) {
+        existingKeys.set(k, label);
+      }
+    }
+
+    const batchKeys = new Map<string, string>();
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    let createdCount = 0;
+    let occurrencesCreatedCount = 0;
+    let skippedDuplicateCount = 0;
+
+    for (let idx = 0; idx < rawItems.length; idx += 1) {
+      const raw = rawItems[idx];
+      if (!raw || typeof raw !== 'object') continue;
+      const normalized = buildCmsEventSeriesRecordLocal({
+        ...raw,
+        createdBy: staff.uid,
+        nowMs: now + idx,
+      });
+      const keys = buildCmsEventSeriesDedupeKeys({
+        id: normalized.series.id,
+        name: normalized.series.name,
+        typicalMonth: normalized.series.typicalMonth,
+      });
+      const dup = findDuplicateMatch(keys, existingKeys, batchKeys);
+      if (dup) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      for (const k of keys) {
+        batchKeys.set(k, normalized.series.name);
+      }
+
+      ops.push((batch) =>
+        batch.set(adminDoc(this.fb.db, 'cmsEvents', normalized.series.id), normalized.series)
+      );
+      createdCount += 1;
+
+      if (normalized.occurrence) {
+        const occ = normalized.occurrence;
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'cmsEventOccurrences', occ.id), occ)
+        );
+        occurrencesCreatedCount += 1;
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_events_json_imported',
+          targetCollection: 'cmsEvents',
+          targetId: `json_import_${now}`,
+          summary: `Imported ${createdCount} event(s) (${occurrencesCreatedCount} occurrence(s), ${skippedDuplicateCount} duplicate(s) skipped) via JSON`,
+          nowMs: now,
+        })
+      );
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) {
+          op(batch);
+        }
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, occurrencesCreatedCount, skippedDuplicateCount };
   }
 
   async fetchContributors(): Promise<Record<string, unknown>[]> {

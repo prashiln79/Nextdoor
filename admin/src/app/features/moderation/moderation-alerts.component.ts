@@ -16,6 +16,7 @@ import {
   isExpiredTimestamp,
   resolveExpiryTimestampFromDate,
   type AlertSeverity,
+  type Comment,
   type ContentReport,
   type LocalityAlert,
   type ModerationLog,
@@ -278,8 +279,77 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                       Restore Active
                     </button>
                   }
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    (click)="togglePostComments(post)"
+                  >
+                    {{
+                      expandedCommentPostIds[post.id]
+                        ? 'Hide Replies'
+                        : 'Replies (' + (postCommentsByPostId[post.id]?.length ?? post.engagement.commentCount) + ')'
+                    }}
+                  </button>
                 </div>
               </div>
+
+              @if (expandedCommentPostIds[post.id]) {
+                <div class="reported-preview stack">
+                  @if (loadingCommentsPostId === post.id) {
+                    <div class="muted">Loading comments…</div>
+                  } @else {
+                    @for (comment of (postCommentsByPostId[post.id] ?? []); track comment.id) {
+                      <div>
+                        <strong>{{ comment.authorSnapshot.displayName }}</strong>
+                        @if (comment.moderationStatus !== 'active') {
+                          <span class="pill">{{ comment.moderationStatus }}</span>
+                        }
+                        <span class="muted"> · {{ formatTime(comment.createdAt) }}</span>
+                        <div>{{ comment.body }}</div>
+                      </div>
+                    } @empty {
+                      <div class="muted">No comments on this post yet.</div>
+                    }
+                  }
+
+                  @if (isAdminUser) {
+                    @if (post.moderationStatus === 'active') {
+                      <div class="action-row">
+                        <span class="pill" style="background: #dcfce7; color: #166534;">
+                          Admin-only reply
+                        </span>
+                        <mat-form-field appearance="outline" class="note-input">
+                          <mat-label>Reply as Admin (visible in feed)</mat-label>
+                          <textarea
+                            matInput
+                            rows="2"
+                            maxlength="1000"
+                            [(ngModel)]="adminReplyDrafts[post.id]"
+                            placeholder="Write an official admin reply to this post..."
+                          ></textarea>
+                        </mat-form-field>
+                        <button
+                          mat-flat-button
+                          color="primary"
+                          type="button"
+                          [disabled]="replyingPostId === post.id || !(adminReplyDrafts[post.id] || '').trim()"
+                          (click)="replyAsAdmin(post)"
+                        >
+                          {{ replyingPostId === post.id ? 'Posting…' : 'Reply as Admin' }}
+                        </button>
+                      </div>
+                    } @else {
+                      <div class="muted">
+                        Restore this post to active before posting an Admin reply.
+                      </div>
+                    }
+                  } @else {
+                    <div class="muted">
+                      Replying inside Moderation is restricted to Administrators.
+                    </div>
+                  }
+                </div>
+              }
             </mat-card>
           } @empty {
             <mat-card class="panel">No community posts synced yet.</mat-card>
@@ -538,6 +608,12 @@ export class ModerationAlertsComponent implements OnInit {
   resolutionNotes: Record<string, string> = {};
   viewedContent: Record<string, Record<string, unknown> | null> = {};
   loadingReportId: string | null = null;
+  isAdminUser = false;
+  expandedCommentPostIds: Record<string, boolean> = {};
+  loadingCommentsPostId: string | null = null;
+  replyingPostId: string | null = null;
+  postCommentsByPostId: Record<string, Comment[] | undefined> = {};
+  adminReplyDrafts: Record<string, string> = {};
 
   alertLocalityId = 'loc_in_ga';
   alertSeverity: AlertSeverity = 'warning';
@@ -580,16 +656,18 @@ export class ModerationAlertsComponent implements OnInit {
 
   async load(): Promise<void> {
     try {
-      const [cr, rp, al, overview] = await Promise.all([
+      const [cr, rp, al, overview, staff] = await Promise.all([
         this.adminData.fetchContentReports(),
         this.adminData.fetchRecentPosts(),
         this.adminData.fetchLocalityAlerts(),
         this.adminData.fetchOverviewStats(),
+        this.adminData.fetchCurrentStaffContext(),
       ]);
       this.contentReports = cr;
       this.posts = rp;
       this.alerts = al;
       this.logs = overview.recentLogs;
+      this.isAdminUser = Boolean(staff?.isAdmin);
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed loading moderation queue', 'Close', {
         duration: 4000,
@@ -842,6 +920,77 @@ export class ModerationAlertsComponent implements OnInit {
     });
     this.snack.open(`Post marked ${moderationStatus}`, 'OK', { duration: 2500 });
     await this.load();
+  }
+
+  async togglePostComments(post: Post): Promise<void> {
+    const nextOpen = !this.expandedCommentPostIds[post.id];
+    this.expandedCommentPostIds = {
+      ...this.expandedCommentPostIds,
+      [post.id]: nextOpen,
+    };
+    if (!nextOpen) {
+      return;
+    }
+    this.loadingCommentsPostId = post.id;
+    try {
+      const comments = await this.adminData.fetchPostCommentsForModeration(post.id);
+      this.postCommentsByPostId = {
+        ...this.postCommentsByPostId,
+        [post.id]: comments,
+      };
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not load post comments.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.loadingCommentsPostId = null;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async replyAsAdmin(post: Post): Promise<void> {
+    if (!this.isAdminUser || this.replyingPostId) return;
+    const draft = (this.adminReplyDrafts[post.id] ?? '').trim();
+    if (!draft) {
+      this.snack.open('Enter a reply before posting.', 'Close', { duration: 3000 });
+      return;
+    }
+    this.replyingPostId = post.id;
+    try {
+      const created = await this.adminData.replyToCommunityPostAsAdmin({
+        post,
+        body: draft,
+      });
+      const existing = this.postCommentsByPostId[post.id] ?? [];
+      this.postCommentsByPostId = {
+        ...this.postCommentsByPostId,
+        [post.id]: [...existing, created],
+      };
+      this.posts = this.posts.map((item) =>
+        item.id === post.id
+          ? {
+              ...item,
+              engagement: {
+                ...item.engagement,
+                commentCount: (item.engagement?.commentCount ?? 0) + 1,
+              },
+            }
+          : item
+      );
+      this.adminReplyDrafts = { ...this.adminReplyDrafts, [post.id]: '' };
+      this.snack.open('Admin reply posted.', 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not post admin reply.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.replyingPostId = null;
+      this.cdr.detectChanges();
+    }
   }
 
   async resolve(
