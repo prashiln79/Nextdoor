@@ -64,6 +64,7 @@ import {
   isYouTubeSourceRecord,
   resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
+  sortEventsByClosestUpcoming,
 } from '../src/app/shared';
 
 console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
@@ -815,4 +816,33 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(adminComment.replyCount, 0);
   assert.equal(adminComment.moderationStatus, 'active');
   console.log('PASS 14: Admin-only community post reply validation & schema verified');
+
+  // ── PASS 15: Closest occurring local event sorting ──────────────────────────
+  const nowRef = Date.parse('2026-12-27T15:00:00Z');
+  const orderedEvents = sortEventsByClosestUpcoming(
+    [
+      { id: 'past_older', startAt: Date.parse('2026-12-10T10:00:00Z') },
+      { id: 'cancelled_evt', startAt: Date.parse('2026-12-27T18:00:00Z'), status: 'cancelled' },
+      { id: 'future_feb', startAt: '2027-02-18' },
+      { id: 'news_undated', publishedAt: nowRef - 3600_000 },
+      { id: 'recurring_jan', typicalMonth: 1 },
+      { id: 'tomorrow_music', startAt: Date.parse('2026-12-28T14:00:00Z') },
+      { id: 'today_all_day', startAt: '2026-12-27' },
+      { id: 'past_recent', startAt: Date.parse('2026-12-24T10:00:00Z') },
+    ],
+    nowRef
+  );
+  assert.deepEqual(
+    orderedEvents.map((e) => e.id),
+    [
+      'today_all_day',
+      'tomorrow_music',
+      'future_feb',
+      'recurring_jan',
+      'news_undated',
+      'past_recent',
+      'past_older',
+    ]
+  );
+  console.log('PASS 15: Closest occurring local event sorting verified');
 }

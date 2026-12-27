@@ -1739,3 +1739,84 @@ export function getLocalBusinessDirectionsUrl(biz: {
   parts.push('Goa, India');
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(parts.join(', '))}`;
 }
+
+export interface EventSortableLike {
+  startAt?: number | string | null;
+  endAt?: number | string | null;
+  typicalMonth?: number | null;
+  status?: string | null;
+  publishedAt?: number | string | null;
+}
+
+function parseEventTimestampMs(value: number | string | null | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function resolveEventSortKey(
+  ev: EventSortableLike,
+  nowMs: number
+): { tier: number; primary: number } {
+  const startMs = parseEventTimestampMs(ev.startAt);
+  const endMs = parseEventTimestampMs(ev.endAt);
+  const isCompleted = String(ev.status ?? '').toLowerCase() === 'completed';
+
+  if (startMs !== null) {
+    // Default 24h window when endAt is omitted so today's date-only or active events stay on top.
+    const effectiveEnd = endMs !== null && endMs >= startMs ? endMs : startMs + 86_400_000;
+    if (!isCompleted && effectiveEnd >= nowMs) {
+      return { tier: 0, primary: startMs };
+    }
+    return { tier: 3, primary: -startMs };
+  }
+
+  if (
+    typeof ev.typicalMonth === 'number' &&
+    Number.isFinite(ev.typicalMonth) &&
+    ev.typicalMonth >= 1 &&
+    ev.typicalMonth <= 12
+  ) {
+    const d = new Date(nowMs);
+    const curYear = d.getUTCFullYear();
+    const curMonth = d.getUTCMonth() + 1;
+    const targetYear = ev.typicalMonth >= curMonth ? curYear : curYear + 1;
+    return { tier: 1, primary: Date.UTC(targetYear, ev.typicalMonth - 1, 15) };
+  }
+
+  const pubMs = parseEventTimestampMs(ev.publishedAt) ?? 0;
+  return { tier: 2, primary: -pubMs };
+}
+
+/**
+ * Sorts events so the closest occurring / upcoming event is always on top:
+ *  Tier 0: Scheduled upcoming or ongoing events (earliest startAt first)
+ *  Tier 1: Undated recurring series with typicalMonth (next upcoming month first)
+ *  Tier 2: News-derived events without scheduled date (newest publishedAt first)
+ *  Tier 3: Already-ended / completed events (most recently ended first)
+ */
+export function sortEventsByClosestUpcoming<T extends EventSortableLike>(
+  events: readonly T[],
+  nowMs: number = Date.now()
+): T[] {
+  return events
+    .filter((ev) => String(ev.status ?? '').toLowerCase() !== 'cancelled')
+    .slice()
+    .sort((a, b) => {
+      const ka = resolveEventSortKey(a, nowMs);
+      const kb = resolveEventSortKey(b, nowMs);
+      if (ka.tier !== kb.tier) return ka.tier - kb.tier;
+      return ka.primary - kb.primary;
+    });
+}
