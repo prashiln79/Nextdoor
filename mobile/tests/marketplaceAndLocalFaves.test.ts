@@ -373,11 +373,16 @@ const nonBrandLocal = getBusinessBrandTheme('restaurants', 'Batata Vada Corner')
 assert.equal(nonBrandLocal.brandId, null);
 assert.equal(nonBrandLocal.svgShapes, null);
 assert.equal(nonBrandLocal.initials, 'BC');
+assert.equal(nonBrandLocal.coverAssetPath, 'placeholders/fave-food.jpg');
+
+const bondlaZoo = getBusinessBrandTheme('parks_zoos', 'Bondla Wildlife Sanctuary & Zoo');
+assert.equal(bondlaZoo.coverAssetPath, 'placeholders/fave-goa-places.jpg');
 
 // Event Placeholder Fallback Theme & Date Badge
 const shigmoEvent = getEventPlaceholderTheme('festivals', 'Ponda Shigmo Parade', new Date(2026, 2, 18).getTime());
 assert.equal(shigmoEvent.categoryLabel, 'Festivals & Zatras');
 assert.equal(shigmoEvent.lucideIcon, 'Sparkles');
+assert.equal(shigmoEvent.coverAssetPath, 'placeholders/event-festivals.jpg');
 assert.equal(shigmoEvent.monthShort, 'MAR');
 assert.equal(shigmoEvent.dayNum, '18');
 

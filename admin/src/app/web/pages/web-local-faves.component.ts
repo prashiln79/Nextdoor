@@ -165,6 +165,9 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                 @if (coverImage(biz); as cover) {
                   <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
                 } @else {
+                  @if (brandTheme(biz).coverAssetPath; as artPath) {
+                    <img [src]="artPath" [alt]="biz.name" class="biz-cover-art" loading="lazy" />
+                  }
                   <span class="cover-cat-pill">
                     <mat-icon style="font-size: 13px; width: 13px; height: 13px;">{{ brandTheme(biz).materialIcon }}</mat-icon>
                     <span>{{ brandTheme(biz).brandName || brandTheme(biz).categoryLabel }}</span>
@@ -244,6 +247,9 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                       @if (coverImage(biz); as cover) {
                         <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
                       } @else {
+                        @if (brandTheme(biz).coverAssetPath; as artPath) {
+                          <img [src]="artPath" [alt]="biz.name" class="biz-cover-art" loading="lazy" />
+                        }
                         <span class="cover-cat-pill">
                           <mat-icon style="font-size: 13px; width: 13px; height: 13px;">{{ brandTheme(biz).materialIcon }}</mat-icon>
                           <span>{{ brandTheme(biz).brandName || brandTheme(biz).categoryLabel }}</span>
@@ -318,10 +324,12 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: #fff; }
       .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
       .biz-card:hover { border-color: var(--gc-primary); }
-      .biz-cover { width: 100%; height: 84px; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
+      .biz-cover { position: relative; width: 100%; height: 96px; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
       .biz-cover:has(img) { padding: 0; }
-      .cover-cat-pill { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.94); border: 1px solid #d5e5da; color: #0d6538; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
-      .biz-overlap-row { padding: 0 16px; margin-top: -26px; display: flex; align-items: flex-end; justify-content: space-between; }
+      .biz-cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+      .cover-cat-pill { position: relative; z-index: 1; margin: 10px 12px; display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.94); border: 1px solid #d5e5da; color: #0d6538; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+      .biz-cover:not(:has(img)) .cover-cat-pill { margin: 0; }
+      .biz-overlap-row { position: relative; z-index: 2; padding: 0 16px; margin-top: -26px; display: flex; align-items: flex-end; justify-content: space-between; }
       .logo-frame { background: #fff; border: 2px solid #fff; border-radius: 14px; padding: 1px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); display: inline-flex; }
       .biz-card-body { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
       .logo-box { width: 50px; height: 50px; border-radius: 12px; overflow: hidden; border: 1px solid #e5e8e5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -542,17 +550,20 @@ export class WebLocalFavesComponent implements OnInit {
       } @else {
         <!-- Hero Cover + Business Header -->
         <div class="rounded-2xl border border-[var(--gc-border)] bg-white overflow-hidden">
-          <div class="h-36 w-full flex items-start justify-end p-3 box-border overflow-hidden border-b border-[var(--gc-border)]" [style.background]="detailBrandGradient()">
+          <div class="relative h-40 w-full flex items-start justify-end p-3 box-border overflow-hidden border-b border-[var(--gc-border)]" [style.background]="detailBrandGradient()">
             @if (detailCoverUrl(); as cover) {
-              <img [src]="cover" [alt]="business()!.name" class="w-full h-full object-cover -m-3" />
+              <img [src]="cover" [alt]="business()!.name" class="absolute inset-0 w-full h-full object-cover" />
             } @else {
-              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-[#d5e5da] text-xs font-bold text-[#0d6538]">
+              @if (detailTheme().coverAssetPath; as artPath) {
+                <img [src]="artPath" [alt]="business()!.name" class="absolute inset-0 w-full h-full object-cover" />
+              }
+              <span class="relative z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-[#d5e5da] text-xs font-bold text-[#0d6538] shadow-sm">
                 <mat-icon style="font-size: 14px; width: 14px; height: 14px;">{{ detailTheme().materialIcon }}</mat-icon>
                 <span>{{ detailTheme().brandName || detailTheme().categoryLabel }}</span>
               </span>
             }
           </div>
-          <div class="px-5 pb-5 flex flex-col gap-4">
+          <div class="px-5 pb-5 flex flex-col gap-4 relative z-10">
             <div class="flex items-end justify-between gap-3 flex-wrap -mt-8">
               <div class="flex items-end gap-3">
                 <div class="bg-white p-1 rounded-2xl border-2 border-white shadow-sm inline-flex">

@@ -22,6 +22,11 @@ import {
   resolveCitizenReportClosureSteps,
 } from '../src/app/core/firebase/admin-data.service';
 import {
+  filterAndSortPublishedArticles,
+  groupPublishedArticles,
+  summarizePublishedArticles,
+} from '../src/app/features/news/news-ui-helpers';
+import {
   buildCmsContentDedupeKeys,
   buildCmsEventSeriesDedupeKeys,
   buildCmsEventSeriesRecordLocal,
@@ -65,6 +70,9 @@ import {
   resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
   sortEventsByClosestUpcoming,
+  type EventItem,
+  type LocalityAlert,
+  type NewsArticle,
 } from '../src/app/shared';
 
 console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
@@ -434,9 +442,25 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const localCafe = getBusinessBrandTheme('restaurants', 'Fontainhas Tea House');
   assert.equal(localCafe.brandId, null);
   assert.equal(localCafe.svgShapes, null);
+  assert.equal(localCafe.coverAssetPath, 'placeholders/fave-food.jpg');
+  const goaBeach = getBusinessBrandTheme('beaches', 'Miramar Beach');
+  assert.equal(goaBeach.coverAssetPath, 'placeholders/fave-goa-places.jpg');
+  const goaMechanic = getBusinessBrandTheme('mechanics', 'Ponda Auto Garage');
+  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-services.jpg');
+  for (const fileName of [
+    'event-festivals.jpg',
+    'event-music.jpg',
+    'event-community.jpg',
+    'fave-food.jpg',
+    'fave-services.jpg',
+    'fave-goa-places.jpg',
+  ]) {
+    assert.ok(fs.existsSync(path.resolve('public', 'placeholders', fileName)), `Missing Web placeholder ${fileName}`);
+  }
 
   const evtTheme = getEventPlaceholderTheme('music', 'Panaji Konkani Jazz Night', new Date(2026, 11, 25).getTime());
   assert.equal(evtTheme.materialIcon, 'music_note');
+  assert.equal(evtTheme.coverAssetPath, 'placeholders/event-music.jpg');
   assert.equal(evtTheme.monthShort, 'DEC');
   assert.equal(evtTheme.dayNum, '25');
 
@@ -845,4 +869,149 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     ]
   );
   console.log('PASS 15: Closest occurring local event sorting verified');
+
+  // ── PASS 16: Published News organization (summary stats, multi-filtering, sorting, grouping) ──
+  const newsNow = Date.parse('2026-12-27T15:00:00Z');
+  const makePubArticle = (
+    id: string,
+    overrides: Partial<NewsArticle>
+  ): NewsArticle => ({
+    id,
+    title: `Story ${id}`,
+    description: 'Goa update summary',
+    canonicalUrl: `https://example.com/${id}`,
+    originalUrl: `https://example.com/${id}`,
+    publisherId: 'pub_herald',
+    publisherName: 'Herald Goa',
+    publisherVerified: true,
+    publisherLogoUrl: null,
+    categoryId: 'goa_news',
+    categoryLabel: 'Goa News',
+    localityIds: ['loc_in_ga'],
+    thumbnailUrl: null,
+    imageRightsStatus: 'cleared',
+    publishingStatus: 'published',
+    isWithdrawn: false,
+    originalPublishedAt: newsNow - 3_600_000,
+    publishedAt: newsNow - 1_800_000,
+    expiresAt: null,
+    revisionCount: 1,
+    validationStatus: 'passed',
+    trustScore: 90,
+    sourceId: 'src_1',
+    sourceFeedType: 'rss',
+    externalGuid: id,
+    fingerprint: `fp_${id}`,
+    contentHash: `ch_${id}`,
+    wordCount: 120,
+    rejectionReason: null,
+    createdAt: newsNow - 1_800_000,
+    updatedAt: newsNow - 1_800_000,
+    ...overrides,
+  });
+
+  const sampleArticles: NewsArticle[] = [
+    makePubArticle('a_live_tourism', {
+      title: 'Palolem Beach Water Sports Advisory',
+      categoryId: 'tourism',
+      categoryLabel: 'Tourism',
+      localityIds: ['loc_in_ga_sg_canacona'],
+      publishedAt: newsNow - 1_000_000,
+    }),
+    makePubArticle('a_live_yt', {
+      title: 'Prudent Tonight Bulletin',
+      publisherId: 'pub_prudent',
+      publisherName: 'Prudent Media Goa',
+      originalUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      canonicalUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      categoryId: 'roads',
+      categoryLabel: 'Roads & Transport',
+      localityIds: ['loc_in_ga_ng_tiswadi_panaji'],
+      publishedAt: newsNow - 90_000_000, // yesterday
+    }),
+    makePubArticle('a_expired', {
+      title: 'Yesterday Road Closure',
+      expiresAt: newsNow - 60_000,
+      publishedAt: newsNow - 200_000_000,
+    }),
+    makePubArticle('a_unpublished', {
+      title: 'Hidden Draft Story',
+      publishingStatus: 'unpublished',
+    }),
+  ];
+
+  const alertMap: Record<string, LocalityAlert> = {
+    [getDeterministicPublisherAlertId('a_live_tourism')]: {
+      id: getDeterministicPublisherAlertId('a_live_tourism'),
+      localityId: 'loc_in_ga_sg_canacona',
+      localityAncestors: ['loc_in', 'loc_in_ga'],
+      localitySnapshot: { id: 'loc_in_ga_sg_canacona', name: 'Canacona', level: 'taluka' },
+      title: 'Advisory',
+      body: 'Swim safety',
+      severity: 'warning',
+      active: true,
+      expiresAt: null,
+      createdBy: 'admin_1',
+      createdAt: newsNow,
+    },
+  };
+  const eventMap: Record<string, EventItem> = {};
+
+  const stats = summarizePublishedArticles(sampleArticles, alertMap, eventMap, newsNow);
+  assert.equal(stats.total, 4);
+  assert.equal(stats.liveCount, 2);
+  assert.equal(stats.expiredCount, 1);
+  assert.equal(stats.unpublishedOrArchivedCount, 1);
+  assert.equal(stats.youtubeCount, 1);
+  assert.equal(stats.withAlertCount, 1);
+
+  const liveFiltered = filterAndSortPublishedArticles(
+    sampleArticles,
+    {
+      searchText: '',
+      statusFilter: 'LIVE',
+      categoryFilter: 'ALL',
+      localityFilter: 'ALL',
+      publisherFilter: 'ALL',
+      mediaFormat: 'ALL',
+      linkedFilter: 'ALL',
+      hideExpired: false,
+      sortBy: 'published_desc',
+    },
+    alertMap,
+    eventMap,
+    newsNow
+  );
+  assert.deepEqual(
+    liveFiltered.map((a) => a.id),
+    ['a_live_tourism', 'a_live_yt']
+  );
+
+  const ytOnly = filterAndSortPublishedArticles(
+    sampleArticles,
+    {
+      searchText: '',
+      statusFilter: 'ALL',
+      categoryFilter: 'ALL',
+      localityFilter: 'ALL',
+      publisherFilter: 'ALL',
+      mediaFormat: 'youtube',
+      linkedFilter: 'ALL',
+      hideExpired: false,
+      sortBy: 'published_desc',
+    },
+    alertMap,
+    eventMap,
+    newsNow
+  );
+  assert.deepEqual(
+    ytOnly.map((a) => a.id),
+    ['a_live_yt']
+  );
+
+  const groupedByCat = groupPublishedArticles(liveFiltered, 'category', newsNow);
+  assert.equal(groupedByCat.length, 2);
+  const groupedByDay = groupPublishedArticles(liveFiltered, 'day', newsNow);
+  assert.ok(groupedByDay.length >= 1);
+  console.log('PASS 16: Published News Management filtering, stats & grouping verified');
 }

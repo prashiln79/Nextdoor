@@ -519,6 +519,7 @@ export interface BusinessBrandTheme {
   brandId: string | null;
   brandName: string | null;
   brandAssetPath: string | null;
+  coverAssetPath: string | null;
   heroStartHex: string;
   heroEndHex: string;
   heroTextHex: string;
@@ -1189,7 +1190,7 @@ const BUSINESS_BRAND_PALETTES: Record<
   BusinessCategory,
   Omit<
     BusinessBrandTheme,
-    'initials' | 'brandId' | 'brandName' | 'brandAssetPath' | 'svgShapes'
+    'initials' | 'brandId' | 'brandName' | 'brandAssetPath' | 'coverAssetPath' | 'svgShapes'
   >
 > = {
   restaurants: {
@@ -1287,6 +1288,28 @@ export function getBusinessInitials(name: string): string {
   return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
 }
 
+export function resolveBusinessPlaceholderAssetPath(
+  category: BusinessCategory | string
+): string {
+  const key = String(category ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (key === 'restaurants' || key === 'hotels') {
+    return 'placeholders/fave-food.jpg';
+  }
+  if (
+    key === 'beaches' ||
+    key === 'parks_zoos' ||
+    key === 'heritage_landmarks' ||
+    key === 'museums_culture' ||
+    key === 'travel_operators'
+  ) {
+    return 'placeholders/fave-goa-places.jpg';
+  }
+  return 'placeholders/fave-services.jpg';
+}
+
 export function getBusinessBrandTheme(
   category: BusinessCategory | string,
   name: string
@@ -1308,6 +1331,7 @@ export function getBusinessBrandTheme(
       brandId: famous.id,
       brandName: famous.brandName,
       brandAssetPath: famous.assetPath ?? null,
+      coverAssetPath: null,
       heroStartHex: famous.heroStartHex,
       heroEndHex: famous.heroEndHex,
       heroTextHex: famous.heroTextHex,
@@ -1320,6 +1344,7 @@ export function getBusinessBrandTheme(
     brandId: null,
     brandName: null,
     brandAssetPath: null,
+    coverAssetPath: resolveBusinessPlaceholderAssetPath(key),
     svgShapes: null,
   };
 }
@@ -1357,6 +1382,7 @@ export interface EventPlaceholderTheme {
   categoryLabel: string;
   materialIcon: string;
   lucideIcon: EventLucideIconName;
+  coverAssetPath: string;
   bgHex: string;
   tintHex: string;
   accentHex: string;
@@ -1370,7 +1396,7 @@ export interface EventPlaceholderTheme {
 
 const EVENT_PLACEHOLDER_PALETTES: Record<
   string,
-  Omit<EventPlaceholderTheme, 'monthShort' | 'dayNum'>
+  Omit<EventPlaceholderTheme, 'monthShort' | 'dayNum' | 'coverAssetPath'>
 > = {
   festivals: {
     categoryLabel: 'Festivals & Zatras',
@@ -1497,6 +1523,32 @@ const SHORT_MONTHS = [
   'DEC',
 ] as const;
 
+export function resolveEventPlaceholderAssetPath(
+  category?: string | null,
+  title?: string | null
+): string {
+  const normCat = String(category ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  const hay = `${normCat} ${String(title ?? '').toLowerCase()}`;
+  if (
+    normCat === 'music' ||
+    /(music|concert|dj|band|gig|symphony|jazz|tiatr|recital|live_show)/.test(hay)
+  ) {
+    return 'placeholders/event-music.jpg';
+  }
+  if (
+    normCat === 'festivals' ||
+    normCat === 'cultural' ||
+    normCat === 'religious_social' ||
+    /(carnival|shigmo|zatra|jatra|chavoth|diwali|christmas|festival|sao joao|bonderam|chikhal|feast)/.test(hay)
+  ) {
+    return 'placeholders/event-festivals.jpg';
+  }
+  return 'placeholders/event-community.jpg';
+}
+
 export function getEventPlaceholderTheme(
   category?: string | null,
   title?: string | null,
@@ -1549,6 +1601,7 @@ export function getEventPlaceholderTheme(
 
   return {
     ...palette,
+    coverAssetPath: resolveEventPlaceholderAssetPath(category, title),
     monthShort,
     dayNum,
   };
