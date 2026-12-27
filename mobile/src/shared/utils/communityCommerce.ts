@@ -317,6 +317,7 @@ export function computeBusinessDiscoveryScore(
 export type BusinessDiscoverySectionKey =
   | 'popular_locality'
   | 'most_recommended'
+  | 'beaches_parks_places'
   | 'home_services'
   | 'restaurants_cafes'
   | 'health_clinics'
@@ -360,6 +361,12 @@ export const BUSINESS_DISCOVERY_SECTION_DEFS: Array<{
     title: 'Restaurants and cafes',
     subtitle: 'Neighbourhood eateries, bakeries & Goan kitchens',
     categories: ['restaurants'],
+  },
+  {
+    key: 'beaches_parks_places',
+    title: 'Beaches, parks & landmarks',
+    subtitle: 'Goan beaches, zoos, wildlife sanctuaries, forts & museums',
+    categories: ['beaches', 'parks_zoos', 'heritage_landmarks', 'museums_culture'],
   },
   {
     key: 'health_clinics',
@@ -1235,7 +1242,40 @@ const BUSINESS_BRAND_PALETTES: Record<
     materialIcon: 'home_repair_service',
     categoryLabel: 'Home Services',
   },
+  beaches: {
+    ...BUSINESS_GREEN_SURFACE,
+    materialIcon: 'beach_access',
+    categoryLabel: 'Beaches & Coast',
+  },
+  parks_zoos: {
+    ...BUSINESS_SAGE_SURFACE,
+    materialIcon: 'park',
+    categoryLabel: 'Parks, Zoos & Wildlife',
+  },
+  heritage_landmarks: {
+    ...BUSINESS_GREEN_SURFACE,
+    materialIcon: 'account_balance',
+    categoryLabel: 'Forts & Heritage',
+  },
+  museums_culture: {
+    ...BUSINESS_SAGE_SURFACE,
+    materialIcon: 'museum',
+    categoryLabel: 'Museums & Culture',
+  },
 };
+
+export function getBusinessCategoryLabel(category: BusinessCategory | string): string {
+  const key = String(category ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_') as BusinessCategory;
+  const matched = BUSINESS_BRAND_PALETTES[key];
+  if (matched) return matched.categoryLabel;
+  return String(category ?? '')
+    .trim()
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export function getBusinessInitials(name: string): string {
   const parts = String(name ?? '')

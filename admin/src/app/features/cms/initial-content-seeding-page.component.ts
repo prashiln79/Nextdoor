@@ -21,6 +21,7 @@ import {
   MARKETPLACE_CONTACT_PREFERENCES,
   NEWS_CATEGORIES,
   getBusinessBrandTheme,
+  getBusinessCategoryLabel,
   resolveBusinessCoverImage,
   resolveBusinessLogoUrl,
   type BusinessCategory,
@@ -1373,6 +1374,9 @@ export class InitialContentSeedingPageComponent implements OnInit {
   }
 
   formatCategoryLabel(val: string): string {
+    if ((BUSINESS_CATEGORIES as readonly string[]).includes(val)) {
+      return getBusinessCategoryLabel(val);
+    }
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
 

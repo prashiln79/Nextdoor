@@ -21,12 +21,16 @@ import {
   Heart,
   HeartPulse,
   Home,
+  Landmark,
   MapPin,
+  Palette,
   Phone,
   ShieldCheck,
   Store,
   ThumbsUp,
+  Trees,
   Utensils,
+  Waves,
   Wrench,
   Zap,
   type LucideIcon,
@@ -38,6 +42,7 @@ import {
   formatIndianDateTime,
   formatRelativeTime,
   getBusinessBrandTheme,
+  getBusinessCategoryLabel,
   getLocalBusinessDirectionsUrl,
   isBusinessClaimed,
   isBusinessVerified,
@@ -89,6 +94,10 @@ const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
   travel_operators: Compass,
   local_professionals: Briefcase,
   home_services: Home,
+  beaches: Waves,
+  parks_zoos: Trees,
+  heritage_landmarks: Landmark,
+  museums_culture: Palette,
 };
 
 export function BusinessDetailScreen(): React.JSX.Element {
@@ -384,7 +393,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 {verified ? <VerificationBadge kind="business" compact /> : null}
               </View>
               <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
-                {business.category.replace(/_/g, ' ')} ·{' '}
+                {getBusinessCategoryLabel(business.category)} ·{' '}
                 {business.localitySnapshot?.name ?? business.serviceAreaText}
               </Text>
               <View style={[styles.badgeRow, { marginTop: 6 }]}>

@@ -256,6 +256,7 @@ const directorySample: BusinessProfile[] = [
   makeBiz({ id: 'biz_plumber', name: 'Quick Fix Plumbing', category: 'plumbers' }),
   makeBiz({ id: 'biz_mech', name: 'Goa Moto Garage', category: 'mechanics' }),
   makeBiz({ id: 'biz_prof', name: 'Desai Legal & Tax', category: 'local_professionals' }),
+  makeBiz({ id: 'biz_zoo', name: 'Bondla Wildlife Sanctuary & Zoo', category: 'parks_zoos' }),
 ];
 
 const sections = buildBusinessDiscoverySections(directorySample, 'loc_in_ga_ng_tiswadi_panaji', NOW);
@@ -263,6 +264,7 @@ const sectionKeys = new Set(sections.map((s) => s.key));
 for (const expected of [
   'popular_locality',
   'most_recommended',
+  'beaches_parks_places',
   'home_services',
   'restaurants_cafes',
   'health_clinics',
@@ -273,7 +275,7 @@ for (const expected of [
 ] as const) {
   assert.ok(sectionKeys.has(expected), `Missing discovery section ${expected}`);
 }
-console.log('PASS 4: Multi-factor discovery ranking & 9 discovery sections verified');
+console.log('PASS 4: Multi-factor discovery ranking & 10 discovery sections verified');
 
 // 5. Zod Contract Validators
 assert.throws(() =>
@@ -295,6 +297,17 @@ assert.ok(
     localityId: 'loc_in_ga_ng_bardez',
   })
 );
+for (const placeCategory of ['beaches', 'parks_zoos', 'heritage_landmarks', 'museums_culture'] as const) {
+  assert.ok(
+    createBusinessProfileSchema.parse({
+      name: `Goa ${placeCategory}`,
+      category: placeCategory,
+      description: 'Public place in Goa.',
+      serviceAreaText: 'Panaji',
+      localityId: 'loc_in_ga_ng_tiswadi_panaji',
+    })
+  );
+}
 assert.ok(
   businessRecommendationSchema.parse({
     businessId: 'biz_1',

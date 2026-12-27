@@ -859,13 +859,51 @@ export function buildStoryClustersLocal(
 
 const seedLocalityById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 
+const BUSINESS_CATEGORY_ALIASES: Record<string, BusinessCategory> = {
+  beach: 'beaches',
+  beaches: 'beaches',
+  coast: 'beaches',
+  coastline: 'beaches',
+  zoo: 'parks_zoos',
+  zoos: 'parks_zoos',
+  park: 'parks_zoos',
+  parks: 'parks_zoos',
+  wildlife: 'parks_zoos',
+  wildlife_sanctuary: 'parks_zoos',
+  sanctuary: 'parks_zoos',
+  nature_park: 'parks_zoos',
+  botanical_garden: 'parks_zoos',
+  waterfall: 'parks_zoos',
+  fort: 'heritage_landmarks',
+  forts: 'heritage_landmarks',
+  heritage: 'heritage_landmarks',
+  landmark: 'heritage_landmarks',
+  landmarks: 'heritage_landmarks',
+  monument: 'heritage_landmarks',
+  heritage_site: 'heritage_landmarks',
+  tourist_attraction: 'heritage_landmarks',
+  attraction: 'heritage_landmarks',
+  museum: 'museums_culture',
+  museums: 'museums_culture',
+  gallery: 'museums_culture',
+  art_gallery: 'museums_culture',
+  cultural_center: 'museums_culture',
+  cultural_centre: 'museums_culture',
+};
+
 function normalizeBusinessCategoryValue(rawCategory: unknown): BusinessCategory {
   const normalized = String(rawCategory ?? 'local_professionals')
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, '_');
+    .replace(/[&/]+/g, '_')
+    .replace(/[\s-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
   if ((BUSINESS_CATEGORIES as readonly string[]).includes(normalized)) {
     return normalized as BusinessCategory;
+  }
+  const aliased = BUSINESS_CATEGORY_ALIASES[normalized];
+  if (aliased) {
+    return aliased;
   }
   throw new Error(
     `Unsupported Local Fave category "${String(rawCategory ?? '')}". Allowed: ${BUSINESS_CATEGORIES.join(', ')}`
