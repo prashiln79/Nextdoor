@@ -194,6 +194,12 @@ import {
           }
         </div>
 
+        <div class="check-row" style="margin-bottom: 10px;">
+          <mat-checkbox [(ngModel)]="newOverrideRobotsTxt" (ngModelChange)="newTestPreview = null">
+            Override disallowed robots.txt rule (admin authorized)
+          </mat-checkbox>
+        </div>
+
         <div class="btn-row">
           <button mat-stroked-button type="button" (click)="testNewSource()" [disabled]="!newFeedUrl.trim()">
             Test Connection
@@ -257,6 +263,12 @@ import {
                   <mat-icon>refresh</mat-icon>
                   Retry Validation
                 </button>
+                @if (!tr.robotsAllowed && !newOverrideRobotsTxt) {
+                  <button mat-stroked-button color="warn" type="button" (click)="overrideAndRetestNewSource()" [disabled]="!newFeedUrl.trim()">
+                    <mat-icon>gpp_maybe</mat-icon>
+                    Override Disallowed Rule & Re-Test
+                  </button>
+                }
               </div>
             }
             @if (tr.samples.length > 0) {
@@ -404,6 +416,9 @@ import {
                 >
                   {{ src.contentClassification }}
                 </span>
+                @if (src.overrideRobotsTxt) {
+                  <span class="pill warn">robots.txt overridden</span>
+                }
                 <span class="pill" [class.ok]="src.isActive" [class.warn]="!src.isActive">
                   {{ src.isActive ? 'active' : 'paused' }}
                 </span>
@@ -636,6 +651,9 @@ import {
                   >
                     Enable Automated Cron Sync
                   </mat-checkbox>
+                  <mat-checkbox [(ngModel)]="editOverrideRobotsTxt">
+                    Override disallowed robots.txt rule
+                  </mat-checkbox>
                 </div>
 
                 @if (editTestPreview; as tr) {
@@ -801,6 +819,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   newContentType = 'news';
   newFeedUrl = '';
   newSyncMinutes = 1440;
+  newOverrideRobotsTxt = false;
   apiItemsPath = '';
   apiTitleField = 'title';
   apiUrlField = 'url';
@@ -831,6 +850,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   editVerificationEvidenceUrl = '';
   editIsActive = true;
   editAutoSyncEnabled = false;
+  editOverrideRobotsTxt = false;
   editApiItemsPath = '';
   editApiTitleField = 'title';
   editApiUrlField = 'url';
@@ -957,6 +977,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     this.editVerificationEvidenceUrl = src.verificationEvidenceUrl ?? '';
     this.editIsActive = Boolean(src.isActive);
     this.editAutoSyncEnabled = Boolean(src.autoSyncEnabled);
+    this.editOverrideRobotsTxt = Boolean(src.overrideRobotsTxt);
     this.editApiItemsPath = src.adapterConfig?.itemsPath ?? '';
     this.editApiTitleField = src.adapterConfig?.titleField ?? 'title';
     this.editApiUrlField = src.adapterConfig?.urlField ?? 'url';
@@ -1099,6 +1120,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         sourceType: this.newSourceType,
         youtubeMode: this.newSourcePreset === 'youtube_channel',
         adapterConfig: this.getNewAdapterConfig(),
+        ...(this.newOverrideRobotsTxt ? { respectRobotsTxt: false } : {}),
       });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Test failed', 'Close', {
@@ -1107,6 +1129,11 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     } finally {
       this.cdr.detectChanges();
     }
+  }
+
+  async overrideAndRetestNewSource(): Promise<void> {
+    this.newOverrideRobotsTxt = true;
+    await this.testNewSource();
   }
 
   async saveNewSource(): Promise<void> {
@@ -1119,12 +1146,15 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
           sourceType: this.newSourceType,
           youtubeMode: this.newSourcePreset === 'youtube_channel',
           adapterConfig,
+          ...(this.newOverrideRobotsTxt ? { respectRobotsTxt: false } : {}),
         }));
       const isYt =
         this.newSourcePreset === 'youtube_channel' ||
         tested.contentClassification === 'video' ||
         isYouTubeFeedUrl(tested.feedUrl);
-      const isValidated = Boolean(tested.validStructure && tested.robotsAllowed);
+      const isValidated = Boolean(
+        tested.validStructure && (tested.robotsAllowed || this.newOverrideRobotsTxt)
+      );
       const isTemporaryError = tested.failureCategory === 'temporary';
 
       if (!isValidated && tested.failureCategory === 'permanent') {
@@ -1156,6 +1186,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         discoveryStatus: isValidated ? 'confirmed' : isTemporaryError ? 'detected' : 'error',
         lastError: isValidated ? null : tested.errors[0] ?? 'Pending feed validation',
         articleSampleCount: tested.samples.length,
+        overrideRobotsTxt: this.newOverrideRobotsTxt,
         adapterConfig,
       });
       if (!isValidated) {
@@ -1181,6 +1212,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.newSourcePreset = 'rss';
       this.newSourceType = 'rss';
       this.newContentType = 'news';
+      this.newOverrideRobotsTxt = false;
       this.newTestPreview = null;
       this.snack.open(syncMsg, 'OK', { duration: 3500 });
       await this.loadAll();
@@ -1203,6 +1235,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         feedUrl: this.editFeedUrl.trim(),
         sourceType: this.editSourceType,
         adapterConfig,
+        ...(this.editOverrideRobotsTxt ? { respectRobotsTxt: false } : {}),
       });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Test failed', 'Close', {
@@ -1244,6 +1277,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         verificationEvidenceUrl: this.editVerificationEvidenceUrl.trim() || null,
         isActive: this.editIsActive,
         autoSyncEnabled: this.isEditNewsOnlySource() ? this.editAutoSyncEnabled : false,
+        overrideRobotsTxt: this.editOverrideRobotsTxt,
         adapterConfig: this.getEditAdapterConfig(),
         ...(this.editTestPreview?.validStructure
           ? { discoveryStatus: 'confirmed', lastTestedAt: Date.now() }
@@ -1377,8 +1411,9 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         feedUrl: src.feedUrl,
         sourceType: src.sourceType,
         adapterConfig: src.adapterConfig,
+        ...(src.overrideRobotsTxt ? { respectRobotsTxt: false } : {}),
       });
-      const validated = Boolean(tested.validStructure && tested.robotsAllowed);
+      const validated = Boolean(tested.validStructure && (tested.robotsAllowed || src.overrideRobotsTxt));
       if (validated) {
         const isYt = this.isYouTubeSource(src) || tested.contentClassification === 'video';
         await this.newsService.updateSource(src.id, {

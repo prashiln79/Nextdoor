@@ -359,6 +359,7 @@ export interface PublisherSource {
   autoSyncEnabled: boolean;
   syncFrequencyMinutes: number;
   robotsAllowed: boolean;
+  overrideRobotsTxt?: boolean;
   adapterConfig?: PublisherSourceAdapterConfig;
   lastTestedAt: TimestampMillis | null;
   lastAttemptedSyncAt: TimestampMillis | null;

@@ -189,6 +189,7 @@ export interface PublisherSourceRecord {
   autoSyncEnabled: boolean;
   syncFrequencyMinutes: number;
   robotsAllowed: boolean;
+  overrideRobotsTxt?: boolean;
   adapterConfig?: SourceAdapterConfigInput;
   lastTestedAt: number | null;
   lastAttemptedSyncAt: number | null;
@@ -885,7 +886,7 @@ export async function syncPublisherSource(params: {
       feedUrl: params.source.feedUrl,
       sourceType: params.source.sourceType,
       adapter: params.source.adapterConfig,
-      respectRobotsTxt: params.settings.respectRobotsTxt,
+      respectRobotsTxt: params.settings.respectRobotsTxt && !params.source.overrideRobotsTxt,
       userAgent: params.userAgent,
     });
     lastTestedResult = tested;
