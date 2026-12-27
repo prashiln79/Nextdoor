@@ -1,6 +1,7 @@
 import {
   GOA_LOCALITIES_SEED,
   NEWS_CATEGORIES,
+  NEWS_CATEGORY_LABELS,
   formatIndianDateTime,
   type EventCategory,
   type NewsCategory,
@@ -94,19 +95,19 @@ export const SUGGESTED_GOA_PUBLISHERS: readonly SuggestedGoaPublisherPreset[] = 
 ];
 
 export const NEWS_CATEGORY_OPTIONS: Array<{ value: NewsCategory; label: string }> = [
-  { value: 'goa_news', label: 'Goa News' },
-  { value: 'local_news', label: 'Local News' },
-  { value: 'government', label: 'Politics & Government' },
-  { value: 'infrastructure', label: 'Infrastructure' },
-  { value: 'roads', label: 'Roads & Transport' },
-  { value: 'education', label: 'Education' },
-  { value: 'tourism', label: 'Tourism' },
-  { value: 'food', label: 'Food & Dining' },
-  { value: 'environment', label: 'Environment & Weather' },
-  { value: 'business', label: 'Business' },
-  { value: 'agriculture', label: 'Agriculture' },
-  { value: 'sports', label: 'Sports' },
-  { value: 'events', label: 'Events & Entertainment' },
+  { value: 'goa_news', label: NEWS_CATEGORY_LABELS.goa_news },
+  { value: 'local_news', label: NEWS_CATEGORY_LABELS.local_news },
+  { value: 'government', label: NEWS_CATEGORY_LABELS.government },
+  { value: 'infrastructure', label: NEWS_CATEGORY_LABELS.infrastructure },
+  { value: 'roads', label: NEWS_CATEGORY_LABELS.roads },
+  { value: 'education', label: NEWS_CATEGORY_LABELS.education },
+  { value: 'tourism', label: NEWS_CATEGORY_LABELS.tourism },
+  { value: 'food', label: NEWS_CATEGORY_LABELS.food },
+  { value: 'environment', label: NEWS_CATEGORY_LABELS.environment },
+  { value: 'business', label: NEWS_CATEGORY_LABELS.business },
+  { value: 'agriculture', label: NEWS_CATEGORY_LABELS.agriculture },
+  { value: 'sports', label: NEWS_CATEGORY_LABELS.sports },
+  { value: 'events', label: NEWS_CATEGORY_LABELS.events },
 ];
 
 export const NEWS_ONBOARDING_CATEGORIES: Array<{ value: NewsCategory; label: string }> = [

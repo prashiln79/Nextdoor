@@ -23,8 +23,12 @@ import {
 import {
   GOA_LOCALITY_MATCHERS,
   GOA_STATE_LOC,
+  NEWS_CATEGORY_LABELS,
+  NEWS_TRUST_LABELS,
   detectGoaLocalities as detectGoaLocalitiesForNews,
   detectNewsCategory as detectNewsCategoryForNews,
+  formatNewsCategoryLabel,
+  formatNewsTrustLabel,
   mapRawCategoryToFeedCategory,
   resolveLocalityHintById,
   stripChannelBoilerplateForAutoDetect,
@@ -38,8 +42,12 @@ import {
 export {
   GOA_LOCALITY_MATCHERS,
   GOA_STATE_LOC,
+  NEWS_CATEGORY_LABELS,
+  NEWS_TRUST_LABELS,
   detectGoaLocalitiesForNews,
   detectNewsCategoryForNews,
+  formatNewsCategoryLabel,
+  formatNewsTrustLabel,
   mapRawCategoryToFeedCategory,
   resolveLocalityHintById,
   stripChannelBoilerplateForAutoDetect,
@@ -640,7 +648,31 @@ export function buildNewsLocalityFields(localityId: string): {
   };
 }
 
-export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Record<string, unknown> {
+export function resolvePublicNewsLabel(
+  article: Pick<NewsArticleRecord, 'publisherVerified' | 'publishingStatus' | 'reviewRequired'>,
+  publisherType?: string | null
+): 'verified_news' | 'official_update' | 'under_review' {
+  const pubType = (publisherType ?? '').trim().toLowerCase();
+  if (
+    pubType === 'government_department' ||
+    pubType === 'local_authority' ||
+    pubType === 'official'
+  ) {
+    return 'official_update';
+  }
+  if (
+    article.publisherVerified ||
+    (article.publishingStatus === 'published' && article.reviewRequired === false)
+  ) {
+    return 'verified_news';
+  }
+  return 'under_review';
+}
+
+export function buildPublicNewsItemFromArticle(
+  article: NewsArticleRecord,
+  publisherType?: string | null
+): Record<string, unknown> {
   const firstLocId = article.localityIds[0] ?? GOA_STATE_LOC.id;
   const localityFields = buildNewsLocalityFields(firstLocId);
 
@@ -649,8 +681,8 @@ export function buildPublicNewsItemFromArticle(article: NewsArticleRecord): Reco
     headline: article.title.slice(0, 160),
     excerpt: (article.description || article.title).slice(0, 500),
     category: article.categoryId,
-    categoryLabel: article.categoryLabel,
-    label: article.publisherVerified ? 'verified_news' : 'under_review',
+    categoryLabel: formatNewsCategoryLabel(article.categoryId, article.categoryLabel),
+    label: resolvePublicNewsLabel(article, publisherType),
     sourceType: 'publisher',
     publisherId: article.publisherId,
     publisherSnapshot: {
@@ -1120,7 +1152,7 @@ export async function syncPublisherSource(params: {
             params.saJson,
             'news',
             articleId,
-            buildPublicNewsItemFromArticle(articleDoc)
+            buildPublicNewsItemFromArticle(articleDoc, params.publisher.type)
           );
           if (isPublicAlertPublisherSource(params.source)) {
             const alertDoc = buildLocalityAlertFromNewsArticle(articleDoc);
