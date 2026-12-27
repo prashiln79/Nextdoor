@@ -7,6 +7,7 @@ import {
   NOTIFICATION_TYPES,
   isExpiredTimestamp,
   resolveExpiryTimestampFromDate,
+  sortEventsByClosestUpcoming,
   type NotificationItem,
   type NewsItem,
 } from '../src/shared';
@@ -256,4 +257,24 @@ console.log('PASS 3: Notification preferences, unread counter & deep-link routin
   const withoutCover = mapCmsOccurrenceToEventItem('evt_plain', {}, {});
   assert.equal(withoutCover.coverUrl, null);
   console.log('PASS 4: CMS event coverUrl preservation verified');
+}
+
+// 5. Local events sort closest upcoming/occurring event to the top
+{
+  const refMs = Date.parse('2026-12-27T15:00:00Z');
+  const sortedEvents = sortEventsByClosestUpcoming(
+    [
+      { id: 'past_evt', startAt: Date.parse('2026-12-20T18:00:00Z'), status: 'upcoming' },
+      { id: 'later_evt', startAt: Date.parse('2027-01-15T18:00:00Z'), status: 'upcoming' },
+      { id: 'cancelled_evt', startAt: Date.parse('2026-12-28T18:00:00Z'), status: 'cancelled' },
+      { id: 'soonest_evt', startAt: Date.parse('2026-12-28T18:00:00Z'), status: 'upcoming' },
+      { id: 'happening_today', startAt: '2026-12-27', status: 'upcoming' },
+    ],
+    refMs
+  );
+  assert.deepEqual(
+    sortedEvents.map((e) => e.id),
+    ['happening_today', 'soonest_evt', 'later_evt', 'past_evt']
+  );
+  console.log('PASS 5: Closest occurring local event sorting verified');
 }

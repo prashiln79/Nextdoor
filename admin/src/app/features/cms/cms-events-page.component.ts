@@ -9,7 +9,10 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { EventCoverPlaceholderComponent } from '../../shared';
+import {
+  EventCoverPlaceholderComponent,
+  sortEventsByClosestUpcoming,
+} from '../../shared';
 import {
   buildCmsEventSeriesDedupeKeys,
   buildCmsEventSeriesRecordLocal,
@@ -468,7 +471,13 @@ export class CmsEventsPageComponent implements OnInit {
     try {
       const res = await this.cms.fetchEvents();
       this.series = res.series;
-      this.occurrences = res.occurrences;
+      this.occurrences = sortEventsByClosestUpcoming(
+        res.occurrences.map((occ) => ({
+          ...occ,
+          startAt:
+            typeof occ['startDateIso'] === 'string' ? occ['startDateIso'] : undefined,
+        }))
+      );
       if (this.jsonRawInput.trim()) {
         this.parseJsonInput();
       }

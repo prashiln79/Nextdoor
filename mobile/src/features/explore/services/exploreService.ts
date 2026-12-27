@@ -2,6 +2,7 @@ import { getDocs, limit, orderBy, query, where } from '../../../config/firestore
 import { getFirebaseDb } from '../../../config/firebase';
 import { appCollection } from '../../../config/firestorePaths';
 import {
+  sortEventsByClosestUpcoming,
   type BusinessProfile,
   type EventItem,
   type Group,
@@ -74,9 +75,11 @@ export async function fetchEventsForLocality(
 ): Promise<EventItem[]> {
   const db = getFirebaseDb();
   const [eventsSnap, cmsEventsSnap, cmsOccSnap] = await Promise.all([
-    getDocs(query(appCollection(db, 'events'), limit(60))).catch(() => null),
-    getDocs(query(appCollection(db, 'cmsEvents'), limit(60))).catch(() => null),
-    getDocs(query(appCollection(db, 'cmsEventOccurrences'), limit(80))).catch(() => null),
+    getDocs(query(appCollection(db, 'events'), orderBy('startAt', 'desc'), limit(100)))
+      .catch(() => getDocs(query(appCollection(db, 'events'), limit(100))))
+      .catch(() => null),
+    getDocs(query(appCollection(db, 'cmsEvents'), limit(100))).catch(() => null),
+    getDocs(query(appCollection(db, 'cmsEventOccurrences'), limit(120))).catch(() => null),
   ]);
 
   const items: EventItem[] = [];
@@ -106,7 +109,7 @@ export async function fetchEventsForLocality(
   const local = items.filter((e) =>
     matchesLocalityScope(e.localityId, e.localityAncestors, localityId, ancestors)
   );
-  return (local.length > 0 ? local : items).sort((a, b) => a.startAt - b.startAt);
+  return sortEventsByClosestUpcoming(local.length > 0 ? local : items);
 }
 
 export async function fetchBusinessesForLocality(

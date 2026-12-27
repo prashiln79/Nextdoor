@@ -27,6 +27,7 @@ import {
   estimateLocalityDistanceKm,
   isExpiredTimestamp,
   resolveCanonicalLocalityId,
+  sortEventsByClosestUpcoming,
   type BusinessCategory,
   type BusinessClaimRelationship,
   type BusinessClaimRequest,
@@ -1368,34 +1369,49 @@ export class WebCommunityService {
 
   async fetchAllEvents(maxItems = 40): Promise<WebEventItem[]> {
     await this.auth.ensureSignedInOrGuest();
+    const fetchLimit = Math.max(maxItems, 80);
     const [cmsEvents, communityEventsSnap] = await Promise.all([
-      this.data.fetchUpcomingEvents(maxItems),
+      this.data.fetchUpcomingEvents(fetchLimit),
       getDocs(
-        query(adminCollection(this.firebase.db, 'events'), orderBy('startAt', 'asc'), limit(maxItems))
-      ).catch(() => null),
+        query(
+          adminCollection(this.firebase.db, 'events'),
+          orderBy('startAt', 'desc'),
+          limit(fetchLimit)
+        )
+      )
+        .catch(() =>
+          getDocs(query(adminCollection(this.firebase.db, 'events'), limit(fetchLimit)))
+        )
+        .catch(() => null),
     ]);
-    const communityEvents: WebEventItem[] = (communityEventsSnap?.docs ?? []).map((d) => {
-      const raw = d.data() as Record<string, unknown>;
-      const locSnap = raw['localitySnapshot'] as { name?: string } | undefined;
-      return {
-        id: d.id,
-        title: String(raw['title'] ?? 'Community Event'),
-        description: String(raw['description'] ?? ''),
-        venue: String(raw['venue'] ?? locSnap?.name ?? 'Goa'),
-        organizerName: String(raw['organizerName'] ?? 'Community'),
-        category: String(raw['category'] ?? 'cultural'),
-        localityIds: Array.isArray(raw['localityAncestors']) ? (raw['localityAncestors'] as string[]) : [],
-        startAt: typeof raw['startAt'] === 'number' ? raw['startAt'] : undefined,
-        endAt: typeof raw['endAt'] === 'number' ? raw['endAt'] : undefined,
-        confirmationStatus: String(raw['status'] ?? 'upcoming'),
-        coverUrl:
-          (typeof raw['coverUrl'] === 'string' && raw['coverUrl'].trim()) ||
-          (typeof raw['imageUrl'] === 'string' && raw['imageUrl'].trim()) ||
-          null,
-      };
-    });
+    const communityEvents: WebEventItem[] = (communityEventsSnap?.docs ?? [])
+      .map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const locSnap = raw['localitySnapshot'] as { name?: string } | undefined;
+        return {
+          id: d.id,
+          title: String(raw['title'] ?? 'Community Event'),
+          description: String(raw['description'] ?? ''),
+          venue: String(raw['venue'] ?? locSnap?.name ?? 'Goa'),
+          organizerName: String(raw['organizerName'] ?? 'Community'),
+          category: String(raw['category'] ?? 'cultural'),
+          localityIds: Array.isArray(raw['localityAncestors'])
+            ? (raw['localityAncestors'] as string[])
+            : [],
+          startAt: typeof raw['startAt'] === 'number' ? raw['startAt'] : undefined,
+          endAt: typeof raw['endAt'] === 'number' ? raw['endAt'] : undefined,
+          status: typeof raw['status'] === 'string' ? raw['status'] : 'upcoming',
+          confirmationStatus: String(raw['status'] ?? 'upcoming'),
+          coverUrl:
+            (typeof raw['coverUrl'] === 'string' && raw['coverUrl'].trim()) ||
+            (typeof raw['imageUrl'] === 'string' && raw['imageUrl'].trim()) ||
+            null,
+        };
+      })
+      .filter((e) => e.status !== 'cancelled');
     const seen = new Set(communityEvents.map((e) => e.id));
-    return [...communityEvents, ...cmsEvents.filter((e) => !seen.has(e.id))];
+    const combined = [...communityEvents, ...cmsEvents.filter((e) => !seen.has(e.id))];
+    return sortEventsByClosestUpcoming(combined).slice(0, maxItems);
   }
 
   async createCommunityEvent(input: {

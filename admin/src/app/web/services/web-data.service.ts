@@ -29,6 +29,7 @@ import {
   buildLocalitySnapshot,
   isExpiredTimestamp,
   sanitizeNewsDisplayText,
+  sortEventsByClosestUpcoming,
   type LocalitySnapshot,
   type NewsCategory,
 } from '../../shared';
@@ -107,6 +108,9 @@ export interface WebEventItem {
   localityIds?: string[];
   startAt?: number | string;
   endAt?: number | string;
+  typicalMonth?: number;
+  publishedAt?: number;
+  status?: string;
   confirmationStatus?: string;
   coverUrl?: string | null;
 }
@@ -624,62 +628,123 @@ export class WebDataService {
       if (!forceRefresh) {
         const cached = untracked(() => this.cacheState().eventsCache);
         if (cached && Date.now() - cached.fetchedAt < CACHE_STALE_MS.events) {
-          return cached.items.slice(0, maxItems);
+          return sortEventsByClosestUpcoming(cached.items).slice(0, maxItems);
         }
       }
       await this.auth.ensureSignedInOrGuest();
-      const [eventsSnap, newsEvents] = await Promise.all([
-        getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(Math.max(maxItems, 30)))),
+      const [eventsSnap, occSnap, newsEvents] = await Promise.all([
+        getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(80))),
+        getDocs(query(adminCollection(this.firebase.db, 'cmsEventOccurrences'), limit(100))).catch(
+          () => null
+        ),
         this.fetchNewsPage({ category: 'events', localityId: 'loc_in_ga', pageSize: 15 }).catch(() => ({
           items: [] as WebNewsItem[],
         })),
       ]);
-      const currentMonth = new Date().getMonth() + 1;
-      const cmsList = eventsSnap.docs.map((d) => {
-        const raw = d.data() as Record<string, unknown>;
-        const localityIds = Array.isArray(raw['localityIds'])
-          ? (raw['localityIds'] as string[])
-          : [];
+      const seriesById = new Map<string, Record<string, unknown>>();
+      for (const d of eventsSnap.docs) {
+        seriesById.set(d.id, d.data() as Record<string, unknown>);
+      }
+
+      const pickTitle = (raw: Record<string, unknown>, fallback = 'Goa Event'): string =>
+        (typeof raw['title'] === 'string' && raw['title'].trim()) ||
+        (typeof raw['name'] === 'string' && raw['name'].trim()) ||
+        (typeof raw['eventName'] === 'string' && raw['eventName'].trim()) ||
+        fallback;
+
+      const pickCover = (
+        primary: Record<string, unknown>,
+        secondary?: Record<string, unknown>
+      ): string | null =>
+        (typeof primary['coverUrl'] === 'string' && primary['coverUrl'].trim()) ||
+        (typeof primary['imageUrl'] === 'string' && primary['imageUrl'].trim()) ||
+        (typeof primary['featuredImageUrl'] === 'string' && primary['featuredImageUrl'].trim()) ||
+        (secondary && typeof secondary['coverUrl'] === 'string' && secondary['coverUrl'].trim()) ||
+        null;
+
+      const seriesIdsWithOccurrence = new Set<string>();
+      const datedCmsItems: WebEventItem[] = [];
+      for (const d of occSnap?.docs ?? []) {
+        const occ = d.data() as Record<string, unknown>;
+        const parentId = typeof occ['eventId'] === 'string' ? occ['eventId'] : '';
+        if (parentId) seriesIdsWithOccurrence.add(parentId);
+        const series = parentId ? seriesById.get(parentId) ?? {} : {};
+        const localityIds = Array.isArray(occ['localityIds'])
+          ? (occ['localityIds'] as string[])
+          : Array.isArray(series['localityIds'])
+            ? (series['localityIds'] as string[])
+            : [];
         const firstLoc = localityIds.length > 0 ? seedById.get(localityIds[0]) : undefined;
         const venue =
-          (typeof raw['venue'] === 'string' && raw['venue'].trim()) ||
-          (typeof raw['venueName'] === 'string' && raw['venueName'].trim()) ||
+          (typeof occ['venue'] === 'string' && occ['venue'].trim()) ||
+          (typeof series['venue'] === 'string' && series['venue'].trim()) ||
+          (typeof series['venueName'] === 'string' && series['venueName'].trim()) ||
           firstLoc?.name ||
           'Goa';
-        const typicalMonth =
-          typeof raw['typicalMonth'] === 'number' ? raw['typicalMonth'] : undefined;
-        return {
+        const iso = typeof occ['startDateIso'] === 'string' ? occ['startDateIso'].trim() : '';
+        const parsedStart = iso ? Date.parse(iso) : NaN;
+        const startAt = Number.isFinite(parsedStart) ? parsedStart : undefined;
+        datedCmsItems.push({
           id: d.id,
-          title:
-            (typeof raw['title'] === 'string' && raw['title'].trim()) ||
-            (typeof raw['name'] === 'string' && raw['name'].trim()) ||
-            (typeof raw['eventName'] === 'string' && raw['eventName'].trim()) ||
-            'Goa Event',
+          title: pickTitle(occ, pickTitle(series)),
           description:
-            typeof raw['description'] === 'string' ? raw['description'] : undefined,
+            typeof series['description'] === 'string' ? series['description'] : undefined,
           venue,
           organizerName:
-            typeof raw['organizerName'] === 'string' ? raw['organizerName'] : undefined,
+            typeof series['organizerName'] === 'string'
+              ? series['organizerName']
+              : 'Goa Connect Events',
           category:
-            typeof raw['category'] === 'string' ? raw['category'] : 'Event',
+            typeof series['category'] === 'string' ? series['category'] : 'festivals',
           localityIds,
+          startAt,
+          typicalMonth:
+            typeof series['typicalMonth'] === 'number' ? series['typicalMonth'] : undefined,
           confirmationStatus:
-            (typeof raw['confirmationStatus'] === 'string' && raw['confirmationStatus']) ||
-            (typeof raw['defaultConfirmationStatus'] === 'string' &&
-              raw['defaultConfirmationStatus']) ||
+            (typeof occ['confirmationStatus'] === 'string' && occ['confirmationStatus']) ||
+            (typeof series['defaultConfirmationStatus'] === 'string' &&
+              series['defaultConfirmationStatus']) ||
             'listed',
-          coverUrl:
-            (typeof raw['coverUrl'] === 'string' && raw['coverUrl'].trim()) ||
-            (typeof raw['imageUrl'] === 'string' && raw['imageUrl'].trim()) ||
-            (typeof raw['featuredImageUrl'] === 'string' && raw['featuredImageUrl'].trim()) ||
-            null,
-          _monthSort:
-            typicalMonth !== undefined
-              ? (typicalMonth - currentMonth + 12) % 12
-              : 99,
-        };
-      });
-      cmsList.sort((a, b) => a._monthSort - b._monthSort);
+          coverUrl: pickCover(occ, series),
+        });
+      }
+
+      const bareSeriesItems: WebEventItem[] = eventsSnap.docs
+        .filter((d) => !seriesIdsWithOccurrence.has(d.id))
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const localityIds = Array.isArray(raw['localityIds'])
+            ? (raw['localityIds'] as string[])
+            : [];
+          const firstLoc = localityIds.length > 0 ? seedById.get(localityIds[0]) : undefined;
+          const venue =
+            (typeof raw['venue'] === 'string' && raw['venue'].trim()) ||
+            (typeof raw['venueName'] === 'string' && raw['venueName'].trim()) ||
+            firstLoc?.name ||
+            'Goa';
+          const typicalMonth =
+            typeof raw['typicalMonth'] === 'number' ? raw['typicalMonth'] : undefined;
+          return {
+            id: d.id,
+            title: pickTitle(raw),
+            description:
+              typeof raw['description'] === 'string' ? raw['description'] : undefined,
+            venue,
+            organizerName:
+              typeof raw['organizerName'] === 'string' ? raw['organizerName'] : undefined,
+            category:
+              typeof raw['category'] === 'string' ? raw['category'] : 'Event',
+            localityIds,
+            typicalMonth,
+            confirmationStatus:
+              (typeof raw['confirmationStatus'] === 'string' && raw['confirmationStatus']) ||
+              (typeof raw['defaultConfirmationStatus'] === 'string' &&
+                raw['defaultConfirmationStatus']) ||
+              'listed',
+            coverUrl: pickCover(raw),
+          };
+        });
+
       const fromNews: WebEventItem[] = newsEvents.items.map((n) => ({
         id: n.id,
         title: n.headline,
@@ -688,18 +753,23 @@ export class WebDataService {
         organizerName: n.publisherSnapshot?.name || n.sourceName || 'Goa Connect',
         category: 'Event',
         localityIds: n.localityId ? [n.localityId] : [],
+        publishedAt: n.sourcePublishedAt,
         confirmationStatus: 'confirmed',
         coverUrl: n.thumbnailUrl ?? null,
       }));
-      const seen = new Set(cmsList.map((e) => e.id));
-      const merged = [
-        ...cmsList.map(({ _monthSort: _, ...rest }) => rest),
-        ...fromNews.filter((e) => !seen.has(e.id)),
-      ];
+
+      const seen = new Set<string>();
+      const combined: WebEventItem[] = [];
+      for (const item of [...datedCmsItems, ...bareSeriesItems, ...fromNews]) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        combined.push(item);
+      }
+      const sorted = sortEventsByClosestUpcoming(combined);
       this.store.dispatch(
-        WebCacheActions.cacheEvents({ items: merged, fetchedAt: Date.now() })
+        WebCacheActions.cacheEvents({ items: sorted, fetchedAt: Date.now() })
       );
-      return merged.slice(0, maxItems);
+      return sorted.slice(0, maxItems);
     } catch {
       return [];
     }
