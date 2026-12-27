@@ -51,6 +51,7 @@ export type RootStackParamList = {
   Groups: undefined;
   Events: undefined;
   Businesses: undefined;
+  PublicAgencies: undefined;
   BusinessDetail: { businessId: string };
   MarketplaceListingDetail: { listingId: string; inquiryId?: string };
   AccountUpgrade:

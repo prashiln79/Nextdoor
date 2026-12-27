@@ -65,6 +65,10 @@ console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
     APP_LINKING_CONFIG.config?.screens?.CitizenReportDetail,
     'reports/:reportId'
   );
+  assert.equal(
+    APP_LINKING_CONFIG.config?.screens?.PublicAgencies,
+    'public-agencies'
+  );
   console.log('PASS 2: 5-tab navigation & deep-linking routes verified');
 }
 

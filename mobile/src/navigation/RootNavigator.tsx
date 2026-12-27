@@ -32,6 +32,7 @@ import { BusinessesScreen } from '../features/explore/screens/BusinessesScreen';
 import { BusinessDetailScreen } from '../features/explore/screens/BusinessDetailScreen';
 import { EventsScreen } from '../features/explore/screens/EventsScreen';
 import { GroupsScreen } from '../features/explore/screens/GroupsScreen';
+import { PublicAgenciesScreen } from '../features/explore/screens/PublicAgenciesScreen';
 import { MarketplaceListingDetailScreen } from '../features/marketplace/screens/MarketplaceListingDetailScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { AccountUpgradeScreen } from '../features/profile/screens/AccountUpgradeScreen';
@@ -208,7 +209,8 @@ export function RootNavigator(): React.JSX.Element {
           <RootStack.Screen name="Search" component={SearchScreen} options={{ title: 'Search' }} />
           <RootStack.Screen name="Groups" component={GroupsScreen} options={{ title: 'Neighbourhood Groups' }} />
           <RootStack.Screen name="Events" component={EventsScreen} options={{ title: 'Local Events' }} />
-          <RootStack.Screen name="Businesses" component={BusinessesScreen} options={{ title: 'Local Businesses' }} />
+          <RootStack.Screen name="Businesses" component={BusinessesScreen} options={{ title: 'Local Faves' }} />
+          <RootStack.Screen name="PublicAgencies" component={PublicAgenciesScreen} options={{ title: 'Public Agencies' }} />
           <RootStack.Screen name="BusinessDetail" component={BusinessDetailScreen} options={{ title: 'Business Details' }} />
           <RootStack.Screen
             name="MarketplaceListingDetail"
