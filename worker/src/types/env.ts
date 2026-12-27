@@ -21,6 +21,27 @@ export interface KVNamespaceBinding {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+export interface QueueBinding<T = unknown> {
+  send(message: T): Promise<void>;
+  sendBatch?(messages: Array<{ body: T }>): Promise<void>;
+}
+
+export interface QueueMessage<T = unknown> {
+  id: string;
+  timestamp: Date;
+  body: T;
+  attempts: number;
+  ack: () => void;
+  retry: (options?: { delaySeconds?: number }) => void;
+}
+
+export interface QueueMessageBatch<T = unknown> {
+  queue: string;
+  messages: QueueMessage<T>[];
+  ackAll?: () => void;
+  retryAll?: (options?: { delaySeconds?: number }) => void;
+}
+
 export interface WorkerScheduledController {
   cron: string;
   scheduledTime: number;
@@ -51,8 +72,11 @@ export interface WorkerEnv {
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
 
-  // Optional Service Account JSON secret for Firebase REST Admin operations on Spark plan
+  // Service Account JSON secret for Firebase REST Admin operations & Push fan-out
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+
+  // Optional Expo Push Access Token (only needed if Enhanced Security is enabled in Expo)
+  EXPO_ACCESS_TOKEN?: string;
 
   // Cloudflare R2 bucket bindings
   R2_PUBLIC?: R2BucketBinding;
@@ -60,4 +84,7 @@ export interface WorkerEnv {
 
   // Optional KV store for multi-POP rate limiting
   RATE_LIMIT_KV?: KVNamespaceBinding;
+
+  // Optional Cloudflare Queue binding for bulk notification fan-out
+  NOTIFICATION_QUEUE?: QueueBinding;
 }

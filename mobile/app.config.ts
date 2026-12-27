@@ -41,6 +41,11 @@ function resolveGoogleServicesPath(): string {
   return './google-services.example.json';
 }
 
+function resolveIosGoogleServicesPath(): string | undefined {
+  const plist = path.resolve(__dirname, './GoogleService-Info.plist');
+  return fs.existsSync(plist) ? './GoogleService-Info.plist' : undefined;
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => {
   const pkg = require('./package.json');
   const version: string = config.version || pkg.version || '0.1.0';
@@ -53,17 +58,26 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const meta = ENV_META[appEnv];
   const baseAppName = process.env.EXPO_PUBLIC_APP_NAME || 'Goa Connect';
   const basePackage = process.env.EXPO_PUBLIC_ANDROID_PACKAGE || 'com.goaconnect.app';
+  const iosGoogleServicesFile = resolveIosGoogleServicesPath();
 
   return {
     ...config,
     name: `${baseAppName}${meta.nameSuffix}`,
     slug: 'goa-connect',
     scheme: ['goaconnect', `${basePackage}${meta.packageSuffix}`],
-    platforms: ['android', 'web'],
+    platforms: ['android', 'ios', 'web'],
     version,
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'automatic',
+    ios: {
+      bundleIdentifier: `${basePackage}${meta.packageSuffix}`,
+      supportsTablet: false,
+      ...(iosGoogleServicesFile ? { googleServicesFile: iosGoogleServicesFile } : {}),
+      infoPlist: {
+        UIBackgroundModes: ['remote-notification'],
+      },
+    },
     android: {
       package: `${basePackage}${meta.packageSuffix}`,
       versionCode,

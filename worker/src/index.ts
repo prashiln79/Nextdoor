@@ -23,10 +23,18 @@ import {
 } from './lib/mediaPolicy';
 import { handleNewsAdminRoutes } from './lib/newsRoutes';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
+import {
+  handleNotificationRoutes,
+  processNotificationQueueBatch,
+  processPendingExpoReceipts,
+  runScheduledEventRemindersCycle,
+  type NotificationQueueJobPayload,
+} from './lib/notifications';
 import { ExecutionBudgetTracker, acquireCronExecutionLock } from './lib/freeTierGuard';
 import { expireStaleAlertsAndNews, runScheduledNewsSyncCycle } from './lib/newsEngine';
 import { createR2PresignedUrl } from './lib/r2SigV4';
 import type {
+  QueueMessageBatch,
   R2BucketBinding,
   WorkerEnv,
   WorkerExecutionContext,
@@ -490,7 +498,10 @@ export async function handleWorkerRequest(
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
       (normalizedPathname.startsWith('/v1/admin/news/') ||
         normalizedPathname.startsWith('/v1/admin/cms/') ||
-        normalizedPathname.startsWith('/v1/community/')));
+        normalizedPathname.startsWith('/v1/community/') ||
+        normalizedPathname === '/api/notifications' ||
+        normalizedPathname.startsWith('/api/notifications/') ||
+        normalizedPathname.startsWith('/api/admin/notifications/')));
 
   if (!supportedMethod) {
     return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders);
@@ -534,6 +545,22 @@ export async function handleWorkerRequest(
 
     if (normalizedPathname.startsWith('/v1/community/')) {
       const handled = await handleCommunityCommerceRoutes({
+        request,
+        env,
+        user,
+        pathname: normalizedPathname,
+        respond: (status, body, extraHeaders) =>
+          jsonResponse(status, body, corsHeaders, extraHeaders),
+      });
+      if (handled) return handled;
+    }
+
+    if (
+      normalizedPathname === '/api/notifications' ||
+      normalizedPathname.startsWith('/api/notifications/') ||
+      normalizedPathname.startsWith('/api/admin/notifications/')
+    ) {
+      const handled = await handleNotificationRoutes({
         request,
         env,
         user,
@@ -677,7 +704,53 @@ export default {
     }).catch((err) => {
       console.error(JSON.stringify({ event: 'expiry_cleanup_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
     }));
+    tasks.push(
+      processPendingExpoReceipts(env)
+        .then((result) => {
+          console.log(JSON.stringify({
+            event: 'expo_receipts_completed',
+            cron: controller.cron,
+            elapsedMs: budget.elapsedMs(),
+            ...result,
+          }));
+        })
+        .catch((err) => {
+          console.error(JSON.stringify({
+            event: 'expo_receipts_failed',
+            cron: controller.cron,
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        })
+    );
+    tasks.push(
+      runScheduledEventRemindersCycle(env)
+        .then((result) => {
+          console.log(JSON.stringify({
+            event: 'event_reminders_completed',
+            cron: controller.cron,
+            elapsedMs: budget.elapsedMs(),
+            ...result,
+          }));
+        })
+        .catch((err) => {
+          console.error(JSON.stringify({
+            event: 'event_reminders_failed',
+            cron: controller.cron,
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        })
+    );
     ctx.waitUntil(Promise.all(tasks));
+  },
+  async queue(
+    batch: QueueMessageBatch<NotificationQueueJobPayload>,
+    env: WorkerEnv,
+    _ctx: WorkerExecutionContext
+  ): Promise<void> {
+    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      return;
+    }
+    await processNotificationQueueBatch(batch, env);
   },
 };
 

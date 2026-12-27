@@ -431,6 +431,7 @@ export const NOTIFICATION_TYPES = [
   'verification_update',
   'event_reminder',
   'group_activity',
+  'marketplace_inquiry',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

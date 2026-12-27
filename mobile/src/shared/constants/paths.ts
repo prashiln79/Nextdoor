@@ -64,6 +64,10 @@ export const FIRESTORE_COLLECTIONS = {
   cmsNotificationJobs: 'cmsNotificationJobs',
   cmsContributors: 'cmsContributors',
   cmsAuditLogs: 'cmsAuditLogs',
+  notificationDevices: 'notificationDevices',
+  notificationPreferences: 'notificationPreferences',
+  notifications: 'notifications',
+  notificationDeliveries: 'notificationDeliveries',
 } as const;
 
 export function firestoreCollectionSegments(

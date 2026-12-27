@@ -21,6 +21,11 @@ import {
 } from './feedDiscoveryAndParser';
 import { PolicyError } from './mediaPolicy';
 import {
+  dispatchNotificationToRecipients,
+  findActiveLocalityRecipients,
+  sanitizePushText,
+} from './notifications';
+import {
   buildLocalityAlertFromNewsArticle,
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
@@ -1887,6 +1892,28 @@ export async function handleNewsAdminRoutes(params: {
         actorUid: user.uid,
       });
       await firestoreSetDoc(saJson, 'localityAlerts', String(alertDoc['id']), alertDoc);
+      const alertLocalities = Array.isArray(alertDoc['localityAncestors'])
+        ? (alertDoc['localityAncestors'] as string[])
+        : [String(alertDoc['localityId'] ?? 'loc_in_ga')];
+      const recipients = await findActiveLocalityRecipients(saJson, alertLocalities).catch(
+        () => [] as string[]
+      );
+      if (recipients.length > 0) {
+        await dispatchNotificationToRecipients({
+          env,
+          type: 'emergency_alert',
+          actorId: user.uid,
+          actorName: 'Goa Connect Civic Alert',
+          targetType: 'alert',
+          targetId: String(alertDoc['id']),
+          categoryTag: 'public_safety',
+          title: sanitizePushText(String(alertDoc['title'] ?? 'Local Alert'), 100),
+          body: sanitizePushText(String(alertDoc['body'] ?? ''), 140, 'Tap to view local alert.'),
+          dedupeKey: `news_alert_${String(alertDoc['id'])}`,
+          recipientUserIds: recipients,
+          preferQueue: true,
+        }).catch(() => undefined);
+      }
     }
     return respond(200, { article: updated });
   }
