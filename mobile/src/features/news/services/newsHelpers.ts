@@ -23,6 +23,19 @@ export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
   events: 'Events',
 };
 
+export function formatNewsCategoryLabel(
+  category: string | null | undefined,
+  rawLabel?: string | null
+): string {
+  const key = (category ?? '').trim() as NewsCategory;
+  if (key && Object.prototype.hasOwnProperty.call(NEWS_CATEGORY_LABELS, key)) {
+    return NEWS_CATEGORY_LABELS[key];
+  }
+  const fallback = (rawLabel ?? key).trim();
+  if (!fallback) return NEWS_CATEGORY_LABELS.goa_news;
+  return fallback.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export interface NewsLabelMeta {
   title: string;
   tone: 'success' | 'brand' | 'warning' | 'neutral';

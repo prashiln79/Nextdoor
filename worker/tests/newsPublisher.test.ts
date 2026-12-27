@@ -874,6 +874,33 @@ Sitemap: https://news.example.com/sitemap.xml
     const publicItem = buildPublicNewsItemFromArticle(existing);
     assert.equal(publicItem.status, 'published');
     assert.equal(publicItem.categoryLabel, 'Infrastructure');
+    assert.equal(publicItem.label, 'verified_news');
+
+    // Moderator-approved article from an unverified publisher must NOT be labeled under_review,
+    // and raw/slug categoryLabels normalize canonically.
+    const approvedUnverified = buildPublicNewsItemFromArticle({
+      ...existing,
+      publisherVerified: false,
+      publishingStatus: 'published',
+      reviewRequired: false,
+      categoryId: 'government',
+      categoryLabel: 'government',
+    });
+    assert.equal(approvedUnverified.label, 'verified_news');
+    assert.equal(approvedUnverified.categoryLabel, 'Politics & Govt');
+
+    // Official/government publisher type maps to official_update
+    const officialNotice = buildPublicNewsItemFromArticle(existing, 'government_department');
+    assert.equal(officialNotice.label, 'official_update');
+
+    // Raw unmapped RSS tags fall back cleanly to canonical category label
+    const unmappedRss = detectNewsCategoryForNews({
+      title: 'Weekly community roundup across Goa',
+      description: 'General summary.',
+      categoryRaw: 'Uncategorized',
+    });
+    assert.equal(unmappedRss.categoryId, 'goa_news');
+    assert.equal(unmappedRss.categoryLabel, 'Goa News');
 
     const refinedLocFields = buildNewsLocalityFields('loc_in_ga_sg_ponda_ponda_town');
     assert.equal(refinedLocFields.localityId, 'loc_in_ga_sg_ponda_ponda_town');

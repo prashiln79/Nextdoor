@@ -30,6 +30,11 @@ import {
 import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
+  NEWS_CATEGORIES,
+  NEWS_LABELS,
+  formatNewsCategoryLabel,
+  formatNewsTrustLabel,
+  mapRawCategoryToFeedCategory,
   MARKETPLACE_CATEGORIES,
   VERIFIED_GOA_SOURCE_DIRECTORY,
   buildEventFromNewsInput,
@@ -623,5 +628,19 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     fs.readFileSync(workerDetectPath, 'utf8'),
     'admin/src/app/shared/utils/newsAutoDetect.ts must match worker/src/lib/newsAutoDetect.ts'
   );
-  console.log('PASS 11: Auto-Detect Localities & Categories benchmarks + Worker parity verified');
+
+  // Canonical category & trust label normalization across all 13 categories and 5 labels
+  for (const cat of NEWS_CATEGORIES) {
+    const label = formatNewsCategoryLabel(cat, 'Uncategorized');
+    assert.ok(label && !label.includes('_'), `Expected human-readable label for ${cat}, got "${label}"`);
+  }
+  assert.equal(formatNewsCategoryLabel('government', 'Uncategorized'), 'Politics & Govt');
+  assert.equal(formatNewsCategoryLabel('roads', 'roads'), 'Roads & Transport');
+  assert.equal(formatNewsCategoryLabel('food'), 'Food & Dining');
+  assert.equal(mapRawCategoryToFeedCategory('Utilities').categoryLabel, 'Infrastructure');
+  assert.equal(mapRawCategoryToFeedCategory('Uncategorized').categoryLabel, 'Goa News');
+  for (const trust of NEWS_LABELS) {
+    assert.ok(formatNewsTrustLabel(trust), `Missing trust label for ${trust}`);
+  }
+  console.log('PASS 11: Auto-Detect Localities & Categories benchmarks, news labeling & Worker parity verified');
 }

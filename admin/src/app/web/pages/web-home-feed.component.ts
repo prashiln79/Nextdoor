@@ -11,6 +11,7 @@ import {
   buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
+  formatNewsCategoryLabel,
   isExpiredTimestamp,
   type LocalityAlert,
 } from '../../shared';
@@ -160,7 +161,7 @@ const CMS_FEED_ONLY_LABELS = new Set([
                   @if (isYouTubeNews(item)) {
                     <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube Video</span>
                   } @else {
-                    <span class="badge">{{ formatCategory(item.category) }}</span>
+                    <span class="badge">{{ formatCategory(item.category, item.categoryLabel) }}</span>
                   }
                   <div class="news-headline">{{ item.headline }}</div>
                   <div class="meta yt-meta-row">
@@ -748,8 +749,8 @@ export class WebHomeFeedComponent implements OnInit {
     }
   }
 
-  formatCategory(cat: string): string {
-    return cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  formatCategory(cat: string, rawLabel?: string | null): string {
+    return formatNewsCategoryLabel(cat, rawLabel);
   }
 
   isYouTubeNews(item: WebNewsItem): boolean {

@@ -13,6 +13,54 @@ export type NewsFeedCategory =
   | 'sports'
   | 'events';
 
+export const NEWS_CATEGORY_LABELS: Record<NewsFeedCategory, string> = {
+  goa_news: 'Goa News',
+  local_news: 'Local News',
+  government: 'Politics & Govt',
+  infrastructure: 'Infrastructure',
+  roads: 'Roads & Transport',
+  education: 'Education',
+  tourism: 'Tourism',
+  food: 'Food & Dining',
+  environment: 'Environment',
+  business: 'Business',
+  agriculture: 'Agriculture',
+  sports: 'Sports',
+  events: 'Events',
+};
+
+export const NEWS_TRUST_LABELS: Record<
+  'verified_news' | 'official_update' | 'citizen_report' | 'under_review' | 'sponsored',
+  string
+> = {
+  verified_news: 'Verified News',
+  official_update: 'Official Update',
+  citizen_report: 'Citizen Report',
+  under_review: 'Under Review',
+  sponsored: 'Sponsored Content',
+};
+
+export function formatNewsCategoryLabel(
+  categoryId: string | null | undefined,
+  rawLabel?: string | null
+): string {
+  const key = (categoryId ?? '').trim() as NewsFeedCategory;
+  if (key && Object.prototype.hasOwnProperty.call(NEWS_CATEGORY_LABELS, key)) {
+    return NEWS_CATEGORY_LABELS[key];
+  }
+  const fallback = (rawLabel ?? key).trim();
+  if (!fallback) return NEWS_CATEGORY_LABELS.goa_news;
+  return fallback.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function formatNewsTrustLabel(label: string | null | undefined): string | null {
+  const key = (label ?? '').trim() as keyof typeof NEWS_TRUST_LABELS;
+  if (key && Object.prototype.hasOwnProperty.call(NEWS_TRUST_LABELS, key)) {
+    return NEWS_TRUST_LABELS[key];
+  }
+  return null;
+}
+
 export interface GoaLocalityHint {
   id: string;
   name: string;
@@ -471,48 +519,47 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   categoryId: NewsFeedCategory;
   categoryLabel: string;
 } {
-  const clean = (raw ?? '').trim();
-  const lower = clean.toLowerCase();
+  const lower = (raw ?? '').trim().toLowerCase();
   if (!lower || GENERIC_CATEGORY_LABELS.has(lower)) {
-    return { categoryId: 'goa_news', categoryLabel: clean || 'Goa News' };
+    return { categoryId: 'goa_news', categoryLabel: NEWS_CATEGORY_LABELS.goa_news };
   }
   if (/\b(politic\w*|govt|government|civic body|municipality|panchayat)\b/i.test(lower)) {
-    return { categoryId: 'government', categoryLabel: clean || 'Politics & Govt' };
+    return { categoryId: 'government', categoryLabel: NEWS_CATEGORY_LABELS.government };
   }
   if (/\b(road|roads|traffic|highway|highways|transport|commute|aviation)\b/i.test(lower)) {
-    return { categoryId: 'roads', categoryLabel: clean || 'Roads & Transport' };
+    return { categoryId: 'roads', categoryLabel: NEWS_CATEGORY_LABELS.roads };
   }
   if (/\b(infra\w*|utilities|electricity|water supply|power)\b/i.test(lower)) {
-    return { categoryId: 'infrastructure', categoryLabel: clean };
+    return { categoryId: 'infrastructure', categoryLabel: NEWS_CATEGORY_LABELS.infrastructure };
   }
   if (/\b(educat\w*|school|schools|college|colleges|university|campus|exam|exams)\b/i.test(lower)) {
-    return { categoryId: 'education', categoryLabel: clean };
+    return { categoryId: 'education', categoryLabel: NEWS_CATEGORY_LABELS.education };
   }
   if (/\b(food|foodie|dining|cuisine|culinary|restaurant|restaurants|recipe|recipes)\b/i.test(lower)) {
-    return { categoryId: 'food', categoryLabel: clean || 'Food & Dining' };
+    return { categoryId: 'food', categoryLabel: NEWS_CATEGORY_LABELS.food };
   }
   if (/\b(tour|tours|tourism|tourist|tourists|travel|traveller|travellers|hospitality|vacation)\b/i.test(lower)) {
-    return { categoryId: 'tourism', categoryLabel: clean || 'Tourism' };
+    return { categoryId: 'tourism', categoryLabel: NEWS_CATEGORY_LABELS.tourism };
   }
   if (/\b(weather|rain|rainfall|monsoon|env\w*|forest|wildlife|climate|nature)\b/i.test(lower)) {
-    return { categoryId: 'environment', categoryLabel: clean };
+    return { categoryId: 'environment', categoryLabel: NEWS_CATEGORY_LABELS.environment };
   }
   if (/\b(busi\w*|econ\w*|finance|startup|startups|industry|trade)\b/i.test(lower)) {
-    return { categoryId: 'business', categoryLabel: clean };
+    return { categoryId: 'business', categoryLabel: NEWS_CATEGORY_LABELS.business };
   }
   if (/\b(agri\w*|farm|farming|farmers|fisheries|horticulture)\b/i.test(lower)) {
-    return { categoryId: 'agriculture', categoryLabel: clean };
+    return { categoryId: 'agriculture', categoryLabel: NEWS_CATEGORY_LABELS.agriculture };
   }
   if (/\b(sport|sports|football|cricket|hockey|athletics|badminton)\b/i.test(lower)) {
-    return { categoryId: 'sports', categoryLabel: clean };
+    return { categoryId: 'sports', categoryLabel: NEWS_CATEGORY_LABELS.sports };
   }
   if (/\b(event|events|festival|festivals|entertain\w*|cultural|concert|concerts)\b/i.test(lower)) {
-    return { categoryId: 'events', categoryLabel: clean };
+    return { categoryId: 'events', categoryLabel: NEWS_CATEGORY_LABELS.events };
   }
   if (/\b(crime|local news|city news)\b/i.test(lower)) {
-    return { categoryId: 'local_news', categoryLabel: clean };
+    return { categoryId: 'local_news', categoryLabel: NEWS_CATEGORY_LABELS.local_news };
   }
-  return { categoryId: 'goa_news', categoryLabel: clean };
+  return { categoryId: 'goa_news', categoryLabel: NEWS_CATEGORY_LABELS.goa_news };
 }
 
 interface CategoryKeywordRule {
@@ -745,7 +792,7 @@ export function detectNewsCategory(params: {
   if (scores.size === 0) {
     return {
       categoryId: 'goa_news',
-      categoryLabel: explicit.categoryLabel || 'Goa News',
+      categoryLabel: NEWS_CATEGORY_LABELS.goa_news,
       matchedKeywords: [],
     };
   }

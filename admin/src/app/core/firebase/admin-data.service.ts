@@ -18,6 +18,7 @@ import {
   buildEventFromNewsInput,
   buildLocalityAlertFromNewsInput,
   buildLocalitySnapshot,
+  formatNewsCategoryLabel,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   isExpiredTimestamp,
@@ -533,28 +534,12 @@ export class AdminDataService {
     const newsId = `news_${now}_${Math.floor(Math.random() * 1000)}`;
     const newsExpiresAt = input.expiresAt ?? null;
 
-    const categoryLabels: Record<NewsCategory, string> = {
-      goa_news: 'Goa News',
-      local_news: 'Local News',
-      government: 'Politics & Govt',
-      infrastructure: 'Infrastructure',
-      roads: 'Roads & Transport',
-      education: 'Education',
-      tourism: 'Tourism',
-      food: 'Food & Dining',
-      environment: 'Environment',
-      business: 'Business',
-      agriculture: 'Agriculture',
-      sports: 'Sports',
-      events: 'Events',
-    };
-
     const item: NewsItem = {
       id: newsId,
       headline: input.headline.trim(),
       excerpt: input.excerpt.trim().slice(0, 500),
       category: input.category,
-      categoryLabel: categoryLabels[input.category] ?? 'Goa News',
+      categoryLabel: formatNewsCategoryLabel(input.category),
       label: input.label,
       sourceType: input.sourceType,
       publisherId: input.publisherId,

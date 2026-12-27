@@ -32,6 +32,7 @@ import {
   detectGoaLocalitiesForNews,
   detectNewsCategoryForNews,
   evaluateArticleValidationAndDecision,
+  formatNewsCategoryLabel,
   getDeterministicPublisherAlertId,
   getPublishingSettings,
   isSyncableNewsOrAlertSource,
@@ -201,7 +202,10 @@ async function applySingleArticleDecision(params: {
       ? params.description.trim().slice(0, 500)
       : existing.description;
   const nextCategoryId = params.categoryId ?? existing.categoryId;
-  const nextCategoryLabel = params.categoryLabel?.trim() || existing.categoryLabel;
+  const nextCategoryLabel = formatNewsCategoryLabel(
+    nextCategoryId,
+    params.categoryLabel?.trim() || existing.categoryLabel
+  );
   const nextLocalityIds =
     Array.isArray(params.localityIds) && params.localityIds.length > 0
       ? params.localityIds
@@ -1611,7 +1615,10 @@ export async function handleNewsAdminRoutes(params: {
     }
 
     const mappedCat = body.categoryOverride
-      ? { categoryId: body.categoryOverride, categoryLabel: body.categoryOverride }
+      ? {
+          categoryId: body.categoryOverride,
+          categoryLabel: formatNewsCategoryLabel(body.categoryOverride),
+        }
       : detectNewsCategoryForNews({
           title: sample.title,
           description: sample.description,
@@ -1691,7 +1698,7 @@ export async function handleNewsAdminRoutes(params: {
         saJson,
         'news',
         articleId,
-        buildPublicNewsItemFromArticle(articleDoc)
+        buildPublicNewsItemFromArticle(articleDoc, pub.type)
       );
     }
 
