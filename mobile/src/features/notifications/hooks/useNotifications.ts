@@ -1,21 +1,26 @@
 import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
+import * as ExpoNotifications from 'expo-notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getInitialFcmNotification,
   subscribeFcmOpenedApp,
   subscribeForegroundFcm,
 } from '../../../config/messagingClient';
+import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
+import { getSeedLocalityAncestors } from '../../localities/services/localityService';
 import {
   countUnreadNotifications,
   parseDeepLinkDataToRoute,
   type NotificationRouteTarget,
 } from '../services/notificationHelpers';
 import {
+  configureForegroundNotificationHandler,
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
-  requestAndRegisterFcmToken,
+  registerPushTokenIfPermitted,
   subscribeUnreadNotificationsCount,
 } from '../services/notificationService';
 import type { NotificationItem } from '../../../shared';
@@ -92,15 +97,23 @@ export function useNotificationActions() {
 export function useFcmNotificationWiring(
   onNavigateTarget: (target: NotificationRouteTarget) => void
 ): void {
-  const { firebaseUser, status } = useAuth();
+  const { firebaseUser, status, isGuest } = useAuth();
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (status !== 'authenticated' || !firebaseUser?.uid) return;
+    configureForegroundNotificationHandler();
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'authenticated' || isGuest || !firebaseUser?.uid) return;
     let cleanupTokenListener: (() => void) | undefined;
     let cancelled = false;
+    const localityIds = Array.from(
+      new Set([activeLocality.id, ...getSeedLocalityAncestors(activeLocality.id)])
+    );
 
-    requestAndRegisterFcmToken(firebaseUser.uid)
+    registerPushTokenIfPermitted(firebaseUser.uid, localityIds)
       .then((unsub) => {
         if (cancelled) {
           unsub();
@@ -114,7 +127,7 @@ export function useFcmNotificationWiring(
       cancelled = true;
       cleanupTokenListener?.();
     };
-  }, [firebaseUser?.uid, status]);
+  }, [firebaseUser?.uid, status, isGuest, activeLocality.id]);
 
   useEffect(() => {
     if (!firebaseUser?.uid) return;
@@ -140,9 +153,53 @@ export function useFcmNotificationWiring(
       })
       .catch(() => undefined);
 
+    if (Platform.OS === 'web') {
+      return () => {
+        unsubForeground();
+        unsubOpened();
+      };
+    }
+
+    const expoReceivedSub = ExpoNotifications.addNotificationReceivedListener(() => {
+      queryClient.invalidateQueries({ queryKey: ['notifications', firebaseUser.uid] });
+    });
+
+    const expoResponseSub = ExpoNotifications.addNotificationResponseReceivedListener((response) => {
+      const rawData = response.notification.request.content.data as
+        | Record<string, unknown>
+        | undefined;
+      const notifId =
+        typeof rawData?.notificationId === 'string' ? rawData.notificationId : undefined;
+      if (notifId) {
+        void markNotificationRead(firebaseUser.uid, notifId);
+      }
+      onNavigateTarget(parseDeepLinkDataToRoute(rawData));
+    });
+
+    ExpoNotifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (!lastResponse) return;
+        const rawData = lastResponse.notification.request.content.data as
+          | Record<string, unknown>
+          | undefined;
+        const notifId =
+          typeof rawData?.notificationId === 'string' ? rawData.notificationId : undefined;
+        if (notifId) {
+          void markNotificationRead(firebaseUser.uid, notifId);
+        }
+        onNavigateTarget(parseDeepLinkDataToRoute(rawData));
+      })
+      .catch(() => undefined);
+
     return () => {
       unsubForeground();
       unsubOpened();
+      try {
+        expoReceivedSub.remove();
+        expoResponseSub.remove();
+      } catch {
+        // ignore
+      }
     };
   }, [firebaseUser?.uid, onNavigateTarget, queryClient]);
 }

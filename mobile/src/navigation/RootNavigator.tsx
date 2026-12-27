@@ -141,6 +141,12 @@ export function RootNavigator(): React.JSX.Element {
         case 'MainTabs':
           navigationRef.navigate('MainTabs', target.params);
           break;
+        case 'MarketplaceListingDetail':
+          navigationRef.navigate('MarketplaceListingDetail', target.params);
+          break;
+        case 'Events':
+          navigationRef.navigate('Events');
+          break;
         case 'Notifications':
           navigationRef.navigate('Notifications');
           break;

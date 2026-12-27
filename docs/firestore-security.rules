@@ -53,7 +53,7 @@ service cloud.firestore {
     //   - phone: string | null (required, 3..30 chars or null)
     //   - preferredLanguage: 'en' | 'kok' | 'mr' | 'hi' (required)
     //   - verificationStatus: 'unverified' | 'pending' | 'approved' | 'rejected' (required, 'unverified' on owner create, immutable for owner)
-    //   - notificationPrefs: map of 11 booleans (required)
+    //   - notificationPrefs: map of 11 required booleans + optional marketplaceInquiries bool (required)
     //   - accountState: 'GUEST' | 'EMAIL_UNVERIFIED' | 'REGISTERED' | 'VERIFIED_MEMBER' | 'SUSPENDED' (optional)
     //   - linkedProviders: list<string> (optional, <= 10 items)
     //   - accountLinkedAt: int millis | null (optional)
@@ -70,8 +70,14 @@ service cloud.firestore {
     //   - users/{userId}/following/{targetUserId}: userId (== targetUserId), displayName, avatarUrl, createdAt
     //   - users/{userId}/followers/{followerUserId}: userId (== followerUserId), displayName, avatarUrl, createdAt
     //   - users/{userId}/followedPublishers/{publisherId}: publisherId (== publisherId), publisherName, createdAt
-    //   - users/{userId}/notifications/{notificationId}: id, type, actorId, actorName, actorAvatarUrl, targetType, targetId, deepLink, title, body, readAt, createdAt
+    //   - users/{userId}/notifications/{notificationId}: id, type, actorId, actorName, actorAvatarUrl, targetType, targetId, commentId (optional/nullable), deepLink, title, body, readAt, createdAt
     //   - users/{userId}/devices/{deviceId}: token, platform ('android'|'ios'|'web'), updatedAt
+    //
+    // Push Notification Collections (Goa Connect Mobile Push Notifications):
+    //   - notificationDevices/{deviceId}: userId, token, platform ('android'|'ios'|'web'), optional metadata (localityIds, active, etc.)
+    //   - notificationPreferences/{userId}: 11 required booleans + optional marketplaceInquiries bool + optional updatedAt
+    //   - notifications/{notificationId}: userId + notification payload (commentId optional/nullable)
+    //   - notificationDeliveries/{deliveryId}: admin read-only delivery audit trail (client write denied)
     //
     // Collection: nextdoor/data/localities/{localityId}
     // Fields: id (== localityId), name, slug, level, parentId, ancestors (1..6), localizedNames (optional), isActive (bool), createdAt, updatedAt
@@ -550,7 +556,8 @@ service cloud.firestore {
         prefs.keys().hasOnly([
           'postLikes', 'postComments', 'commentReplies', 'newFollowers',
           'localityPosts', 'localNews', 'citizenReportUpdates',
-          'emergencyAlerts', 'eventReminders', 'groupActivity', 'pushEnabled'
+          'emergencyAlerts', 'eventReminders', 'groupActivity',
+          'marketplaceInquiries', 'pushEnabled', 'updatedAt'
         ]) &&
         prefs.postLikes is bool &&
         prefs.postComments is bool &&
@@ -562,7 +569,9 @@ service cloud.firestore {
         prefs.emergencyAlerts is bool &&
         prefs.eventReminders is bool &&
         prefs.groupActivity is bool &&
-        prefs.pushEnabled is bool;
+        (!('marketplaceInquiries' in prefs) || prefs.marketplaceInquiries is bool) &&
+        prefs.pushEnabled is bool &&
+        (!('updatedAt' in prefs) || isValidMillis(prefs.updatedAt));
     }
 
     function isValidUserPrivate(data) {
@@ -645,26 +654,96 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
-          'targetType', 'targetId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
+          'targetType', 'targetId', 'commentId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
         ]) &&
         data.id == notificationId &&
         isValidString(data.id, 2, 140) &&
         data.type in [
           'post_like', 'post_comment', 'comment_reply', 'new_follower',
           'locality_post', 'local_news', 'emergency_alert',
-          'citizen_report_update', 'verification_update', 'event_reminder', 'group_activity'
+          'citizen_report_update', 'verification_update', 'event_reminder',
+          'group_activity', 'marketplace_inquiry'
         ] &&
         isValidString(data.actorId, 2, 128) &&
         isValidString(data.actorName, 1, 100) &&
         isValidNullableUrl(data.actorAvatarUrl) &&
-        data.targetType in ['post', 'news', 'citizenReport', 'user', 'alert', 'verification'] &&
+        data.targetType in [
+          'post', 'news', 'citizenReport', 'user', 'alert',
+          'verification', 'marketplace', 'event'
+        ] &&
         isValidString(data.targetId, 2, 128) &&
+        (!('commentId' in data) || isValidNullableString(data.commentId, 2, 128)) &&
         isValidString(data.deepLink, 5, 300) &&
         data.deepLink.matches('^goaconnect://.*') &&
         isValidString(data.title, 1, 160) &&
         isValidString(data.body, 0, 500) &&
         isValidNullableMillis(data.readAt) &&
         isValidMillis(data.createdAt);
+    }
+
+    function isValidTopLevelNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+          'targetType', 'targetId', 'deepLink', 'title', 'body', 'readAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+          'targetType', 'targetId', 'commentId', 'deepLink', 'title', 'body',
+          'readAt', 'createdAt', 'updatedAt', 'dedupeKey'
+        ]) &&
+        data.id == notificationId &&
+        isValidString(data.id, 2, 140) &&
+        isValidString(data.userId, 2, 128) &&
+        data.type in [
+          'post_like', 'post_comment', 'comment_reply', 'new_follower',
+          'locality_post', 'local_news', 'emergency_alert',
+          'citizen_report_update', 'verification_update', 'event_reminder',
+          'group_activity', 'marketplace_inquiry'
+        ] &&
+        isValidString(data.actorId, 2, 128) &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidNullableUrl(data.actorAvatarUrl) &&
+        data.targetType in [
+          'post', 'news', 'citizenReport', 'user', 'alert',
+          'verification', 'marketplace', 'event'
+        ] &&
+        isValidString(data.targetId, 2, 128) &&
+        (!('commentId' in data) || isValidNullableString(data.commentId, 2, 128)) &&
+        isValidString(data.deepLink, 5, 300) &&
+        data.deepLink.matches('^goaconnect://.*') &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.body, 0, 500) &&
+        isValidNullableMillis(data.readAt) &&
+        isValidMillis(data.createdAt) &&
+        (!('updatedAt' in data) || isValidMillis(data.updatedAt)) &&
+        (!('dedupeKey' in data) || isValidNullableString(data.dedupeKey, 1, 200));
+    }
+
+    function isValidNotificationDevice(data, deviceId) {
+      return data.keys().hasAll(['userId', 'token', 'platform']) &&
+        data.keys().hasOnly([
+          'id', 'deviceId', 'userId', 'token', 'platform',
+          'appVersion', 'osVersion', 'deviceName', 'locale', 'localityIds',
+          'active', 'isActive', 'disabledReason',
+          'lastRegisteredAt', 'createdAt', 'updatedAt', 'lastSeenAt'
+        ]) &&
+        (!('id' in data) || (data.id == deviceId && isValidString(data.id, 2, 140))) &&
+        (!('deviceId' in data) || isValidString(data.deviceId, 2, 140)) &&
+        isValidString(data.userId, 2, 128) &&
+        isValidString(data.token, 10, 500) &&
+        data.platform in ['android', 'ios', 'web'] &&
+        (!('appVersion' in data) || isValidNullableString(data.appVersion, 1, 40)) &&
+        (!('osVersion' in data) || isValidNullableString(data.osVersion, 1, 40)) &&
+        (!('deviceName' in data) || isValidNullableString(data.deviceName, 1, 100)) &&
+        (!('locale' in data) || isValidNullableString(data.locale, 2, 20)) &&
+        (!('localityIds' in data) || isValidStringList20(data.localityIds, 0, 20, 2, 120)) &&
+        (!('active' in data) || data.active is bool) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        (!('disabledReason' in data) || isValidNullableString(data.disabledReason, 0, 200)) &&
+        (!('lastRegisteredAt' in data) || isValidMillis(data.lastRegisteredAt)) &&
+        (!('createdAt' in data) || isValidMillis(data.createdAt)) &&
+        (!('updatedAt' in data) || isValidMillis(data.updatedAt)) &&
+        (!('lastSeenAt' in data) || isValidMillis(data.lastSeenAt));
     }
 
     function isValidDeviceToken(data) {
@@ -2230,7 +2309,7 @@ service cloud.firestore {
           allow update: if isValidNotification(request.resource.data, notificationId) &&
             areImmutableFieldsUnchanged([
               'id', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
-              'targetType', 'targetId', 'deepLink', 'title', 'body', 'createdAt'
+              'targetType', 'targetId', 'commentId', 'deepLink', 'title', 'body', 'createdAt'
             ]) && (
               (isActiveAccount() &&
                 isOwner(userId) &&
@@ -3138,6 +3217,68 @@ service cloud.firestore {
 
           allow delete: if isModeratorOrAdmin();
         }
+      }
+
+      // -------------------------------------------------------------
+      // 10. Goa Connect Mobile Push Notifications Collections
+      // -------------------------------------------------------------
+      match /notificationDevices/{deviceId} {
+        allow read: if (isActiveAccount() && resource.data.userId == request.auth.uid) ||
+          isAdmin();
+
+        allow create: if isValidNotificationDevice(request.resource.data, deviceId) && (
+          (isActiveAccount() && request.resource.data.userId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow update: if isValidNotificationDevice(request.resource.data, deviceId) &&
+          areImmutableFieldsUnchanged(['userId', 'createdAt']) && (
+            (isActiveAccount() &&
+              resource.data.userId == request.auth.uid &&
+              request.resource.data.userId == request.auth.uid) ||
+            isAdmin()
+          );
+
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) ||
+          isAdmin();
+      }
+
+      match /notificationPreferences/{userId} {
+        allow read: if (isActiveAccount() && isOwner(userId)) || isAdmin();
+
+        allow create, update: if ((isActiveAccount() && isOwner(userId)) || isAdmin()) &&
+          isValidNotificationPrefs(request.resource.data);
+
+        allow delete: if isAdmin();
+      }
+
+      match /notifications/{notificationId} {
+        allow read: if (isActiveAccount() && resource.data.userId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        allow create: if isModeratorOrAdmin() &&
+          isValidTopLevelNotification(request.resource.data, notificationId);
+
+        allow update: if isValidTopLevelNotification(request.resource.data, notificationId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'userId', 'type', 'actorId', 'actorName', 'actorAvatarUrl',
+            'targetType', 'targetId', 'commentId', 'deepLink', 'title', 'body',
+            'createdAt', 'dedupeKey'
+          ]) && (
+            (isActiveAccount() &&
+              resource.data.userId == request.auth.uid &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
+              isValidNullableMillis(request.resource.data.readAt)) ||
+            isAdmin()
+          );
+
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) ||
+          isAdmin();
+      }
+
+      match /notificationDeliveries/{deliveryId} {
+        allow read: if isAdmin();
+        allow write: if false;
       }
     }
 

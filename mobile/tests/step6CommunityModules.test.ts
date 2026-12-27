@@ -175,7 +175,7 @@ assert.throws(() => parseOptionalCoordinates(true, '95', '73.8'));
 console.log('PASS 2: Citizen report 7-stage lifecycle, disclaimer & coordinate parser verified');
 
 // 3. Notifications preferences, unread count & FCM deep-link mapping
-assert.equal(NOTIFICATION_PREF_OPTIONS.length, 11);
+assert.equal(NOTIFICATION_PREF_OPTIONS.length, 12);
 assert.equal(Object.keys(NOTIFICATION_TYPE_LABELS).length, NOTIFICATION_TYPES.length);
 
 const sampleNotifs: Pick<NotificationItem, 'readAt'>[] = [
@@ -213,6 +213,34 @@ assert.deepEqual(
 assert.deepEqual(
   parseDeepLinkDataToRoute({ url: 'goaconnect://reports/rpt_123' }),
   { screen: 'CitizenReportDetail', params: { reportId: 'rpt_123' } }
+);
+assert.deepEqual(
+  parseDeepLinkDataToRoute({ url: 'goaconnect://posts/post_7?commentId=cmt_9' }),
+  { screen: 'PostDetail', params: { postId: 'post_7', commentId: 'cmt_9' } }
+);
+assert.deepEqual(
+  resolveNotificationRoute({
+    type: 'marketplace_inquiry',
+    targetType: 'marketplace',
+    targetId: 'lst_55',
+  }),
+  { screen: 'MarketplaceListingDetail', params: { listingId: 'lst_55' } }
+);
+assert.deepEqual(
+  parseDeepLinkDataToRoute({ url: 'goaconnect://marketplace/listing/lst_88' }),
+  { screen: 'MarketplaceListingDetail', params: { listingId: 'lst_88' } }
+);
+assert.deepEqual(
+  resolveNotificationRoute({
+    type: 'event_reminder',
+    targetType: 'event',
+    targetId: 'evt_1',
+  }),
+  { screen: 'Events' }
+);
+assert.deepEqual(
+  parseDeepLinkDataToRoute({ url: 'goaconnect://events/evt_1' }),
+  { screen: 'Events' }
 );
 assert.deepEqual(parseDeepLinkDataToRoute(undefined), { screen: 'Notifications' });
 console.log('PASS 3: Notification preferences, unread counter & deep-link routing verified');

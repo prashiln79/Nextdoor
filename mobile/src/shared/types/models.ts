@@ -112,6 +112,7 @@ export interface NotificationPreferences {
   emergencyAlerts: boolean;
   eventReminders: boolean;
   groupActivity: boolean;
+  marketplaceInquiries?: boolean;
   pushEnabled: boolean;
 }
 
@@ -786,8 +787,17 @@ export interface NotificationItem {
   actorId: string;
   actorName: string;
   actorAvatarUrl: string | null;
-  targetType: 'post' | 'news' | 'citizenReport' | 'user' | 'alert' | 'verification';
+  targetType:
+    | 'post'
+    | 'news'
+    | 'citizenReport'
+    | 'user'
+    | 'alert'
+    | 'verification'
+    | 'marketplace'
+    | 'event';
   targetId: string;
+  commentId?: string | null;
   deepLink: string;
   title: string;
   body: string;

@@ -8,6 +8,12 @@ import {
 } from '../../../shared';
 import { NOTIFICATION_PREF_OPTIONS } from '../../notifications/services/notificationHelpers';
 import {
+  requestContextualPushPermissionAndRegister,
+  syncNotificationPreferencesWithWorker,
+} from '../../notifications/services/notificationService';
+import { getSeedLocalityAncestors } from '../../localities/services/localityService';
+import { useLocalityStore } from '../../../store/localityStore';
+import {
   AppButton,
   AppInput,
   CategoryChip,
@@ -48,6 +54,7 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   } = useAuth();
   const themePreference = useUiPrefsStore((s) => s.themePreference);
   const setThemePreference = useUiPrefsStore((s) => s.setThemePreference);
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
   const language = useUiPrefsStore((s) => s.language);
   const setLanguage = useUiPrefsStore((s) => s.setLanguage);
 
@@ -67,13 +74,24 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
     if (!firebaseUser || !privateProfile) return;
     setErrorMsg(null);
     setSavingNotifKey(key);
+    const nextPrefs: NotificationPreferences = {
+      ...privateProfile.notificationPrefs,
+      [key]: nextVal,
+    };
     try {
       await updateOwnPrivateSettings(firebaseUser.uid, privateProfile, {
-        notificationPrefs: {
-          ...privateProfile.notificationPrefs,
-          [key]: nextVal,
-        },
+        notificationPrefs: nextPrefs,
       });
+      void syncNotificationPreferencesWithWorker(nextPrefs);
+      if (nextVal && (key === 'pushEnabled' || nextPrefs.pushEnabled)) {
+        const locs = Array.from(
+          new Set([activeLocality.id, ...getSeedLocalityAncestors(activeLocality.id)])
+        );
+        const perm = await requestContextualPushPermissionAndRegister(firebaseUser.uid, locs);
+        if (perm === 'denied') {
+          setErrorMsg('Push notifications are disabled in system settings for Goa Connect.');
+        }
+      }
       await refreshProfile();
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));

@@ -32,6 +32,7 @@ import {
 } from '../../../shared';
 import { getFirebaseAuth } from '../../../config/firebase';
 import { uploadCompressedImageToR2 } from '../../../services/r2MediaClient';
+import { triggerDomainEventPushNotification } from '../../notifications/services/notificationService';
 import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 
 const localityById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
@@ -533,6 +534,11 @@ export async function sendMarketplaceInquiryMobile(
   } satisfies MarketplaceInquiryMessage);
 
   const snap = await getDoc(inquiryRef);
+  void triggerDomainEventPushNotification({
+    eventKind: 'marketplace_inquiry',
+    targetId: listing.id,
+    inquiryId,
+  });
   return { id: snap.id, ...(snap.data() as Omit<MarketplaceInquiry, 'id'>) };
 }
 
@@ -573,6 +579,11 @@ export async function replyToMarketplaceInquiryMobile(
     updatedAt: now,
   });
   await setDoc(msgRef, message);
+  void triggerDomainEventPushNotification({
+    eventKind: 'marketplace_inquiry',
+    targetId: inq.listingId,
+    inquiryId,
+  });
   return message;
 }
 
