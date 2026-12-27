@@ -186,12 +186,14 @@ export const NEWS_CATEGORIES = [
   'agriculture',
   'sports',
   'events',
+  'global_emergency',
 ] as const;
 export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
 
 export const NEWS_LABELS = [
   'verified_news',
   'official_update',
+  'global_advisory',
   'citizen_report',
   'under_review',
   'sponsored',

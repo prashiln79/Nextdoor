@@ -1457,10 +1457,16 @@ export class AdminNewsService {
   private readonly seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 
   private resolvePublicNewsLabel(
-    article: Pick<NewsArticle, 'publisherVerified' | 'publishingStatus' | 'reviewRequired'>,
+    article: Pick<NewsArticle, 'publisherVerified' | 'publishingStatus' | 'reviewRequired' | 'categoryId'>,
     publisherType?: string | null
   ): NewsItem['label'] {
     const pubType = (publisherType ?? '').trim().toLowerCase();
+    const isTrustedOrPublished =
+      article.publisherVerified ||
+      (article.publishingStatus === 'published' && article.reviewRequired === false);
+    if (article.categoryId === 'global_emergency' && isTrustedOrPublished) {
+      return 'global_advisory';
+    }
     if (
       pubType === 'government_department' ||
       pubType === 'local_authority' ||
@@ -1468,10 +1474,7 @@ export class AdminNewsService {
     ) {
       return 'official_update';
     }
-    if (
-      article.publisherVerified ||
-      (article.publishingStatus === 'published' && article.reviewRequired === false)
-    ) {
+    if (isTrustedOrPublished) {
       return 'verified_news';
     }
     return 'under_review';

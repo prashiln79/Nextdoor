@@ -15,6 +15,7 @@ export interface NewsGraphicCardProps {
 const ACCENT_BY_LABEL: Record<NewsItem['label'], { accent: string; tag: string }> = {
   verified_news: { accent: '#D32F2F', tag: 'NEWS UPDATE' },
   official_update: { accent: '#1565C0', tag: 'OFFICIAL' },
+  global_advisory: { accent: '#B91C1C', tag: 'GLOBAL ADVISORY' },
   citizen_report: { accent: '#D97706', tag: 'CITIZEN' },
   under_review: { accent: '#B45309', tag: 'UPDATE' },
   sponsored: { accent: '#475569', tag: 'SPONSORED' },

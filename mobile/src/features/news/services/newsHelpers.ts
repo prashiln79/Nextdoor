@@ -21,6 +21,7 @@ export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
   agriculture: 'Agriculture',
   sports: 'Sports',
   events: 'Events',
+  global_emergency: 'Global & Health Emergency',
 };
 
 export function formatNewsCategoryLabel(
@@ -38,7 +39,7 @@ export function formatNewsCategoryLabel(
 
 export interface NewsLabelMeta {
   title: string;
-  tone: 'success' | 'brand' | 'warning' | 'neutral';
+  tone: 'success' | 'brand' | 'warning' | 'error' | 'neutral';
   explanation: string;
   requiresEditorialDisclaimer: boolean;
 }
@@ -54,6 +55,13 @@ export const NEWS_LABEL_META: Record<NewsLabel, NewsLabelMeta> = {
     title: 'Official Update',
     tone: 'brand',
     explanation: 'Official civic or administrative announcement published with verified attribution.',
+    requiresEditorialDisclaimer: false,
+  },
+  global_advisory: {
+    title: 'Global Advisory',
+    tone: 'error',
+    explanation:
+      'Important national or global health, disaster, or travel emergency advisory relevant to Goa residents.',
     requiresEditorialDisclaimer: false,
   },
   citizen_report: {

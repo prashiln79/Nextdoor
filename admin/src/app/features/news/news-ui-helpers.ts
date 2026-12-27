@@ -115,10 +115,12 @@ export const NEWS_CATEGORY_OPTIONS: Array<{ value: NewsCategory; label: string }
   { value: 'agriculture', label: NEWS_CATEGORY_LABELS.agriculture },
   { value: 'sports', label: NEWS_CATEGORY_LABELS.sports },
   { value: 'events', label: NEWS_CATEGORY_LABELS.events },
+  { value: 'global_emergency', label: NEWS_CATEGORY_LABELS.global_emergency },
 ];
 
 export const NEWS_ONBOARDING_CATEGORIES: Array<{ value: NewsCategory; label: string }> = [
   { value: 'local_news', label: 'Local News' },
+  { value: 'global_emergency', label: 'Global & Health Emergency' },
   { value: 'government', label: 'Politics' },
   { value: 'business', label: 'Business' },
   { value: 'goa_news', label: 'Goa News / Crime' },
