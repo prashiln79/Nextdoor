@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Award,
   Briefcase,
@@ -78,6 +78,7 @@ import { BusinessBrandLogo } from './BusinessBrandLogo';
 import { CachedImage } from './CachedImage';
 import { CategoryImage } from './CategoryImage';
 import { CategoryChip } from './CategoryChip';
+import { PLACEHOLDER_COVER_ASSETS } from './placeholderAssets';
 import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
 
@@ -102,6 +103,9 @@ export function BusinessCard({
   const coverUri = resolveBusinessCoverImage(business);
   const logoUri = resolveBusinessLogoUrl(business);
   const CategoryIcon = BUSINESS_CATEGORY_ICONS[business.category] ?? Store;
+  const placeholderCover = brand.coverAssetPath
+    ? PLACEHOLDER_COVER_ASSETS[brand.coverAssetPath]
+    : undefined;
 
   return (
     <Pressable
@@ -129,22 +133,27 @@ export function BusinessCard({
         {coverUri ? (
           <CachedImage uri={coverUri} recyclingKey={business.id} style={styles.businessCoverImg} />
         ) : (
-          <View style={styles.businessBannerOverlay}>
-            <View
-              style={[
-                styles.businessCategoryTag,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <CategoryIcon size={13} color={colors.primaryDark} />
-              <Text style={[typography.caption, { color: colors.primaryDark, fontWeight: '700' }]}>
-                {brand.brandName ?? brand.categoryLabel}
-              </Text>
+          <>
+            {placeholderCover ? (
+              <Image source={placeholderCover} style={styles.businessCoverArt} resizeMode="cover" />
+            ) : null}
+            <View style={styles.businessBannerOverlay}>
+              <View
+                style={[
+                  styles.businessCategoryTag,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <CategoryIcon size={13} color={colors.primaryDark} />
+                <Text style={[typography.caption, { color: colors.primaryDark, fontWeight: '700' }]}>
+                  {brand.brandName ?? brand.categoryLabel}
+                </Text>
+              </View>
             </View>
-          </View>
+          </>
         )}
       </View>
 
@@ -244,6 +253,7 @@ export function EventCard({
 
   const eventTheme = getEventPlaceholderTheme(event.category, event.title, event.startAt);
   const EventIcon = EVENT_CATEGORY_ICONS[eventTheme.lucideIcon] ?? CalendarDays;
+  const eventPlaceholder = PLACEHOLDER_COVER_ASSETS[eventTheme.coverAssetPath];
 
   return (
     <Pressable
@@ -280,6 +290,9 @@ export function EventCard({
             },
           ]}
         >
+          {eventPlaceholder ? (
+            <Image source={eventPlaceholder} style={styles.eventPlaceholderArt} resizeMode="cover" />
+          ) : null}
           {eventTheme.monthShort && eventTheme.dayNum ? (
             <View
               style={[
@@ -302,17 +315,6 @@ export function EventCard({
           ) : null}
           <View
             style={[
-              styles.eventIconCircle,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <EventIcon size={26} color={colors.primaryDark} strokeWidth={1.9} />
-          </View>
-          <View
-            style={[
               styles.eventLabelPill,
               {
                 backgroundColor: colors.surface,
@@ -320,6 +322,7 @@ export function EventCard({
               },
             ]}
           >
+            <EventIcon size={13} color={colors.primaryDark} strokeWidth={2} />
             <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
               {eventTheme.categoryLabel}
             </Text>
@@ -392,8 +395,9 @@ const styles = StyleSheet.create({
     aspectRatio: 16 / 9,
   },
   businessCover: {
+    position: 'relative',
     width: '100%',
-    height: 78,
+    height: 92,
     borderBottomWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     alignItems: 'flex-end',
@@ -403,8 +407,18 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  businessCoverArt: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+  },
   businessBannerOverlay: {
     padding: 10,
+    zIndex: 1,
   },
   businessCategoryTag: {
     flexDirection: 'row',
@@ -418,6 +432,7 @@ const styles = StyleSheet.create({
   businessOverlapRow: {
     paddingHorizontal: 16,
     marginTop: -28,
+    zIndex: 2,
     flexDirection: 'row',
     alignItems: 'flex-end',
   },
@@ -452,28 +467,34 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   eventPlaceholderBanner: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    alignItems: 'flex-start',
+    justifyContent: 'flex-end',
     borderBottomWidth: StyleSheet.hairlineWidth,
     position: 'relative',
   },
-  eventIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+  eventPlaceholderArt: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
   },
   eventLabelPill: {
+    zIndex: 1,
+    margin: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: 999,
     borderWidth: 1,
   },
   eventDatePill: {
     position: 'absolute',
+    zIndex: 1,
     top: 10,
     left: 10,
     minWidth: 44,

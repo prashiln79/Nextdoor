@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Image,
   Linking,
   Modal,
   ScrollView,
@@ -64,6 +65,7 @@ import {
   VerificationBadge,
   useTheme,
 } from '../../../design-system';
+import { PLACEHOLDER_COVER_ASSETS } from '../../../design-system/components/placeholderAssets';
 import type { RootStackParamList } from '../../../navigation/types';
 import {
   pickMultipleImagesFromLibrary,
@@ -333,6 +335,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
   const coverUri = resolveBusinessCoverImage(business);
   const logoUri = resolveBusinessLogoUrl(business);
   const CategoryIcon = BUSINESS_CATEGORY_ICONS[business.category] ?? Store;
+  const placeholderCover = brandTheme.coverAssetPath
+    ? PLACEHOLDER_COVER_ASSETS[brandTheme.coverAssetPath]
+    : undefined;
 
   return (
     <>
@@ -352,19 +357,24 @@ export function BusinessDetailScreen(): React.JSX.Element {
           {coverUri ? (
             <CachedImage uri={coverUri} style={styles.cover} />
           ) : (
-            <View style={styles.brandHeroCover}>
-              <View
-                style={[
-                  styles.heroCategoryPill,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <CategoryIcon size={14} color={colors.primaryDark} />
-                <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
-                  {brandTheme.brandName ?? brandTheme.categoryLabel}
-                </Text>
+            <>
+              {placeholderCover ? (
+                <Image source={placeholderCover} style={styles.coverArt} resizeMode="cover" />
+              ) : null}
+              <View style={styles.brandHeroCover}>
+                <View
+                  style={[
+                    styles.heroCategoryPill,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <CategoryIcon size={14} color={colors.primaryDark} />
+                  <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
+                    {brandTheme.brandName ?? brandTheme.categoryLabel}
+                  </Text>
+                </View>
               </View>
-            </View>
+            </>
           )}
         </View>
 
@@ -742,15 +752,25 @@ export function BusinessDetailScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   coverWrap: {
+    position: 'relative',
     width: '100%',
-    height: 132,
+    height: 148,
     borderBottomWidth: StyleSheet.hairlineWidth,
     justifyContent: 'flex-start',
     alignItems: 'flex-end',
     overflow: 'hidden',
   },
-  cover: { width: '100%', height: 132 },
-  brandHeroCover: { padding: 12 },
+  cover: { width: '100%', height: 148 },
+  coverArt: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: '100%',
+    height: 148,
+  },
+  brandHeroCover: { padding: 12, zIndex: 1 },
   heroCategoryPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -763,6 +783,7 @@ const styles = StyleSheet.create({
   detailOverlapRow: {
     paddingHorizontal: 16,
     marginTop: -34,
+    zIndex: 2,
     flexDirection: 'row',
     alignItems: 'flex-end',
   },
