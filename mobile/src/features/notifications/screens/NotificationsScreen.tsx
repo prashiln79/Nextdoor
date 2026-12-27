@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -11,11 +11,14 @@ import { useNavigation } from '@react-navigation/native';
 import {
   AlertTriangle,
   Bell,
+  Calendar,
   CheckCheck,
   Heart,
+  MapPin,
   MessageCircle,
   Newspaper,
   ShieldCheck,
+  ShoppingBag,
   UserPlus,
 } from 'lucide-react-native';
 import {
@@ -33,6 +36,9 @@ import {
   useTheme,
 } from '../../../design-system';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useLocalityStore } from '../../../store/localityStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { getSeedLocalityAncestors } from '../../localities/services/localityService';
 import {
   useNotificationActions,
   useNotificationsQuery,
@@ -41,6 +47,10 @@ import {
   NOTIFICATION_TYPE_LABELS,
   resolveNotificationRoute,
 } from '../services/notificationHelpers';
+import {
+  getPushPermissionStatus,
+  requestContextualPushPermissionAndRegister,
+} from '../services/notificationService';
 
 function renderTypeIcon(type: NotificationType, color: string): React.ReactNode {
   switch (type) {
@@ -58,6 +68,12 @@ function renderTypeIcon(type: NotificationType, color: string): React.ReactNode 
       return <AlertTriangle size={18} color={color} />;
     case 'verification_update':
       return <ShieldCheck size={18} color={color} />;
+    case 'marketplace_inquiry':
+      return <ShoppingBag size={18} color={color} />;
+    case 'event_reminder':
+      return <Calendar size={18} color={color} />;
+    case 'locality_post':
+      return <MapPin size={18} color={color} />;
     default:
       return <Bell size={18} color={color} />;
   }
@@ -66,7 +82,29 @@ function renderTypeIcon(type: NotificationType, color: string): React.ReactNode 
 export function NotificationsScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const navigation = useNavigation();
+  const { firebaseUser, isGuest } = useAuth();
+  const activeLocality = useLocalityStore((s) => s.activeLocality);
   const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
+  const [pushStatus, setPushStatus] = useState<'granted' | 'denied' | 'undetermined' | 'unavailable'>('granted');
+  const [enablingPush, setEnablingPush] = useState(false);
+
+  useEffect(() => {
+    void getPushPermissionStatus().then(setPushStatus);
+  }, []);
+
+  const handleEnablePush = async () => {
+    if (!firebaseUser?.uid || isGuest || enablingPush) return;
+    setEnablingPush(true);
+    try {
+      const locs = Array.from(
+        new Set([activeLocality.id, ...getSeedLocalityAncestors(activeLocality.id)])
+      );
+      const next = await requestContextualPushPermissionAndRegister(firebaseUser.uid, locs);
+      setPushStatus(next);
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   const query = useNotificationsQuery();
   const { markRead, markAllRead, markingAll, countUnread } = useNotificationActions();
@@ -102,6 +140,12 @@ export function NotificationsScreen(): React.JSX.Element {
       case 'MainTabs':
         navigation.navigate('MainTabs', route.params);
         break;
+      case 'MarketplaceListingDetail':
+        navigation.navigate('MarketplaceListingDetail', route.params);
+        break;
+      case 'Events':
+        navigation.navigate('Events');
+        break;
       case 'Notifications':
         break;
     }
@@ -109,6 +153,37 @@ export function NotificationsScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {!isGuest && firebaseUser?.uid && (pushStatus === 'undetermined' || pushStatus === 'denied') ? (
+        <View
+          style={{
+            backgroundColor: colors.primaryLight,
+            borderBottomColor: colors.border,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            paddingHorizontal: spacing.lg,
+            paddingVertical: spacing.sm,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: spacing.sm,
+          }}
+        >
+          <Text style={[typography.caption, { color: colors.textPrimary, flex: 1 }]}>
+            {pushStatus === 'denied'
+              ? 'Push alerts are blocked in device settings. Enable them to receive Goa safety & reply alerts.'
+              : 'Turn on push alerts for comments, safety warnings & Marketplace replies.'}
+          </Text>
+          {pushStatus === 'undetermined' ? (
+            <AppButton
+              title="Turn On"
+              size="sm"
+              loading={enablingPush}
+              onPress={() => {
+                void handleEnablePush();
+              }}
+            />
+          ) : null}
+        </View>
+      ) : null}
       {/* Top Toolbar */}
       <View
         style={[

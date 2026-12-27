@@ -40,7 +40,7 @@ export type RootStackParamList = {
   Notifications: undefined;
   CreatePost: { initialType?: PostType; openPicker?: boolean; editPostId?: string } | undefined;
   CreateCitizenReport: undefined;
-  PostDetail: { postId: string };
+  PostDetail: { postId: string; commentId?: string };
   NewsDetail: { newsId: string };
   CitizenReportDetail: { reportId: string };
   UserProfile: { userId: string };

@@ -12,6 +12,11 @@ import {
 } from './firebaseRestAdmin';
 import { extractBearerToken, type CmsRole, type VerifiedFirebaseUser } from './firebaseAuth';
 import {
+  dispatchNotificationToRecipients,
+  findActiveLocalityRecipients,
+  sanitizePushText,
+} from './notifications';
+import {
   CMS_ROLE_DESCRIPTIONS,
   CMS_ROLE_LABELS,
   CMS_ROLE_PERMISSIONS,
@@ -734,6 +739,30 @@ export async function handleCmsFoundationRoutes(params: {
       if (updated.contentType === 'public_alert') {
         const alertProj = buildMobileAlertProjection(updated, now);
         await firestoreSetDoc(saJson, 'localityAlerts', String(alertProj.id), alertProj);
+        if (body.targetState === 'published') {
+          const alertLocalities = Array.isArray(updated.localityIds)
+            ? updated.localityIds
+            : ['loc_in_ga'];
+          const recipients = await findActiveLocalityRecipients(saJson, alertLocalities).catch(
+            () => [] as string[]
+          );
+          if (recipients.length > 0) {
+            await dispatchNotificationToRecipients({
+              env,
+              type: 'emergency_alert',
+              actorId: user.uid,
+              actorName: 'Goa Connect Civic Alert',
+              targetType: 'alert',
+              targetId: String(alertProj.id),
+              categoryTag: 'public_safety',
+              title: sanitizePushText(String(updated.title ?? 'Civic Alert'), 100),
+              body: sanitizePushText(String(updated.summary ?? ''), 140, 'Check local safety alert.'),
+              dedupeKey: `cms_alert_${String(alertProj.id)}`,
+              recipientUserIds: recipients,
+              preferQueue: true,
+            }).catch(() => undefined);
+          }
+        }
       } else {
         const newsProj = buildMobileNewsProjection(updated, now);
         await firestoreSetDoc(saJson, 'news', String(newsProj.id), newsProj);

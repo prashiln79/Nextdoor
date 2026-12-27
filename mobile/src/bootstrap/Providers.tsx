@@ -19,6 +19,7 @@ import {
 import { initFirebaseServices } from '../config/firebase';
 import { ThemeProvider, useTheme } from '../design-system';
 import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
+import { unregisterCurrentDeviceFromWorker } from '../features/notifications/services/notificationService';
 import i18n from '../i18n';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
@@ -105,6 +106,7 @@ function registerSessionCacheClearHook(
 }
 
 export async function runRegisteredSessionCacheClear(uid: string | null): Promise<void> {
+  await unregisterCurrentDeviceFromWorker().catch(() => undefined);
   if (sessionCacheClearHook) {
     await sessionCacheClearHook(uid);
   }

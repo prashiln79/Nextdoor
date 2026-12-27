@@ -47,5 +47,21 @@ id = "4c150dfe877240809313618485c6b25d"
 # npx wrangler secret put R2_SECRET_ACCESS_KEY
 #
 # Optional Cloudflare Secret for Spark-plan privileged operations
-# (Firestore media record cleanup & Firebase Auth custom claims via REST API):
+# (Firestore media cleanup, auth custom claims, push fan-out & receipts):
 # npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+#
+# Optional Expo Push Security Token (if Enhanced Push Security is enabled in Expo Dashboard):
+# npx wrangler secret put EXPO_ACCESS_TOKEN
+#
+# Optional Cloudflare Queue for bulk notification fan-out (available on Workers Free plan):
+# 1. Run: npx wrangler queues create goa-connect-notifications
+# 2. Uncomment the block below before deploying:
+# [[queues.producers]]
+# queue = "goa-connect-notifications"
+# binding = "NOTIFICATION_QUEUE"
+#
+# [[queues.consumers]]
+# queue = "goa-connect-notifications"
+# max_batch_size = 10
+# max_batch_timeout = 5
+# max_retries = 3

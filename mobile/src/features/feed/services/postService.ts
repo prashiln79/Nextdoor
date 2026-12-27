@@ -20,6 +20,7 @@ import {
   type UserPublic,
 } from "../../../shared";
 import { getFirebaseDb } from '../../../config/firebase';
+import { triggerDomainEventPushNotification } from '../../notifications/services/notificationService';
 import {
   deleteDoc,
   getDoc,
@@ -273,6 +274,23 @@ export async function createPost(params: {
       postCount: increment(1),
       updatedAt: Date.now(),
     }).catch(() => undefined);
+
+    if (
+      validatedInput.categoryTag &&
+      [
+        'lost_found',
+        'water_electricity',
+        'public_safety',
+        'local_updates',
+        'community_announcements',
+        'public_information',
+      ].includes(validatedInput.categoryTag)
+    ) {
+      void triggerDomainEventPushNotification({
+        eventKind: 'locality_post',
+        targetId: postId,
+      });
+    }
   }
 
   return saved;
@@ -460,6 +478,10 @@ export async function togglePostLike(params: {
       dedupeKey: `${params.postId}_${params.userId}`,
       title: `${params.actorName} liked your post`,
       body: result.previewBody.slice(0, 140),
+    });
+    void triggerDomainEventPushNotification({
+      eventKind: 'post_like',
+      targetId: params.postId,
     });
   }
 
@@ -1194,6 +1216,11 @@ export async function addPostComment(params: {
       title: `${params.author.displayName} replied to your comment`,
       body: parsed.body.slice(0, 140),
     });
+    void triggerDomainEventPushNotification({
+      eventKind: 'comment_reply',
+      targetId: params.postId,
+      commentId,
+    });
   } else {
     void sendBestEffortPostNotification({
       recipientId: params.postAuthorId,
@@ -1205,6 +1232,11 @@ export async function addPostComment(params: {
       dedupeKey: commentId,
       title: `${params.author.displayName} commented on your post`,
       body: parsed.body.slice(0, 140),
+    });
+    void triggerDomainEventPushNotification({
+      eventKind: 'post_comment',
+      targetId: params.postId,
+      commentId,
     });
   }
 
