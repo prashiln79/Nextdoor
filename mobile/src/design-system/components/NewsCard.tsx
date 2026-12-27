@@ -29,6 +29,7 @@ import { formatNewsCategoryLabel } from '../../features/news/services/newsHelper
 const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
   verified_news: { text: 'Verified News', tone: 'success' },
   official_update: { text: 'Official Update', tone: 'brand' },
+  global_advisory: { text: 'Global Advisory', tone: 'error' },
   citizen_report: { text: 'Citizen Report', tone: 'warning' },
   under_review: { text: 'Under Review', tone: 'warning' },
   sponsored: { text: 'Sponsored Content', tone: 'neutral' },

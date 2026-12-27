@@ -11,7 +11,8 @@ export type NewsFeedCategory =
   | 'business'
   | 'agriculture'
   | 'sports'
-  | 'events';
+  | 'events'
+  | 'global_emergency';
 
 export const NEWS_CATEGORY_LABELS: Record<NewsFeedCategory, string> = {
   goa_news: 'Goa News',
@@ -27,14 +28,16 @@ export const NEWS_CATEGORY_LABELS: Record<NewsFeedCategory, string> = {
   agriculture: 'Agriculture',
   sports: 'Sports',
   events: 'Events',
+  global_emergency: 'Global & Health Emergency',
 };
 
 export const NEWS_TRUST_LABELS: Record<
-  'verified_news' | 'official_update' | 'citizen_report' | 'under_review' | 'sponsored',
+  'verified_news' | 'official_update' | 'global_advisory' | 'citizen_report' | 'under_review' | 'sponsored',
   string
 > = {
   verified_news: 'Verified News',
   official_update: 'Official Update',
+  global_advisory: 'Global Advisory',
   citizen_report: 'Citizen Report',
   under_review: 'Under Review',
   sponsored: 'Sponsored Content',
@@ -523,6 +526,16 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   if (!lower || GENERIC_CATEGORY_LABELS.has(lower)) {
     return { categoryId: 'goa_news', categoryLabel: NEWS_CATEGORY_LABELS.goa_news };
   }
+  if (
+    /\b(covid|covid[- ]?19|coronavirus|pandemic|epidemic|outbreak|global emergency|health emergency|who advisory|public health|travel advisory|nipah|mpox|hmpv)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      categoryId: 'global_emergency',
+      categoryLabel: NEWS_CATEGORY_LABELS.global_emergency,
+    };
+  }
   if (/\b(politic\w*|govt|government|civic body|municipality|panchayat)\b/i.test(lower)) {
     return { categoryId: 'government', categoryLabel: NEWS_CATEGORY_LABELS.government };
   }
@@ -569,6 +582,17 @@ interface CategoryKeywordRule {
 }
 
 const NEWS_CATEGORY_RULES: readonly CategoryKeywordRule[] = [
+  {
+    categoryId: 'global_emergency',
+    categoryLabel: 'Global & Health Emergency',
+    keywords: [
+      'covid', 'covid-19', 'coronavirus', 'pandemic', 'epidemic', 'outbreak',
+      'who', 'world health organization', 'icmr', 'public health emergency',
+      'global emergency', 'health advisory', 'travel advisory', 'quarantine',
+      'lockdown', 'mpox', 'hmpv', 'nipah', 'bird flu', 'avian flu', 'sars',
+      'vaccination drive', 'booster dose', 'tsunami warning', 'earthquake',
+    ],
+  },
   {
     categoryId: 'government',
     categoryLabel: 'Politics & Govt',

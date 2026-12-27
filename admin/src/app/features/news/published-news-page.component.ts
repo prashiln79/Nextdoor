@@ -30,6 +30,7 @@ import {
   type NewsArticle,
   type NewsCategory,
   type NewsItem,
+  type NewsLabel,
   type NewsSourceType,
   type Publisher,
 } from '../../shared';
@@ -117,10 +118,19 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Category</mat-label>
-            <mat-select [(ngModel)]="manualForm.category">
+            <mat-select [(ngModel)]="manualForm.category" (ngModelChange)="onManualCategoryChange($event)">
               @for (c of categoryOptions; track c.value) {
                 <mat-option [value]="c.value">{{ c.label }}</mat-option>
               }
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>News Label / Badge</mat-label>
+            <mat-select [(ngModel)]="manualForm.label">
+              <mat-option value="official_update">Official Update</mat-option>
+              <mat-option value="global_advisory">Global Advisory (COVID / WHO / Public Health)</mat-option>
+              <mat-option value="verified_news">Verified News</mat-option>
             </mat-select>
           </mat-form-field>
 
@@ -1138,6 +1148,7 @@ export class PublishedNewsPageComponent implements OnInit {
     headline: '',
     excerpt: '',
     category: 'goa_news' as NewsCategory,
+    label: 'official_update' as NewsLabel,
     sourceType: 'official' as NewsSourceType,
     publisherId: '',
     localityId: 'loc_in_ga',
@@ -1407,6 +1418,17 @@ export class PublishedNewsPageComponent implements OnInit {
     return Boolean(ev && ev.status !== 'cancelled');
   }
 
+  onManualCategoryChange(category: NewsCategory): void {
+    if (category === 'global_emergency') {
+      this.manualForm.label = 'global_advisory';
+    } else if (this.manualForm.label === 'global_advisory') {
+      this.manualForm.label =
+        this.manualForm.sourceType === 'official' || this.manualForm.sourceType === 'admin'
+          ? 'official_update'
+          : 'verified_news';
+    }
+  }
+
   onManualPublisherChange(pubId: string): void {
     const pub = this.publishers.find((p) => p.id === pubId);
     if (!pub) return;
@@ -1656,10 +1678,7 @@ export class PublishedNewsPageComponent implements OnInit {
         headline: this.manualForm.headline.trim(),
         excerpt: this.manualForm.excerpt.trim(),
         category: this.manualForm.category,
-        label:
-          this.manualForm.sourceType === 'official' || this.manualForm.sourceType === 'admin'
-            ? 'official_update'
-            : 'verified_news',
+        label: this.manualForm.label,
         sourceType: this.manualForm.sourceType,
         publisherId: this.manualForm.publisherId || null,
         localityId: this.manualForm.localityId,
