@@ -51,6 +51,7 @@ import {
   extractYouTubeVideoId,
   resolveYouTubeWatchUrl,
   getBusinessBrandTheme,
+  getBusinessCategoryLabel,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   getEventPlaceholderTheme,
@@ -359,6 +360,41 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
       }),
     /Unsupported Local Fave category/
   );
+  const zooPlace = buildLocalFavBusinessProfileLocal({
+    ownerId: 'staff_admin_1',
+    name: 'Bondla Wildlife Sanctuary & Zoo',
+    category: 'Zoo',
+    localityId: 'loc_in_ga_sg_ponda',
+    nowMs: 1700000009000,
+  });
+  const beachPlace = buildLocalFavBusinessProfileLocal({
+    ownerId: 'staff_admin_1',
+    name: 'Miramar Beach',
+    category: 'Beach',
+    localityId: 'loc_in_ga_ng_tiswadi_panaji',
+    nowMs: 1700000009000,
+  });
+  const fortPlace = buildLocalFavBusinessProfileLocal({
+    ownerId: 'staff_admin_1',
+    name: 'Aguada Fort',
+    category: 'Fort',
+    localityId: 'loc_in_ga_ng_bardez',
+    nowMs: 1700000009000,
+  });
+  const museumPlace = buildLocalFavBusinessProfileLocal({
+    ownerId: 'staff_admin_1',
+    name: 'Museum of Goa',
+    category: 'Museum',
+    localityId: 'loc_in_ga_ng_bardez',
+    nowMs: 1700000009000,
+  });
+  assert.equal(zooPlace.category, 'parks_zoos');
+  assert.equal(beachPlace.category, 'beaches');
+  assert.equal(fortPlace.category, 'heritage_landmarks');
+  assert.equal(museumPlace.category, 'museums_culture');
+  assert.equal(getBusinessCategoryLabel('parks_zoos'), 'Parks, Zoos & Wildlife');
+  assert.equal(getBusinessCategoryLabel('beaches'), 'Beaches & Coast');
+  assert.equal(getBusinessBrandTheme('beaches', 'Miramar Beach').materialIcon, 'beach_access');
   console.log('PASS 7: Local Faves BusinessProfile seeding normalizer verified');
 }
 

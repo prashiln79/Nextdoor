@@ -16,6 +16,7 @@ import {
   buildBusinessDiscoverySections,
   BUSINESS_CATEGORIES,
   computeBusinessDiscoveryScore,
+  getBusinessCategoryLabel,
   type BusinessCategory,
 } from '../../../shared';
 import {
@@ -218,7 +219,7 @@ export function BusinessesScreen(): React.JSX.Element {
         <AppInput
           value={searchText}
           onChangeText={setSearchText}
-          placeholder="Search shops, plumbers, clinics, cafes..."
+          placeholder="Search beaches, zoos, landmarks, shops, cafes..."
         />
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -230,7 +231,7 @@ export function BusinessesScreen(): React.JSX.Element {
           {BUSINESS_CATEGORIES.map((cat) => (
             <CategoryChip
               key={cat}
-              label={cat.replace(/_/g, ' ')}
+              label={getBusinessCategoryLabel(cat)}
               selected={categoryFilter === cat}
               onPress={() => setCategoryFilter(cat)}
             />
@@ -310,7 +311,7 @@ export function BusinessesScreen(): React.JSX.Element {
             {BUSINESS_CATEGORIES.map((cat) => (
               <CategoryChip
                 key={cat}
-                label={cat.replace(/_/g, ' ')}
+                label={getBusinessCategoryLabel(cat)}
                 selected={bizCategory === cat}
                 onPress={() => setBizCategory(cat)}
               />
