@@ -32,6 +32,7 @@ import {
   detectGoaLocalitiesForNews,
   detectNewsCategoryForNews,
   evaluateArticleValidationAndDecision,
+  formatNewsCategoryLabel,
   getDeterministicPublisherAlertId,
   getPublishingSettings,
   isSyncableNewsOrAlertSource,
@@ -201,7 +202,10 @@ async function applySingleArticleDecision(params: {
       ? params.description.trim().slice(0, 500)
       : existing.description;
   const nextCategoryId = params.categoryId ?? existing.categoryId;
-  const nextCategoryLabel = params.categoryLabel?.trim() || existing.categoryLabel;
+  const nextCategoryLabel = formatNewsCategoryLabel(
+    nextCategoryId,
+    params.categoryLabel?.trim() || existing.categoryLabel
+  );
   const nextLocalityIds =
     Array.isArray(params.localityIds) && params.localityIds.length > 0
       ? params.localityIds
@@ -412,14 +416,26 @@ export async function handleNewsAdminRoutes(params: {
   requireStaff(user);
 
   // ── Source Discovery & Test (No Service Account required purely to probe URLs) ─
+  const resolveEffectiveRespectRobotsTxt = async (explicit?: boolean): Promise<boolean> => {
+    if (typeof explicit === 'boolean') return explicit;
+    try {
+      const cred = resolveFirestoreCredential(env, request);
+      const settings = await getPublishingSettings(cred);
+      return settings.respectRobotsTxt;
+    } catch {
+      return true;
+    }
+  };
+
   if (request.method === 'POST' && pathname === '/v1/admin/news/sources/discover') {
     const body = await parseJson<{ websiteUrl?: string; respectRobotsTxt?: boolean }>(request);
     if (!body.websiteUrl) {
       throw new PolicyError(400, 'websiteUrl is required.');
     }
+    const respectRobotsTxt = await resolveEffectiveRespectRobotsTxt(body.respectRobotsTxt);
     const discovered = await discoverPublisherSources({
       websiteUrl: body.websiteUrl,
-      respectRobotsTxt: body.respectRobotsTxt ?? true,
+      respectRobotsTxt,
       userAgent: env.NEWS_BOT_USER_AGENT,
     });
     return respond(200, discovered);
@@ -436,12 +452,13 @@ export async function handleNewsAdminRoutes(params: {
     if (!body.feedUrl) {
       throw new PolicyError(400, 'feedUrl is required.');
     }
+    const respectRobotsTxt = await resolveEffectiveRespectRobotsTxt(body.respectRobotsTxt);
     const result = await testExternalNewsSource({
       feedUrl: body.feedUrl,
       sourceType: body.sourceType,
       youtubeMode: Boolean(body.youtubeMode),
       adapter: body.adapterConfig,
-      respectRobotsTxt: body.respectRobotsTxt ?? true,
+      respectRobotsTxt,
       userAgent: env.NEWS_BOT_USER_AGENT,
     });
     const enrichedSamples = result.samples.map((sample) => {
@@ -1181,6 +1198,7 @@ export async function handleNewsAdminRoutes(params: {
       autoSyncEnabled?: boolean;
       isActive?: boolean;
       discoveryStatus?: PublisherSourceRecord['discoveryStatus'];
+      overrideRobotsTxt?: boolean;
       adapterConfig?: SourceAdapterConfigInput;
     }>(request);
 
@@ -1257,6 +1275,7 @@ export async function handleNewsAdminRoutes(params: {
         Boolean(body.autoSyncEnabled ?? true),
       syncFrequencyMinutes: Math.min(43200, Math.max(5, Number(body.syncFrequencyMinutes ?? 1440))),
       robotsAllowed: true,
+      ...(body.overrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
       ...(body.adapterConfig ? { adapterConfig: body.adapterConfig } : {}),
       lastTestedAt: now,
       lastAttemptedSyncAt: null,
@@ -1346,6 +1365,7 @@ export async function handleNewsAdminRoutes(params: {
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
       title?: string;
+      overrideRobotsTxt?: boolean;
       adapterConfig?: SourceAdapterConfigInput | null;
     }>(request);
 
@@ -1393,7 +1413,9 @@ export async function handleNewsAdminRoutes(params: {
       );
     }
 
-    const { adapterConfig: existingAdapter, ...baseSource } = source;
+    const { adapterConfig: existingAdapter, overrideRobotsTxt: existingOverride, ...baseSource } = source;
+    const nextOverrideRobotsTxt =
+      typeof body.overrideRobotsTxt === 'boolean' ? body.overrideRobotsTxt : existingOverride;
     const nextAdapter =
       body.adapterConfig === null
         ? undefined
@@ -1438,6 +1460,7 @@ export async function handleNewsAdminRoutes(params: {
           ? Math.round(Math.min(43200, Math.max(5, body.syncFrequencyMinutes)))
           : Math.round(source.syncFrequencyMinutes),
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
+      ...(nextOverrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
     };
 
     await firestoreSetDoc(saJson, 'publisherSources', sourceId, updatedDoc);
@@ -1592,7 +1615,10 @@ export async function handleNewsAdminRoutes(params: {
     }
 
     const mappedCat = body.categoryOverride
-      ? { categoryId: body.categoryOverride, categoryLabel: body.categoryOverride }
+      ? {
+          categoryId: body.categoryOverride,
+          categoryLabel: formatNewsCategoryLabel(body.categoryOverride),
+        }
       : detectNewsCategoryForNews({
           title: sample.title,
           description: sample.description,
@@ -1672,7 +1698,7 @@ export async function handleNewsAdminRoutes(params: {
         saJson,
         'news',
         articleId,
-        buildPublicNewsItemFromArticle(articleDoc)
+        buildPublicNewsItemFromArticle(articleDoc, pub.type)
       );
     }
 

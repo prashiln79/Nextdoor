@@ -24,6 +24,7 @@ import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
 import { YouTubeIcon } from './YouTubeIcon';
 import { getCategoryFallbackIcon } from '../categoryImageFallback';
+import { formatNewsCategoryLabel } from '../../features/news/services/newsHelpers';
 
 const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
   verified_news: { text: 'Verified News', tone: 'success' },
@@ -115,7 +116,7 @@ export function NewsCard({
                 style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
                 numberOfLines={1}
               >
-                {isYouTube ? 'YouTube Video' : (article.categoryLabel || article.category.replace(/_/g, ' '))} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+                {isYouTube ? 'YouTube Video' : formatNewsCategoryLabel(article.category, article.categoryLabel)} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
               </Text>
             </View>
           </View>

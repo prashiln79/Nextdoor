@@ -30,6 +30,7 @@ import {
   buildYouTubeChannelFeedUrl,
   buildYouTubeChannelUrl,
   extractYouTubeChannelIdFromInput,
+  formatNewsCategoryLabel,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   resolveCanonicalLocalityId,
@@ -942,6 +943,7 @@ export class AdminNewsService {
     discoveryStatus: PublisherSource['discoveryStatus'];
     lastError?: string | null;
     articleSampleCount?: number;
+    overrideRobotsTxt?: boolean;
     adapterConfig?: PublisherSourceAdapterConfig;
   }): Promise<PublisherSource> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
@@ -1016,6 +1018,7 @@ export class AdminNewsService {
         Math.min(43200, Math.max(5, Number(input.syncFrequencyMinutes ?? 1440)))
       ),
       robotsAllowed: true,
+      ...(input.overrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
       ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
       lastTestedAt: now,
       lastAttemptedSyncAt: null,
@@ -1097,6 +1100,7 @@ export class AdminNewsService {
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
       title?: string;
+      overrideRobotsTxt?: boolean;
       adapterConfig?: PublisherSourceAdapterConfig | null;
     }
   ): Promise<PublisherSource> {
@@ -1188,7 +1192,9 @@ export class AdminNewsService {
         : source.autoSyncEnabled
       : false;
 
-    const { adapterConfig: existingAdapter, ...baseSource } = source;
+    const { adapterConfig: existingAdapter, overrideRobotsTxt: existingOverride, ...baseSource } = source;
+    const nextOverrideRobotsTxt =
+      typeof patch.overrideRobotsTxt === 'boolean' ? patch.overrideRobotsTxt : existingOverride;
     const nextAdapter =
       patch.adapterConfig === null
         ? undefined
@@ -1241,6 +1247,7 @@ export class AdminNewsService {
         typeof patch.syncFrequencyMinutes === 'number'
           ? Math.round(Math.min(43200, Math.max(5, patch.syncFrequencyMinutes)))
           : Math.round(source.syncFrequencyMinutes),
+      ...(nextOverrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
 
@@ -1449,9 +1456,31 @@ export class AdminNewsService {
 
   private readonly seedById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
 
+  private resolvePublicNewsLabel(
+    article: Pick<NewsArticle, 'publisherVerified' | 'publishingStatus' | 'reviewRequired'>,
+    publisherType?: string | null
+  ): NewsItem['label'] {
+    const pubType = (publisherType ?? '').trim().toLowerCase();
+    if (
+      pubType === 'government_department' ||
+      pubType === 'local_authority' ||
+      pubType === 'official'
+    ) {
+      return 'official_update';
+    }
+    if (
+      article.publisherVerified ||
+      (article.publishingStatus === 'published' && article.reviewRequired === false)
+    ) {
+      return 'verified_news';
+    }
+    return 'under_review';
+  }
+
   private buildPublicNewsItemFromArticle(
     article: NewsArticle,
-    statusOverride?: 'published' | 'corrected'
+    statusOverride?: 'published' | 'corrected',
+    publisherType?: string | null
   ): NewsItem {
     const rawLocId = article.localityIds[0] ?? 'loc_in_ga';
     const canonicalId = resolveCanonicalLocalityId(rawLocId);
@@ -1466,8 +1495,8 @@ export class AdminNewsService {
       headline: article.title.slice(0, 160),
       excerpt: (article.description || article.title).slice(0, 500),
       category: article.categoryId,
-      categoryLabel: article.categoryLabel,
-      label: article.publisherVerified ? 'verified_news' : 'under_review',
+      categoryLabel: formatNewsCategoryLabel(article.categoryId, article.categoryLabel),
+      label: this.resolvePublicNewsLabel(article, publisherType),
       sourceType: 'publisher',
       publisherId: article.publisherId,
       publisherSnapshot: {
@@ -1543,7 +1572,10 @@ export class AdminNewsService {
         ? payload.description.trim().slice(0, 500)
         : existing.description;
     const nextCategoryId = payload.categoryId ?? existing.categoryId;
-    const nextCategoryLabel = payload.categoryLabel?.trim() || existing.categoryLabel;
+    const nextCategoryLabel = formatNewsCategoryLabel(
+      nextCategoryId,
+      payload.categoryLabel?.trim() || existing.categoryLabel
+    );
     const nextLocalityIds =
       Array.isArray(payload.localityIds) && payload.localityIds.length > 0
         ? payload.localityIds
@@ -1619,13 +1651,20 @@ export class AdminNewsService {
       (updated.publishingStatus === 'published' && !updated.isWithdrawn) ||
       payload.action === 'approve_publish'
     ) {
-      const existingNewsSnap = await getDoc(adminDoc(this.fb.db, 'news', articleId));
+      const [existingNewsSnap, pubSnap] = await Promise.all([
+        getDoc(adminDoc(this.fb.db, 'news', articleId)),
+        existing.publisherId
+          ? getDoc(adminDoc(this.fb.db, 'publishers', existing.publisherId)).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       const existingNewsData = existingNewsSnap.exists()
         ? (existingNewsSnap.data() as Partial<NewsItem>)
         : null;
+      const pubType = pubSnap && pubSnap.exists() ? (pubSnap.data() as Publisher).type : null;
       const publicNews = this.buildPublicNewsItemFromArticle(
         updated,
-        payload.action === 'correct' ? 'corrected' : 'published'
+        payload.action === 'correct' ? 'corrected' : 'published',
+        pubType
       );
       if (existingNewsData) {
         if (existingNewsData.createdAt !== undefined) {
@@ -2196,10 +2235,12 @@ export class AdminNewsService {
     ]);
 
     const publisherAllowedMap = new Map<string, string[]>();
+    const publisherTypeMap = new Map<string, string>();
     for (const d of publishersSnap.docs) {
       const pub = d.data() as Publisher;
       if (pub.id) {
         publisherAllowedMap.set(pub.id, pub.allowedLocalities ?? ['loc_in_ga']);
+        if (pub.type) publisherTypeMap.set(pub.id, pub.type);
       }
     }
 
@@ -2287,11 +2328,16 @@ export class AdminNewsService {
         article.categoryId !== detectedCat.categoryId;
 
       const nextCategoryId = canUpgradeCategory ? detectedCat.categoryId : article.categoryId;
-      const nextCategoryLabel = canUpgradeCategory
-        ? detectedCat.categoryLabel
-        : article.categoryLabel;
+      const canonicalLabel = formatNewsCategoryLabel(
+        nextCategoryId,
+        canUpgradeCategory ? detectedCat.categoryLabel : article.categoryLabel
+      );
+      const labelNeedsCanonical =
+        article.categoryLabel !== canonicalLabel;
 
       const existingPub = existingPublicById.get(article.id);
+      const pubType = publisherTypeMap.get(article.publisherId) ?? null;
+      const expectedTrustLabel = this.resolvePublicNewsLabel(article, pubType);
       const pubTextCorrupt = Boolean(
         existingPub &&
           (/\[object Object\]/i.test(existingPub.headline ?? '') ||
@@ -2301,16 +2347,18 @@ export class AdminNewsService {
         Boolean(existingPub) &&
         (pubTextCorrupt ||
           resolveCanonicalLocalityId(existingPub!.localityId) !== nextIds[0] ||
-          existingPub!.category !== nextCategoryId);
+          existingPub!.category !== nextCategoryId ||
+          existingPub!.categoryLabel !== canonicalLabel ||
+          existingPub!.label !== expectedTrustLabel);
 
-      if (sameLocalityList && !canUpgradeCategory && !needsPublicSync && !textCorrupt) continue;
+      if (sameLocalityList && !canUpgradeCategory && !labelNeedsCanonical && !needsPublicSync && !textCorrupt) continue;
 
       const updatedArticle: NewsArticle = {
         ...article,
         title: cleanTitle || article.title,
         description: cleanDescription,
         categoryId: nextCategoryId,
-        categoryLabel: nextCategoryLabel,
+        categoryLabel: canonicalLabel,
         localityIds: nextIds,
         localitySnapshots: nextIds.map((id) => {
           const seedLoc = this.seedById.get(id) ?? this.seedById.get('loc_in_ga')!;
@@ -2319,7 +2367,7 @@ export class AdminNewsService {
         updatedAt: now,
       };
 
-      if (!sameLocalityList || canUpgradeCategory || textCorrupt) {
+      if (!sameLocalityList || canUpgradeCategory || labelNeedsCanonical || textCorrupt) {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'newsArticles', article.id), updatedArticle)
         );
@@ -2339,7 +2387,8 @@ export class AdminNewsService {
       ) {
         const publicNews = this.buildPublicNewsItemFromArticle(
           updatedArticle,
-          existingPub.status === 'corrected' ? 'corrected' : 'published'
+          existingPub.status === 'corrected' ? 'corrected' : 'published',
+          pubType
         );
         publicNews.createdAt = existingPub.createdAt;
         publicNews.engagement = existingPub.engagement;
@@ -2388,16 +2437,23 @@ export class AdminNewsService {
         !isGenericCatOnly &&
         (!pubItem.category || pubItem.category === 'goa_news') &&
         pubItem.category !== detectedCat.categoryId;
+      const targetPubCatId = catChanged ? detectedCat.categoryId : pubItem.category;
+      const canonicalPubCatLabel = formatNewsCategoryLabel(targetPubCatId, pubItem.categoryLabel);
+      const pubCatLabelNeedsFix = pubItem.categoryLabel !== canonicalPubCatLabel;
+      const pubTrustLabelNeedsFix =
+        (pubItem.status === 'published' || pubItem.status === 'corrected') &&
+        pubItem.label === 'under_review';
 
-      if (!locChanged && !catChanged && !pubTextCorrupt) continue;
+      if (!locChanged && !catChanged && !pubCatLabelNeedsFix && !pubTrustLabelNeedsFix && !pubTextCorrupt) continue;
 
       const seedLoc = this.seedById.get(primaryId) ?? this.seedById.get('loc_in_ga')!;
       const updatedPub: NewsItem = {
         ...pubItem,
         headline: cleanHeadline || pubItem.headline,
         excerpt: cleanExcerpt,
-        category: catChanged ? detectedCat.categoryId : pubItem.category,
-        categoryLabel: catChanged ? detectedCat.categoryLabel : pubItem.categoryLabel,
+        category: targetPubCatId,
+        categoryLabel: canonicalPubCatLabel,
+        ...(pubTrustLabelNeedsFix ? { label: 'verified_news' as const } : {}),
         localityId: seedLoc.id,
         localityAncestors: [...seedLoc.ancestors],
         localitySnapshot: buildLocalitySnapshot(seedLoc, this.seedById),

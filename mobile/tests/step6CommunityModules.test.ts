@@ -13,6 +13,7 @@ import {
 import {
   NEWS_CATEGORY_LABELS,
   NEWS_LABEL_META,
+  formatNewsCategoryLabel,
   formatNewsShareText,
   isNewsRelevantToLocality,
   matchesLocalNewsFilter,
@@ -42,6 +43,9 @@ console.log('--- RUNNING STEP 6 COMMUNITY MODULES TESTS ---');
 // 1. News categories, editorial labels & locality matching
 assert.equal(Object.keys(NEWS_CATEGORY_LABELS).length, NEWS_CATEGORIES.length);
 assert.equal(Object.keys(NEWS_LABEL_META).length, NEWS_LABELS.length);
+assert.equal(formatNewsCategoryLabel('government', 'government'), 'Politics & Govt');
+assert.equal(formatNewsCategoryLabel('roads', 'Featured'), 'Roads & Transport');
+assert.equal(formatNewsCategoryLabel('food'), 'Food & Dining');
 assert.equal(NEWS_LABEL_META.citizen_report.requiresEditorialDisclaimer, true);
 assert.equal(NEWS_LABEL_META.under_review.requiresEditorialDisclaimer, true);
 assert.equal(NEWS_LABEL_META.verified_news.requiresEditorialDisclaimer, false);

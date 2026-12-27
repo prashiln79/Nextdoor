@@ -498,6 +498,18 @@ export interface RobotsPolicyResult {
   sitemaps: string[];
 }
 
+function matchRobotsRule(pattern: string, targetPath: string): number {
+  if (!pattern) return -1;
+  // Convert RFC 9309 robots.txt path pattern (* wildcard, trailing $ end-anchor) to RegExp.
+  const endsWithAnchor = pattern.endsWith('$');
+  const rawBody = endsWithAnchor ? pattern.slice(0, -1) : pattern;
+  const escaped = rawBody
+    .replace(/[.+?^{}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*');
+  const re = new RegExp(`^${escaped}${endsWithAnchor ? '$' : ''}`);
+  return re.test(targetPath) ? pattern.length : -1;
+}
+
 export function evaluateRobotsTxt(robotsText: string, targetPath: string): RobotsPolicyResult {
   const lines = robotsText.split(/\r?\n/);
   const sitemaps: string[] = [];
@@ -508,6 +520,7 @@ export function evaluateRobotsTxt(robotsText: string, targetPath: string): Robot
   const allowsBot: string[] = [];
   const allowsStar: string[] = [];
   let sawUserAgent = false;
+  let sawGroupRule = false;
 
   for (const rawLine of lines) {
     const clean = rawLine.split('#')[0]?.trim() ?? '';
@@ -516,6 +529,7 @@ export function evaluateRobotsTxt(robotsText: string, targetPath: string): Robot
         currentAgents = [];
         inStarOrBot = false;
         sawUserAgent = false;
+        sawGroupRule = false;
       }
       continue;
     }
@@ -534,11 +548,21 @@ export function evaluateRobotsTxt(robotsText: string, targetPath: string): Robot
     }
 
     if (directive === 'user-agent') {
+      // RFC 9309: a User-agent line after non-User-agent rules starts a new group even without a blank line.
+      if (sawGroupRule) {
+        currentAgents = [];
+        inStarOrBot = false;
+        sawGroupRule = false;
+      }
       const ua = value.toLowerCase();
       currentAgents.push(ua);
       sawUserAgent = true;
       inStarOrBot = currentAgents.some((a) => a === '*' || a.includes('goaconnect'));
       continue;
+    }
+
+    if (sawUserAgent) {
+      sawGroupRule = true;
     }
 
     if (!inStarOrBot) continue;
@@ -557,16 +581,12 @@ export function evaluateRobotsTxt(robotsText: string, targetPath: string): Robot
 
   let longestDisallow = -1;
   for (const rule of applicableDisallow) {
-    if (targetPath.startsWith(rule)) {
-      longestDisallow = Math.max(longestDisallow, rule.length);
-    }
+    longestDisallow = Math.max(longestDisallow, matchRobotsRule(rule, targetPath));
   }
 
   let longestAllow = -1;
   for (const rule of applicableAllow) {
-    if (targetPath.startsWith(rule)) {
-      longestAllow = Math.max(longestAllow, rule.length);
-    }
+    longestAllow = Math.max(longestAllow, matchRobotsRule(rule, targetPath));
   }
 
   return {
@@ -606,5 +626,6 @@ export async function checkRobotsTxtForUrl(params: {
   if (!robotsText) {
     return { allowed: true, sitemaps: [] };
   }
-  return evaluateRobotsTxt(robotsText, parsed.pathname || '/');
+  const pathWithQuery = `${parsed.pathname || '/'}${parsed.search || ''}`;
+  return evaluateRobotsTxt(robotsText, pathWithQuery);
 }

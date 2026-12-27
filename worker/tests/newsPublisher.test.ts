@@ -235,7 +235,53 @@ Sitemap: https://news.example.com/sitemap.xml
     assert.deepEqual(evaluateRobotsTxt(robots, '/news/mapusa-market').sitemaps, [
       'https://news.example.com/sitemap.xml',
     ]);
-    console.log('PASS 2: robots.txt Allow/Disallow precedence & Sitemap discovery verified');
+
+    // Adjacent User-Agent blocks without blank lines (Medium-style robots.txt) + * / $ patterns
+    const adjacentRobots = [
+      'User-Agent: *',
+      'Disallow: /m/',
+      'Disallow: /*/edit$',
+      'Disallow: /search?q=',
+      'User-Agent: GPTBot',
+      'User-Agent: ClaudeBot',
+      'Disallow: /',
+      'Sitemap: https://medium.com/sitemap/sitemap.xml',
+    ].join('\n');
+    assert.equal(evaluateRobotsTxt(adjacentRobots, '/feed/tag/goa').allowed, true);
+    assert.equal(evaluateRobotsTxt(adjacentRobots, '/m/signin').allowed, false);
+    assert.equal(evaluateRobotsTxt(adjacentRobots, '/author/story/edit').allowed, false);
+    assert.equal(evaluateRobotsTxt(adjacentRobots, '/search?q=goa').allowed, false);
+
+    // Per-source robots.txt override (`respectRobotsTxt: false`) bypasses app-level disallow block
+    const blockedFetcher: typeof fetch = async (input) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.endsWith('/robots.txt')) {
+        return new Response('User-agent: *\nDisallow: /\n', { status: 200 });
+      }
+      return new Response(
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Goa Tag Feed</title><item><title>Goa Coastal Update</title><link>https://example.com/goa-post</link></item></channel></rss>',
+        { status: 200, headers: { 'Content-Type': 'application/rss+xml' } }
+      );
+    };
+    const blockedResult = await testExternalNewsSource({
+      feedUrl: 'https://example.com/feed/tag/goa',
+      sourceType: 'rss',
+      respectRobotsTxt: true,
+      fetcher: blockedFetcher,
+    });
+    assert.equal(blockedResult.robotsAllowed, false);
+    assert.equal(blockedResult.validStructure, false);
+    const overriddenResult = await testExternalNewsSource({
+      feedUrl: 'https://example.com/feed/tag/goa',
+      sourceType: 'rss',
+      respectRobotsTxt: false,
+      fetcher: blockedFetcher,
+    });
+    assert.equal(overriddenResult.robotsAllowed, true);
+    assert.equal(overriddenResult.validStructure, true);
+    assert.equal(overriddenResult.samples[0]?.title, 'Goa Coastal Update');
+
+    console.log('PASS 2: robots.txt Allow/Disallow precedence, RFC 9309 groups, override & Sitemap discovery verified');
   }
 
   // 2b. Oversized XML RSS/Podcast feeds truncate cleanly at prefix limit instead of failing with 413
@@ -828,6 +874,33 @@ Sitemap: https://news.example.com/sitemap.xml
     const publicItem = buildPublicNewsItemFromArticle(existing);
     assert.equal(publicItem.status, 'published');
     assert.equal(publicItem.categoryLabel, 'Infrastructure');
+    assert.equal(publicItem.label, 'verified_news');
+
+    // Moderator-approved article from an unverified publisher must NOT be labeled under_review,
+    // and raw/slug categoryLabels normalize canonically.
+    const approvedUnverified = buildPublicNewsItemFromArticle({
+      ...existing,
+      publisherVerified: false,
+      publishingStatus: 'published',
+      reviewRequired: false,
+      categoryId: 'government',
+      categoryLabel: 'government',
+    });
+    assert.equal(approvedUnverified.label, 'verified_news');
+    assert.equal(approvedUnverified.categoryLabel, 'Politics & Govt');
+
+    // Official/government publisher type maps to official_update
+    const officialNotice = buildPublicNewsItemFromArticle(existing, 'government_department');
+    assert.equal(officialNotice.label, 'official_update');
+
+    // Raw unmapped RSS tags fall back cleanly to canonical category label
+    const unmappedRss = detectNewsCategoryForNews({
+      title: 'Weekly community roundup across Goa',
+      description: 'General summary.',
+      categoryRaw: 'Uncategorized',
+    });
+    assert.equal(unmappedRss.categoryId, 'goa_news');
+    assert.equal(unmappedRss.categoryLabel, 'Goa News');
 
     const refinedLocFields = buildNewsLocalityFields('loc_in_ga_sg_ponda_ponda_town');
     assert.equal(refinedLocFields.localityId, 'loc_in_ga_sg_ponda_ponda_town');

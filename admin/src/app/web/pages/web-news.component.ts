@@ -10,6 +10,8 @@ import {
   buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
+  formatNewsCategoryLabel,
+  formatNewsTrustLabel,
   isExpiredTimestamp,
 } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
@@ -97,7 +99,10 @@ import {
                 @if (youtubeVideoId(item)) {
                   <span class="badge yt-badge"><app-youtube-icon [size]="13" /> YouTube Video</span>
                 } @else {
-                  <span class="badge">{{ formatLabel(item.category) }}</span>
+                  <span class="badge">{{ formatLabel(item.category, item.categoryLabel) }}</span>
+                }
+                @if (trustLabel(item); as tl) {
+                  <span class="badge trust-badge">{{ tl }}</span>
                 }
                 <span class="muted small yt-inline">
                   @if (youtubeVideoId(item)) {
@@ -193,6 +198,7 @@ import {
       .badge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
       .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .badge.trust-badge { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
       .yt-inline { display: inline-flex; align-items: center; gap: 5px; }
       .headline { font-size: 17px; font-weight: 700; color: inherit; text-decoration: none; line-height: 1.3; }
       .headline:hover { color: var(--gc-primary-dark); }
@@ -384,8 +390,12 @@ export class WebNewsComponent implements OnInit {
     return ytId ? buildYouTubeThumbnailUrl(ytId) : null;
   }
 
-  formatLabel(v: string): string {
-    return v.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  formatLabel(v: string, rawLabel?: string | null): string {
+    return formatNewsCategoryLabel(v, rawLabel);
+  }
+
+  trustLabel(item: WebNewsItem): string | null {
+    return formatNewsTrustLabel(item.label);
   }
 }
 
@@ -420,7 +430,10 @@ export class WebNewsComponent implements OnInit {
             @if (isYouTubeVideo()) {
               <span class="badge yt-badge"><app-youtube-icon [size]="13" /> YouTube Video</span>
             } @else {
-              <span class="badge">{{ item()!.category }}</span>
+              <span class="badge">{{ formatCategory(item()!.category, item()!.categoryLabel) }}</span>
+            }
+            @if (trustLabel(item()!); as tl) {
+              <span class="badge trust-badge">{{ tl }}</span>
             }
             <span class="muted">{{ item()!.publisherSnapshot?.name || item()!.sourceName || 'Goa Connect' }}</span>
             <span class="muted">· {{ data.formatRelativeTime(item()!.sourcePublishedAt) }}</span>
@@ -500,6 +513,7 @@ export class WebNewsComponent implements OnInit {
       .badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
       .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+      .badge.trust-badge { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
       .title { margin: 0; font-size: 24px; line-height: 1.25; }
       .sub { margin: 0; font-size: 16px; }
       .excerpt { margin: 0; font-size: 15px; line-height: 1.6; color: #2b352e; white-space: pre-wrap; }
@@ -532,6 +546,15 @@ export class WebNewsDetailComponent implements OnInit {
     if (!ytId) return null;
     return this.sanitizer.bypassSecurityTrustResourceUrl(buildYouTubeEmbedUrl(ytId));
   });
+
+  formatCategory(cat: string, rawLabel?: string | null): string {
+    return formatNewsCategoryLabel(cat, rawLabel);
+  }
+
+  trustLabel(item: WebNewsItem): string | null {
+    return formatNewsTrustLabel(item.label);
+  }
+
   readonly comments = signal<WebComment[]>([]);
   readonly loading = signal(true);
   readonly feedback = signal('');
