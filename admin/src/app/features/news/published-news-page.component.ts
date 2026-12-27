@@ -38,8 +38,19 @@ import {
   EVENT_CATEGORY_OPTIONS,
   GOA_ASSIGNABLE_LOCALITIES,
   NEWS_CATEGORY_OPTIONS,
+  filterAndSortPublishedArticles,
   formatLocalityLabel,
   formatTimestampSafe,
+  groupPublishedArticles,
+  isArticleLiveOnFeed,
+  summarizePublishedArticles,
+  type PublishedNewsGroup,
+  type PublishedNewsGroupBy,
+  type PublishedNewsLinkedFilter,
+  type PublishedNewsMediaFilter,
+  type PublishedNewsSortBy,
+  type PublishedNewsStatusTab,
+  type PublishedNewsSummaryStats,
 } from './news-ui-helpers';
 
 @Component({
@@ -219,23 +230,107 @@ import {
       </mat-card>
     }
 
-    <!-- Filters -->
+    <!-- Quick Overview & Status Strip -->
+    @if (!loading) {
+      <div class="stats-strip">
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'LIVE' && mediaFormat === 'ALL' && linkedFilter === 'ALL'"
+          (click)="applyQuickTab('LIVE')"
+        >
+          <span class="dot dot-green"></span>
+          Live on Feed <strong>{{ summaryStats.liveCount }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'ALL' && mediaFormat === 'ALL' && linkedFilter === 'ALL'"
+          (click)="applyQuickTab('ALL')"
+        >
+          All Stories <strong>{{ summaryStats.total }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="mediaFormat === 'youtube'"
+          (click)="toggleQuickYoutube()"
+        >
+          <app-youtube-icon [size]="13" />
+          YouTube <strong>{{ summaryStats.youtubeCount }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="linkedFilter === 'with_alert'"
+          (click)="toggleQuickLinked('with_alert')"
+        >
+          With Alert <strong>{{ summaryStats.withAlertCount }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="linkedFilter === 'with_event'"
+          (click)="toggleQuickLinked('with_event')"
+        >
+          With Event <strong>{{ summaryStats.withEventCount }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'expired'"
+          (click)="applyQuickTab('expired')"
+        >
+          Expired <strong>{{ summaryStats.expiredCount }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'unpublished' || statusFilter === 'archived'"
+          (click)="applyQuickTab('unpublished')"
+        >
+          Hidden / Archived <strong>{{ summaryStats.unpublishedOrArchivedCount }}</strong>
+        </button>
+      </div>
+    }
+
+    <!-- Filters & Organization Toolbar -->
     <mat-card class="filters-card">
       <div class="filters-row">
         <mat-form-field appearance="outline" class="search-field">
-          <mat-label>Search published headline or publisher</mat-label>
+          <mat-label>Search headline, summary, publisher or locality</mat-label>
           <input matInput [(ngModel)]="searchText" (ngModelChange)="applyFilter()" />
         </mat-form-field>
 
         <mat-form-field appearance="outline">
           <mat-label>Status</mat-label>
           <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ACTIVE">Published (incl. Corrected)</mat-option>
-            <mat-option value="published">Published Only</mat-option>
+            <mat-option value="LIVE">Live on Feed (Active)</mat-option>
+            <mat-option value="ALL">All Statuses</mat-option>
             <mat-option value="expired">Expired (Hidden)</mat-option>
             <mat-option value="unpublished">Unpublished</mat-option>
             <mat-option value="archived">Archived</mat-option>
             <mat-option value="withdrawn">Withdrawn</mat-option>
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Category</mat-label>
+          <mat-select [(ngModel)]="categoryFilter" (ngModelChange)="applyFilter()">
+            <mat-option value="ALL">All Categories</mat-option>
+            @for (c of categoryOptions; track c.value) {
+              <mat-option [value]="c.value">{{ c.label }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Locality</mat-label>
+          <mat-select [(ngModel)]="localityFilter" (ngModelChange)="applyFilter()">
+            <mat-option value="ALL">All Goa Localities</mat-option>
+            @for (loc of goaLocalities; track loc.id) {
+              <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+            }
           </mat-select>
         </mat-form-field>
 
@@ -249,104 +344,196 @@ import {
           </mat-select>
         </mat-form-field>
 
-        <div style="display: flex; align-items: center;">
-          <mat-checkbox [(ngModel)]="hideExpired" (ngModelChange)="applyFilter()">
-            Hide expired items
-          </mat-checkbox>
+        <mat-form-field appearance="outline">
+          <mat-label>Format</mat-label>
+          <mat-select [(ngModel)]="mediaFormat" (ngModelChange)="applyFilter()">
+            <mat-option value="ALL">All Formats</mat-option>
+            <mat-option value="article">Written Articles</mat-option>
+            <mat-option value="youtube">YouTube Videos</mat-option>
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Sort By</mat-label>
+          <mat-select [(ngModel)]="sortBy" (ngModelChange)="applyFilter()">
+            <mat-option value="published_desc">Newest on Goa Connect</mat-option>
+            <mat-option value="original_desc">Newest Source Date</mat-option>
+            <mat-option value="expiring_asc">Expiring Soonest</mat-option>
+            <mat-option value="oldest_asc">Oldest First</mat-option>
+            <mat-option value="publisher_asc">Publisher (A–Z)</mat-option>
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Group By</mat-label>
+          <mat-select [(ngModel)]="groupBy" (ngModelChange)="applyFilter()">
+            <mat-option value="day">Day Published</mat-option>
+            <mat-option value="category">Category</mat-option>
+            <mat-option value="publisher">Publisher</mat-option>
+            <mat-option value="none">No Grouping (Flat)</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+
+      <div class="toolbar-subrow">
+        <span class="muted small-meta">
+          Showing <strong>{{ visibleArticles.length }}</strong> of
+          <strong>{{ filteredArticles.length }}</strong> matching
+          ({{ articles.length }} total synced)
+        </span>
+        <div class="btn-row">
+          <button
+            mat-stroked-button
+            type="button"
+            (click)="toggleCompactMode()"
+          >
+            <mat-icon>{{ compactMode ? 'view_agenda' : 'view_headline' }}</mat-icon>
+            {{ compactMode ? 'Detailed Cards' : 'Compact View' }}
+          </button>
+          <button
+            mat-stroked-button
+            type="button"
+            (click)="toggleSelectAllVisible()"
+            [disabled]="visibleArticles.length === 0"
+          >
+            {{ allVisibleSelected ? 'Unselect Visible' : 'Select All Visible' }}
+          </button>
+          @if (hasActiveFilters) {
+            <button mat-button type="button" (click)="resetFilters()">
+              Reset Filters
+            </button>
+          }
         </div>
       </div>
+
+      @if (selectedArticleIds.size > 0) {
+        <div class="bulk-bar">
+          <strong>{{ selectedArticleIds.size }} selected</strong>
+          <div class="btn-row">
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="busy"
+              (click)="applyBulkAction('unpublish')"
+            >
+              Unpublish Selected
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="busy"
+              (click)="applyBulkAction('archive')"
+            >
+              Archive Selected
+            </button>
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="busy"
+              (click)="applyBulkAction('approve_publish')"
+            >
+              Republish Selected
+            </button>
+            <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
+              Clear
+            </button>
+          </div>
+        </div>
+      }
     </mat-card>
 
     @if (loading) {
       <div class="center-loader"><mat-spinner diameter="36" /></div>
     } @else {
       <div class="list-col">
-        @for (art of filteredArticles; track art.id) {
-          <mat-card class="article-card">
-            <div class="card-top">
-              <div class="pub-meta">
-                <div class="pub-row">
-                  @if (art.publisherLogoUrl) {
-                    <img [src]="art.publisherLogoUrl" alt="Logo" class="pub-logo" />
-                  }
-                  <strong>{{ art.publisherName }}</strong>
-                  @if (isYouTubeArticle(art)) {
-                    <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube</span>
-                  }
-                  @if (art.publisherVerified) {
-                    <span class="badge verified">Verified</span>
-                  }
-                  <span class="badge" [class]="'status-' + art.publishingStatus">
-                    {{ art.publishingStatus }}
-                  </span>
-                  @if (art.isWithdrawn) {
-                    <span class="badge withdrawn">WITHDRAWN</span>
-                  }
-                  @if (art.revisionCount && art.revisionCount > 1) {
-                    <span class="badge neutral">Rev {{ art.revisionCount }}</span>
-                  }
-                  <span class="badge neutral">Image Rights: {{ art.imageRightsStatus }}</span>
-                  @if (art.expiresAt) {
-                    <span class="badge" [class]="isExpired(art.expiresAt) ? 'withdrawn' : 'status-corrected'">
-                      {{ isExpired(art.expiresAt) ? 'EXPIRED · Hidden since ' + formatTime(art.expiresAt) : 'Hides after ' + formatTime(art.expiresAt) }}
+        @for (grp of visibleGroups; track grp.key) {
+          @if (groupBy !== 'none') {
+            <div class="group-header">
+              <span>{{ grp.label }}</span>
+              <span class="badge neutral">{{ grp.articles.length }}</span>
+            </div>
+          }
+
+          @for (art of grp.articles; track art.id) {
+            <mat-card class="article-card" [class.compact-card]="compactMode" [class.selected-card]="selectedArticleIds.has(art.id)">
+              <div class="card-top">
+                <div class="pub-meta">
+                  <div class="pub-row">
+                    <mat-checkbox
+                      [checked]="selectedArticleIds.has(art.id)"
+                      (change)="toggleSelectArticle(art.id, $event.checked)"
+                    />
+                    @if (art.publisherLogoUrl) {
+                      <img [src]="art.publisherLogoUrl" alt="Logo" class="pub-logo" />
+                    }
+                    <strong>{{ art.publisherName }}</strong>
+                    @if (isYouTubeArticle(art)) {
+                      <span class="badge yt-badge"><app-youtube-icon [size]="12" /> YouTube</span>
+                    }
+                    <span class="badge" [class]="isArticleLive(art) ? 'status-published' : isExpired(art.expiresAt) ? 'withdrawn' : 'status-' + art.publishingStatus">
+                      {{ isArticleLive(art) ? 'LIVE' : isExpired(art.expiresAt) ? 'EXPIRED' : (art.publishingStatus | uppercase) }}
                     </span>
-                  }
-                  @if (getAlertForArticle(art.id); as linkedAlert) {
-                    @if (!linkedAlert.active) {
-                      <span class="badge neutral">Alert Deactivated</span>
-                    } @else if (isExpired(linkedAlert.expiresAt)) {
-                      <span class="badge withdrawn">Alert Expired (Hidden)</span>
-                    } @else {
-                      <span class="badge verified">
-                        Alert: {{ linkedAlert.severity | uppercase }}
-                        @if (linkedAlert.expiresAt) {
-                          (until {{ formatTime(linkedAlert.expiresAt) }})
-                        }
-                      </span>
+                    <span class="badge neutral">{{ art.categoryLabel }}</span>
+                    <span class="badge neutral">{{ formatLocalities(art.localityIds) }}</span>
+                    @if (art.isWithdrawn) {
+                      <span class="badge withdrawn">WITHDRAWN</span>
                     }
-                  }
-                  @if (getEventForArticle(art.id); as linkedEvent) {
-                    @if (linkedEvent.status === 'cancelled') {
-                      <span class="badge withdrawn">Event Cancelled</span>
-                    } @else {
-                      <span class="badge verified">
-                        Event: {{ linkedEvent.category }} ({{ formatTime(linkedEvent.startAt) }})
-                      </span>
+                    @if (art.expiresAt && !isExpired(art.expiresAt)) {
+                      <span class="badge status-corrected">Hides {{ formatTime(art.expiresAt) }}</span>
                     }
+                    @if (getAlertForArticle(art.id); as linkedAlert) {
+                      @if (linkedAlert.active && !isExpired(linkedAlert.expiresAt)) {
+                        <span class="badge verified">Alert: {{ linkedAlert.severity | uppercase }}</span>
+                      }
+                    }
+                    @if (getEventForArticle(art.id); as linkedEvent) {
+                      @if (linkedEvent.status !== 'cancelled') {
+                        <span class="badge verified">Event: {{ linkedEvent.category }}</span>
+                      }
+                    }
+                  </div>
+                  @if (!compactMode) {
+                    <div class="muted small-meta">
+                      Goa Connect: {{ formatTime(art.publishedAt) }} ·
+                      Source: {{ formatTime(art.originalPublishedAt) }}
+                      @if (art.revisionCount && art.revisionCount > 1) {
+                        · Rev {{ art.revisionCount }}
+                      }
+                    </div>
                   }
                 </div>
-                <div class="muted small-meta">
-                  Original pub: {{ formatTime(art.originalPublishedAt) }} ·
-                  Goa Connect pub: {{ formatTime(art.publishedAt) }} ·
-                  Category: {{ art.categoryLabel }} ·
-                  Localities: {{ formatLocalities(art.localityIds) }}
+
+                <div class="btn-row">
+                  <button mat-stroked-button type="button" (click)="openUrl(art.originalUrl)">
+                    <mat-icon>open_in_new</mat-icon>
+                    Source
+                  </button>
+                  <button mat-stroked-button type="button" (click)="toggleEdit(art)">
+                    {{ editingId === art.id ? 'Close' : 'Edit' }}
+                  </button>
                 </div>
               </div>
 
-              <div class="btn-row">
-                <button mat-stroked-button type="button" (click)="openUrl(art.originalUrl)">
-                  <mat-icon>open_in_new</mat-icon>
-                  Original Article
-                </button>
-                <button mat-stroked-button type="button" (click)="toggleEdit(art)">
-                  {{ editingId === art.id ? 'Close' : 'Edit / Correct' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="article-body">
-              @if (art.thumbnailUrl) {
-                <img [src]="art.thumbnailUrl" alt="Thumbnail" class="thumb-img" />
+              @if (compactMode) {
+                <div class="compact-headline-row">
+                  <h3>{{ art.title }}</h3>
+                  <span class="muted small-meta">{{ formatTime(art.publishedAt) }}</span>
+                </div>
+              } @else {
+                <div class="article-body">
+                  @if (art.thumbnailUrl) {
+                    <img [src]="art.thumbnailUrl" alt="Thumbnail" class="thumb-img" loading="lazy" />
+                  }
+                  <div class="content-col">
+                    <h3>{{ art.title }}</h3>
+                    <p class="excerpt">{{ art.description }}</p>
+                    @if (art.rejectionReason) {
+                      <div class="note-line">Audit note: {{ art.rejectionReason }}</div>
+                    }
+                  </div>
+                </div>
               }
-              <div class="content-col">
-                <h3>{{ art.title }}</h3>
-                <p class="excerpt">{{ art.description }}</p>
-                <div class="muted small-meta">{{ art.canonicalUrl }}</div>
-                @if (art.rejectionReason) {
-                  <div class="note-line">History / Note: {{ art.rejectionReason }}</div>
-                }
-              </div>
-            </div>
 
             @if (editingId === art.id) {
               <div class="editor-box">
@@ -624,57 +811,88 @@ import {
               }
             </div>
           </mat-card>
+          }
         } @empty {
-          <mat-card class="empty-card">No managed publisher articles in this filter.</mat-card>
+          <mat-card class="empty-card">
+            <div>No stories match the current filters.</div>
+            @if (hasActiveFilters) {
+              <div style="margin-top: 10px;">
+                <button mat-stroked-button type="button" (click)="resetFilters()">
+                  Reset Filters
+                </button>
+              </div>
+            }
+          </mat-card>
         }
       </div>
 
-      <!-- Legacy / Direct Public News Collection Overview -->
+      @if (filteredArticles.length > visibleLimit) {
+        <div class="load-more-row">
+          <button mat-stroked-button type="button" (click)="showMore()">
+            Load More ({{ filteredArticles.length - visibleLimit }} remaining)
+          </button>
+        </div>
+      }
+
+      <!-- Collapsible Public Mobile Feed Projection Overview -->
       @if (legacyPublicItems.length > 0) {
-        <h2 class="subhead">Public Mobile Feed Projection (<code>news/</code> — {{ legacyPublicItems.length }})</h2>
-        <mat-card class="legacy-card">
-          @for (item of legacyPublicItems; track item.id) {
-            <div class="legacy-row">
-              <div>
-                <strong>{{ item.headline }}</strong>
-                <div class="muted small-meta">
-                  {{ item.publisherSnapshot.name }} · {{ item.localitySnapshot.name }} ·
-                  <span class="badge" [class]="item.status === 'published' || item.status === 'corrected' ? 'status-published' : 'status-unpublished'">
-                    {{ item.status }}
-                  </span>
-                  @if (item.expiresAt) {
-                    · {{ isExpired(item.expiresAt) ? 'EXPIRED (Hidden)' : 'Hides ' + formatTime(item.expiresAt) }}
+        <div class="legacy-toggle-row">
+          <h2 class="subhead" style="margin: 0;">
+            Public Feed Projection (<code>news/</code> — {{ legacyPublicItems.length }})
+          </h2>
+          <button
+            mat-stroked-button
+            type="button"
+            (click)="toggleLegacyProjection()"
+          >
+            {{ showLegacyProjection ? 'Hide Projection List' : 'Show Projection List' }}
+          </button>
+        </div>
+        @if (showLegacyProjection) {
+          <mat-card class="legacy-card">
+            @for (item of legacyPublicItems; track item.id) {
+              <div class="legacy-row">
+                <div>
+                  <strong>{{ item.headline }}</strong>
+                  <div class="muted small-meta">
+                    {{ item.publisherSnapshot.name }} · {{ item.localitySnapshot.name }} ·
+                    <span class="badge" [class]="item.status === 'published' || item.status === 'corrected' ? 'status-published' : 'status-unpublished'">
+                      {{ item.status }}
+                    </span>
+                    @if (item.expiresAt) {
+                      · {{ isExpired(item.expiresAt) ? 'EXPIRED (Hidden)' : 'Hides ' + formatTime(item.expiresAt) }}
+                    }
+                    · {{ formatTime(item.sourcePublishedAt) }}
+                  </div>
+                </div>
+                <div class="btn-row">
+                  @if (item.status === 'published' || item.status === 'corrected') {
+                    <button
+                      mat-stroked-button
+                      color="warn"
+                      type="button"
+                      [disabled]="busy"
+                      (click)="setLegacyStatus(item, 'removed')"
+                    >
+                      Unpublish
+                    </button>
+                  } @else {
+                    <button
+                      mat-stroked-button
+                      color="primary"
+                      type="button"
+                      [disabled]="busy"
+                      (click)="setLegacyStatus(item, 'published')"
+                    >
+                      Republish
+                    </button>
                   }
-                  · {{ formatTime(item.sourcePublishedAt) }}
+                  <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
                 </div>
               </div>
-              <div class="btn-row">
-                @if (item.status === 'published' || item.status === 'corrected') {
-                  <button
-                    mat-stroked-button
-                    color="warn"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="setLegacyStatus(item, 'removed')"
-                  >
-                    Unpublish
-                  </button>
-                } @else {
-                  <button
-                    mat-stroked-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="setLegacyStatus(item, 'published')"
-                  >
-                    Republish
-                  </button>
-                }
-                <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-              </div>
-            </div>
-          }
-        </mat-card>
+            }
+          </mat-card>
+        }
       }
     }
   `,
@@ -692,13 +910,98 @@ import {
       .muted { color: #64748b; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .panel, .filters-card { padding: 16px; margin-bottom: 16px; }
-      .filters-row { display: flex; gap: 12px; flex-wrap: wrap; }
+      .stats-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .stat-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid #d1d5db;
+        background: #ffffff;
+        color: #1f2937;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .stat-pill.active {
+        background: #e6f4eb;
+        border-color: #16834a;
+        color: #0d6538;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        display: inline-block;
+      }
+      .dot-green { background: #16a34a; }
+      .filters-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+      .toolbar-subrow {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 4px;
+      }
+      .bulk-bar {
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .group-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #0d6538;
+        padding: 8px 2px 2px;
+        border-bottom: 1px solid #e2e8f0;
+      }
       .search-field { flex: 1; min-width: 240px; }
       .grid-form { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 10px; }
       .span-2 { grid-column: span 2; }
       .center-loader { display: flex; justify-content: center; padding: 48px; }
-      .list-col { display: flex; flex-direction: column; gap: 12px; }
-      .article-card { padding: 16px; }
+      .list-col { display: flex; flex-direction: column; gap: 10px; }
+      .article-card { padding: 14px 16px; }
+      .compact-card { padding: 10px 14px; }
+      .selected-card { border: 1.5px solid #16834a; background: #fbfefc; }
+      .compact-headline-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin-top: 4px;
+        flex-wrap: wrap;
+      }
+      .compact-headline-row h3 { margin: 0; font-size: 14px; font-weight: 600; flex: 1; min-width: 240px; }
+      .load-more-row {
+        display: flex;
+        justify-content: center;
+        margin-top: 16px;
+      }
+      .legacy-toggle-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin: 22px 0 10px;
+        flex-wrap: wrap;
+      }
       .card-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
       .pub-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .pub-logo { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; }
@@ -764,15 +1067,37 @@ export class PublishedNewsPageComponent implements OnInit {
 
   articles: NewsArticle[] = [];
   filteredArticles: NewsArticle[] = [];
+  visibleArticles: NewsArticle[] = [];
+  visibleGroups: PublishedNewsGroup[] = [];
+  summaryStats: PublishedNewsSummaryStats = {
+    total: 0,
+    liveCount: 0,
+    expiredCount: 0,
+    unpublishedOrArchivedCount: 0,
+    withdrawnCount: 0,
+    youtubeCount: 0,
+    withAlertCount: 0,
+    withEventCount: 0,
+  };
   legacyPublicItems: NewsItem[] = [];
   publishers: Publisher[] = [];
   linkedAlerts: Record<string, LocalityAlert> = {};
   linkedEvents: Record<string, EventItem> = {};
 
   searchText = '';
-  statusFilter = 'ACTIVE';
+  statusFilter: PublishedNewsStatusTab = 'LIVE';
+  categoryFilter: 'ALL' | NewsCategory = 'ALL';
+  localityFilter = 'ALL';
   publisherFilter = 'ALL';
+  mediaFormat: PublishedNewsMediaFilter = 'ALL';
+  linkedFilter: PublishedNewsLinkedFilter = 'ALL';
   hideExpired = false;
+  sortBy: PublishedNewsSortBy = 'published_desc';
+  groupBy: PublishedNewsGroupBy = 'day';
+  compactMode = false;
+  showLegacyProjection = false;
+  visibleLimit = 30;
+  selectedArticleIds = new Set<string>();
 
   editingId: string | null = null;
   editDraft = {
@@ -860,29 +1185,156 @@ export class PublishedNewsPageComponent implements OnInit {
     }
   }
 
+  get hasActiveFilters(): boolean {
+    return (
+      Boolean(this.searchText.trim()) ||
+      this.statusFilter !== 'LIVE' ||
+      this.categoryFilter !== 'ALL' ||
+      this.localityFilter !== 'ALL' ||
+      this.publisherFilter !== 'ALL' ||
+      this.mediaFormat !== 'ALL' ||
+      this.linkedFilter !== 'ALL' ||
+      this.hideExpired
+    );
+  }
+
+  get allVisibleSelected(): boolean {
+    return (
+      this.visibleArticles.length > 0 &&
+      this.visibleArticles.every((a) => this.selectedArticleIds.has(a.id))
+    );
+  }
+
+  isArticleLive(art: NewsArticle): boolean {
+    return isArticleLiveOnFeed(art);
+  }
+
+  applyQuickTab(tab: PublishedNewsStatusTab): void {
+    this.statusFilter = tab;
+    this.mediaFormat = 'ALL';
+    this.linkedFilter = 'ALL';
+    this.applyFilter();
+  }
+
+  toggleQuickYoutube(): void {
+    this.mediaFormat = this.mediaFormat === 'youtube' ? 'ALL' : 'youtube';
+    if (this.mediaFormat === 'youtube' && this.statusFilter !== 'ALL' && this.statusFilter !== 'LIVE') {
+      this.statusFilter = 'LIVE';
+    }
+    this.applyFilter();
+  }
+
+  toggleQuickLinked(kind: PublishedNewsLinkedFilter): void {
+    this.linkedFilter = this.linkedFilter === kind ? 'ALL' : kind;
+    this.statusFilter = 'ALL';
+    this.applyFilter();
+  }
+
+  resetFilters(): void {
+    this.searchText = '';
+    this.statusFilter = 'LIVE';
+    this.categoryFilter = 'ALL';
+    this.localityFilter = 'ALL';
+    this.publisherFilter = 'ALL';
+    this.mediaFormat = 'ALL';
+    this.linkedFilter = 'ALL';
+    this.hideExpired = false;
+    this.sortBy = 'published_desc';
+    this.visibleLimit = 30;
+    this.applyFilter();
+  }
+
+  showMore(): void {
+    this.visibleLimit += 30;
+    this.updateVisibleSlice();
+  }
+
+  toggleCompactMode(): void {
+    this.compactMode = !this.compactMode;
+    this.cdr.detectChanges();
+  }
+
+  toggleLegacyProjection(): void {
+    this.showLegacyProjection = !this.showLegacyProjection;
+    this.cdr.detectChanges();
+  }
+
+  toggleSelectArticle(id: string, checked: boolean): void {
+    const next = new Set(this.selectedArticleIds);
+    if (checked) next.add(id);
+    else next.delete(id);
+    this.selectedArticleIds = next;
+  }
+
+  toggleSelectAllVisible(): void {
+    if (this.allVisibleSelected) {
+      this.selectedArticleIds = new Set<string>();
+      return;
+    }
+    this.selectedArticleIds = new Set(this.visibleArticles.map((a) => a.id));
+  }
+
+  clearSelection(): void {
+    this.selectedArticleIds = new Set<string>();
+  }
+
+  async applyBulkAction(action: 'unpublish' | 'archive' | 'approve_publish'): Promise<void> {
+    if (this.selectedArticleIds.size === 0 || this.busy) return;
+    const ids = Array.from(this.selectedArticleIds);
+    this.busy = true;
+    this.cdr.detectChanges();
+    let updatedCount = 0;
+    try {
+      for (const id of ids) {
+        const updated = await this.newsService.decideArticle(id, { action });
+        this.articles = this.articles.map((item) => (item.id === updated.id ? updated : item));
+        updatedCount += 1;
+      }
+      this.selectedArticleIds = new Set<string>();
+      this.applyFilter();
+      this.snack.open(`Updated ${updatedCount} story(ies) (${action}).`, 'OK', { duration: 3500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Bulk action failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
   applyFilter(): void {
-    const q = this.searchText.trim().toLowerCase();
     const now = Date.now();
-    this.filteredArticles = this.articles.filter((a) => {
-      const articleExpired = isExpiredTimestamp(a.expiresAt, now);
-      if (this.hideExpired && articleExpired) return false;
-      if (this.statusFilter === 'expired') {
-        if (!articleExpired) return false;
-      } else if (this.statusFilter === 'ACTIVE') {
-        if (a.publishingStatus !== 'published') return false;
-      } else if (a.publishingStatus !== this.statusFilter) {
-        return false;
-      }
-      if (this.publisherFilter !== 'ALL' && a.publisherId !== this.publisherFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        a.title.toLowerCase().includes(q) ||
-        a.publisherName.toLowerCase().includes(q) ||
-        a.originalUrl.toLowerCase().includes(q)
-      );
-    });
+    this.summaryStats = summarizePublishedArticles(
+      this.articles,
+      this.linkedAlerts,
+      this.linkedEvents,
+      now
+    );
+    this.filteredArticles = filterAndSortPublishedArticles(
+      this.articles,
+      {
+        searchText: this.searchText,
+        statusFilter: this.statusFilter,
+        categoryFilter: this.categoryFilter,
+        localityFilter: this.localityFilter,
+        publisherFilter: this.publisherFilter,
+        mediaFormat: this.mediaFormat,
+        linkedFilter: this.linkedFilter,
+        hideExpired: this.hideExpired,
+        sortBy: this.sortBy,
+      },
+      this.linkedAlerts,
+      this.linkedEvents,
+      now
+    );
+    this.updateVisibleSlice();
+  }
+
+  private updateVisibleSlice(): void {
+    this.visibleArticles = this.filteredArticles.slice(0, this.visibleLimit);
+    this.visibleGroups = groupPublishedArticles(this.visibleArticles, this.groupBy);
+    this.cdr.detectChanges();
   }
 
   async autoDetectExistingLocalities(): Promise<void> {
