@@ -1679,7 +1679,8 @@ service cloud.firestore {
         isValidString(data.description, 0, 1500) &&
         data.category in [
           'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
-          'mechanics', 'healthcare', 'travel_operators', 'local_professionals', 'home_services'
+          'mechanics', 'healthcare', 'travel_operators', 'local_professionals', 'home_services',
+          'beaches', 'parks_zoos', 'heritage_landmarks', 'museums_culture'
         ] &&
         isValidString(data.serviceAreaText, 1, 200) &&
         (!('address' in data) || isValidNullableString(data.address, 2, 240)) &&

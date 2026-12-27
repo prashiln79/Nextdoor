@@ -477,6 +477,10 @@ export const BUSINESS_CATEGORIES = [
   'travel_operators',
   'local_professionals',
   'home_services',
+  'beaches',
+  'parks_zoos',
+  'heritage_landmarks',
+  'museums_culture',
 ] as const;
 export type BusinessCategory = (typeof BUSINESS_CATEGORIES)[number];
 

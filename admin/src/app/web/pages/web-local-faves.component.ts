@@ -20,6 +20,7 @@ import {
   computeBusinessDiscoveryScore,
   formatIndianDateTime,
   getBusinessBrandTheme,
+  getBusinessCategoryLabel,
   getLocalBusinessDirectionsUrl,
   isBusinessClaimed,
   isBusinessVerified,
@@ -138,7 +139,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
           class="search-input"
           [ngModel]="searchText()"
           (ngModelChange)="searchText.set($event)"
-          placeholder="Search businesses, services or localities..."
+          placeholder="Search beaches, zoos, landmarks, businesses or localities..."
         />
         <button type="button" class="cat-chip" [class.active]="categoryFilter() === 'all'" (click)="categoryFilter.set('all')">
           Discovery sections
@@ -516,7 +517,7 @@ export class WebLocalFavesComponent implements OnInit {
   }
 
   formatLabel(val: string): string {
-    return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return getBusinessCategoryLabel(val);
   }
 }
 
@@ -1101,6 +1102,6 @@ export class WebBusinessDetailComponent implements OnInit {
   }
 
   formatLabel(val: string): string {
-    return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return getBusinessCategoryLabel(val);
   }
 }
