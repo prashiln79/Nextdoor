@@ -1275,6 +1275,257 @@ export function buildMarketplaceDedupeKeys(item: {
   return keys;
 }
 
+const VALID_EVENT_RECURRENCE_PATTERNS = new Set([
+  'one_time',
+  'annual_fixed',
+  'annual_lunar',
+  'annual_movable',
+]);
+
+const VALID_EVENT_CATEGORIES = new Set([
+  'festivals',
+  'cultural',
+  'music',
+  'sports',
+  'workshops',
+  'community_meetings',
+  'religious_social',
+  'educational',
+]);
+
+const VALID_EVENT_CONFIRMATION_STATUSES = new Set([
+  'confirmed',
+  'tentative',
+  'estimated',
+]);
+
+export interface CmsEventSeriesImportResult {
+  series: {
+    id: string;
+    name: string;
+    category: string;
+    recurrencePattern: string;
+    typicalMonth: number;
+    localityIds: string[];
+    venue?: string;
+    description: string;
+    coverUrl: string | null;
+    defaultConfirmationStatus: string;
+    createdBy: string;
+    updatedAt: number;
+  };
+  occurrence: {
+    id: string;
+    eventId: string;
+    eventName: string;
+    year: number;
+    month: number;
+    localityIds: string[];
+    confirmationStatus: string;
+    startDateIso: string;
+    venue?: string;
+    coverUrl?: string | null;
+    updatedAt: number;
+  } | null;
+}
+
+/**
+ * Normalizes a JSON or Admin event entry into canonical `cmsEvents` (+ optional `cmsEventOccurrences`) docs.
+ */
+export function buildCmsEventSeriesRecordLocal(params: {
+  id?: unknown;
+  name?: unknown;
+  title?: unknown;
+  category?: unknown;
+  recurrencePattern?: unknown;
+  typicalMonth?: unknown;
+  startDateIso?: unknown;
+  year?: unknown;
+  confirmationStatus?: unknown;
+  defaultConfirmationStatus?: unknown;
+  localityIds?: unknown;
+  localityId?: unknown;
+  venue?: unknown;
+  description?: unknown;
+  coverUrl?: unknown;
+  createOccurrence?: unknown;
+  createdBy: string;
+  nowMs?: number;
+}): CmsEventSeriesImportResult {
+  const now = params.nowMs ?? Date.now();
+  const rawName =
+    typeof params.name === 'string' && params.name.trim()
+      ? params.name
+      : typeof params.title === 'string'
+        ? params.title
+        : '';
+  const name = rawName.trim().slice(0, 140);
+  if (name.length < 2) {
+    throw new Error('Event name/title is required (min 2 chars).');
+  }
+
+  const rawStartDate =
+    typeof params.startDateIso === 'string' ? params.startDateIso.trim() : '';
+  let parsedYear: number | null = null;
+  let parsedMonth: number | null = null;
+  if (rawStartDate) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawStartDate);
+    if (!match) {
+      throw new Error(`Invalid startDateIso "${rawStartDate}" (expected YYYY-MM-DD).`);
+    }
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+      throw new Error(`Invalid calendar date "${rawStartDate}".`);
+    }
+    parsedYear = y;
+    parsedMonth = m;
+  }
+
+  const rawPattern =
+    typeof params.recurrencePattern === 'string'
+      ? params.recurrencePattern.trim().toLowerCase()
+      : '';
+  const recurrencePattern = VALID_EVENT_RECURRENCE_PATTERNS.has(rawPattern)
+    ? rawPattern
+    : rawStartDate
+      ? 'one_time'
+      : 'annual_fixed';
+
+  const rawMonth =
+    params.typicalMonth !== undefined && params.typicalMonth !== null && params.typicalMonth !== ''
+      ? Number(params.typicalMonth)
+      : parsedMonth ?? new Date(now).getUTCMonth() + 1;
+  if (!Number.isFinite(rawMonth) || rawMonth < 1 || rawMonth > 12) {
+    throw new Error(`Invalid typicalMonth "${String(params.typicalMonth ?? '')}" (must be 1-12).`);
+  }
+  const typicalMonth = Math.round(rawMonth);
+
+  const rawCategory = String(params.category ?? 'cultural')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  const category = VALID_EVENT_CATEGORIES.has(rawCategory) ? rawCategory : 'cultural';
+
+  const locSet = new Set<string>();
+  if (Array.isArray(params.localityIds)) {
+    for (const loc of params.localityIds) {
+      if (typeof loc === 'string' && loc.trim()) {
+        locSet.add(resolveCanonicalLocalityId(loc.trim()));
+      }
+    }
+  }
+  if (typeof params.localityId === 'string' && params.localityId.trim()) {
+    locSet.add(resolveCanonicalLocalityId(params.localityId.trim()));
+  }
+  const localityIds = locSet.size > 0 ? Array.from(locSet).slice(0, 10) : ['loc_in_ga'];
+
+  const rawCover = typeof params.coverUrl === 'string' ? params.coverUrl.trim() : '';
+  const coverUrl = rawCover ? assertOptionalNullableUrl(rawCover, 'Cover URL') : null;
+
+  const rawConf = String(
+    params.confirmationStatus ??
+      params.defaultConfirmationStatus ??
+      (rawStartDate ? 'confirmed' : 'tentative')
+  )
+    .trim()
+    .toLowerCase();
+  const confirmationStatus = VALID_EVENT_CONFIRMATION_STATUSES.has(rawConf)
+    ? rawConf
+    : 'tentative';
+
+  const venue =
+    typeof params.venue === 'string' && params.venue.trim()
+      ? params.venue.trim().slice(0, 120)
+      : undefined;
+  const description =
+    typeof params.description === 'string' ? params.description.trim().slice(0, 1000) : '';
+
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 40);
+  const id =
+    typeof params.id === 'string' && params.id.trim().length >= 3
+      ? params.id.trim().slice(0, 120)
+      : `evt_${slug || 'event'}_${typicalMonth}_${now.toString(36).slice(-4)}${randomShortId().slice(0, 3)}`;
+
+  const shouldCreateOcc = Boolean(rawStartDate) || params.createOccurrence === true;
+  const occYear =
+    parsedYear ??
+    (params.year !== undefined && Number.isFinite(Number(params.year))
+      ? Math.round(Number(params.year))
+      : new Date(now).getUTCFullYear());
+  const startDateIso =
+    rawStartDate || `${occYear}-${String(typicalMonth).padStart(2, '0')}-01`;
+
+  return {
+    series: {
+      id,
+      name,
+      category,
+      recurrencePattern,
+      typicalMonth,
+      localityIds,
+      ...(venue ? { venue } : {}),
+      description,
+      coverUrl,
+      defaultConfirmationStatus: confirmationStatus,
+      createdBy: params.createdBy,
+      updatedAt: now,
+    },
+    occurrence: shouldCreateOcc
+      ? {
+          id: `${id}_${occYear}`,
+          eventId: id,
+          eventName: name,
+          year: occYear,
+          month: typicalMonth,
+          localityIds,
+          confirmationStatus,
+          startDateIso,
+          ...(venue ? { venue } : {}),
+          ...(coverUrl ? { coverUrl } : {}),
+          updatedAt: now,
+        }
+      : null,
+  };
+}
+
+export function buildCmsEventSeriesDedupeKeys(item: {
+  id?: unknown;
+  name?: unknown;
+  title?: unknown;
+  typicalMonth?: unknown;
+  startDateIso?: unknown;
+}): string[] {
+  const keys: string[] = [];
+  if (typeof item.id === 'string' && item.id.trim().length >= 3) {
+    keys.push(`id:${item.id.trim()}`);
+  }
+  const nameKey = normalizeSeedingText(
+    typeof item.name === 'string' && item.name.trim() ? item.name : item.title
+  );
+  if (nameKey) {
+    keys.push(`evtname:${nameKey}`);
+    let monthNum =
+      item.typicalMonth !== undefined && item.typicalMonth !== null && item.typicalMonth !== ''
+        ? Math.round(Number(item.typicalMonth))
+        : NaN;
+    if (!Number.isFinite(monthNum) && typeof item.startDateIso === 'string') {
+      const m = /^\d{4}-(\d{2})-\d{2}$/.exec(item.startDateIso.trim());
+      if (m) monthNum = Number(m[1]);
+    }
+    if (Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      keys.push(`evtmonth:${monthNum}:${nameKey}`);
+    }
+  }
+  return keys;
+}
+
 export function findDuplicateMatch(
   keys: readonly string[],
   existingKeyMap: ReadonlyMap<string, string>,

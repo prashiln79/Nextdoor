@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
 import {
+  deleteDoc,
   getDoc,
   getDocs,
   limit,
@@ -31,6 +32,7 @@ import {
   type CitizenReport,
   type CitizenReportStatus,
   type CitizenReportStatusEvent,
+  type Comment,
   type ContentReport,
   type ContentReportStatus,
   type EventCategory,
@@ -59,6 +61,7 @@ import {
   randomShortId,
   requireStaffContext,
   safeCommunityExternalLinks,
+  type StaffActorContext,
 } from '../services/admin-firestore-helpers';
 
 export interface OverviewStats {
@@ -79,6 +82,74 @@ export interface CommunityIdentityOption {
   label: string;
   avatarUrl: string | null;
   verified: boolean;
+}
+
+export function buildAdminPostReplyDocLocal(params: {
+  commentId: string;
+  actorUid: string;
+  isAdmin: boolean;
+  post: Pick<Post, 'id' | 'moderationStatus'>;
+  body: string;
+  authorLabel?: string | null;
+  nowMs?: number;
+}): Comment {
+  if (!params.isAdmin) {
+    throw new Error('Administrator privileges are required to post official replies.');
+  }
+  if (params.post.moderationStatus !== 'active') {
+    throw new Error('Only active community posts can receive replies.');
+  }
+  const cleanBody = params.body.trim();
+  if (!cleanBody) {
+    throw new Error('Enter a reply before posting.');
+  }
+  const rawLabel = (params.authorLabel ?? '').trim();
+  const baseLabel = rawLabel.length >= 2 ? rawLabel : 'Goa Connect Admin';
+  const displayName = (/admin/i.test(baseLabel) ? baseLabel : `${baseLabel} (Admin)`).slice(0, 60);
+  const now = params.nowMs ?? Date.now();
+  return {
+    id: params.commentId,
+    authorId: params.actorUid,
+    authorSnapshot: {
+      displayName,
+      avatarUrl: null,
+      badges: {
+        verifiedResident: false,
+        verifiedLocalityId: null,
+        verifiedPublisher: false,
+        verifiedBusiness: false,
+      },
+    },
+    parentCommentId: null,
+    body: cleanBody.slice(0, 1000),
+    replyCount: 0,
+    moderationStatus: 'active',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function resolveCitizenReportClosureSteps(
+  fromStatus: CitizenReportStatus,
+  resolution: 'resolved' | 'rejected'
+): CitizenReportStatus[] {
+  if (fromStatus === 'resolved' || fromStatus === 'rejected') {
+    return [];
+  }
+  if (resolution === 'rejected') {
+    return isValidCitizenReportTransition(fromStatus, 'rejected') ? ['rejected'] : [];
+  }
+  if (isValidCitizenReportTransition(fromStatus, 'resolved')) {
+    return ['resolved'];
+  }
+  if (
+    (fromStatus === 'submitted' || fromStatus === 'under_review') &&
+    isValidCitizenReportTransition(fromStatus, 'verified') &&
+    isValidCitizenReportTransition('verified', 'resolved')
+  ) {
+    return ['verified', 'resolved'];
+  }
+  return [];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -733,15 +804,19 @@ export class AdminDataService {
         `Transition from "${params.report.status}" to "${params.toStatus}" is not permitted.`
       );
     }
+    const cleanNote = params.note.trim();
+    if (cleanNote.length < 3) {
+      throw new Error('Enter a moderation note of at least 3 characters.');
+    }
     const role = (await this.fb.getCurrentStaffRole(false)) ?? 'moderator';
     const uid = this.fb.auth.currentUser?.uid ?? 'mod';
     const now = Date.now();
-    const eventId = `evt_${now}`;
+    const eventId = `evt_${now}_${Math.random().toString(36).slice(2, 6)}`;
     const eventDoc: CitizenReportStatusEvent = {
       id: eventId,
       fromStatus: params.report.status,
       toStatus: params.toStatus,
-      note: params.note.trim(),
+      note: cleanNote.slice(0, 500),
       actorId: uid,
       actorRole: role,
       createdAt: now,
@@ -762,7 +837,55 @@ export class AdminDataService {
       `citizen_report_${params.toStatus}`,
       'citizenReport',
       params.report.id,
-      params.note
+      cleanNote.slice(0, 500)
+    );
+  }
+
+  async closeCitizenReport(params: {
+    report: CitizenReport;
+    resolution: 'resolved' | 'rejected';
+    note?: string;
+  }): Promise<CitizenReportStatus> {
+    const steps = resolveCitizenReportClosureSteps(params.report.status, params.resolution);
+    if (steps.length === 0) {
+      throw new Error(`Report is already closed (${params.report.status}).`);
+    }
+    const trimmed = (params.note ?? '').trim();
+    const finalNote =
+      trimmed.length >= 3
+        ? trimmed
+        : params.resolution === 'resolved'
+          ? 'Marked resolved and closed by moderator review.'
+          : 'Closed and rejected by moderator review.';
+
+    let currentReport: CitizenReport = params.report;
+    for (let i = 0; i < steps.length; i += 1) {
+      const toStatus = steps[i]!;
+      const stepNote =
+        i < steps.length - 1
+          ? `Verified during issue closure: ${finalNote}`
+          : finalNote;
+      await this.transitionCitizenReport({
+        report: currentReport,
+        toStatus,
+        note: stepNote,
+      });
+      currentReport = {
+        ...currentReport,
+        status: toStatus,
+        updatedAt: Date.now(),
+      };
+    }
+    return steps[steps.length - 1]!;
+  }
+
+  async deleteCitizenReport(reportId: string, title?: string): Promise<void> {
+    await deleteDoc(adminDoc(this.fb.db, 'citizenReports', reportId));
+    await this.writeAuditLog(
+      'citizen_report_deleted',
+      'citizenReport',
+      reportId,
+      `Deleted citizen report ${title ? `"${title}"` : reportId}`
     );
   }
 
@@ -1323,6 +1446,74 @@ export class AdminDataService {
       params.post.id,
       params.note || `Marked post ${params.moderationStatus}`
     );
+  }
+
+  async fetchCurrentStaffContext(): Promise<StaffActorContext | null> {
+    try {
+      return await requireStaffContext(this.fb);
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchPostCommentsForModeration(postId: string, maxCount = 100): Promise<Comment[]> {
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'posts', postId, 'comments'),
+        orderBy('createdAt', 'asc'),
+        limit(maxCount)
+      )
+    ).catch(() =>
+      getDocs(query(adminCollection(this.fb.db, 'posts', postId, 'comments'), limit(maxCount)))
+    );
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Comment, 'id'>) }))
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async replyToCommunityPostAsAdmin(params: {
+    post: Post;
+    body: string;
+    authorLabel?: string;
+  }): Promise<Comment> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const postRef = adminDoc(this.fb.db, 'posts', params.post.id);
+    const postSnap = await getDoc(postRef);
+    if (!postSnap.exists()) {
+      throw new Error('Community post no longer exists.');
+    }
+    const latestPost = postSnap.data() as Post;
+    const commentId = `cmt_admin_${randomShortId()}`;
+    const fallbackLabel = this.fb.auth.currentUser?.displayName || 'Goa Connect Admin';
+    const commentDoc = buildAdminPostReplyDocLocal({
+      commentId,
+      actorUid: staff.uid,
+      isAdmin: staff.isAdmin,
+      post: { id: params.post.id, moderationStatus: latestPost.moderationStatus },
+      body: params.body,
+      authorLabel: params.authorLabel ?? fallbackLabel,
+    });
+    const commentRef = adminDoc(this.fb.db, 'posts', params.post.id, 'comments', commentId);
+    const batch = writeBatch(this.fb.db);
+    batch.set(commentRef, commentDoc);
+    batch.update(postRef, {
+      engagement: {
+        likeCount: Math.max(0, latestPost.engagement?.likeCount ?? 0),
+        commentCount: Math.max(0, latestPost.engagement?.commentCount ?? 0) + 1,
+        shareCount: Math.max(0, latestPost.engagement?.shareCount ?? 0),
+        bookmarkCount: Math.max(0, latestPost.engagement?.bookmarkCount ?? 0),
+      },
+      updatedAt: commentDoc.updatedAt,
+    });
+    await batch.commit();
+    await this.writeAuditLog(
+      'post_admin_reply',
+      'post',
+      params.post.id,
+      `Admin reply (${commentDoc.authorSnapshot.displayName}): ${commentDoc.body.slice(0, 120)}`
+    );
+    return commentDoc;
   }
 
   async fetchContentReports(maxCount = 80): Promise<ContentReport[]> {

@@ -18,7 +18,13 @@ import {
 } from '../src/app/web/store/web-cache.selectors';
 import { appRoutes } from '../src/app/app.routes';
 import {
+  buildAdminPostReplyDocLocal,
+  resolveCitizenReportClosureSteps,
+} from '../src/app/core/firebase/admin-data.service';
+import {
   buildCmsContentDedupeKeys,
+  buildCmsEventSeriesDedupeKeys,
+  buildCmsEventSeriesRecordLocal,
   buildLocalFavBusinessProfileLocal,
   buildLocalFavDedupeKeys,
   buildMarketplaceDedupeKeys,
@@ -643,4 +649,134 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
     assert.ok(formatNewsTrustLabel(trust), `Missing trust label for ${trust}`);
   }
   console.log('PASS 11: Auto-Detect Localities & Categories benchmarks, news labeling & Worker parity verified');
+
+  // ── PASS 12: Events Calendar JSON builder & duplicate detection ──
+  const builtEvent = buildCmsEventSeriesRecordLocal({
+    name: 'Ponda Zatra Festival',
+    category: 'festivals',
+    recurrencePattern: 'annual_lunar',
+    startDateIso: '2027-02-18',
+    localityIds: ['loc_in_ga_sg_ponda_ponda_town'],
+    venue: 'Ponda Market Grounds',
+    description: 'Annual temple & community fair.',
+    createdBy: 'staff_1',
+    nowMs: 1798000000000,
+  });
+  assert.equal(builtEvent.series.name, 'Ponda Zatra Festival');
+  assert.equal(builtEvent.series.typicalMonth, 2);
+  assert.equal(builtEvent.series.localityIds[0], 'loc_in_ga_sg_ponda_ponda_town');
+  assert.equal(builtEvent.occurrence?.startDateIso, '2027-02-18');
+  assert.equal(builtEvent.occurrence?.year, 2027);
+  assert.equal(builtEvent.occurrence?.confirmationStatus, 'confirmed');
+
+  assert.throws(
+    () => buildCmsEventSeriesRecordLocal({ name: 'Bad Date Event', startDateIso: '2027-02-30', createdBy: 'staff_1' }),
+    /Invalid calendar date/i
+  );
+
+  const existingEventKeys = new Map<string, string>();
+  for (const k of buildCmsEventSeriesDedupeKeys({
+    id: builtEvent.series.id,
+    name: 'Ponda Zatra Festival',
+    typicalMonth: 2,
+  })) {
+    existingEventKeys.set(k, 'Ponda Zatra Festival');
+  }
+  assert.equal(
+    findDuplicateMatch(
+      buildCmsEventSeriesDedupeKeys({ name: 'ponda zatra festival', typicalMonth: 2 }),
+      existingEventKeys,
+      new Map()
+    )?.source,
+    'existing'
+  );
+  console.log('PASS 12: Events Calendar JSON normalization & duplicate prevention verified');
+
+  // ── PASS 13: Citizen Report issue closure workflow across all lifecycle states ──
+  assert.deepEqual(resolveCitizenReportClosureSteps('submitted', 'resolved'), [
+    'verified',
+    'resolved',
+  ]);
+  assert.deepEqual(resolveCitizenReportClosureSteps('under_review', 'resolved'), [
+    'verified',
+    'resolved',
+  ]);
+  assert.deepEqual(resolveCitizenReportClosureSteps('verified', 'resolved'), ['resolved']);
+  assert.deepEqual(resolveCitizenReportClosureSteps('forwarded_to_authority', 'resolved'), [
+    'resolved',
+  ]);
+  assert.deepEqual(resolveCitizenReportClosureSteps('action_taken', 'resolved'), ['resolved']);
+  assert.deepEqual(resolveCitizenReportClosureSteps('submitted', 'rejected'), ['rejected']);
+  assert.deepEqual(resolveCitizenReportClosureSteps('resolved', 'resolved'), []);
+  assert.deepEqual(resolveCitizenReportClosureSteps('rejected', 'rejected'), []);
+  console.log('PASS 13: Citizen Report Civic Triage issue closure steps verified');
+
+  // ── PASS 14: Admin-only community post reply validation & Firestore Comment schema ──
+  assert.throws(
+    () =>
+      buildAdminPostReplyDocLocal({
+        commentId: 'cmt_admin_1',
+        actorUid: 'mod_1',
+        isAdmin: false,
+        post: { id: 'post_1', moderationStatus: 'active' },
+        body: 'Moderator attempt',
+      }),
+    /Administrator privileges are required/i
+  );
+  assert.throws(
+    () =>
+      buildAdminPostReplyDocLocal({
+        commentId: 'cmt_admin_2',
+        actorUid: 'admin_1',
+        isAdmin: true,
+        post: { id: 'post_1', moderationStatus: 'hidden' },
+        body: 'Reply on hidden post',
+      }),
+    /Only active community posts/i
+  );
+  assert.throws(
+    () =>
+      buildAdminPostReplyDocLocal({
+        commentId: 'cmt_admin_3',
+        actorUid: 'admin_1',
+        isAdmin: true,
+        post: { id: 'post_1', moderationStatus: 'active' },
+        body: '   ',
+      }),
+    /Enter a reply/i
+  );
+
+  const longBody = `  ${'A'.repeat(1050)}  `;
+  const adminComment = buildAdminPostReplyDocLocal({
+    commentId: 'cmt_admin_4',
+    actorUid: 'admin_1',
+    isAdmin: true,
+    post: { id: 'post_1', moderationStatus: 'active' },
+    body: longBody,
+    authorLabel: 'Prashil',
+    nowMs: 1798000005000,
+  });
+  assert.deepEqual(Object.keys(adminComment).sort(), [
+    'authorId',
+    'authorSnapshot',
+    'body',
+    'createdAt',
+    'id',
+    'moderationStatus',
+    'parentCommentId',
+    'replyCount',
+    'updatedAt',
+  ]);
+  assert.equal(adminComment.authorSnapshot.displayName, 'Prashil (Admin)');
+  assert.deepEqual(adminComment.authorSnapshot.badges, {
+    verifiedResident: false,
+    verifiedLocalityId: null,
+    verifiedPublisher: false,
+    verifiedBusiness: false,
+  });
+  assert.equal(adminComment.body.length, 1000);
+  assert.equal(adminComment.parentCommentId, null);
+  assert.equal(adminComment.replyCount, 0);
+  assert.equal(adminComment.moderationStatus, 'active');
+  console.log('PASS 14: Admin-only community post reply validation & schema verified');
 }
