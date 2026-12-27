@@ -536,6 +536,11 @@ import {
                 </mat-select>
               </mat-form-field>
             </div>
+            <div style="margin: 6px 0 10px;">
+              <mat-checkbox [(ngModel)]="wizOverrideRobotsTxt">
+                Override disallowed robots.txt rule (admin authorized)
+              </mat-checkbox>
+            </div>
 
             <div class="step-actions">
               <button mat-button matStepperPrevious type="button">Back</button>
@@ -595,7 +600,7 @@ import {
                     @for (e of testResult.errors; track e) {
                       <div>{{ e }}</div>
                     }
-                    <div style="margin-top: 8px;">
+                    <div class="btn-row" style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px;">
                       <button
                         mat-stroked-button
                         color="primary"
@@ -606,6 +611,18 @@ import {
                         <mat-icon>refresh</mat-icon>
                         Retry Validation
                       </button>
+                      @if (!testResult.robotsAllowed && !wizOverrideRobotsTxt) {
+                        <button
+                          mat-stroked-button
+                          color="warn"
+                          type="button"
+                          [disabled]="testingSource"
+                          (click)="overrideAndRetestSource()"
+                        >
+                          <mat-icon>gpp_maybe</mat-icon>
+                          Override Disallowed Rule & Re-Test
+                        </button>
+                      }
                     </div>
                   </div>
                 }
@@ -1416,6 +1433,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   manualFeedType: PublisherSourceType = 'rss';
   testResult: SourceTestResponse | null = null;
   wizSourceConfirmed = false;
+  wizOverrideRobotsTxt = false;
 
   wizPublishingMode: PublishingMode = 'REVIEW_REQUIRED';
   wizTrustLevel: PublisherTrustLevel = 'UNVERIFIED';
@@ -1717,9 +1735,10 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       this.testResult = await this.newsService.testSourceConnection({
         feedUrl: targetUrl,
         sourceType: this.manualFeedType,
+        ...(this.wizOverrideRobotsTxt ? { respectRobotsTxt: false } : {}),
       });
       this.wizSourceConfirmed =
-        this.testResult.validStructure;
+        this.testResult.validStructure && (this.testResult.robotsAllowed || this.wizOverrideRobotsTxt);
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Source connection test failed', 'Close', {
         duration: 4500,
@@ -1728,6 +1747,11 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       this.testingSource = false;
       this.cdr.detectChanges();
     }
+  }
+
+  async overrideAndRetestSource(): Promise<void> {
+    this.wizOverrideRobotsTxt = true;
+    await this.runTestSelectedSource();
   }
 
   toggleWizCategory(cat: string, checked: boolean): void {
@@ -1799,6 +1823,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
           autoSyncEnabled: true,
           isActive: true,
           discoveryStatus: 'confirmed',
+          overrideRobotsTxt: this.wizOverrideRobotsTxt,
         });
       }
 
@@ -1946,6 +1971,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     this.manualFeedUrl = '';
     this.testResult = null;
     this.wizSourceConfirmed = false;
+    this.wizOverrideRobotsTxt = false;
     this.wizLanguages = ['en'];
     this.wizContentTypes = ['news'];
     this.wizContentFormats = ['articles'];

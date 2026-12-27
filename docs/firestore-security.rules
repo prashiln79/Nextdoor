@@ -948,7 +948,7 @@ service cloud.firestore {
           'contentClassification', 'contentTypes', 'verificationStatus',
           'verificationEvidenceUrl', 'title', 'description', 'discoveryStatus',
           'isActive', 'autoSyncEnabled', 'syncFrequencyMinutes', 'robotsAllowed',
-          'adapterConfig', 'lastTestedAt', 'lastAttemptedSyncAt', 'lastSuccessfulSyncAt',
+          'overrideRobotsTxt', 'adapterConfig', 'lastTestedAt', 'lastAttemptedSyncAt', 'lastSuccessfulSyncAt',
           'nextSyncAt', 'consecutiveFailures', 'backoffUntil', 'lastError',
           'articleSampleCount', 'createdAt', 'updatedAt'
         ]) &&
@@ -970,6 +970,7 @@ service cloud.firestore {
         data.autoSyncEnabled is bool &&
         data.syncFrequencyMinutes is int && data.syncFrequencyMinutes >= 5 && data.syncFrequencyMinutes <= 43200 &&
         data.robotsAllowed is bool &&
+        (!('overrideRobotsTxt' in data) || data.overrideRobotsTxt is bool) &&
         (!('adapterConfig' in data) || isValidAdapterConfig(data.adapterConfig)) &&
         isValidNullableMillis(data.lastTestedAt) &&
         isValidNullableMillis(data.lastAttemptedSyncAt) &&

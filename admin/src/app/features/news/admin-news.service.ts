@@ -942,6 +942,7 @@ export class AdminNewsService {
     discoveryStatus: PublisherSource['discoveryStatus'];
     lastError?: string | null;
     articleSampleCount?: number;
+    overrideRobotsTxt?: boolean;
     adapterConfig?: PublisherSourceAdapterConfig;
   }): Promise<PublisherSource> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
@@ -1016,6 +1017,7 @@ export class AdminNewsService {
         Math.min(43200, Math.max(5, Number(input.syncFrequencyMinutes ?? 1440)))
       ),
       robotsAllowed: true,
+      ...(input.overrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
       ...(input.adapterConfig ? { adapterConfig: input.adapterConfig } : {}),
       lastTestedAt: now,
       lastAttemptedSyncAt: null,
@@ -1097,6 +1099,7 @@ export class AdminNewsService {
       autoSyncEnabled?: boolean;
       syncFrequencyMinutes?: number;
       title?: string;
+      overrideRobotsTxt?: boolean;
       adapterConfig?: PublisherSourceAdapterConfig | null;
     }
   ): Promise<PublisherSource> {
@@ -1188,7 +1191,9 @@ export class AdminNewsService {
         : source.autoSyncEnabled
       : false;
 
-    const { adapterConfig: existingAdapter, ...baseSource } = source;
+    const { adapterConfig: existingAdapter, overrideRobotsTxt: existingOverride, ...baseSource } = source;
+    const nextOverrideRobotsTxt =
+      typeof patch.overrideRobotsTxt === 'boolean' ? patch.overrideRobotsTxt : existingOverride;
     const nextAdapter =
       patch.adapterConfig === null
         ? undefined
@@ -1241,6 +1246,7 @@ export class AdminNewsService {
         typeof patch.syncFrequencyMinutes === 'number'
           ? Math.round(Math.min(43200, Math.max(5, patch.syncFrequencyMinutes)))
           : Math.round(source.syncFrequencyMinutes),
+      ...(nextOverrideRobotsTxt === true ? { overrideRobotsTxt: true } : {}),
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
 
