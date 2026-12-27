@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -12,23 +12,34 @@ import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  Building2,
   Calendar,
+  ChevronRight,
   Compass,
+  Heart,
+  Landmark,
   MapPin,
+  Newspaper,
   Plus,
   Search,
+  ShoppingBag,
   Users,
 } from 'lucide-react-native';
-import { CITIZEN_REPORT_CATEGORIES, type CitizenReportCategory } from '../../shared';
+import {
+  CITIZEN_REPORT_CATEGORIES,
+  buildBusinessDiscoverySections,
+  isExpiredTimestamp,
+  type CitizenReportCategory,
+} from '../../shared';
 import { CACHE_POLICIES } from '../../cache/cachePolicies';
 import { useFeatureFlags } from '../../config/useFeatureFlags';
 import {
   AlertCard,
   AppButton,
+  BusinessCard,
   CategoryChip,
   ConfirmDialog,
   EmptyState,
+  EventCard,
   LoadingSkeleton,
   OfflineBanner,
   StatusPill,
@@ -39,7 +50,7 @@ import {
 import { useLocalityStore } from '../../store/localityStore';
 import { useUiPrefsStore } from '../../store/uiPrefsStore';
 import { useAuth } from '../auth/context/AuthContext';
-import { resolveLocalityAncestors } from '../localities/services/localityService';
+import { getSeedLocalityAncestors } from '../localities/services/localityService';
 import {
   fetchActiveLocalityAlerts,
   fetchCitizenReports,
@@ -48,7 +59,11 @@ import {
   CITIZEN_REPORT_CATEGORY_LABELS,
   formatReportShareText,
 } from '../reports/services/reportHelpers';
-import { fetchNeighboursInLocality } from './services/exploreService';
+import {
+  fetchBusinessesForLocality,
+  fetchEventsForLocality,
+  fetchNeighboursInLocality,
+} from './services/exploreService';
 
 export interface ExploreScreenProps {
   onOpenLocalityPicker?: () => void;
@@ -62,34 +77,23 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
   const isOffline = useUiPrefsStore((s) => s.isOffline);
 
   const [selectedCategory, setSelectedCategory] = useState<CitizenReportCategory | 'all'>('all');
-  const [ancestors, setAncestors] = useState<string[]>([
-    'loc_in',
-    'loc_in_ga',
-    activeLocality.id,
-  ]);
+  const ancestors = useMemo(
+    () => getSeedLocalityAncestors(activeLocality.id),
+    [activeLocality.id]
+  );
   const flags = useFeatureFlags();
-  const [phase2Dialog, setPhase2Dialog] = useState<{ title: string; body: string } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    resolveLocalityAncestors(activeLocality.id)
-      .then((res) => {
-        if (!cancelled) setAncestors(res);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeLocality.id]);
+  const [disabledDialog, setDisabledDialog] = useState<{ title: string; body: string } | null>(
+    null
+  );
 
   const alertsQuery = useQuery({
-    queryKey: ['localityAlerts', activeLocality.id],
+    queryKey: ['localityAlerts', activeLocality.id, ancestors.join(',')],
     staleTime: CACHE_POLICIES.feed.staleTime,
     queryFn: () => fetchActiveLocalityAlerts(ancestors),
   });
 
   const reportsQuery = useQuery({
-    queryKey: ['citizenReports', activeLocality.id, selectedCategory],
+    queryKey: ['citizenReports', activeLocality.id, ancestors.join(','), selectedCategory],
     staleTime: CACHE_POLICIES.feed.staleTime,
     queryFn: () =>
       fetchCitizenReports({
@@ -99,53 +103,116 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       }),
   });
 
+  const businessesQuery = useQuery({
+    queryKey: ['exploreBusinesses', activeLocality.id, ancestors.join(',')],
+    enabled: flags.businessesEnabled,
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    queryFn: () => fetchBusinessesForLocality(activeLocality.id, ancestors),
+  });
+
+  const eventsQuery = useQuery({
+    queryKey: ['exploreEvents', activeLocality.id, ancestors.join(',')],
+    enabled: flags.eventsEnabled,
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    queryFn: () => fetchEventsForLocality(activeLocality.id, ancestors),
+  });
+
   const neighboursQuery = useQuery({
     queryKey: ['localNeighbours', activeLocality.id, firebaseUser?.uid],
     staleTime: CACHE_POLICIES.profile.staleTime,
     queryFn: () => fetchNeighboursInLocality(activeLocality.id, firebaseUser?.uid),
   });
 
+  const featuredBusinesses = useMemo(() => {
+    const raw = businessesQuery.data ?? [];
+    if (raw.length === 0) return [];
+    const sections = buildBusinessDiscoverySections(raw, activeLocality.id);
+    return (
+      sections.find((s) => s.businesses.length > 0)?.businesses ?? raw
+    ).slice(0, 4);
+  }, [businessesQuery.data, activeLocality.id]);
+
+  const upcomingEvents = useMemo(() => {
+    const now = Date.now();
+    return (eventsQuery.data ?? [])
+      .filter((e) => !isExpiredTimestamp(e.endAt ?? e.startAt, now))
+      .slice(0, 4);
+  }, [eventsQuery.data]);
+
   const handleRefresh = async () => {
     await Promise.all([
       alertsQuery.refetch(),
       reportsQuery.refetch(),
       neighboursQuery.refetch(),
+      ...(flags.businessesEnabled ? [businessesQuery.refetch()] : []),
+      ...(flags.eventsEnabled ? [eventsQuery.refetch()] : []),
     ]);
   };
 
-  const phase2Cards = [
+  const discoverTiles = [
     {
-      title: 'Neighbourhood Groups',
-      subtitle: 'Village forums, apartments, sports & cycling clubs',
-      icon: Users,
-      enabled: flags.groupsEnabled,
-      route: 'Groups' as const,
-      phaseLabel: flags.groupsEnabled ? 'Active' : 'Phase 2',
-      dialogTitle: 'Neighbourhood Groups arrive in Phase 2',
-      dialogBody:
-        'Public and private village groups launch in Phase 2 using Remote Config without changing navigation.',
+      key: 'local_faves',
+      title: 'Local Faves',
+      subtitle: 'Recommended shops & services',
+      icon: Heart,
+      enabled: flags.businessesEnabled,
+      disabledTitle: 'Local Faves is currently disabled',
+      disabledBody:
+        'Local Faves & Businesses has been turned off in App Settings / Remote Config by an administrator.',
+      onPress: () => navigation.navigate('Businesses'),
     },
     {
-      title: 'Local Events',
-      subtitle: 'Festivals, Gram Sabha meetings, workshops & tournaments',
+      key: 'events',
+      title: 'Events',
+      subtitle: 'Festivals, talks & meetups',
       icon: Calendar,
       enabled: flags.eventsEnabled,
-      route: 'Events' as const,
-      phaseLabel: flags.eventsEnabled ? 'Active' : 'Phase 2',
-      dialogTitle: 'Local Events launch in Phase 2',
-      dialogBody:
-        'Community events and RSVPs are feature-flagged and roll out next after MVP civic feeds.',
+      disabledTitle: 'Local Events is currently disabled',
+      disabledBody:
+        'Events has been turned off in App Settings / Remote Config by an administrator.',
+      onPress: () => navigation.navigate('Events'),
     },
     {
-      title: 'Goa Local Businesses',
-      subtitle: 'Trusted tradespeople, shops, clinics & resident recommendations',
-      icon: Building2,
-      enabled: flags.businessesEnabled,
-      route: 'Businesses' as const,
-      phaseLabel: flags.businessesEnabled ? 'Active' : 'Phase 2',
-      dialogTitle: 'Local Business Directory opens in Phase 2',
-      dialogBody:
-        'Verified local business profiles and neighbour recommendations unlock via feature flag in Phase 2.',
+      key: 'groups',
+      title: 'Groups',
+      subtitle: 'Village & interest circles',
+      icon: Users,
+      enabled: flags.groupsEnabled,
+      disabledTitle: 'Groups is currently disabled',
+      disabledBody:
+        'Neighbourhood Groups has been turned off in App Settings / Remote Config by an administrator.',
+      onPress: () => navigation.navigate('Groups'),
+    },
+    {
+      key: 'marketplace',
+      title: 'For Sale & Free',
+      subtitle: 'Buy, sell & give locally',
+      icon: ShoppingBag,
+      enabled: flags.marketplaceEnabled,
+      disabledTitle: 'For Sale & Free is currently disabled',
+      disabledBody:
+        'Marketplace has been turned off in App Settings / Remote Config by an administrator.',
+      onPress: () => navigation.navigate('MainTabs', { screen: 'MarketplaceTab' }),
+    },
+    {
+      key: 'news',
+      title: 'Local News',
+      subtitle: 'Verified Goa news & videos',
+      icon: Newspaper,
+      enabled: true,
+      disabledTitle: '',
+      disabledBody: '',
+      onPress: () => navigation.navigate('MainTabs', { screen: 'NewsTab' }),
+    },
+    {
+      key: 'agencies',
+      title: 'Public Agencies',
+      subtitle: 'Govt portals & directions',
+      icon: Landmark,
+      enabled: true,
+      disabledTitle: '',
+      disabledBody: '',
+      onPress: () => navigation.navigate('PublicAgencies'),
     },
   ];
 
@@ -161,7 +228,12 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
         }}
         refreshControl={
           <RefreshControl
-            refreshing={alertsQuery.isRefetching || reportsQuery.isRefetching}
+            refreshing={
+              alertsQuery.isRefetching ||
+              reportsQuery.isRefetching ||
+              businessesQuery.isRefetching ||
+              eventsQuery.isRefetching
+            }
             onRefresh={() => {
               void handleRefresh();
             }}
@@ -169,7 +241,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
           />
         }
       >
-        {/* Locality Banner + Quick Actions */}
+        {/* Nextdoor Discover Header Banner */}
         <View
           style={[
             styles.bannerCard,
@@ -187,10 +259,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
             <Compass size={22} color={colors.primary} />
             <View style={{ flex: 1, marginLeft: spacing.sm }}>
               <Text style={[typography.h2, { color: colors.textPrimary }]}>
-                Explore {activeLocality.name}
+                Discover {activeLocality.name}
               </Text>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Discover local civic reports, safety alerts, and neighbours without GPS tracking
+                Local Faves, upcoming events, public agencies, and civic alerts near you
               </Text>
             </View>
           </View>
@@ -203,7 +275,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                 size="sm"
                 fullWidth
                 leftIcon={<Plus size={15} color={colors.onPrimary} />}
-                onPress={() => navigation.navigate('CreateCitizenReport')}
+                onPress={() => {
+                  if (!guardAction('create_citizen_report', 'Explore')) return;
+                  navigation.navigate('CreateCitizenReport');
+                }}
               />
             </View>
             <View style={{ flex: 1 }}>
@@ -226,12 +301,143 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   paddingHorizontal: spacing.md,
                 },
               ]}
-              accessibilityLabel="Search posts and people"
+              accessibilityLabel="Search posts, businesses, and people"
             >
               <Search size={18} color={colors.textPrimary} />
             </Pressable>
           </View>
         </View>
+
+        {/* Nextdoor Discover Directory Tiles */}
+        <View style={{ gap: spacing.sm }}>
+          <Text style={[typography.h3, { color: colors.textPrimary }]}>
+            Explore Neighbourhood
+          </Text>
+          <View style={styles.tileGrid}>
+            {discoverTiles.map((tile) => {
+              const Icon = tile.icon;
+              return (
+                <Pressable
+                  key={tile.key}
+                  onPress={() => {
+                    if (!tile.enabled) {
+                      setDisabledDialog({
+                        title: tile.disabledTitle,
+                        body: tile.disabledBody,
+                      });
+                      return;
+                    }
+                    tile.onPress();
+                  }}
+                  style={[
+                    styles.discoverTile,
+                    shadows.subtle,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      borderRadius: radii.card,
+                      padding: spacing.md,
+                      opacity: tile.enabled ? 1 : 0.65,
+                    },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <View
+                      style={[
+                        styles.tileIconBox,
+                        { backgroundColor: colors.primaryLight },
+                      ]}
+                    >
+                      <Icon size={18} color={colors.primary} />
+                    </View>
+                    {!tile.enabled ? (
+                      <StatusPill label="Off" tone="neutral" />
+                    ) : (
+                      <ChevronRight size={16} color={colors.textSecondary} />
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      typography.label,
+                      { color: colors.textPrimary, fontWeight: '700', marginTop: spacing.sm },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tile.title}
+                  </Text>
+                  <Text
+                    style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}
+                    numberOfLines={2}
+                  >
+                    {tile.subtitle}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Local Faves Live Preview Strip */}
+        {flags.businessesEnabled && featuredBusinesses.length > 0 ? (
+          <View style={{ gap: spacing.sm }}>
+            <View style={styles.rowBetween}>
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>
+                Popular Local Faves
+              </Text>
+              <Pressable onPress={() => navigation.navigate('Businesses')}>
+                <Text style={[typography.label, { color: colors.primary, fontWeight: '700' }]}>
+                  See all →
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: spacing.md }}
+            >
+              {featuredBusinesses.map((biz) => (
+                <View key={biz.id} style={styles.previewCardWrap}>
+                  <BusinessCard
+                    business={biz}
+                    onPress={() =>
+                      navigation.navigate('BusinessDetail', { businessId: biz.id })
+                    }
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Upcoming Events Live Preview Strip */}
+        {flags.eventsEnabled && upcomingEvents.length > 0 ? (
+          <View style={{ gap: spacing.sm }}>
+            <View style={styles.rowBetween}>
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>
+                Upcoming Events
+              </Text>
+              <Pressable onPress={() => navigation.navigate('Events')}>
+                <Text style={[typography.label, { color: colors.primary, fontWeight: '700' }]}>
+                  See all →
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: spacing.md }}
+            >
+              {upcomingEvents.map((evt) => (
+                <View key={evt.id} style={styles.previewCardWrap}>
+                  <EventCard
+                    event={evt}
+                    onPress={() => navigation.navigate('Events')}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Official Emergency / Locality Alerts */}
         {(alertsQuery.data?.length ?? 0) > 0 ? (
@@ -262,7 +468,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
             <View style={styles.rowCenter}>
               <AlertTriangle size={18} color={colors.warning} />
               <Text style={[typography.h3, { color: colors.textPrimary, marginLeft: spacing.xs }]}>
-                Citizen Issues & Civic Reports
+                Citizen Issues &amp; Civic Reports
               </Text>
             </View>
           </View>
@@ -388,66 +594,16 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
             </ScrollView>
           )}
         </View>
-
-        {/* Phase 2 Flagged Modules */}
-        <View style={{ gap: spacing.sm }}>
-          <Text style={[typography.h3, { color: colors.textPrimary }]}>
-            Community Directory Modules
-          </Text>
-          {phase2Cards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Pressable
-                key={item.title}
-                onPress={() => {
-                  if (item.enabled) {
-                    navigation.navigate(item.route);
-                    return;
-                  }
-                  setPhase2Dialog({ title: item.dialogTitle, body: item.dialogBody });
-                }}
-                style={[
-                  styles.card,
-                  shadows.subtle,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    borderRadius: radii.card,
-                    padding: spacing.lg,
-                  },
-                ]}
-              >
-                <View style={[styles.iconBox, { backgroundColor: colors.primaryLight }]}>
-                  <Icon size={20} color={colors.primary} />
-                </View>
-                <View style={{ flex: 1, marginLeft: spacing.md }}>
-                  <View style={styles.cardTop}>
-                    <Text style={[typography.h3, { color: colors.textPrimary, flex: 1 }]}>
-                      {item.title}
-                    </Text>
-                    <StatusPill
-                      label={item.phaseLabel}
-                      tone={item.enabled ? 'success' : 'neutral'}
-                    />
-                  </View>
-                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]}>
-                    {item.subtitle}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
       </ScrollView>
 
       <ConfirmDialog
-        visible={Boolean(phase2Dialog)}
-        title={phase2Dialog?.title ?? ''}
-        body={phase2Dialog?.body ?? ''}
+        visible={Boolean(disabledDialog)}
+        title={disabledDialog?.title ?? ''}
+        body={disabledDialog?.body ?? ''}
         confirmLabel="Got it"
         cancelLabel="Close"
-        onConfirm={() => setPhase2Dialog(null)}
-        onCancel={() => setPhase2Dialog(null)}
+        onConfirm={() => setDisabledDialog(null)}
+        onCancel={() => setDisabledDialog(null)}
       />
     </View>
   );
@@ -464,26 +620,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tileGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  discoverTile: {
+    width: '48%',
+    flexGrow: 1,
+    borderWidth: 1,
+  },
+  tileIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewCardWrap: {
+    width: 300,
+  },
   neighbourCard: {
     width: 140,
     borderWidth: 1,
     alignItems: 'center',
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
 });
