@@ -26,6 +26,7 @@ import {
   LoadingSkeleton,
   NewsCard,
   OfflineBanner,
+  YouTubePlayerModal,
   useTheme,
 } from '../../design-system';
 import { getFriendlyErrorMessage } from '../../services/errorHandler';
@@ -48,6 +49,12 @@ export function NewsScreen(): React.JSX.Element {
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
   const [followedOnly, setFollowedOnly] = useState(false);
+  const [activeYouTubeItem, setActiveYouTubeItem] = useState<{
+    videoId: string;
+    title: string;
+    subtitle: string;
+    watchUrl: string | null;
+  } | null>(null);
   const [videosOnly, setVideosOnly] = useState(false);
   const [ancestors, setAncestors] = useState<string[]>([
     'loc_in',
@@ -108,8 +115,18 @@ export function NewsScreen(): React.JSX.Element {
     return merged;
   }, [newsQuery.data]);
 
-  const handleOpenOriginal = useCallback(async (url: string | null) => {
-    const resolved = resolveYouTubeWatchUrl(url);
+  const handleOpenOriginal = useCallback(async (item: NewsItem) => {
+    const ytId = extractYouTubeVideoId(item.sourceUrl);
+    if (ytId) {
+      setActiveYouTubeItem({
+        videoId: ytId,
+        title: item.headline,
+        subtitle: `${item.publisherSnapshot.name} · ${item.localitySnapshot.name}`,
+        watchUrl: resolveYouTubeWatchUrl(item.sourceUrl),
+      });
+      return;
+    }
+    const resolved = resolveYouTubeWatchUrl(item.sourceUrl);
     if (!resolved) {
       Alert.alert('Source link unavailable', 'No external article link was provided for this item.');
       return;
@@ -132,7 +149,7 @@ export function NewsScreen(): React.JSX.Element {
             liked={liked}
             bookmarked={bookmarked}
             onPressCard={() => navigation.navigate('NewsDetail', { newsId: item.id })}
-            onPressReadOriginal={() => handleOpenOriginal(item.sourceUrl)}
+            onPressReadOriginal={() => void handleOpenOriginal(item)}
             onPressLike={() => toggleLike({ article: item, currentlyLiked: liked })}
             onPressComment={() => navigation.navigate('NewsDetail', { newsId: item.id })}
             onPressBookmark={() =>
@@ -293,6 +310,15 @@ export function NewsScreen(): React.JSX.Element {
           }
         />
       )}
+
+      <YouTubePlayerModal
+        visible={Boolean(activeYouTubeItem)}
+        videoId={activeYouTubeItem?.videoId ?? null}
+        title={activeYouTubeItem?.title}
+        subtitle={activeYouTubeItem?.subtitle}
+        watchUrl={activeYouTubeItem?.watchUrl}
+        onClose={() => setActiveYouTubeItem(null)}
+      />
     </View>
   );
 }

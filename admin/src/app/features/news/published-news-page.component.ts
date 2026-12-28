@@ -1,9 +1,20 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AgGridAngular } from 'ag-grid-angular';
+import type {
+  ColDef,
+  GridApi,
+  GridReadyEvent,
+  ModelUpdatedEvent,
+  RowSelectionOptions,
+  SelectionChangedEvent,
+} from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -12,9 +23,20 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
 import {
+  AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
+  GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+  createNewsHeadlineCell,
+  type AdminGridAction,
+} from '../../shared/components/admin-ag-grid';
+import {
   YouTubeIconComponent,
   formatEpochToLocalDateInput,
   formatEpochToLocalTimeInput,
+  fromDatePickerValue,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   inferAlertSeverityFromText,
@@ -23,6 +45,7 @@ import {
   isYouTubeSourceRecord,
   resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
+  toDatePickerValue,
   type AlertSeverity,
   type EventCategory,
   type EventItem,
@@ -57,12 +80,14 @@ import {
 @Component({
   selector: 'app-published-news-page',
   standalone: true,
+  providers: [provideNativeDateAdapter()],
   imports: [
     CommonModule,
     FormsModule,
     MatCardModule,
     MatButtonModule,
     MatCheckboxModule,
+    MatDatepickerModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
@@ -70,6 +95,8 @@ import {
     MatSnackBarModule,
     MatIconModule,
     YouTubeIconComponent,
+    AgGridAngular,
+    AdminAutoGridHeightDirective,
   ],
   template: `
     <div class="page-head">
@@ -175,7 +202,16 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Hide after Date (optional)</mat-label>
-            <input matInput type="date" [(ngModel)]="manualForm.expiresDate" />
+            <input
+              matInput
+              [matDatepicker]="manualExpiresPicker"
+              [ngModel]="toDatePickerValue(manualForm.expiresDate)"
+              (ngModelChange)="manualForm.expiresDate = fromDatePickerValue($event)"
+              (click)="manualExpiresPicker.open()"
+              placeholder="MM/DD/YYYY"
+            />
+            <mat-datepicker-toggle matIconSuffix [for]="manualExpiresPicker"></mat-datepicker-toggle>
+            <mat-datepicker #manualExpiresPicker></mat-datepicker>
           </mat-form-field>
 
           <mat-form-field appearance="outline">
@@ -218,7 +254,16 @@ import {
               </mat-form-field>
               <mat-form-field appearance="outline">
                 <mat-label>Event Start Date</mat-label>
-                <input matInput type="date" [(ngModel)]="manualForm.eventStartDate" />
+                <input
+                  matInput
+                  [matDatepicker]="manualEventPicker"
+                  [ngModel]="toDatePickerValue(manualForm.eventStartDate)"
+                  (ngModelChange)="manualForm.eventStartDate = fromDatePickerValue($event)"
+                  (click)="manualEventPicker.open()"
+                  placeholder="MM/DD/YYYY"
+                />
+                <mat-datepicker-toggle matIconSuffix [for]="manualEventPicker"></mat-datepicker-toggle>
+                <mat-datepicker #manualEventPicker></mat-datepicker>
               </mat-form-field>
               <mat-form-field appearance="outline">
                 <mat-label>Event Start Time</mat-label>
@@ -304,158 +349,426 @@ import {
       </div>
     }
 
-    <!-- Filters & Organization Toolbar -->
-    <mat-card class="filters-card">
-      <div class="filters-row">
-        <mat-form-field appearance="outline" class="search-field">
-          <mat-label>Search headline, summary, publisher or locality</mat-label>
-          <input matInput [(ngModel)]="searchText" (ngModelChange)="applyFilter()" />
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Status</mat-label>
-          <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="LIVE">Live on Feed (Active)</mat-option>
-            <mat-option value="ALL">All Statuses</mat-option>
-            <mat-option value="expired">Expired (Hidden)</mat-option>
-            <mat-option value="unpublished">Unpublished</mat-option>
-            <mat-option value="archived">Archived</mat-option>
-            <mat-option value="withdrawn">Withdrawn</mat-option>
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Category</mat-label>
-          <mat-select [(ngModel)]="categoryFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ALL">All Categories</mat-option>
-            @for (c of categoryOptions; track c.value) {
-              <mat-option [value]="c.value">{{ c.label }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Locality</mat-label>
-          <mat-select [(ngModel)]="localityFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ALL">All Goa Localities</mat-option>
-            @for (loc of goaLocalities; track loc.id) {
-              <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Publisher</mat-label>
-          <mat-select [(ngModel)]="publisherFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ALL">All Publishers</mat-option>
-            @for (pub of publishers; track pub.id) {
-              <mat-option [value]="pub.id">{{ pub.name }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Format</mat-label>
-          <mat-select [(ngModel)]="mediaFormat" (ngModelChange)="applyFilter()">
-            <mat-option value="ALL">All Formats</mat-option>
-            <mat-option value="article">Written Articles</mat-option>
-            <mat-option value="youtube">YouTube Videos</mat-option>
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Sort By</mat-label>
-          <mat-select [(ngModel)]="sortBy" (ngModelChange)="applyFilter()">
-            <mat-option value="published_desc">Newest on Goa Connect</mat-option>
-            <mat-option value="original_desc">Newest Source Date</mat-option>
-            <mat-option value="expiring_asc">Expiring Soonest</mat-option>
-            <mat-option value="oldest_asc">Oldest First</mat-option>
-            <mat-option value="publisher_asc">Publisher (A–Z)</mat-option>
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Group By</mat-label>
-          <mat-select [(ngModel)]="groupBy" (ngModelChange)="applyFilter()">
-            <mat-option value="day">Day Published</mat-option>
-            <mat-option value="category">Category</mat-option>
-            <mat-option value="publisher">Publisher</mat-option>
-            <mat-option value="none">No Grouping (Flat)</mat-option>
-          </mat-select>
-        </mat-form-field>
-      </div>
-
-      <div class="toolbar-subrow">
-        <span class="muted small-meta">
-          Showing <strong>{{ visibleArticles.length }}</strong> of
-          <strong>{{ filteredArticles.length }}</strong> matching
-          ({{ articles.length }} total synced)
-        </span>
+    @if (!loading && selectedArticleIds.size > 0) {
+      <div class="bulk-bar" style="margin-bottom: 12px;">
+        <strong>{{ selectedArticleIds.size }} selected</strong>
         <div class="btn-row">
           <button
             mat-stroked-button
             type="button"
-            (click)="toggleCompactMode()"
+            [disabled]="busy"
+            (click)="applyBulkAction('unpublish')"
           >
-            <mat-icon>{{ compactMode ? 'view_agenda' : 'view_headline' }}</mat-icon>
-            {{ compactMode ? 'Detailed Cards' : 'Compact View' }}
+            Unpublish Selected
           </button>
           <button
             mat-stroked-button
             type="button"
-            (click)="toggleSelectAllVisible()"
-            [disabled]="visibleArticles.length === 0"
+            [disabled]="busy"
+            (click)="applyBulkAction('archive')"
           >
-            {{ allVisibleSelected ? 'Unselect Visible' : 'Select All Visible' }}
+            Archive Selected
           </button>
-          @if (hasActiveFilters) {
-            <button mat-button type="button" (click)="resetFilters()">
-              Reset Filters
-            </button>
-          }
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            [disabled]="busy"
+            (click)="applyBulkAction('approve_publish')"
+          >
+            Republish Selected
+          </button>
+          <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
+            Clear
+          </button>
         </div>
       </div>
+    }
 
-      @if (selectedArticleIds.size > 0) {
-        <div class="bulk-bar">
-          <strong>{{ selectedArticleIds.size }} selected</strong>
+    <ng-template #articleDrawers let-art>
+      @if (editingId === art.id) {
+        <div class="editor-box">
+          <div class="grid-form">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Headline</mat-label>
+              <input matInput [(ngModel)]="editDraft.title" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Short Excerpt</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="editDraft.description"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Category</mat-label>
+              <mat-select [(ngModel)]="editDraft.categoryId">
+                @for (cat of categoryOptions; track cat.value) {
+                  <mat-option [value]="cat.value">{{ cat.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Localities</mat-label>
+              <mat-select multiple [(ngModel)]="editDraft.localityIds">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide after Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="editExpiresPicker"
+                [ngModel]="toDatePickerValue(editDraft.expiresDate)"
+                (ngModelChange)="editDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="editExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="editExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #editExpiresPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide at Time (default 23:59)</mat-label>
+              <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Correction / Audit Note</mat-label>
+              <input matInput [(ngModel)]="editDraft.note" />
+            </mat-form-field>
+          </div>
+
           <div class="btn-row">
             <button
               mat-stroked-button
+              color="primary"
               type="button"
               [disabled]="busy"
-              (click)="applyBulkAction('unpublish')"
+              (click)="applyAction(art, 'edit_metadata', true)"
             >
-              Unpublish Selected
-            </button>
-            <button
-              mat-stroked-button
-              type="button"
-              [disabled]="busy"
-              (click)="applyBulkAction('archive')"
-            >
-              Archive Selected
+              Save Metadata
             </button>
             <button
               mat-flat-button
               color="primary"
               type="button"
               [disabled]="busy"
-              (click)="applyBulkAction('approve_publish')"
+              (click)="applyAction(art, 'correct', true)"
             >
-              Republish Selected
+              Publish Correction Notice
             </button>
-            <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
-              Clear
+            <button mat-button type="button" [disabled]="busy" (click)="editingId = null">
+              Close
             </button>
           </div>
         </div>
       }
-    </mat-card>
+
+      @if (alertingId === art.id) {
+        <div class="editor-box">
+          <h3 style="margin: 0 0 10px; font-size: 15px;">
+            {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from Published Story' }}
+          </h3>
+          <div class="grid-form">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Alert Title (5-140 chars)</mat-label>
+              <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Advisory Details (10-1000 chars)</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Severity</mat-label>
+              <mat-select [(ngModel)]="alertDraft.severity">
+                <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
+                <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
+                <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Target Goa Locality</mat-label>
+              <mat-select [(ngModel)]="alertDraft.localityId">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide after Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="alertExpiresPicker"
+                [ngModel]="toDatePickerValue(alertDraft.expiresDate)"
+                (ngModelChange)="alertDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="alertExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="alertExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #alertExpiresPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide at Time (default 23:59)</mat-label>
+              <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
+            </mat-form-field>
+          </div>
+
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="warn"
+              type="button"
+              [disabled]="busy"
+              (click)="publishAsAlert(art)"
+            >
+              <mat-icon>campaign</mat-icon>
+              Publish / Update Advisory Alert
+            </button>
+            @if (getAlertForArticle(art.id)?.active) {
+              <button mat-stroked-button type="button" [disabled]="busy" (click)="hideLinkedAlert(art)">
+                Hide Alert Now
+              </button>
+            }
+            <button mat-button type="button" [disabled]="busy" (click)="alertingId = null">
+              Cancel
+            </button>
+          </div>
+        </div>
+      }
+
+      @if (eventingId === art.id) {
+        <div class="editor-box">
+          <h3 style="margin: 0 0 10px; font-size: 15px;">
+            {{ getEventForArticle(art.id) ? 'Update Community Event from Published Story' : 'Create Event from Published Story' }}
+          </h3>
+          <div class="grid-form">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Event Title (3-140 chars)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Event Description (5-2500 chars)</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Event Category</mat-label>
+              <mat-select [(ngModel)]="eventDraft.category">
+                @for (ec of eventCategoryOptions; track ec.value) {
+                  <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Target Goa Locality</mat-label>
+              <mat-select [(ngModel)]="eventDraft.localityId">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Venue / Location (2-200 chars)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Start Date *</mat-label>
+              <input
+                matInput
+                [matDatepicker]="eventStartPicker"
+                [ngModel]="toDatePickerValue(eventDraft.startDate)"
+                (ngModelChange)="eventDraft.startDate = fromDatePickerValue($event)"
+                (click)="eventStartPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="eventStartPicker"></mat-datepicker-toggle>
+              <mat-datepicker #eventStartPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Start Time (default 09:00)</mat-label>
+              <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>End Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="eventEndPicker"
+                [ngModel]="toDatePickerValue(eventDraft.endDate)"
+                (ngModelChange)="eventDraft.endDate = fromDatePickerValue($event)"
+                (click)="eventEndPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="eventEndPicker"></mat-datepicker-toggle>
+              <mat-datepicker #eventEndPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>End Time (optional)</mat-label>
+              <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Cover Image URL (optional)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
+            </mat-form-field>
+          </div>
+
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
+              (click)="publishAsEvent(art)"
+            >
+              <mat-icon>event</mat-icon>
+              Publish / Update Community Event
+            </button>
+            @if (isEventActive(art.id)) {
+              <button mat-stroked-button type="button" [disabled]="busy" (click)="cancelLinkedEvent(art)">
+                Cancel Event Now
+              </button>
+            }
+            <button mat-button type="button" [disabled]="busy" (click)="eventingId = null">
+              Cancel
+            </button>
+          </div>
+        </div>
+      }
+    </ng-template>
 
     @if (loading) {
       <div class="center-loader"><mat-spinner diameter="36" /></div>
     } @else {
+      @if (viewMode === 'table') {
+        <mat-card class="panel table-card">
+          <div class="grid-toolbar">
+            <input
+              type="search"
+              class="grid-quick-input"
+              [(ngModel)]="quickFilterText"
+              placeholder="Quick filter across all columns (headline, category, locality, publisher, status)..."
+            />
+            <span class="muted small-meta">
+              Showing <strong>{{ gridDisplayedCount }}</strong> of
+              <strong>{{ filteredArticles.length }}</strong> matching
+              ({{ articles.length }} total synced)
+            </span>
+            <div class="btn-row">
+              @if (hasActiveFilters) {
+                <button mat-stroked-button type="button" (click)="resetFilters()">
+                  Reset Filters
+                </button>
+              }
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="toggleSelectAllVisible()"
+                [disabled]="filteredArticles.length === 0"
+              >
+                {{ allVisibleSelected ? 'Unselect All' : 'Select All' }}
+              </button>
+              <button mat-stroked-button type="button" (click)="toggleViewMode()">
+                <mat-icon>view_agenda</mat-icon>
+                Cards View
+              </button>
+            </div>
+          </div>
+
+          <ag-grid-angular
+            class="news-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="filteredArticles"
+            [columnDefs]="newsColDefs"
+            [defaultColDef]="defaultColDef"
+            [quickFilterText]="quickFilterText"
+            [rowSelection]="rowSelectionConfig"
+            [pagination]="true"
+            [paginationPageSize]="100"
+            [paginationPageSizeSelector]="[25, 50, 100, 250]"
+            [rowHeight]="142"
+            [headerHeight]="50"
+            [getRowId]="getArticleRowId"
+            (gridReady)="onNewsGridReady($event)"
+            (modelUpdated)="onNewsModelUpdated($event)"
+            (selectionChanged)="onGridSelectionChanged($event)"
+          ></ag-grid-angular>
+        </mat-card>
+
+        @if (activeDrawerArticle; as drawerArt) {
+          <div class="drawer-backdrop" (click)="closeDrawers()">
+            <mat-card class="drawer-modal" (click)="$event.stopPropagation()">
+              <div class="drawer-head">
+                <div>
+                  <div class="muted small-meta">{{ drawerArt.publisherName }}</div>
+                  <h2 style="margin: 2px 0 0; font-size: 18px;">{{ drawerArt.title }}</h2>
+                </div>
+                <button mat-icon-button type="button" (click)="closeDrawers()" aria-label="Close panel">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+              <div class="drawer-body">
+                <ng-container
+                  [ngTemplateOutlet]="articleDrawers"
+                  [ngTemplateOutletContext]="{ $implicit: drawerArt }"
+                ></ng-container>
+              </div>
+            </mat-card>
+          </div>
+        }
+      } @else {
+      <mat-card class="filters-card">
+        <div class="toolbar-subrow">
+          <div class="btn-row">
+            <mat-form-field appearance="outline" style="min-width: 190px;">
+              <mat-label>Sort By</mat-label>
+              <mat-select [(ngModel)]="sortBy" (ngModelChange)="applyFilter()">
+                <mat-option value="published_desc">Newest on Goa Connect</mat-option>
+                <mat-option value="original_desc">Newest Source Date</mat-option>
+                <mat-option value="expiring_asc">Expiring Soonest</mat-option>
+                <mat-option value="oldest_asc">Oldest First</mat-option>
+                <mat-option value="publisher_asc">Publisher (A–Z)</mat-option>
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline" style="min-width: 180px;">
+              <mat-label>Group By</mat-label>
+              <mat-select [(ngModel)]="groupBy" (ngModelChange)="applyFilter()">
+                <mat-option value="day">Day Published</mat-option>
+                <mat-option value="category">Category</mat-option>
+                <mat-option value="publisher">Publisher</mat-option>
+                <mat-option value="none">No Grouping (Flat)</mat-option>
+              </mat-select>
+            </mat-form-field>
+          </div>
+          <div class="btn-row">
+            <button mat-stroked-button type="button" (click)="toggleCompactMode()">
+              <mat-icon>{{ compactMode ? 'view_agenda' : 'view_headline' }}</mat-icon>
+              {{ compactMode ? 'Detailed Cards' : 'Compact View' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="toggleViewMode()">
+              <mat-icon>table_chart</mat-icon>
+              Table View (AG Grid)
+            </button>
+          </div>
+        </div>
+      </mat-card>
+
       <div class="list-col">
         @for (grp of visibleGroups; track grp.key) {
           @if (groupBy !== 'none') {
@@ -545,231 +858,10 @@ import {
                 </div>
               }
 
-            @if (editingId === art.id) {
-              <div class="editor-box">
-                <div class="grid-form">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Headline</mat-label>
-                    <input matInput [(ngModel)]="editDraft.title" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Short Excerpt</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="editDraft.description"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Category</mat-label>
-                    <mat-select [(ngModel)]="editDraft.categoryId">
-                      @for (cat of categoryOptions; track cat.value) {
-                        <mat-option [value]="cat.value">{{ cat.label }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Localities</mat-label>
-                    <mat-select multiple [(ngModel)]="editDraft.localityIds">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide after Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="editDraft.expiresDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide at Time (default 23:59)</mat-label>
-                    <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Correction / Audit Note</mat-label>
-                    <input matInput [(ngModel)]="editDraft.note" />
-                  </mat-form-field>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-stroked-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="applyAction(art, 'edit_metadata', true)"
-                  >
-                    Save Metadata
-                  </button>
-                  <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="applyAction(art, 'correct', true)"
-                  >
-                    Publish Correction Notice
-                  </button>
-                </div>
-              </div>
-            }
-
-            @if (alertingId === art.id) {
-              <div class="editor-box">
-                <h3 style="margin: 0 0 10px; font-size: 15px;">
-                  {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from Published Story' }}
-                </h3>
-                <div class="grid-form">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Alert Title (5-140 chars)</mat-label>
-                    <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Advisory Details (10-1000 chars)</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Severity</mat-label>
-                    <mat-select [(ngModel)]="alertDraft.severity">
-                      <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
-                      <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
-                      <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Target Goa Locality</mat-label>
-                    <mat-select [(ngModel)]="alertDraft.localityId">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide after Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="alertDraft.expiresDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide at Time (default 23:59)</mat-label>
-                    <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
-                  </mat-form-field>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-flat-button
-                    color="warn"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="publishAsAlert(art)"
-                  >
-                    <mat-icon>campaign</mat-icon>
-                    Publish / Update Advisory Alert
-                  </button>
-                  @if (getAlertForArticle(art.id)?.active) {
-                    <button mat-stroked-button type="button" [disabled]="busy" (click)="hideLinkedAlert(art)">
-                      Hide Alert Now
-                    </button>
-                  }
-                  <button mat-button type="button" [disabled]="busy" (click)="alertingId = null">
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            }
-
-            @if (eventingId === art.id) {
-              <div class="editor-box">
-                <h3 style="margin: 0 0 10px; font-size: 15px;">
-                  {{ getEventForArticle(art.id) ? 'Update Community Event from Published Story' : 'Create Event from Published Story' }}
-                </h3>
-                <div class="grid-form">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Event Title (3-140 chars)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Event Description (5-2500 chars)</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Event Category</mat-label>
-                    <mat-select [(ngModel)]="eventDraft.category">
-                      @for (ec of eventCategoryOptions; track ec.value) {
-                        <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Target Goa Locality</mat-label>
-                    <mat-select [(ngModel)]="eventDraft.localityId">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Venue / Location (2-200 chars)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Start Date *</mat-label>
-                    <input matInput type="date" [(ngModel)]="eventDraft.startDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Start Time (default 09:00)</mat-label>
-                    <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>End Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="eventDraft.endDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>End Time (optional)</mat-label>
-                    <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Cover Image URL (optional)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
-                  </mat-form-field>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
-                    (click)="publishAsEvent(art)"
-                  >
-                    <mat-icon>event</mat-icon>
-                    Publish / Update Community Event
-                  </button>
-                  @if (isEventActive(art.id)) {
-                    <button mat-stroked-button type="button" [disabled]="busy" (click)="cancelLinkedEvent(art)">
-                      Cancel Event Now
-                    </button>
-                  }
-                  <button mat-button type="button" [disabled]="busy" (click)="eventingId = null">
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            }
+            <ng-container
+              [ngTemplateOutlet]="articleDrawers"
+              [ngTemplateOutletContext]="{ $implicit: art }"
+            ></ng-container>
 
             <div class="card-actions">
               <button
@@ -843,6 +935,7 @@ import {
           </button>
         </div>
       }
+      }
 
       <!-- Collapsible Public Mobile Feed Projection Overview -->
       @if (legacyPublicItems.length > 0) {
@@ -859,48 +952,19 @@ import {
           </button>
         </div>
         @if (showLegacyProjection) {
-          <mat-card class="legacy-card">
-            @for (item of legacyPublicItems; track item.id) {
-              <div class="legacy-row">
-                <div>
-                  <strong>{{ item.headline }}</strong>
-                  <div class="muted small-meta">
-                    {{ item.publisherSnapshot.name }} · {{ item.localitySnapshot.name }} ·
-                    <span class="badge" [class]="item.status === 'published' || item.status === 'corrected' ? 'status-published' : 'status-unpublished'">
-                      {{ item.status }}
-                    </span>
-                    @if (item.expiresAt) {
-                      · {{ isExpired(item.expiresAt) ? 'EXPIRED (Hidden)' : 'Hides ' + formatTime(item.expiresAt) }}
-                    }
-                    · {{ formatTime(item.sourcePublishedAt) }}
-                  </div>
-                </div>
-                <div class="btn-row">
-                  @if (item.status === 'published' || item.status === 'corrected') {
-                    <button
-                      mat-stroked-button
-                      color="warn"
-                      type="button"
-                      [disabled]="busy"
-                      (click)="setLegacyStatus(item, 'removed')"
-                    >
-                      Unpublish
-                    </button>
-                  } @else {
-                    <button
-                      mat-stroked-button
-                      color="primary"
-                      type="button"
-                      [disabled]="busy"
-                      (click)="setLegacyStatus(item, 'published')"
-                    >
-                      Republish
-                    </button>
-                  }
-                  <a [href]="item.sourceUrl" target="_blank" rel="noopener noreferrer">Source</a>
-                </div>
-              </div>
-            }
+          <mat-card class="panel table-card">
+            <ag-grid-angular
+              class="legacy-ag-grid"
+              [theme]="gridTheme"
+              [rowData]="legacyPublicItems"
+              [columnDefs]="legacyColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="52"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </mat-card>
         }
       }
@@ -920,6 +984,34 @@ import {
       .muted { color: #64748b; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .panel, .filters-card { padding: 16px; margin-bottom: 16px; }
+      .table-card { padding: 0; overflow: hidden; width: 100%; }
+      .grid-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #fafcfa;
+      }
+      .grid-quick-input {
+        flex: 1;
+        min-width: 260px;
+        height: 40px;
+        padding: 0 14px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 15px;
+        background: #ffffff;
+        color: #0f172a;
+        outline: none;
+      }
+      .grid-quick-input:focus {
+        border-color: #16834a;
+      }
+      .news-ag-grid { width: 100%; height: 520px; display: block; }
+      .legacy-ag-grid { width: 100%; height: calc(100vh - 300px); min-height: 400px; max-height: 680px; display: block; }
       .stats-strip {
         display: flex;
         flex-wrap: wrap;
@@ -930,12 +1022,12 @@ import {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 6px 12px;
+        padding: 7px 14px;
         border-radius: 999px;
         border: 1px solid #d1d5db;
         background: #ffffff;
         color: #1f2937;
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
         cursor: pointer;
       }
@@ -1026,6 +1118,37 @@ import {
         margin-top: 12px; padding: 14px; border-radius: 10px;
         background: #f8fafc; border: 1px solid #e2e8f0;
       }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        background: rgba(15, 23, 42, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: 100%;
+        max-width: 780px;
+        max-height: 90vh;
+        overflow-y: auto;
+        padding: 20px;
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-body .editor-box {
+        margin-top: 14px;
+      }
       .card-actions {
         margin-top: 10px; padding-top: 8px; border-top: 1px solid #e2e8f0;
         display: flex; gap: 8px; flex-wrap: wrap;
@@ -1095,6 +1218,8 @@ export class PublishedNewsPageComponent implements OnInit {
   linkedEvents: Record<string, EventItem> = {};
 
   searchText = '';
+  quickFilterText = '';
+  gridDisplayedCount = 0;
   statusFilter: PublishedNewsStatusTab = 'LIVE';
   categoryFilter: 'ALL' | NewsCategory = 'ALL';
   localityFilter = 'ALL';
@@ -1104,10 +1229,282 @@ export class PublishedNewsPageComponent implements OnInit {
   hideExpired = false;
   sortBy: PublishedNewsSortBy = 'published_desc';
   groupBy: PublishedNewsGroupBy = 'day';
+  viewMode: 'table' | 'cards' = 'table';
   compactMode = false;
   showLegacyProjection = false;
   visibleLimit = 30;
   selectedArticleIds = new Set<string>();
+  private newsGridApi: GridApi<NewsArticle> | null = null;
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly rowSelectionConfig: RowSelectionOptions = {
+    mode: 'multiRow',
+    checkboxes: true,
+    headerCheckbox: true,
+    enableClickSelection: false,
+  };
+  readonly getArticleRowId = (params: { data: NewsArticle }): string => params.data.id;
+
+  readonly newsColDefs: ColDef<NewsArticle>[] = [
+    {
+      colId: 'headline',
+      headerName: 'Headline',
+      field: 'title',
+      width: 740,
+      minWidth: 580,
+      pinned: typeof window !== 'undefined' && window.innerWidth >= 1600 ? 'left' : undefined,
+      tooltipValueGetter: (p) =>
+        p.data ? `${p.data.title}${p.data.description ? '\n\n' + p.data.description : ''}` : '',
+      cellRenderer: (p: { data?: NewsArticle }) =>
+        p.data ? createNewsHeadlineCell(p.data) : '',
+    },
+    {
+      headerName: 'Publisher',
+      field: 'publisherName',
+      minWidth: 195,
+      cellRenderer: (p: { data?: NewsArticle }) => {
+        const art = p.data;
+        if (!art) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '6px';
+        const name = document.createElement('span');
+        name.textContent = art.publisherName;
+        wrap.appendChild(name);
+        if (this.isYouTubeArticle(art)) {
+          wrap.appendChild(createGridPill('YT', 'yt'));
+        }
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Format',
+      width: 130,
+      valueGetter: (p) => (p.data && this.isYouTubeArticle(p.data) ? 'YouTube' : 'Article'),
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'Article', p.value === 'YouTube' ? 'yt' : 'neutral'),
+    },
+    {
+      headerName: 'Status',
+      width: 140,
+      valueGetter: (p) => {
+        const art = p.data;
+        if (!art) return '';
+        if (this.isArticleLive(art)) return 'LIVE';
+        if (this.isExpired(art.expiresAt)) return 'EXPIRED';
+        return art.publishingStatus.toUpperCase();
+      },
+      cellRenderer: (p: { data?: NewsArticle; value?: string }) => {
+        const v = p.value ?? '';
+        const tone =
+          v === 'LIVE' ? 'ok' : v === 'EXPIRED' || p.data?.isWithdrawn ? 'err' : 'warn';
+        return createGridPill(v, tone);
+      },
+    },
+    {
+      headerName: 'Category',
+      field: 'categoryLabel',
+      width: 205,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Localities',
+      minWidth: 185,
+      valueGetter: (p) => (p.data ? this.formatLocalities(p.data.localityIds) : ''),
+    },
+    {
+      headerName: 'Published',
+      field: 'publishedAt',
+      sort: 'desc',
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Source Date',
+      field: 'originalPublishedAt',
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Linked Alert / Event',
+      width: 165,
+      valueGetter: (p) => {
+        const art = p.data;
+        if (!art) return '';
+        const parts: string[] = [];
+        const alert = this.getAlertForArticle(art.id);
+        if (alert?.active && !this.isExpired(alert.expiresAt)) {
+          parts.push(`Alert: ${alert.severity}`);
+        }
+        const ev = this.getEventForArticle(art.id);
+        if (ev && ev.status !== 'cancelled') {
+          parts.push(`Event: ${ev.category}`);
+        }
+        return parts.join(', ') || '—';
+      },
+      cellRenderer: (p: { data?: NewsArticle }) => {
+        const art = p.data;
+        if (!art) return '—';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.gap = '4px';
+        const alert = this.getAlertForArticle(art.id);
+        if (alert?.active && !this.isExpired(alert.expiresAt)) {
+          wrap.appendChild(createGridPill(`Alert: ${alert.severity}`, 'warn'));
+        }
+        const ev = this.getEventForArticle(art.id);
+        if (ev && ev.status !== 'cancelled') {
+          wrap.appendChild(createGridPill(`Event: ${ev.category}`, 'ok'));
+        }
+        if (wrap.childElementCount === 0) {
+          wrap.textContent = '—';
+        }
+        return wrap;
+      },
+    },
+    {
+      colId: 'actions',
+      headerName: 'Actions',
+      width: 685,
+      minWidth: 685,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (art: NewsArticle): AdminGridAction[] => {
+          const actions: AdminGridAction[] = [
+            {
+              label: this.editingId === art.id ? 'Close Edit' : 'Edit',
+              onClick: () => this.toggleEdit(art),
+            },
+            {
+              label: this.getAlertForArticle(art.id)?.active ? 'Edit Alert' : 'Alert',
+              tone: 'warn',
+              disabled: this.busy,
+              onClick: () => this.toggleAlertPanel(art),
+            },
+            {
+              label: this.isEventActive(art.id) ? 'Edit Event' : 'Event',
+              tone: 'primary',
+              disabled: this.busy,
+              onClick: () => this.toggleEventPanel(art),
+            },
+            {
+              label: 'Source',
+              href: /^https?:\/\//i.test(art.originalUrl) ? art.originalUrl : undefined,
+              onClick: /^https?:\/\//i.test(art.originalUrl)
+                ? undefined
+                : () => this.openUrl(art.originalUrl),
+            },
+          ];
+          if (art.publishingStatus === 'published') {
+            actions.push(
+              {
+                label: 'Unpublish',
+                disabled: this.busy,
+                onClick: () => void this.applyAction(art, 'unpublish', false),
+              },
+              {
+                label: 'Archive',
+                disabled: this.busy,
+                onClick: () => void this.applyAction(art, 'archive', false),
+              },
+              {
+                label: 'Withdraw',
+                tone: 'warn',
+                disabled: this.busy,
+                onClick: () => void this.applyAction(art, 'withdraw', false),
+              }
+            );
+          } else {
+            actions.push({
+              label: 'Republish',
+              tone: 'primary',
+              flat: true,
+              disabled: this.busy,
+              onClick: () => void this.applyAction(art, 'approve_publish', false),
+            });
+          }
+          return actions;
+        },
+      },
+    },
+  ];
+
+  readonly legacyColDefs: ColDef<NewsItem>[] = [
+    { headerName: 'Headline', field: 'headline', minWidth: 280, flex: 1.6 },
+    {
+      headerName: 'Publisher',
+      minWidth: 165,
+      valueGetter: (p) => p.data?.publisherSnapshot.name ?? '',
+    },
+    {
+      headerName: 'Locality',
+      minWidth: 150,
+      valueGetter: (p) => p.data?.localitySnapshot.name ?? '',
+    },
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 130,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(
+          p.value ?? '',
+          p.value === 'published' || p.value === 'corrected' ? 'ok' : 'warn'
+        ),
+    },
+    {
+      headerName: 'Expiry',
+      width: 175,
+      valueGetter: (p) => {
+        const exp = p.data?.expiresAt;
+        if (!exp) return 'No expiry';
+        return this.isExpired(exp) ? 'EXPIRED (Hidden)' : `Hides ${this.formatTime(exp)}`;
+      },
+    },
+    {
+      headerName: 'Source Date',
+      field: 'sourcePublishedAt',
+      width: 195,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Actions',
+      minWidth: 205,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (item: NewsItem): AdminGridAction[] => [
+          item.status === 'published' || item.status === 'corrected'
+            ? {
+                label: 'Unpublish',
+                tone: 'warn',
+                disabled: this.busy,
+                onClick: () => void this.setLegacyStatus(item, 'removed'),
+              }
+            : {
+                label: 'Republish',
+                tone: 'primary',
+                disabled: this.busy,
+                onClick: () => void this.setLegacyStatus(item, 'published'),
+              },
+          {
+            label: 'Source',
+            href: /^https?:\/\//i.test(item.sourceUrl) ? item.sourceUrl : undefined,
+          },
+        ],
+      },
+    },
+  ];
 
   editingId: string | null = null;
   editDraft = {
@@ -1165,6 +1562,9 @@ export class PublishedNewsPageComponent implements OnInit {
     eventStartTime: '09:00',
   };
 
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly fromDatePickerValue = fromDatePickerValue;
+
   async ngOnInit(): Promise<void> {
     await this.loadAll();
   }
@@ -1198,7 +1598,9 @@ export class PublishedNewsPageComponent implements OnInit {
 
   get hasActiveFilters(): boolean {
     return (
+      Boolean(this.quickFilterText.trim()) ||
       Boolean(this.searchText.trim()) ||
+      Boolean(this.newsGridApi?.isAnyFilterPresent()) ||
       this.statusFilter !== 'LIVE' ||
       this.categoryFilter !== 'ALL' ||
       this.localityFilter !== 'ALL' ||
@@ -1209,11 +1611,58 @@ export class PublishedNewsPageComponent implements OnInit {
     );
   }
 
+  get activeDrawerArticle(): NewsArticle | null {
+    const id = this.editingId ?? this.alertingId ?? this.eventingId;
+    if (!id) return null;
+    return this.articles.find((a) => a.id === id) ?? null;
+  }
+
   get allVisibleSelected(): boolean {
+    if (this.viewMode === 'table') {
+      return (
+        this.filteredArticles.length > 0 &&
+        this.filteredArticles.every((a) => this.selectedArticleIds.has(a.id))
+      );
+    }
     return (
       this.visibleArticles.length > 0 &&
       this.visibleArticles.every((a) => this.selectedArticleIds.has(a.id))
     );
+  }
+
+  onNewsGridReady(event: GridReadyEvent<NewsArticle>): void {
+    this.newsGridApi = event.api;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = event.api.getDisplayedRowCount();
+      this.cdr.detectChanges();
+    });
+  }
+
+  onNewsModelUpdated(event: ModelUpdatedEvent<NewsArticle>): void {
+    const count = event.api.getDisplayedRowCount();
+    if (count === this.gridDisplayedCount) return;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = count;
+      this.cdr.detectChanges();
+    });
+  }
+
+  onGridSelectionChanged(event: SelectionChangedEvent<NewsArticle>): void {
+    this.selectedArticleIds = new Set(event.api.getSelectedRows().map((row) => row.id));
+    this.cdr.detectChanges();
+  }
+
+  toggleViewMode(): void {
+    this.viewMode = this.viewMode === 'table' ? 'cards' : 'table';
+    this.cdr.detectChanges();
+  }
+
+  closeDrawers(): void {
+    this.editingId = null;
+    this.alertingId = null;
+    this.eventingId = null;
+    this.newsGridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
   }
 
   isArticleLive(art: NewsArticle): boolean {
@@ -1243,6 +1692,7 @@ export class PublishedNewsPageComponent implements OnInit {
 
   resetFilters(): void {
     this.searchText = '';
+    this.quickFilterText = '';
     this.statusFilter = 'LIVE';
     this.categoryFilter = 'ALL';
     this.localityFilter = 'ALL';
@@ -1252,6 +1702,7 @@ export class PublishedNewsPageComponent implements OnInit {
     this.hideExpired = false;
     this.sortBy = 'published_desc';
     this.visibleLimit = 30;
+    this.newsGridApi?.setFilterModel(null);
     this.applyFilter();
   }
 
@@ -1278,6 +1729,14 @@ export class PublishedNewsPageComponent implements OnInit {
   }
 
   toggleSelectAllVisible(): void {
+    if (this.viewMode === 'table' && this.newsGridApi) {
+      if (this.allVisibleSelected) {
+        this.newsGridApi.deselectAll();
+      } else {
+        this.newsGridApi.selectAllFiltered();
+      }
+      return;
+    }
     if (this.allVisibleSelected) {
       this.selectedArticleIds = new Set<string>();
       return;
@@ -1286,6 +1745,7 @@ export class PublishedNewsPageComponent implements OnInit {
   }
 
   clearSelection(): void {
+    this.newsGridApi?.deselectAll();
     this.selectedArticleIds = new Set<string>();
   }
 
@@ -1345,6 +1805,7 @@ export class PublishedNewsPageComponent implements OnInit {
   private updateVisibleSlice(): void {
     this.visibleArticles = this.filteredArticles.slice(0, this.visibleLimit);
     this.visibleGroups = groupPublishedArticles(this.visibleArticles, this.groupBy);
+    queueMicrotask(() => this.newsGridApi?.refreshCells({ force: true }));
     this.cdr.detectChanges();
   }
 
@@ -1380,10 +1841,12 @@ export class PublishedNewsPageComponent implements OnInit {
   toggleEdit(art: NewsArticle): void {
     if (this.editingId === art.id) {
       this.editingId = null;
+      this.newsGridApi?.refreshCells({ force: true });
       this.cdr.detectChanges();
       return;
     }
     this.alertingId = null;
+    this.eventingId = null;
     this.editingId = art.id;
     this.editDraft = {
       title: art.title ?? '',
@@ -1398,6 +1861,7 @@ export class PublishedNewsPageComponent implements OnInit {
       expiresTime: formatEpochToLocalTimeInput(art.expiresAt),
       note: '',
     };
+    this.newsGridApi?.refreshCells({ force: true });
     this.cdr.detectChanges();
   }
 
@@ -1445,6 +1909,7 @@ export class PublishedNewsPageComponent implements OnInit {
   toggleAlertPanel(art: NewsArticle): void {
     if (this.alertingId === art.id) {
       this.alertingId = null;
+      this.newsGridApi?.refreshCells({ force: true });
       this.cdr.detectChanges();
       return;
     }
@@ -1463,6 +1928,7 @@ export class PublishedNewsPageComponent implements OnInit {
       expiresDate: formatEpochToLocalDateInput(baseExpiry),
       expiresTime: formatEpochToLocalTimeInput(baseExpiry),
     };
+    this.newsGridApi?.refreshCells({ force: true });
     this.cdr.detectChanges();
   }
 
@@ -1521,6 +1987,7 @@ export class PublishedNewsPageComponent implements OnInit {
   toggleEventPanel(art: NewsArticle): void {
     if (this.eventingId === art.id) {
       this.eventingId = null;
+      this.newsGridApi?.refreshCells({ force: true });
       this.cdr.detectChanges();
       return;
     }
@@ -1544,6 +2011,7 @@ export class PublishedNewsPageComponent implements OnInit {
       endTime: formatEpochToLocalTimeInput(existingEvent?.endAt ?? null),
       coverUrl: existingEvent?.coverUrl ?? art.thumbnailUrl ?? '',
     };
+    this.newsGridApi?.refreshCells({ force: true });
     this.cdr.detectChanges();
   }
 

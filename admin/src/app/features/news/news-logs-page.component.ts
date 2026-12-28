@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -16,6 +18,13 @@ import type {
   PublisherAdminNotification,
   PublisherAuditLog,
 } from '../../shared';
+import {
+  AdminAutoGridHeightDirective,
+  GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+} from '../../shared/components/admin-ag-grid';
 import { AdminNewsService } from './admin-news.service';
 import { formatTimestampSafe } from './news-ui-helpers';
 
@@ -31,6 +40,8 @@ import { formatTimestampSafe } from './news-ui-helpers';
     MatInputModule,
     MatSelectModule,
     MatTabsModule,
+    AgGridAngular,
+    AdminAutoGridHeightDirective,
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
@@ -112,93 +123,57 @@ import { formatTimestampSafe } from './news-ui-helpers';
               </mat-form-field>
             </div>
 
-            <div class="log-list">
-              @for (log of filteredLogs; track log.id) {
-                <mat-card class="log-card">
-                  <div class="log-head">
-                    <div>
-                      <strong>{{ log.publisherName || log.publisherId }}</strong>
-                      <span class="badge" [class]="'exec-' + log.executionStatus">
-                        {{ log.executionStatus }}
-                      </span>
-                      <span class="muted small-meta"> · Job {{ log.jobId }}</span>
-                    </div>
-                    <span class="muted small-meta">{{ formatTime(log.startedAt) }}</span>
-                  </div>
-                  <div class="muted small-meta">{{ log.sourceUrl || log.sourceId }}</div>
-                  <div class="metrics-row">
-                    <span>Discovered: <strong>{{ log.articlesDiscovered }}</strong></span>
-                    <span>Imported: <strong>{{ log.articlesImported }}</strong></span>
-                    <span>Published: <strong>{{ log.articlesPublished }}</strong></span>
-                    <span>Queued: <strong>{{ log.articlesQueuedForReview }}</strong></span>
-                    <span>Duplicates: <strong>{{ log.duplicatesSkipped }}</strong></span>
-                  </div>
-                  @if (log.errors && log.errors.length > 0) {
-                    <div class="error-list">
-                      @for (err of log.errors; track err) {
-                        <div>• {{ err }}</div>
-                      }
-                    </div>
-                  }
-                </mat-card>
-              } @empty {
-                <div class="muted">No import logs found.</div>
-              }
-            </div>
+            <ag-grid-angular
+              class="logs-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="filteredLogs"
+              [columnDefs]="logColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="50"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </div>
         </mat-tab>
 
         <!-- Import Jobs -->
         <mat-tab [label]="'Import Jobs (' + jobs.length + ')'">
           <div class="tab-body">
-            <div class="log-list">
-              @for (job of jobs; track job.id) {
-                <mat-card class="log-card">
-                  <div class="log-head">
-                    <div>
-                      <strong>{{ job.id }}</strong>
-                      <span class="badge neutral">{{ job.triggerType }}</span>
-                      <span class="badge" [class]="'exec-' + job.status">{{ job.status }}</span>
-                    </div>
-                    <span class="muted small-meta">{{ formatTime(job.startedAt) }}</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>Discovered: {{ job.articlesDiscovered }}</span>
-                    <span>Imported: {{ job.articlesImported }}</span>
-                    <span>Published: {{ job.articlesPublished }}</span>
-                    <span>Queued: {{ job.articlesQueuedForReview }}</span>
-                    <span>Duplicates: {{ job.duplicatesSkipped }}</span>
-                    <span>Errors: {{ job.errorCount }}</span>
-                  </div>
-                </mat-card>
-              } @empty {
-                <div class="muted">No import jobs recorded yet.</div>
-              }
-            </div>
+            <ag-grid-angular
+              class="logs-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="jobs"
+              [columnDefs]="jobColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="48"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </div>
         </mat-tab>
 
         <!-- Audit Log -->
         <mat-tab [label]="'Audit Trail (' + auditLogs.length + ')'">
           <div class="tab-body">
-            <div class="log-list">
-              @for (entry of auditLogs; track entry.id) {
-                <mat-card class="log-card">
-                  <div class="log-head">
-                    <div>
-                      <span class="badge neutral">{{ entry.action }}</span>
-                      <strong>{{ entry.targetType }}: {{ entry.targetId }}</strong>
-                    </div>
-                    <span class="muted small-meta">
-                      {{ entry.actorRole }} ({{ entry.actorId }}) · {{ formatTime(entry.createdAt) }}
-                    </span>
-                  </div>
-                  <div class="details-line">{{ entry.details }}</div>
-                </mat-card>
-              } @empty {
-                <div class="muted">No audit entries yet.</div>
-              }
-            </div>
+            <ag-grid-angular
+              class="logs-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="auditLogs"
+              [columnDefs]="auditColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="50"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </div>
         </mat-tab>
       </mat-tab-group>
@@ -226,22 +201,8 @@ import { formatTimestampSafe } from './news-ui-helpers';
       .tab-body { padding-top: 14px; }
       .filters-row { display: flex; gap: 12px; flex-wrap: wrap; }
       .search-field { flex: 1; min-width: 240px; }
-      .log-list { display: flex; flex-direction: column; gap: 10px; }
-      .log-card { padding: 14px; }
-      .log-head {
-        display: flex; justify-content: space-between; align-items: center;
-        gap: 10px; flex-wrap: wrap; margin-bottom: 4px;
-      }
+      .logs-ag-grid { width: 100%; height: 500px; display: block; }
       .small-meta { font-size: 12px; }
-      .metrics-row {
-        display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;
-        font-size: 13px; color: #334155;
-      }
-      .error-list {
-        margin-top: 8px; padding: 8px 10px; border-radius: 8px;
-        background: #fee2e2; color: #991b1b; font-size: 12px;
-      }
-      .details-line { font-size: 13px; color: #334155; margin-top: 4px; }
       .badge {
         display: inline-block; padding: 2px 8px; border-radius: 999px;
         font-size: 11px; font-weight: 600;
@@ -266,6 +227,122 @@ export class NewsLogsPageComponent implements OnInit {
   jobs: NewsImportJob[] = [];
   auditLogs: PublisherAuditLog[] = [];
   notifications: PublisherAdminNotification[] = [];
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+
+  readonly logColDefs: ColDef<NewsImportLog>[] = [
+    {
+      headerName: 'Started At',
+      field: 'startedAt',
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Publisher',
+      minWidth: 190,
+      flex: 1,
+      valueGetter: (p) => p.data?.publisherName || p.data?.publisherId || '',
+    },
+    {
+      headerName: 'Status',
+      field: 'executionStatus',
+      width: 140,
+      cellRenderer: (p: { value?: string }) => {
+        const tone =
+          p.value === 'success' ? 'ok' : p.value === 'failed' ? 'err' : 'warn';
+        return createGridPill(p.value ?? 'unknown', tone);
+      },
+    },
+    { headerName: 'Discovered', field: 'articlesDiscovered', width: 115 },
+    { headerName: 'Imported', field: 'articlesImported', width: 105 },
+    { headerName: 'Published', field: 'articlesPublished', width: 110 },
+    { headerName: 'Queued', field: 'articlesQueuedForReview', width: 100 },
+    { headerName: 'Dupes', field: 'duplicatesSkipped', width: 95 },
+    {
+      headerName: 'Source URL',
+      minWidth: 240,
+      flex: 1.2,
+      valueGetter: (p) => p.data?.sourceUrl || p.data?.sourceId || '',
+    },
+    {
+      headerName: 'Errors',
+      minWidth: 260,
+      flex: 1.4,
+      valueGetter: (p) => p.data?.errors?.join(' | ') || '—',
+      tooltipValueGetter: (p) => p.data?.errors?.join('\n') || '',
+    },
+    { headerName: 'Job ID', field: 'jobId', width: 175 },
+  ];
+
+  readonly jobColDefs: ColDef<NewsImportJob>[] = [
+    {
+      headerName: 'Started At',
+      field: 'startedAt',
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    { headerName: 'Job ID', field: 'id', minWidth: 195, flex: 1 },
+    {
+      headerName: 'Trigger',
+      field: 'triggerType',
+      width: 130,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? 'cron', 'neutral'),
+    },
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 125,
+      cellRenderer: (p: { value?: string }) => {
+        const tone = p.value === 'success' ? 'ok' : p.value === 'failed' ? 'err' : 'warn';
+        return createGridPill(p.value ?? 'unknown', tone);
+      },
+    },
+    { headerName: 'Discovered', field: 'articlesDiscovered', width: 115 },
+    { headerName: 'Imported', field: 'articlesImported', width: 105 },
+    { headerName: 'Published', field: 'articlesPublished', width: 110 },
+    { headerName: 'Queued', field: 'articlesQueuedForReview', width: 100 },
+    { headerName: 'Dupes', field: 'duplicatesSkipped', width: 95 },
+    { headerName: 'Errors', field: 'errorCount', width: 95 },
+  ];
+
+  readonly auditColDefs: ColDef<PublisherAuditLog>[] = [
+    {
+      headerName: 'Time',
+      field: 'createdAt',
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Action',
+      field: 'action',
+      minWidth: 180,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Target',
+      minWidth: 210,
+      valueGetter: (p) => (p.data ? `${p.data.targetType}: ${p.data.targetId}` : ''),
+    },
+    {
+      headerName: 'Actor',
+      minWidth: 200,
+      valueGetter: (p) => (p.data ? `${p.data.actorRole} (${p.data.actorId})` : ''),
+    },
+    {
+      headerName: 'Details',
+      field: 'details',
+      minWidth: 320,
+      flex: 1.5,
+      tooltipField: 'details',
+    },
+  ];
 
   logSearch = '';
   logStatusFilter = 'ALL';

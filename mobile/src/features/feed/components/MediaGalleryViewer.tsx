@@ -4,7 +4,6 @@ import {
   Dimensions,
   Linking,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,13 +12,12 @@ import {
 } from 'react-native';
 import { Play, X } from 'lucide-react-native';
 import {
-  buildYouTubeEmbedUrl,
   extractYouTubeVideoId,
   resolveYouTubeWatchUrl,
   type MediaAttachment,
 } from '../../../shared';
 import { performanceTracker } from '../../../cache/performanceMetrics';
-import { AppButton, CategoryImage, YouTubeIcon, useTheme } from '../../../design-system';
+import { AppButton, CategoryImage, InAppYouTubePlayer, YouTubeIcon, useTheme } from '../../../design-system';
 
 export interface MediaGalleryViewerProps {
   visible: boolean;
@@ -92,16 +90,12 @@ export function MediaGalleryViewer({
             >
               {item.type === 'video' ? (
                 <View style={styles.videoCard}>
-                  {Platform.OS === 'web' && extractYouTubeVideoId(item.url) ? (
+                  {extractYouTubeVideoId(item.url) ? (
                     <View style={styles.webFrameWrap}>
-                      {React.createElement('iframe', {
-                        src: buildYouTubeEmbedUrl(extractYouTubeVideoId(item.url)!, { autoplay: true }),
-                        title: 'YouTube Video',
-                        style: { width: '100%', height: '100%', border: 0 },
-                        referrerPolicy: 'strict-origin-when-cross-origin',
-                        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
-                        allowFullScreen: true,
-                      })}
+                      <InAppYouTubePlayer
+                        videoId={extractYouTubeVideoId(item.url)!}
+                        autoplay={idx === activeIndex}
+                      />
                     </View>
                   ) : (
                     <CategoryImage
@@ -115,7 +109,7 @@ export function MediaGalleryViewer({
                   <View style={{ marginTop: 16 }}>
                     <AppButton
                       title={extractYouTubeVideoId(item.url) ? 'Watch on YouTube' : 'Stream Video'}
-                      variant="primary"
+                      variant={extractYouTubeVideoId(item.url) ? 'secondary' : 'primary'}
                       leftIcon={
                         extractYouTubeVideoId(item.url) ? (
                           <YouTubeIcon size={16} />

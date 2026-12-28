@@ -575,7 +575,7 @@ export class AdminNewsService {
       query(
         adminCollection(this.fb.db, 'newsArticles'),
         where('publisherId', '==', publisherId),
-        limit(150)
+        limit(500)
       )
     );
     return snap.docs
@@ -1408,7 +1408,7 @@ export class AdminNewsService {
     return res.article;
   }
 
-  async fetchArticles(maxItems = 250): Promise<NewsArticle[]> {
+  async fetchArticles(maxItems = 600): Promise<NewsArticle[]> {
     await requireStaffContext(this.fb);
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'newsArticles'), orderBy('importedAt', 'desc'), limit(maxItems))

@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -25,6 +27,12 @@ import {
   type CmsRole,
   type NewsCategory,
 } from '../../shared';
+import {
+  GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+} from '../../shared/components/admin-ag-grid';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 
@@ -43,6 +51,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
     MatSlideToggleModule,
     MatSnackBarModule,
     MatIconModule,
+    AgGridAngular,
   ],
   template: `
     <div class="header-row">
@@ -103,24 +112,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
 
           <mat-card class="panel stack">
             <h2>Configured Staff Accounts ({{ staff.length }})</h2>
-            @if (staff.length === 0) {
-              <p class="muted">No additional staff accounts recorded in cmsAdminUsers yet.</p>
-            } @else {
-              @for (member of staff; track member.uid) {
-                <div class="row-item">
-                  <div>
-                    <strong>{{ member.displayName }}</strong>
-                    <span class="pill">{{ roleLabel(member.cmsRole) }}</span>
-                    <div class="muted">
-                      UID: <code>{{ member.uid }}</code>
-                      @if (member.email) { · {{ member.email }} }
-                      · Zones: {{ member.assignedLocalityIds.join(', ') }}
-                    </div>
-                  </div>
-                  <span class="pill">{{ member.isActive ? 'ACTIVE' : 'INACTIVE' }}</span>
-                </div>
-              }
-            }
+            <ag-grid-angular
+              class="cms-sm-grid"
+              [theme]="gridTheme"
+              [rowData]="staff"
+              [columnDefs]="staffColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="50"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </mat-card>
 
           <mat-card class="panel stack">
@@ -228,20 +231,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
               utilities, police, and Goa news publishers. Use "Bootstrap CMS Collections" to seed these
               into <code>cmsSources</code>; run Source Discovery in News Sources to test feed URLs.
             </p>
-            @for (src of verifiedDirectory; track src.id) {
-              <div class="row-item">
-                <div>
-                  <strong>{{ src.name }}</strong>
-                  <span class="pill">{{ src.sourceType }}</span>
-                  <span class="pill">{{ src.ingestionMethod }}</span>
-                  <div class="muted">
-                    <a [href]="src.websiteUrl" target="_blank" rel="noopener">{{ src.websiteUrl }}</a>
-                    · {{ src.copyrightPolicy }} · {{ src.notes }}
-                  </div>
-                </div>
-                <span class="pill">{{ src.verifiedLive ? 'VERIFIED PORTAL' : 'UNVERIFIED' }}</span>
-              </div>
-            }
+            <ag-grid-angular
+              class="cms-lg-grid"
+              [theme]="gridTheme"
+              [rowData]="verifiedDirectoryRows"
+              [columnDefs]="directoryColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="50"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </mat-card>
         </div>
       </mat-tab>
@@ -250,22 +251,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         <div class="tab-body stack">
           <mat-card class="panel stack">
             <h2>System & Governance Audit Trail</h2>
-            @if (auditLogs.length === 0) {
-              <p class="muted">No CMS foundation audit entries recorded yet.</p>
-            } @else {
-              @for (entry of auditLogs; track entry.id) {
-                <div class="row-item">
-                  <div>
-                    <strong>{{ entry.action }}</strong>
-                    <span class="pill">{{ entry.actorCmsRole }}</span>
-                    <div class="muted">
-                      {{ entry.summary }} · Target: <code>{{ entry.targetCollection }}/{{ entry.targetId }}</code>
-                    </div>
-                  </div>
-                  <span class="muted">{{ entry.createdAt | date: 'short' }}</span>
-                </div>
-              }
-            }
+            <ag-grid-angular
+              class="cms-lg-grid"
+              [theme]="gridTheme"
+              [rowData]="auditLogs"
+              [columnDefs]="cmsAuditColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
+              [rowHeight]="50"
+              [headerHeight]="44"
+            ></ag-grid-angular>
           </mat-card>
         </div>
       </mat-tab>
@@ -338,6 +335,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         color: var(--gc-text-secondary);
         margin-top: 4px;
       }
+      .cms-sm-grid {
+        width: 100%;
+        height: calc(100vh - 380px);
+        min-height: 360px;
+        display: block;
+      }
+      .cms-lg-grid {
+        width: 100%;
+        height: calc(100vh - 290px);
+        min-height: 460px;
+        display: block;
+      }
     `,
   ],
 })
@@ -347,7 +356,105 @@ export class CmsSettingsPageComponent implements OnInit {
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
   readonly verifiedDirectory = VERIFIED_GOA_SOURCE_DIRECTORY;
+  readonly verifiedDirectoryRows = [...VERIFIED_GOA_SOURCE_DIRECTORY];
+
+  readonly staffColDefs: ColDef<CmsAdminUserRecord>[] = [
+    { headerName: 'Display Name', field: 'displayName', minWidth: 180, flex: 1 },
+    {
+      headerName: 'CMS Role',
+      width: 165,
+      valueGetter: (p) => (p.data ? this.roleLabel(p.data.cmsRole) : ''),
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'ok'),
+    },
+    { headerName: 'UID', field: 'uid', minWidth: 200 },
+    {
+      headerName: 'Email',
+      minWidth: 190,
+      valueGetter: (p) => p.data?.email || '—',
+    },
+    {
+      headerName: 'Zones',
+      minWidth: 180,
+      flex: 1,
+      valueGetter: (p) => p.data?.assignedLocalityIds?.join(', ') || 'All Goa',
+    },
+    {
+      headerName: 'Status',
+      width: 115,
+      valueGetter: (p) => (p.data?.isActive ? 'ACTIVE' : 'INACTIVE'),
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'INACTIVE', p.value === 'ACTIVE' ? 'ok' : 'neutral'),
+    },
+  ];
+
+  readonly directoryColDefs: ColDef<(typeof VERIFIED_GOA_SOURCE_DIRECTORY)[number]>[] = [
+    { headerName: 'Source Name', field: 'name', minWidth: 230, flex: 1.2 },
+    {
+      headerName: 'Source Type',
+      field: 'sourceType',
+      width: 150,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Method',
+      field: 'ingestionMethod',
+      width: 150,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Website',
+      field: 'websiteUrl',
+      minWidth: 220,
+      flex: 1,
+      cellRenderer: (p: { value?: string }) => {
+        if (!p.value || !/^https?:\/\//i.test(p.value)) return '';
+        const a = document.createElement('a');
+        a.href = p.value;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = p.value;
+        a.style.color = '#16834a';
+        return a;
+      },
+    },
+    { headerName: 'Copyright Policy', field: 'copyrightPolicy', minWidth: 180 },
+    { headerName: 'Notes', field: 'notes', minWidth: 260, flex: 1.4, tooltipField: 'notes' },
+    {
+      headerName: 'Portal Status',
+      width: 155,
+      valueGetter: (p) => (p.data?.verifiedLive ? 'VERIFIED PORTAL' : 'UNVERIFIED'),
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'UNVERIFIED', p.value === 'VERIFIED PORTAL' ? 'ok' : 'warn'),
+    },
+  ];
+
+  readonly cmsAuditColDefs: ColDef<CmsAuditLogRecord>[] = [
+    {
+      headerName: 'Time',
+      field: 'createdAt',
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => (p.value ? new Date(p.value).toLocaleString() : '—'),
+    },
+    { headerName: 'Action', field: 'action', minWidth: 175 },
+    {
+      headerName: 'Actor Role',
+      field: 'actorCmsRole',
+      width: 145,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'ok'),
+    },
+    { headerName: 'Summary', field: 'summary', minWidth: 260, flex: 1.4 },
+    {
+      headerName: 'Target',
+      minWidth: 220,
+      valueGetter: (p) =>
+        p.data ? `${p.data.targetCollection}/${p.data.targetId}` : '',
+    },
+  ];
   readonly newsCategories = NEWS_CATEGORIES;
   readonly contentTypes = CMS_CONTENT_TYPES;
   readonly cmsRoleOptions = CMS_ROLES.map((id) => ({ id, label: CMS_ROLE_LABELS[id] }));

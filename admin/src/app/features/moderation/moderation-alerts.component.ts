@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
@@ -12,9 +14,14 @@ import { MatTabsModule } from '@angular/material/tabs';
 import {
   ALERT_SEVERITIES,
   GOA_LOCALITIES_SEED,
+  combineDateAndTimeLocal,
+  extractDateFromLocalDateTime,
+  extractTimeFromLocalDateTime,
   formatIndianDateTime,
+  fromDatePickerValue,
   isExpiredTimestamp,
   resolveExpiryTimestampFromDate,
+  toDatePickerValue,
   type AlertSeverity,
   type Comment,
   type ContentReport,
@@ -29,11 +36,13 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
 @Component({
   selector: 'app-moderation-alerts',
   standalone: true,
+  providers: [provideNativeDateAdapter()],
   imports: [
     CommonModule,
     FormsModule,
     MatCardModule,
     MatCheckboxModule,
+    MatDatepickerModule,
     MatTabsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -206,7 +215,28 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
                   </mat-select>
                 </mat-form-field>
                 @if (communityPostSchedulingEnabled && communityWorkflowState === 'scheduled') {
-                  <mat-form-field appearance="outline"><mat-label>Publish date and time</mat-label><input matInput type="datetime-local" [(ngModel)]="communityScheduledAtInput" /></mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Publish Date</mat-label>
+                    <input
+                      matInput
+                      [matDatepicker]="scheduleDatePicker"
+                      [ngModel]="toDatePickerValue(extractDateFromLocalDateTime(communityScheduledAtInput))"
+                      (ngModelChange)="onScheduleDateChange($event)"
+                      (click)="scheduleDatePicker.open()"
+                      placeholder="MM/DD/YYYY"
+                    />
+                    <mat-datepicker-toggle matIconSuffix [for]="scheduleDatePicker"></mat-datepicker-toggle>
+                    <mat-datepicker #scheduleDatePicker></mat-datepicker>
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Publish Time</mat-label>
+                    <input
+                      matInput
+                      type="time"
+                      [ngModel]="extractTimeFromLocalDateTime(communityScheduledAtInput, '09:00')"
+                      (ngModelChange)="onScheduleTimeChange($event)"
+                    />
+                  </mat-form-field>
                   <p class="muted">Scheduled posts are checked once per day, so publication may be delayed by up to one day.</p>
                 }
               </div>
@@ -387,7 +417,16 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
 
               <mat-form-field appearance="outline">
                 <mat-label>Hide after Date (optional)</mat-label>
-                <input matInput type="date" [(ngModel)]="alertExpiresDate" />
+                <input
+                  matInput
+                  [matDatepicker]="modAlertExpiresPicker"
+                  [ngModel]="toDatePickerValue(alertExpiresDate)"
+                  (ngModelChange)="alertExpiresDate = fromDatePickerValue($event)"
+                  (click)="modAlertExpiresPicker.open()"
+                  placeholder="MM/DD/YYYY"
+                />
+                <mat-datepicker-toggle matIconSuffix [for]="modAlertExpiresPicker"></mat-datepicker-toggle>
+                <mat-datepicker #modAlertExpiresPicker></mat-datepicker>
               </mat-form-field>
 
               <mat-form-field appearance="outline">
@@ -555,6 +594,23 @@ export class ModerationAlertsComponent implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly severities = ALERT_SEVERITIES;
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly fromDatePickerValue = fromDatePickerValue;
+  readonly extractDateFromLocalDateTime = extractDateFromLocalDateTime;
+  readonly extractTimeFromLocalDateTime = extractTimeFromLocalDateTime;
+
+  onScheduleDateChange(val: Date | string | null): void {
+    const ymd = fromDatePickerValue(val);
+    const time = extractTimeFromLocalDateTime(this.communityScheduledAtInput, '09:00');
+    this.communityScheduledAtInput = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
+
+  onScheduleTimeChange(time: string): void {
+    const ymd =
+      extractDateFromLocalDateTime(this.communityScheduledAtInput) ||
+      fromDatePickerValue(new Date());
+    this.communityScheduledAtInput = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
   readonly localityOptions = GOA_LOCALITIES_SEED.filter(
     (l) => l.isActive && ['state', 'district', 'taluka', 'city_village', 'ward'].includes(l.level)
   );

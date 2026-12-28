@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -38,6 +38,7 @@ import {
   CategoryImage,
   EmptyState,
   ErrorState,
+  InAppYouTubePlayer,
   LoadingSkeleton,
   NewsGraphicCard,
   StatusPill,
@@ -85,6 +86,12 @@ export function NewsDetailScreen(): React.JSX.Element {
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [reportVisible, setReportVisible] = useState(false);
   const [heroImageFailed, setHeroImageFailed] = useState(false);
+  const [playingInlineVideo, setPlayingInlineVideo] = useState(false);
+
+  useEffect(() => {
+    setHeroImageFailed(false);
+    setPlayingInlineVideo(false);
+  }, [newsId]);
 
   const { data: article, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['newsDetail', newsId],
@@ -296,14 +303,22 @@ export function NewsDetailScreen(): React.JSX.Element {
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{article.headline}</Text>
 
           {ytVideoId ? (
-            <CachedVideoPoster
-              thumbnailUri={ytPosterUri}
-              category={article.category}
-              aspectRatio={16 / 9}
-              recyclingKey={article.id}
-              isYouTube
-              onPressPlay={handleOpenOriginal}
-            />
+            playingInlineVideo ? (
+              <InAppYouTubePlayer
+                videoId={ytVideoId}
+                title={article.headline}
+                autoplay
+              />
+            ) : (
+              <CachedVideoPoster
+                thumbnailUri={ytPosterUri}
+                category={article.category}
+                aspectRatio={16 / 9}
+                recyclingKey={article.id}
+                isYouTube
+                onPressPlay={() => setPlayingInlineVideo(true)}
+              />
+            )
           ) : article.thumbnailUrl && /^https?:\/\//i.test(article.thumbnailUrl.trim()) && !heroImageFailed ? (
             <CategoryImage
               uri={article.thumbnailUrl}
