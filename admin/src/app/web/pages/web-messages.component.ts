@@ -1,5 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,7 +17,8 @@ import {
   type MarketplaceInquiryMessage,
 } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
-import { WebCommunityService } from '../services/web-community.service';
+import { WebBadgesService } from '../services/web-badges.service';
+import { WebCommunityService, type WebMarketplaceListing } from '../services/web-community.service';
 
 @Component({
   selector: 'app-web-messages',
@@ -159,6 +168,54 @@ import { WebCommunityService } from '../services/web-community.service';
                   name="replyDraft"
                   maxlength="1000"
                   placeholder="Write a reply..."
+                  [disabled]="sending()"
+                />
+                <button
+                  type="submit"
+                  class="gc-pill-primary"
+                  [disabled]="sending() || !replyDraft.trim()"
+                >
+                  {{ sending() ? 'Sending…' : 'Send' }}
+                </button>
+              </form>
+            } @else if (pendingListing(); as pl) {
+              <header class="chat-head">
+                <div style="min-width: 0;">
+                  <div class="chat-title-row">
+                    <strong>{{ pl.title }}</strong>
+                    <span class="role-pill">New inquiry</span>
+                  </div>
+                  <div class="text-xs text-[var(--gc-text-secondary)]">
+                    Start a conversation with {{ pl.sellerSnapshot.displayName || 'Seller' }}
+                  </div>
+                </div>
+                <a [routerLink]="['/marketplace/listing', pl.id]" class="view-listing-link">
+                  View Listing →
+                </a>
+              </header>
+
+              <div class="chat-messages">
+                <div class="pane-empty" style="height: 100%;">
+                  <mat-icon style="font-size: 34px; width: 34px; height: 34px;">chat_bubble_outline</mat-icon>
+                  <strong>Ask the seller about {{ pl.title }}</strong>
+                  <span class="text-xs text-[var(--gc-text-secondary)]">
+                    Send your first message below to start this thread in Messages Center.
+                  </span>
+                </div>
+              </div>
+
+              @if (errorMsg()) {
+                <div class="chat-err">{{ errorMsg() }}</div>
+              }
+
+              <form class="chat-composer" (ngSubmit)="sendReply()">
+                <input
+                  type="text"
+                  class="reply-input"
+                  [(ngModel)]="replyDraft"
+                  name="replyDraft"
+                  maxlength="1000"
+                  placeholder="Hi! Is this item still available?"
                   [disabled]="sending()"
                 />
                 <button
@@ -486,6 +543,7 @@ import { WebCommunityService } from '../services/web-community.service';
 })
 export class WebMessagesComponent implements OnInit {
   readonly auth = inject(WebAuthService);
+  private readonly badges = inject(WebBadgesService);
   private readonly community = inject(WebCommunityService);
   private readonly route = inject(ActivatedRoute);
 
@@ -497,10 +555,23 @@ export class WebMessagesComponent implements OnInit {
   readonly roleFilter = signal<'all' | 'selling' | 'buying'>('all');
   readonly inquiries = signal<MarketplaceInquiry[]>([]);
   readonly selectedInquiryId = signal<string | null>(null);
+  readonly pendingListing = signal<WebMarketplaceListing | null>(null);
   readonly messages = signal<MarketplaceInquiryMessage[]>([]);
-  replyDraft = '';
+  replyDraft = 'Hi! Is this item still available?';
 
   readonly currentUid = computed(() => this.auth.user()?.uid ?? '');
+  private loadedForUid: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const uid = this.currentUid();
+      const guest = this.auth.isGuest();
+      if (uid && !guest && this.loadedForUid !== uid) {
+        this.loadedForUid = uid;
+        void this.loadThreads();
+      }
+    });
+  }
 
   readonly sellingCount = computed(() =>
     this.inquiries().filter((i) => i.sellerId === this.currentUid()).length
@@ -529,7 +600,15 @@ export class WebMessagesComponent implements OnInit {
   });
 
   async ngOnInit(): Promise<void> {
-    await this.loadThreads();
+    this.route.queryParamMap.subscribe(() => {
+      if (this.currentUid() && !this.auth.isGuest() && this.inquiries().length > 0) {
+        void this.loadThreads();
+      }
+    });
+    if (this.currentUid() && !this.auth.isGuest() && this.loadedForUid !== this.currentUid()) {
+      this.loadedForUid = this.currentUid();
+      await this.loadThreads();
+    }
   }
 
   async loadThreads(): Promise<void> {
@@ -539,16 +618,31 @@ export class WebMessagesComponent implements OnInit {
       const list = await this.community.fetchMarketplaceInquiriesForUser();
       this.inquiries.set(list);
       const paramId = this.route.snapshot.queryParamMap.get('inquiryId');
-      const next =
+      const paramListingId = this.route.snapshot.queryParamMap.get('listingId');
+      const matchedThread =
         (paramId && list.find((i) => i.id === paramId)) ||
-        list.find((i) => i.id === this.selectedInquiryId()) ||
-        list[0] ||
-        null;
-      if (next) {
-        await this.selectInquiry(next);
+        (paramListingId && list.find((i) => i.listingId === paramListingId));
+
+      if (matchedThread) {
+        this.pendingListing.set(null);
+        await this.selectInquiry(matchedThread);
+      } else if (paramListingId) {
+        const listing = await this.community.fetchListingById(paramListingId).catch(() => null);
+        if (listing && listing.sellerId !== this.currentUid()) {
+          this.selectedInquiryId.set(null);
+          this.messages.set([]);
+          this.pendingListing.set(listing);
+        } else if (list[0]) {
+          await this.selectInquiry(list[0]);
+        }
       } else {
-        this.selectedInquiryId.set(null);
-        this.messages.set([]);
+        const next = list.find((i) => i.id === this.selectedInquiryId()) || list[0] || null;
+        if (next) {
+          await this.selectInquiry(next);
+        } else {
+          this.selectedInquiryId.set(null);
+          this.messages.set([]);
+        }
       }
     } finally {
       this.loading.set(false);
@@ -556,7 +650,13 @@ export class WebMessagesComponent implements OnInit {
   }
 
   async selectInquiry(inq: MarketplaceInquiry): Promise<void> {
+    this.pendingListing.set(null);
     this.selectedInquiryId.set(inq.id);
+    const uid = this.currentUid();
+    if (uid) {
+      this.badges.markInquirySeen(uid, inq.id, inq.lastMessageAt);
+      this.badges.unreadMessages.set(this.badges.countUnreadInquiries(uid, this.inquiries()));
+    }
     this.errorMsg.set('');
     this.loadingMessages.set(true);
     try {
@@ -568,9 +668,29 @@ export class WebMessagesComponent implements OnInit {
   }
 
   async sendReply(): Promise<void> {
-    const inq = this.selectedInquiry();
     const body = this.replyDraft.trim();
-    if (!inq || !body || this.sending()) return;
+    if (!body || this.sending()) return;
+
+    const pl = this.pendingListing();
+    if (pl && !this.selectedInquiry()) {
+      this.sending.set(true);
+      this.errorMsg.set('');
+      try {
+        const createdInq = await this.community.sendMarketplaceInquiry(pl, body);
+        this.pendingListing.set(null);
+        this.inquiries.set([createdInq, ...this.inquiries().filter((i) => i.id !== createdInq.id)]);
+        await this.selectInquiry(createdInq);
+        this.replyDraft = '';
+      } catch (err) {
+        this.errorMsg.set(err instanceof Error ? err.message : 'Could not send message.');
+      } finally {
+        this.sending.set(false);
+      }
+      return;
+    }
+
+    const inq = this.selectedInquiry();
+    if (!inq) return;
     this.sending.set(true);
     this.errorMsg.set('');
     try {
@@ -589,6 +709,11 @@ export class WebMessagesComponent implements OnInit {
           )
           .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
       );
+      const uid = this.currentUid();
+      if (uid) {
+        this.badges.markInquirySeen(uid, inq.id, created.createdAt);
+        this.badges.unreadMessages.set(this.badges.countUnreadInquiries(uid, this.inquiries()));
+      }
       this.replyDraft = '';
     } catch (err) {
       this.errorMsg.set(err instanceof Error ? err.message : 'Could not send reply.');

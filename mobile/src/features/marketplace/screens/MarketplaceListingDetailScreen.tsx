@@ -170,11 +170,11 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
     setSending(true);
     setStatusMessage('');
     try {
-      await sendMarketplaceInquiryMobile(listing, profile, inquiryText);
+      const result = await sendMarketplaceInquiryMobile(listing, profile, inquiryText);
       setInquiryText('');
-      setStatusMessage('Message sent to seller.');
-      await messagesQuery.refetch();
+      setInquiryOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
+      navigation.navigate('MessagesCenter', { inquiryId: result.id });
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
@@ -334,8 +334,12 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
             title="Contact Seller"
             leftIcon={<MessageCircle size={15} color={colors.onPrimary} />}
             onPress={() => {
-              if (!guardAction('marketplace', 'MarketplaceListingDetail')) return;
-              setInquiryOpen((prev) => !prev);
+              if (!guardAction('marketplace', 'MarketplaceListingDetail') || !profile?.id) return;
+              const existingId = `inq_${listing.id}_${profile.id}`.slice(0, 128);
+              navigation.navigate('MessagesCenter', {
+                listingId: listing.id,
+                inquiryId: existingId,
+              });
             }}
           />
         ) : (

@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { Store } from '@ngrx/store';
 import {
@@ -92,9 +92,9 @@ function getMarketplacePlaceholderMeta(
           <button type="button" class="mk-tab" [class.active]="tab() === 'searches'" (click)="tab.set('searches')">
             Saved searches ({{ savedSearches().length }})
           </button>
-          <button type="button" class="mk-tab" [class.active]="tab() === 'inquiries'" (click)="openInquiriesTab()">
-            Buyer Messages ({{ inquiries().length }})
-          </button>
+          <a routerLink="/messages" class="mk-tab" style="text-decoration: none;">
+            Messages ({{ inquiries().length }})
+          </a>
         </div>
 
         <div class="flex items-center gap-2 flex-wrap">
@@ -244,8 +244,8 @@ function getMarketplacePlaceholderMeta(
               <p class="m-0 text-sm text-[#1f2937]">Latest: {{ inq.lastMessage }}</p>
               <div class="flex gap-2">
                 <a
-                  [routerLink]="['/marketplace/listing', inq.listingId]"
-                  [queryParams]="{ inquiry: inq.id }"
+                  routerLink="/messages"
+                  [queryParams]="{ inquiryId: inq.id }"
                   class="gc-pill-outline"
                 >
                   Open &amp; Reply
@@ -1015,7 +1015,12 @@ export class WebMarketplaceComponent implements OnInit {
 
             @if (auth.user()?.uid === listing()!.sellerId) {
               <div class="p-3 rounded-xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-2">
-                <strong class="text-xs">Buyer Messages ({{ sellerInquiries().length }})</strong>
+                <div class="flex items-center justify-between gap-2">
+                  <strong class="text-xs">Buyer Messages ({{ sellerInquiries().length }})</strong>
+                  <a routerLink="/messages" class="text-xs font-semibold text-[var(--gc-primary)] no-underline">
+                    Open Messages Center →
+                  </a>
+                </div>
                 @if (sellerInquiries().length === 0) {
                   <p class="m-0 text-xs text-[var(--gc-text-secondary)]">No buyers have messaged about this listing yet.</p>
                 } @else {
@@ -1098,6 +1103,7 @@ export class WebMarketplaceComponent implements OnInit {
 })
 export class WebListingDetailComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   readonly data = inject(WebDataService);
   readonly community = inject(WebCommunityService);
   readonly auth = inject(WebAuthService);
@@ -1191,17 +1197,18 @@ export class WebListingDetailComponent implements OnInit {
     void this.community.syncSavedListingCloud(l.id, willSave);
   }
 
-  async openContactSeller(): Promise<void> {
+  openContactSeller(): void {
     if (!this.auth.isRegistered()) {
       this.feedback.set('Sign in or create an account to message sellers.');
       return;
     }
-    this.inquiryOpen.set(true);
     const l = this.listing();
     const uid = this.auth.user()?.uid;
     if (l && uid) {
       const inquiryId = `inq_${l.id}_${uid}`.slice(0, 128);
-      this.messages.set(await this.community.fetchMarketplaceInquiryMessages(inquiryId));
+      void this.router.navigate(['/messages'], {
+        queryParams: { listingId: l.id, inquiryId },
+      });
     }
   }
 
@@ -1211,9 +1218,8 @@ export class WebListingDetailComponent implements OnInit {
     this.sending.set(true);
     try {
       const inq = await this.community.sendMarketplaceInquiry(l, this.inquiryMessage);
-      this.messages.set(await this.community.fetchMarketplaceInquiryMessages(inq.id));
       this.inquiryMessage = '';
-      this.feedback.set('Message sent to seller.');
+      void this.router.navigate(['/messages'], { queryParams: { inquiryId: inq.id } });
     } catch (err) {
       this.feedback.set(err instanceof Error ? err.message : 'Unable to send inquiry.');
     } finally {
