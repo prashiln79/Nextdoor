@@ -186,6 +186,15 @@ import {
             >
               Bulk Reject ({{ selectedCount() }})
             </button>
+            <button
+              mat-flat-button
+              color="warn"
+              type="button"
+              [disabled]="selectedCount() === 0 || busy"
+              (click)="requestBulkAction('delete')"
+            >
+              Bulk Delete ({{ selectedCount() }})
+            </button>
             <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
               Clear
             </button>
@@ -196,9 +205,18 @@ import {
           <div class="confirm-banner">
             <div>
               <strong>
-                Confirm {{ pendingBulkAction === 'approve_publish' ? 'Bulk Approve & Publish' : 'Bulk Reject' }}
+                Confirm {{
+                  pendingBulkAction === 'approve_publish'
+                    ? 'Bulk Approve & Publish'
+                    : pendingBulkAction === 'delete'
+                      ? 'Bulk Permanent Delete'
+                      : 'Bulk Reject'
+                }}
               </strong>
               for {{ selectedCount() }} selected article(s)?
+              @if (pendingBulkAction === 'delete') {
+                <span class="muted"> (Removes non-published records permanently from the queue.)</span>
+              }
               <mat-form-field appearance="outline" class="inline-note">
                 <mat-label>Review note (optional)</mat-label>
                 <input matInput [(ngModel)]="bulkNote" placeholder="Reason or editorial note" />
@@ -1284,7 +1302,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   ];
 
   selectedMap: Record<string, boolean> = {};
-  pendingBulkAction: 'approve_publish' | 'reject' | null = null;
+  pendingBulkAction: 'approve_publish' | 'reject' | 'delete' | null = null;
   bulkNote = '';
 
   editingId: string | null = null;
@@ -1554,7 +1572,7 @@ export class NewsImportQueuePageComponent implements OnInit {
     }
   }
 
-  requestBulkAction(action: 'approve_publish' | 'reject'): void {
+  requestBulkAction(action: 'approve_publish' | 'reject' | 'delete'): void {
     if (this.selectedCount() === 0) return;
     this.pendingBulkAction = action;
     this.bulkNote = '';
@@ -1567,6 +1585,32 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.busy = true;
     this.cdr.detectChanges();
     try {
+      if (action === 'delete') {
+        const nonPublishedIds = ids.filter((id) => {
+          const art = this.articles.find((a) => a.id === id);
+          return art && art.publishingStatus !== 'published';
+        });
+        if (nonPublishedIds.length === 0) {
+          this.snack.open('Only non-published articles can be bulk deleted here.', 'Close', {
+            duration: 3500,
+          });
+          return;
+        }
+        const res = await this.newsService.bulkDeleteArticles(
+          nonPublishedIds,
+          this.bulkNote.trim() || undefined
+        );
+        const deletedSet = new Set(res.deletedIds);
+        this.articles = this.articles.filter((article) => !deletedSet.has(article.id));
+        this.selectedMap = {};
+        this.queueGridApi?.deselectAll();
+        this.applyFilter();
+        this.pendingBulkAction = null;
+        this.bulkNote = '';
+        this.snack.open(`Deleted ${res.count} article(s).`, 'OK', { duration: 3500 });
+        return;
+      }
+
       const res = await this.newsService.bulkDecideArticles(
         ids,
         action,

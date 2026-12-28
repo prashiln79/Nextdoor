@@ -2297,6 +2297,47 @@ export class AdminNewsService {
     return { count: updatedArticles.length, articles: updatedArticles };
   }
 
+  /**
+   * Permanently deletes non-published articles from `newsArticles` in chunked batches.
+   */
+  async bulkDeleteArticles(
+    articleIds: string[],
+    note?: string
+  ): Promise<{ count: number; deletedIds: string[] }> {
+    const uniqueIds = Array.from(new Set(articleIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) return { count: 0, deletedIds: [] };
+
+    const actorRole = await this.fb.getCurrentStaffRole(false);
+    const actorUid = this.fb.auth.currentUser?.uid ?? 'admin';
+    const now = Date.now();
+    const deletedIds: string[] = [];
+
+    for (let i = 0; i < uniqueIds.length; i += 400) {
+      const slice = uniqueIds.slice(i, i + 400);
+      const batch = writeBatch(this.fb.db);
+      for (const id of slice) {
+        batch.delete(adminDoc(this.fb.db, 'newsArticles', id));
+        deletedIds.push(id);
+      }
+      const auditId = `paud_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+      batch.set(adminDoc(this.fb.db, 'publisherAuditLogs', auditId), {
+        id: auditId,
+        actorId: actorUid,
+        actorRole,
+        action: 'articles_bulk_delete',
+        targetType: 'article',
+        targetId: slice[0]!,
+        publisherId: null,
+        details: `Bulk deleted ${slice.length} non-published article(s). ${note ?? ''}`.trim().slice(0, 480),
+        createdAt: now,
+      });
+      await batch.commit();
+    }
+
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return { count: deletedIds.length, deletedIds };
+  }
+
   async fetchLegacyPublicNews(): Promise<NewsItem[]> {
     return this.adminData.fetchNewsList(100);
   }
