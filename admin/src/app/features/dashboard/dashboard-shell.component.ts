@@ -53,18 +53,6 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>inventory_2</mat-icon>
             <span matListItemTitle>Content Management</span>
           </a>
-          <a mat-list-item routerLink="cms/studio" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>edit_square</mat-icon>
-            <span matListItemTitle>Content Studio</span>
-          </a>
-          <a mat-list-item routerLink="cms/events" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>celebration</mat-icon>
-            <span matListItemTitle>Events & Festivals</span>
-          </a>
-          <a mat-list-item routerLink="cms/operations" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>insights</mat-icon>
-            <span matListItemTitle>Clusters, AI & Analytics</span>
-          </a>
 
           <div class="nav-section-title">News</div>
           <a mat-list-item routerLink="news/published" routerLinkActive="active-link">

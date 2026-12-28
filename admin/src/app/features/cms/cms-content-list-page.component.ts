@@ -3,23 +3,27 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AgGridAngular } from 'ag-grid-angular';
-import type { ColDef } from 'ag-grid-community';
+import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatTabsModule } from '@angular/material/tabs';
 import {
-  CMS_CONTENT_TYPES,
-  CMS_WORKFLOW_STATES,
+  formatBusinessRatingText,
+  type BusinessProfile,
+  type MarketplaceListing,
 } from '../../shared';
 import {
   AdminActionButtonsCellComponent,
   AdminAutoGridHeightDirective,
   GOA_AG_GRID_THEME,
   GOA_DEFAULT_COL_DEF,
+  GOA_PAGINATION_PAGE_SIZE,
+  GOA_PAGINATION_SIZE_SELECTOR,
   createGridPill,
   type AdminGridAction,
 } from '../../shared/components/admin-ag-grid';
@@ -36,78 +40,189 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
-    MatSelectModule,
     MatIconModule,
+    MatProgressBarModule,
     MatSnackBarModule,
+    MatTabsModule,
     AgGridAngular,
     AdminAutoGridHeightDirective,
   ],
   template: `
     <div class="header-row">
       <div>
-        <h1>Content Management & Editorial Workflow</h1>
+        <h1>Content Management</h1>
         <p class="muted">
-          Unified editorial repository for Official Notices, Public Alerts, News, Community Updates, Events, Guides, and Sponsored Content.
+          Unified management tables for Editorial &amp; Public Info, Local Faves &amp; Businesses,
+          Events &amp; Festivals, and Marketplace listings.
         </p>
       </div>
-      <a mat-flat-button color="primary" routerLink="/dashboard/cms/studio">
-        <mat-icon>edit_square</mat-icon>
-        New in Content Studio
-      </a>
+      <div class="header-actions">
+        <button mat-stroked-button type="button" [disabled]="busy" (click)="loadAll()">
+          <mat-icon>refresh</mat-icon>
+          Refresh All
+        </button>
+        <a mat-stroked-button routerLink="/dashboard/cms/discovery">
+          <mat-icon>hub</mat-icon>
+          Data Discovery &amp; Import
+        </a>
+        <a mat-flat-button color="primary" routerLink="/dashboard/cms/studio">
+          <mat-icon>edit_square</mat-icon>
+          New in Studio
+        </a>
+      </div>
     </div>
 
-    <mat-card class="panel filter-row">
-      <mat-form-field appearance="outline">
-        <mat-label>Content Type</mat-label>
-        <mat-select [(ngModel)]="filterType" (selectionChange)="load()">
-          <mat-option value="">All Types</mat-option>
-          @for (t of contentTypes; track t) {
-            <mat-option [value]="t">{{ t }}</mat-option>
-          }
-        </mat-select>
-      </mat-form-field>
-
-      <mat-form-field appearance="outline">
-        <mat-label>Workflow State</mat-label>
-        <mat-select [(ngModel)]="filterState" (selectionChange)="load()">
-          <mat-option value="">All States</mat-option>
-          @for (s of workflowStates; track s) {
-            <mat-option [value]="s">{{ s }}</mat-option>
-          }
-        </mat-select>
-      </mat-form-field>
-
-      <mat-form-field appearance="outline" class="search-field">
-        <mat-label>Search title or source</mat-label>
-        <input matInput [(ngModel)]="search" (keyup.enter)="load()" />
-      </mat-form-field>
-
-      <button mat-stroked-button type="button" [disabled]="busy" (click)="load()">
-        Refresh
-      </button>
-    </mat-card>
-
-    @if (items.length === 0) {
-      <mat-card class="panel">
-        <p class="muted">No CMS content items match this filter yet. Open Content Studio to create one.</p>
-      </mat-card>
-    } @else {
-      <mat-card class="panel table-card">
-        <ag-grid-angular
-          class="cms-ag-grid"
-          appAutoGridHeight
-          [theme]="gridTheme"
-          [rowData]="items"
-          [columnDefs]="colDefs"
-          [defaultColDef]="defaultColDef"
-          [pagination]="true"
-          [paginationPageSize]="100"
-          [paginationPageSizeSelector]="[25, 50, 100, 250]"
-          [rowHeight]="60"
-          [headerHeight]="44"
-        ></ag-grid-angular>
-      </mat-card>
+    @if (busy) {
+      <mat-progress-bar mode="indeterminate" class="mb-bar" />
     }
+
+    <mat-card class="panel tabs-card">
+      <mat-tab-group [(selectedIndex)]="activeTab" (selectedIndexChange)="onTabChanged()">
+        <!-- Tab 1: Editorial & Public Info -->
+        <mat-tab label="Editorial & Public Info ({{ contentItems.length }})">
+          <div class="tab-content">
+            <div class="table-toolbar">
+              <mat-form-field appearance="outline" class="quick-filter">
+                <mat-label>Search title, summary, type, workflow state, or locality</mat-label>
+                <input
+                  matInput
+                  [(ngModel)]="quickFilters.content"
+                  (ngModelChange)="applyQuickFilter('content')"
+                  placeholder="Quick filter..."
+                />
+              </mat-form-field>
+              <button mat-stroked-button type="button" (click)="resetFilter('content')">
+                Reset Filters
+              </button>
+            </div>
+            <ag-grid-angular
+              class="cms-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="contentItems"
+              [columnDefs]="contentColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="pageSize"
+              [paginationPageSizeSelector]="pageSizeSelector"
+              [rowHeight]="58"
+              [headerHeight]="44"
+              (gridReady)="onGridReady('content', $event)"
+            />
+          </div>
+        </mat-tab>
+
+        <!-- Tab 2: Local Faves & Businesses -->
+        <mat-tab label="Local Faves ({{ businesses.length }})">
+          <div class="tab-content">
+            <div class="table-toolbar">
+              <mat-form-field appearance="outline" class="quick-filter">
+                <mat-label>Search business, category, locality, status, or rating</mat-label>
+                <input
+                  matInput
+                  [(ngModel)]="quickFilters.businesses"
+                  (ngModelChange)="applyQuickFilter('businesses')"
+                  placeholder="Quick filter..."
+                />
+              </mat-form-field>
+              <button mat-stroked-button type="button" (click)="resetFilter('businesses')">
+                Reset Filters
+              </button>
+            </div>
+            <ag-grid-angular
+              class="cms-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="businesses"
+              [columnDefs]="businessColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="pageSize"
+              [paginationPageSizeSelector]="pageSizeSelector"
+              [rowHeight]="56"
+              [headerHeight]="44"
+              (gridReady)="onGridReady('businesses', $event)"
+            />
+          </div>
+        </mat-tab>
+
+        <!-- Tab 3: Events & Festivals -->
+        <mat-tab label="Events & Festivals ({{ eventSeries.length }})">
+          <div class="tab-content">
+            <div class="table-toolbar">
+              <mat-form-field appearance="outline" class="quick-filter">
+                <mat-label>Search event name, category, recurrence, or locality</mat-label>
+                <input
+                  matInput
+                  [(ngModel)]="quickFilters.events"
+                  (ngModelChange)="applyQuickFilter('events')"
+                  placeholder="Quick filter..."
+                />
+              </mat-form-field>
+              <button mat-stroked-button type="button" (click)="resetFilter('events')">
+                Reset Filters
+              </button>
+              <button mat-stroked-button color="primary" type="button" [disabled]="busy" (click)="seedFestivals()">
+                <mat-icon>celebration</mat-icon>
+                Seed Goa Festivals
+              </button>
+              <a mat-flat-button color="primary" routerLink="/dashboard/cms/events">
+                <mat-icon>event</mat-icon>
+                Calendar Editor
+              </a>
+            </div>
+            <ag-grid-angular
+              class="cms-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="eventSeries"
+              [columnDefs]="eventColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="pageSize"
+              [paginationPageSizeSelector]="pageSizeSelector"
+              [rowHeight]="56"
+              [headerHeight]="44"
+              (gridReady)="onGridReady('events', $event)"
+            />
+          </div>
+        </mat-tab>
+
+        <!-- Tab 4: Marketplace -->
+        <mat-tab label="Marketplace ({{ marketplaceListings.length }})">
+          <div class="tab-content">
+            <div class="table-toolbar">
+              <mat-form-field appearance="outline" class="quick-filter">
+                <mat-label>Search listing title, category, locality, or status</mat-label>
+                <input
+                  matInput
+                  [(ngModel)]="quickFilters.marketplace"
+                  (ngModelChange)="applyQuickFilter('marketplace')"
+                  placeholder="Quick filter..."
+                />
+              </mat-form-field>
+              <button mat-stroked-button type="button" (click)="resetFilter('marketplace')">
+                Reset Filters
+              </button>
+            </div>
+            <ag-grid-angular
+              class="cms-ag-grid"
+              appAutoGridHeight
+              [theme]="gridTheme"
+              [rowData]="marketplaceListings"
+              [columnDefs]="marketplaceColDefs"
+              [defaultColDef]="defaultColDef"
+              [pagination]="true"
+              [paginationPageSize]="pageSize"
+              [paginationPageSizeSelector]="pageSizeSelector"
+              [rowHeight]="56"
+              [headerHeight]="44"
+              (gridReady)="onGridReady('marketplace', $event)"
+            />
+          </div>
+        </mat-tab>
+      </mat-tab-group>
+    </mat-card>
   `,
   styles: [
     `
@@ -116,35 +231,50 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         justify-content: space-between;
         align-items: flex-start;
         gap: 16px;
-        margin-bottom: 16px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .header-actions {
+        display: flex;
+        gap: 8px;
         flex-wrap: wrap;
       }
       h1 {
         margin: 0;
-        font-size: 22px;
+        font-size: 23px;
+        font-weight: 700;
       }
-      .panel {
-        padding: 16px;
-        border-radius: 12px;
-        margin-bottom: 12px;
+      .muted {
+        color: #64748b;
+        margin: 4px 0 0;
+        font-size: 13px;
       }
-      .filter-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        align-items: center;
+      .mb-bar {
+        margin-bottom: 10px;
       }
-      .search-field {
-        flex: 1;
-        min-width: 220px;
-      }
-      .table-card {
+      .tabs-card {
         padding: 0;
         overflow: hidden;
+        border-radius: 12px;
+      }
+      .tab-content {
+        padding: 12px 14px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .table-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .quick-filter {
+        flex: 1 1 320px;
       }
       .cms-ag-grid {
         width: 100%;
-        height: 520px;
+        min-height: 420px;
         display: block;
       }
     `,
@@ -155,16 +285,32 @@ export class CmsContentListPageComponent implements OnInit {
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
-  readonly contentTypes = CMS_CONTENT_TYPES;
-  readonly workflowStates = CMS_WORKFLOW_STATES;
   readonly gridTheme = GOA_AG_GRID_THEME;
   readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly pageSize = GOA_PAGINATION_PAGE_SIZE;
+  readonly pageSizeSelector = GOA_PAGINATION_SIZE_SELECTOR;
 
-  readonly colDefs: ColDef<Record<string, unknown>>[] = [
+  private readonly gridApis: Partial<Record<'content' | 'businesses' | 'events' | 'marketplace', GridApi>> = {};
+
+  activeTab = 0;
+  busy = false;
+  quickFilters = {
+    content: '',
+    businesses: '',
+    events: '',
+    marketplace: '',
+  };
+
+  contentItems: Record<string, unknown>[] = [];
+  businesses: BusinessProfile[] = [];
+  eventSeries: Record<string, unknown>[] = [];
+  marketplaceListings: MarketplaceListing[] = [];
+
+  readonly contentColDefs: ColDef<Record<string, unknown>>[] = [
     {
       headerName: 'Title & Summary',
+      width: 380,
       minWidth: 280,
-      flex: 1.5,
       valueGetter: (p) => String(p.data?.['title'] ?? ''),
       cellRenderer: (p: { data?: Record<string, unknown> }) => {
         const d = p.data;
@@ -181,7 +327,7 @@ export class CmsContentListPageComponent implements OnInit {
         title.style.textOverflow = 'ellipsis';
         const summary = document.createElement('span');
         summary.textContent = String(d['summary'] ?? 'No summary');
-        summary.style.fontSize = '11px';
+        summary.style.fontSize = '12px';
         summary.style.color = '#64748b';
         summary.style.whiteSpace = 'nowrap';
         summary.style.overflow = 'hidden';
@@ -191,27 +337,27 @@ export class CmsContentListPageComponent implements OnInit {
       },
     },
     {
-      headerName: 'Content Type',
-      width: 165,
+      headerName: 'Type',
+      width: 155,
       valueGetter: (p) => String(p.data?.['contentType'] ?? ''),
       cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
     },
     {
-      headerName: 'Workflow State',
-      width: 165,
+      headerName: 'State',
+      width: 155,
       valueGetter: (p) => String(p.data?.['workflowState'] ?? ''),
       cellRenderer: (p: { value?: string }) =>
         createGridPill(p.value ?? '', p.value === 'published' ? 'ok' : 'warn'),
     },
     {
       headerName: 'Ver',
-      width: 85,
+      width: 80,
       valueGetter: (p) => `v${p.data?.['currentVersion'] ?? 1}`,
     },
     {
       headerName: 'Localities',
+      width: 240,
       minWidth: 180,
-      flex: 1,
       valueGetter: (p) => {
         const locs = p.data?.['localityIds'];
         if (Array.isArray(locs) && locs.length > 0) return locs.join(', ');
@@ -220,23 +366,25 @@ export class CmsContentListPageComponent implements OnInit {
     },
     {
       headerName: 'Actions',
-      width: 460,
-      minWidth: 460,
+      colId: 'actions',
+      width: 390,
+      minWidth: 360,
       sortable: false,
       filter: false,
+      floatingFilter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
         getActions: (item: Record<string, unknown>): AdminGridAction[] => {
           const state = String(item['workflowState'] ?? '');
           const actions: AdminGridAction[] = [
             {
-              label: 'Open in Studio',
+              label: 'Edit',
               routerLink: ['/dashboard/cms/studio', item['id']],
             },
           ];
           if (state === 'draft' || state === 'needs_verification') {
             actions.push({
-              label: 'Submit for Approval',
+              label: 'Submit',
               tone: 'primary',
               disabled: this.busy,
               onClick: () => void this.transition(item, 'pending_approval', false),
@@ -244,7 +392,7 @@ export class CmsContentListPageComponent implements OnInit {
           }
           if (state === 'pending_approval' || state === 'approved' || state === 'draft') {
             actions.push({
-              label: 'Verify & Publish',
+              label: 'Publish',
               tone: 'primary',
               flat: true,
               disabled: this.busy,
@@ -252,6 +400,13 @@ export class CmsContentListPageComponent implements OnInit {
             });
           }
           if (state === 'published') {
+            actions.push({
+              label: 'Push to Feed',
+              tone: 'primary',
+              flat: true,
+              disabled: this.busy,
+              onClick: () => void this.republish(item),
+            });
             actions.push({
               label: 'Archive',
               disabled: this.busy,
@@ -264,26 +419,235 @@ export class CmsContentListPageComponent implements OnInit {
     },
   ];
 
-  filterType = '';
-  filterState = '';
-  search = '';
-  busy = false;
-  items: Record<string, unknown>[] = [];
+  readonly businessColDefs: ColDef<BusinessProfile>[] = [
+    {
+      headerName: 'Business / Place',
+      field: 'name',
+      width: 300,
+      minWidth: 230,
+    },
+    {
+      headerName: 'Category',
+      field: 'category',
+      width: 170,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Locality',
+      width: 210,
+      valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '',
+    },
+    {
+      headerName: 'Rating',
+      width: 130,
+      valueGetter: (p) => (p.data ? formatBusinessRatingText(p.data) ?? '—' : '—'),
+    },
+    {
+      headerName: 'Faves',
+      field: 'recommendationCount',
+      width: 100,
+    },
+    {
+      headerName: 'Verified',
+      field: 'isVerified',
+      width: 120,
+      cellRenderer: (p: { value?: boolean }) =>
+        createGridPill(p.value ? 'Verified' : 'Unverified', p.value ? 'ok' : 'neutral'),
+    },
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 125,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'active' ? 'ok' : p.value === 'suspended' ? 'err' : 'warn'),
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 320,
+      minWidth: 290,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (biz: BusinessProfile): AdminGridAction[] => [
+          {
+            label: biz.status === 'active' ? 'Suspend' : 'Activate',
+            tone: biz.status === 'active' ? 'default' : 'primary',
+            flat: biz.status !== 'active',
+            disabled: this.busy,
+            onClick: () =>
+              void this.updateBusiness(biz, biz.status === 'active' ? 'suspended' : 'active', biz.isVerified),
+          },
+          {
+            label: biz.isVerified ? 'Unverify' : 'Verify',
+            disabled: this.busy,
+            onClick: () => void this.updateBusiness(biz, biz.status, !biz.isVerified),
+          },
+          {
+            label: 'Delete',
+            tone: 'warn',
+            disabled: this.busy,
+            onClick: () => void this.removeBusiness(biz),
+          },
+        ],
+      },
+    },
+  ];
+
+  readonly eventColDefs: ColDef<Record<string, unknown>>[] = [
+    {
+      headerName: 'Event / Festival',
+      width: 320,
+      minWidth: 240,
+      valueGetter: (p) => String(p.data?.['name'] ?? p.data?.['title'] ?? ''),
+    },
+    {
+      headerName: 'Category',
+      width: 165,
+      valueGetter: (p) => String(p.data?.['category'] ?? ''),
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Recurrence',
+      width: 155,
+      valueGetter: (p) => String(p.data?.['recurrencePattern'] ?? ''),
+    },
+    {
+      headerName: 'Month',
+      width: 95,
+      valueGetter: (p) => Number(p.data?.['typicalMonth'] ?? 0) || '—',
+    },
+    {
+      headerName: 'Localities',
+      width: 260,
+      valueGetter: (p) => {
+        const locs = p.data?.['localityIds'];
+        return Array.isArray(locs) ? locs.join(', ') : '';
+      },
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 180,
+      minWidth: 160,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (): AdminGridAction[] => [
+          {
+            label: 'Open Calendar',
+            tone: 'primary',
+            routerLink: ['/dashboard/cms/events'],
+          },
+        ],
+      },
+    },
+  ];
+
+  readonly marketplaceColDefs: ColDef<MarketplaceListing>[] = [
+    {
+      headerName: 'Listing Title',
+      field: 'title',
+      width: 320,
+      minWidth: 240,
+    },
+    {
+      headerName: 'Category',
+      field: 'category',
+      width: 160,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Price',
+      width: 120,
+      valueGetter: (p) => (p.data?.isFree ? 'FREE' : `₹${p.data?.priceInr ?? 0}`),
+    },
+    {
+      headerName: 'Locality',
+      width: 200,
+      valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '',
+    },
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 125,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'active' ? 'ok' : p.value === 'sold' ? 'neutral' : 'warn'),
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 290,
+      minWidth: 260,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (item: MarketplaceListing): AdminGridAction[] => [
+          {
+            label: item.status === 'active' ? 'Mark Sold' : 'Activate',
+            tone: 'primary',
+            disabled: this.busy,
+            onClick: () =>
+              void this.updateListing(item, item.status === 'active' ? 'sold' : 'active'),
+          },
+          {
+            label: 'Delete',
+            tone: 'warn',
+            disabled: this.busy,
+            onClick: () => void this.removeListing(item),
+          },
+        ],
+      },
+    },
+  ];
 
   async ngOnInit(): Promise<void> {
-    await this.load();
+    await this.loadAll();
   }
 
-  async load(): Promise<void> {
-    this.busy = true;
+  onGridReady(key: 'content' | 'businesses' | 'events' | 'marketplace', event: GridReadyEvent): void {
+    this.gridApis[key] = event.api;
+    if (this.quickFilters[key]) {
+      event.api.setGridOption('quickFilterText', this.quickFilters[key]);
+    }
+  }
+
+  onTabChanged(): void {
+    this.cdr.detectChanges();
+  }
+
+  applyQuickFilter(key: 'content' | 'businesses' | 'events' | 'marketplace'): void {
+    this.gridApis[key]?.setGridOption('quickFilterText', this.quickFilters[key]);
+  }
+
+  resetFilter(key: 'content' | 'businesses' | 'events' | 'marketplace'): void {
+    this.quickFilters[key] = '';
+    this.gridApis[key]?.setGridOption('quickFilterText', '');
+    this.gridApis[key]?.setFilterModel(null);
+  }
+
+  async loadAll(silent = false): Promise<void> {
+    if (!silent) this.busy = true;
+    this.cdr.detectChanges();
     try {
-      this.items = await this.cms.fetchContentList({
-        contentType: this.filterType || undefined,
-        workflowState: this.filterState || undefined,
-        search: this.search.trim() || undefined,
-      });
+      const [content, businesses, eventsRes, listings] = await Promise.all([
+        this.cms.fetchContentList().catch(() => [] as Record<string, unknown>[]),
+        this.cms.fetchBusinessesForCms(500).catch(() => [] as BusinessProfile[]),
+        this.cms.fetchEvents().catch(() => ({ series: [] as Record<string, unknown>[], occurrences: [] })),
+        this.cms.fetchMarketplaceListingsForCms(500).catch(() => [] as MarketplaceListing[]),
+      ]);
+      this.contentItems = content;
+      this.businesses = businesses;
+      this.eventSeries = eventsRes.series;
+      this.marketplaceListings = listings;
     } catch (err) {
-      this.snack.open(err instanceof Error ? err.message : 'Failed loading CMS content', 'Close', {
+      this.snack.open(err instanceof Error ? err.message : 'Failed loading content', 'Close', {
         duration: 4000,
       });
     } finally {
@@ -292,22 +656,110 @@ export class CmsContentListPageComponent implements OnInit {
     }
   }
 
-  async transition(
-    item: Record<string, unknown>,
-    targetState: string,
-    verifyNow: boolean
-  ): Promise<void> {
+  async transition(item: Record<string, unknown>, targetState: string, verifyNow: boolean): Promise<void> {
     const id = String(item['id'] ?? '');
     if (!id) return;
     this.busy = true;
     try {
-      await this.cms.transitionContent(id, { targetState, verifyNow });
-      this.snack.open(`Updated to ${targetState}.`, 'OK', { duration: 3000 });
-      await this.load();
+      const res = await this.cms.transitionContent(id, { targetState, verifyNow });
+      const warning = typeof res['syncWarning'] === 'string' ? ` (${res['syncWarning']})` : '';
+      this.snack.open(`Updated to ${targetState}.${warning}`, 'OK', { duration: warning ? 5500 : 3000 });
+      await this.loadAll(true);
     } catch (err) {
-      this.snack.open(err instanceof Error ? err.message : 'Transition failed', 'Close', {
-        duration: 4000,
-      });
+      this.snack.open(err instanceof Error ? err.message : 'Transition failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async republish(item: Record<string, unknown>): Promise<void> {
+    const id = String(item['id'] ?? '');
+    if (!id) return;
+    this.busy = true;
+    try {
+      const res = await this.cms.republishContentToFeed(id);
+      const warning = res.syncWarning ? ` (${res.syncWarning})` : '';
+      this.snack.open(`Pushed to live feeds.${warning}`, 'OK', { duration: warning ? 5500 : 3000 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Republish failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async updateBusiness(
+    biz: BusinessProfile,
+    status: 'pending' | 'active' | 'suspended',
+    isVerified: boolean
+  ): Promise<void> {
+    this.busy = true;
+    try {
+      await this.cms.updateBusinessStatus(biz.id, { status, isVerified });
+      this.snack.open(`Updated ${biz.name}.`, 'OK', { duration: 2500 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async removeBusiness(biz: BusinessProfile): Promise<void> {
+    if (typeof window !== 'undefined' && !window.confirm(`Delete "${biz.name}"?`)) return;
+    this.busy = true;
+    try {
+      await this.cms.deleteBusiness(biz.id);
+      this.snack.open(`Deleted ${biz.name}.`, 'OK', { duration: 2500 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async seedFestivals(): Promise<void> {
+    this.busy = true;
+    try {
+      const res = await this.cms.seedGoaFestivals();
+      this.snack.open(`Seeded ${res.seeded} Goa festivals.`, 'OK', { duration: 3000 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Festival seed failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async updateListing(item: MarketplaceListing, status: 'active' | 'sold'): Promise<void> {
+    this.busy = true;
+    try {
+      await this.cms.updateSeededMarketplaceStatus(item.id, status);
+      this.snack.open(`Updated ${item.title} → ${status}.`, 'OK', { duration: 2500 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async removeListing(item: MarketplaceListing): Promise<void> {
+    if (typeof window !== 'undefined' && !window.confirm(`Delete "${item.title}"?`)) return;
+    this.busy = true;
+    try {
+      await this.cms.deleteSeededMarketplaceListing(item.id);
+      this.snack.open(`Deleted ${item.title}.`, 'OK', { duration: 2500 });
+      await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
     } finally {
       this.busy = false;
       this.cdr.detectChanges();
