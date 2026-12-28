@@ -66,13 +66,33 @@ import {
           <app-youtube-icon [size]="18" />
           Add YouTube Channel
         </button>
-        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
-          <mat-icon>refresh</mat-icon>
-          Refresh
+        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading || refreshing">
+          <span class="btn-inline">
+            @if (refreshing && !syncingAll && !syncingSourceId) {
+              <mat-spinner diameter="16"></mat-spinner>
+              <span>Refreshing...</span>
+            } @else {
+              <mat-icon>refresh</mat-icon>
+              <span>Refresh</span>
+            }
+          </span>
         </button>
-        <button mat-flat-button color="primary" type="button" (click)="syncDueNow()" [disabled]="syncingAll">
-          <mat-icon>sync</mat-icon>
-          {{ syncingAll ? 'Syncing due sources...' : 'Run Scheduled Sync Now' }}
+        <button
+          mat-flat-button
+          color="primary"
+          type="button"
+          (click)="syncDueNow()"
+          [disabled]="syncingAll || syncingSourceId !== null"
+        >
+          <span class="btn-inline">
+            @if (syncingAll) {
+              <mat-spinner diameter="16" class="btn-spinner-light"></mat-spinner>
+              <span>Syncing due sources...</span>
+            } @else {
+              <mat-icon>sync</mat-icon>
+              <span>Run Scheduled Sync Now</span>
+            }
+          </span>
         </button>
       </div>
     </div>
@@ -452,8 +472,27 @@ import {
                   <mat-icon>{{ selectedSource?.id === src.id ? 'close' : 'edit' }}</mat-icon>
                   {{ selectedSource?.id === src.id ? 'Close' : 'Edit' }}
                 </button>
-                <button mat-stroked-button type="button" (click)="syncOne(src)" [disabled]="!src.isActive">
-                  Sync Now
+                <button
+                  mat-stroked-button
+                  type="button"
+                  (click)="syncOne(src)"
+                  [disabled]="
+                    !src.isActive ||
+                    syncingAll ||
+                    syncingSourceId === src.id ||
+                    retryingSourceId === src.id ||
+                    deletingSourceId === src.id
+                  "
+                >
+                  <span class="btn-inline">
+                    @if (syncingSourceId === src.id) {
+                      <mat-spinner diameter="16"></mat-spinner>
+                      <span>Syncing...</span>
+                    } @else {
+                      <mat-icon>sync</mat-icon>
+                      <span>Sync Now</span>
+                    }
+                  </span>
                 </button>
                 @if (!src.isActive || src.discoveryStatus !== 'confirmed' || src.lastError) {
                   <button
@@ -461,10 +500,17 @@ import {
                     color="primary"
                     type="button"
                     (click)="retryValidateSource(src)"
-                    [disabled]="retryingSourceId === src.id"
+                    [disabled]="retryingSourceId === src.id || syncingSourceId === src.id || syncingAll"
                   >
-                    <mat-icon>refresh</mat-icon>
-                    {{ retryingSourceId === src.id ? 'Retrying...' : 'Retry Validation' }}
+                    <span class="btn-inline">
+                      @if (retryingSourceId === src.id) {
+                        <mat-spinner diameter="16"></mat-spinner>
+                        <span>Retrying...</span>
+                      } @else {
+                        <mat-icon>refresh</mat-icon>
+                        <span>Retry Validation</span>
+                      }
+                    </span>
                   </button>
                 }
                 <button mat-stroked-button type="button" (click)="toggleSourceActive(src)">
@@ -769,6 +815,8 @@ import {
       .stack { display: flex; flex-direction: column; gap: 12px; }
       .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .btn-inline { display: inline-flex; align-items: center; gap: 6px; }
+      .btn-spinner-light { --mdc-circular-progress-active-indicator-color: currentColor; }
       .check-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; }
       .flex-1 { flex: 1; min-width: 260px; }
       .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 6px; vertical-align: middle; }
@@ -802,7 +850,9 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   contentTypes: { id: string; label: string; isActive: boolean; isSystem: boolean }[] = [];
 
   loading = false;
+  refreshing = false;
   syncingAll = false;
+  syncingSourceId: string | null = null;
   submittingManual = false;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
@@ -893,7 +943,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     this.sourcesChangedSub = this.newsService.sourcesChanged$.subscribe(() => {
-      void this.loadAll();
+      void this.loadAll({ silent: true });
     });
     await this.loadAll();
   }
@@ -902,11 +952,16 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     this.sourcesChangedSub?.unsubscribe();
   }
 
-  async loadAll(): Promise<void> {
+  async loadAll(options: { silent?: boolean } = {}): Promise<void> {
     if (this.loadInFlight) {
       return this.loadInFlight;
     }
-    this.loading = true;
+    const showFullSpinner = !options.silent && this.sources.length === 0;
+    if (showFullSpinner) {
+      this.loading = true;
+    } else {
+      this.refreshing = true;
+    }
     this.cdr.detectChanges();
     this.loadInFlight = (async () => {
       try {
@@ -936,6 +991,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         });
       } finally {
         this.loading = false;
+        this.refreshing = false;
         this.loadInFlight = null;
         this.cdr.detectChanges();
       }
@@ -1196,7 +1252,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
           'OK',
           { duration: 5500 }
         );
-        await this.loadAll();
+        await this.loadAll({ silent: true });
         return;
       }
       let syncMsg = isYt ? 'YouTube channel connected & verified!' : 'News source connected & verified!';
@@ -1215,7 +1271,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.newOverrideRobotsTxt = false;
       this.newTestPreview = null;
       this.snack.open(syncMsg, 'OK', { duration: 3500 });
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed saving source', 'Close', {
         duration: 4500,
@@ -1287,7 +1343,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.selectedSource = null;
       this.editTestPreview = null;
       this.snack.open(`Updated "${updated.title}"!`, 'OK', { duration: 2500 });
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed updating source', 'Close', {
         duration: 4500,
@@ -1314,7 +1370,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         this.editTestPreview = null;
       }
       this.snack.open(`Deleted source "${src.title}".`, 'OK', { duration: 3000 });
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Failed deleting source', 'Close', {
         duration: 4500,
@@ -1350,6 +1406,9 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   }
 
   async syncOne(src: PublisherSource): Promise<void> {
+    if (this.syncingSourceId || this.syncingAll) return;
+    this.syncingSourceId = src.id;
+    this.cdr.detectChanges();
     try {
       const res = await this.newsService.syncSourceNow(src.id);
       this.snack.open(
@@ -1357,15 +1416,19 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         'OK',
         { duration: 4000 }
       );
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Sync failed', 'Close', {
         duration: 4000,
       });
+    } finally {
+      this.syncingSourceId = null;
+      this.cdr.detectChanges();
     }
   }
 
   async syncDueNow(): Promise<void> {
+    if (this.syncingAll || this.syncingSourceId) return;
     this.syncingAll = true;
     this.cdr.detectChanges();
     try {
@@ -1375,7 +1438,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         'OK',
         { duration: 4000 }
       );
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Bulk sync failed', 'Close', {
         duration: 4000,
@@ -1393,7 +1456,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     }
     try {
       await this.newsService.updateSource(src.id, { isActive: !src.isActive });
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
         duration: 4000,
@@ -1449,7 +1512,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
           { duration: 5000 }
         );
       }
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Retry validation failed', 'Close', {
         duration: 4500,
@@ -1463,7 +1526,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   async toggleAutoSync(src: PublisherSource): Promise<void> {
     try {
       await this.newsService.updateSource(src.id, { autoSyncEnabled: !src.autoSyncEnabled });
-      await this.loadAll();
+      await this.loadAll({ silent: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
         duration: 4000,
