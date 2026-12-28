@@ -18,4 +18,5 @@ export const PLACEHOLDER_COVER_ASSETS: Record<string, ImageSourcePropType> = {
   'placeholders/fave-parks-zoos.jpg': require('../../../assets/placeholders/fave-parks-zoos.jpg'),
   'placeholders/fave-heritage.jpg': require('../../../assets/placeholders/fave-heritage.jpg'),
   'placeholders/fave-museums.jpg': require('../../../assets/placeholders/fave-museums.jpg'),
+  'placeholders/fave-public-services.jpg': require('../../../assets/placeholders/fave-public-services.jpg'),
 };

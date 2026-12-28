@@ -13,8 +13,13 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTabsModule } from '@angular/material/tabs';
 import {
+  BUSINESS_CATEGORIES,
+  MARKETPLACE_CATEGORIES,
   formatBusinessRatingText,
+  getBusinessCategoryLabel,
+  type BusinessCategory,
   type BusinessProfile,
+  type MarketplaceCategory,
   type MarketplaceListing,
 } from '../../shared';
 import {
@@ -223,6 +228,200 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         </mat-tab>
       </mat-tab-group>
     </mat-card>
+
+    <!-- Edit Local Fave Modal -->
+    @if (editingBusiness; as biz) {
+      <div class="drawer-backdrop" (click)="editingBusiness = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Edit Local Fave</h2>
+              <div class="muted"><code>{{ biz.id }}</code></div>
+            </div>
+            <button mat-stroked-button type="button" (click)="editingBusiness = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <div class="form-grid">
+              <label class="field-lbl">
+                <span>Business / Place Name</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.name" maxlength="140" />
+              </label>
+              <label class="field-lbl">
+                <span>Category</span>
+                <select class="ctrl" [(ngModel)]="bizDraft.category">
+                  @for (cat of businessCategories; track cat) {
+                    <option [value]="cat">{{ formatBizCategory(cat) }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field-lbl">
+                <span>Status</span>
+                <select class="ctrl" [(ngModel)]="bizDraft.status">
+                  <option value="active">active</option>
+                  <option value="pending">pending</option>
+                  <option value="suspended">suspended</option>
+                </select>
+              </label>
+              <label class="field-lbl">
+                <span>Service Area</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.serviceAreaText" maxlength="120" />
+              </label>
+              <label class="field-lbl">
+                <span>Address</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.address" maxlength="300" />
+              </label>
+              <label class="field-lbl">
+                <span>Opening Hours</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.openingHours" maxlength="200" />
+              </label>
+              <label class="field-lbl">
+                <span>Contact Phone</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.contactPhone" maxlength="40" />
+              </label>
+              <label class="field-lbl">
+                <span>Website URL</span>
+                <input class="ctrl" [(ngModel)]="bizDraft.websiteUrl" maxlength="400" />
+              </label>
+            </div>
+            <label class="field-lbl">
+              <span>Description</span>
+              <textarea class="ctrl" rows="3" [(ngModel)]="bizDraft.description" maxlength="2000"></textarea>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" [(ngModel)]="bizDraft.isVerified" />
+              <span>Verified badge enabled</span>
+            </label>
+          </div>
+          <div class="drawer-foot">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="savingEdit || !bizDraft.name.trim()"
+              (click)="saveBusinessEdit()"
+            >
+              {{ savingEdit ? 'Saving…' : 'Save Changes' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="editingBusiness = null">Cancel</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Edit Event Modal -->
+    @if (editingEvent; as evt) {
+      <div class="drawer-backdrop" (click)="editingEvent = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Edit Event / Festival</h2>
+              <div class="muted"><code>{{ evt['id'] }}</code></div>
+            </div>
+            <button mat-stroked-button type="button" (click)="editingEvent = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <div class="form-grid">
+              <label class="field-lbl">
+                <span>Event Name</span>
+                <input class="ctrl" [(ngModel)]="eventDraft.name" maxlength="160" />
+              </label>
+              <label class="field-lbl">
+                <span>Category</span>
+                <input class="ctrl" [(ngModel)]="eventDraft.category" />
+              </label>
+              <label class="field-lbl">
+                <span>Recurrence Pattern</span>
+                <input class="ctrl" [(ngModel)]="eventDraft.recurrencePattern" placeholder="annual / one_time / monthly" />
+              </label>
+              <label class="field-lbl">
+                <span>Typical Month (1–12)</span>
+                <input class="ctrl" type="number" min="1" max="12" [(ngModel)]="eventDraft.typicalMonth" />
+              </label>
+            </div>
+            <label class="field-lbl">
+              <span>Description</span>
+              <textarea class="ctrl" rows="4" [(ngModel)]="eventDraft.description" maxlength="2500"></textarea>
+            </label>
+          </div>
+          <div class="drawer-foot">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="savingEdit || !eventDraft.name.trim()"
+              (click)="saveEventEdit()"
+            >
+              {{ savingEdit ? 'Saving…' : 'Save Changes' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="editingEvent = null">Cancel</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Edit Marketplace Listing Modal -->
+    @if (editingListing; as item) {
+      <div class="drawer-backdrop" (click)="editingListing = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Edit Marketplace Listing</h2>
+              <div class="muted"><code>{{ item.id }}</code></div>
+            </div>
+            <button mat-stroked-button type="button" (click)="editingListing = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <div class="form-grid">
+              <label class="field-lbl">
+                <span>Listing Title</span>
+                <input class="ctrl" [(ngModel)]="listingDraft.title" maxlength="140" />
+              </label>
+              <label class="field-lbl">
+                <span>Category</span>
+                <select class="ctrl" [(ngModel)]="listingDraft.category">
+                  @for (cat of marketplaceCategories; track cat) {
+                    <option [value]="cat">{{ cat }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field-lbl">
+                <span>Status</span>
+                <select class="ctrl" [(ngModel)]="listingDraft.status">
+                  <option value="active">active</option>
+                  <option value="reserved">reserved</option>
+                  <option value="sold">sold</option>
+                  <option value="removed">removed</option>
+                </select>
+              </label>
+              <label class="field-lbl">
+                <span>Price (INR ₹)</span>
+                <input class="ctrl" type="number" min="0" [disabled]="listingDraft.isFree" [(ngModel)]="listingDraft.priceInr" />
+              </label>
+            </div>
+            <label class="chk-row">
+              <input type="checkbox" [(ngModel)]="listingDraft.isFree" />
+              <span>Free item (₹0)</span>
+            </label>
+            <label class="field-lbl">
+              <span>Description</span>
+              <textarea class="ctrl" rows="3" [(ngModel)]="listingDraft.description" maxlength="2000"></textarea>
+            </label>
+          </div>
+          <div class="drawer-foot">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="savingEdit || !listingDraft.title.trim()"
+              (click)="saveListingEdit()"
+            >
+              {{ savingEdit ? 'Saving…' : 'Save Changes' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="editingListing = null">Cancel</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
@@ -243,6 +442,93 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         margin: 0;
         font-size: 23px;
         font-weight: 700;
+      }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 950;
+        background: rgba(15, 23, 42, 0.48);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: min(680px, 100%);
+        max-height: 90vh;
+        background: #ffffff;
+        border-radius: 14px;
+        box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 16px 22px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-head h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+      .drawer-body {
+        padding: 18px 22px;
+        overflow-y: auto;
+      }
+      .drawer-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        padding: 14px 22px;
+        border-top: 1px solid #e2e8f0;
+        background: #f8fafc;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+      .field-lbl {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #334155;
+      }
+      .ctrl {
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 13.5px;
+        color: #0f172a;
+        background: #ffffff;
+        font-family: inherit;
+      }
+      .ctrl:focus {
+        outline: none;
+        border-color: #16834a;
+      }
+      .chk-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: #1e293b;
+        cursor: pointer;
+      }
+      .muted {
+        font-size: 12px;
+        color: #64748b;
       }
       .muted {
         color: #64748b;
@@ -517,14 +803,20 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 370,
-      minWidth: 340,
+      width: 440,
+      minWidth: 400,
       sortable: false,
       filter: false,
       floatingFilter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
         getActions: (biz: BusinessProfile): AdminGridAction[] => [
+          {
+            label: 'Edit',
+            tone: 'primary',
+            disabled: this.busy,
+            onClick: () => this.openBusinessEdit(biz),
+          },
           {
             label: biz.status === 'active' ? 'Suspend' : 'Activate',
             tone: biz.status === 'active' ? 'default' : 'primary',
@@ -585,17 +877,21 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 200,
-      minWidth: 180,
+      width: 260,
+      minWidth: 230,
       sortable: false,
       filter: false,
       floatingFilter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
-        getActions: (): AdminGridAction[] => [
+        getActions: (evt: Record<string, unknown>): AdminGridAction[] => [
+          {
+            label: 'Edit',
+            tone: 'primary',
+            onClick: () => this.openEventEdit(evt),
+          },
           {
             label: 'Open Calendar',
-            tone: 'primary',
             routerLink: ['/dashboard/cms/events'],
           },
         ],
@@ -636,8 +932,8 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 290,
-      minWidth: 260,
+      width: 360,
+      minWidth: 330,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -645,8 +941,13 @@ export class CmsContentListPageComponent implements OnInit {
       cellRendererParams: {
         getActions: (item: MarketplaceListing): AdminGridAction[] => [
           {
-            label: item.status === 'active' ? 'Mark Sold' : 'Activate',
+            label: 'Edit',
             tone: 'primary',
+            disabled: this.busy,
+            onClick: () => this.openListingEdit(item),
+          },
+          {
+            label: item.status === 'active' ? 'Mark Sold' : 'Activate',
             disabled: this.busy,
             onClick: () =>
               void this.updateListing(item, item.status === 'active' ? 'sold' : 'active'),
@@ -759,6 +1060,187 @@ export class CmsContentListPageComponent implements OnInit {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
     } finally {
       this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  readonly businessCategories = BUSINESS_CATEGORIES;
+  readonly marketplaceCategories = MARKETPLACE_CATEGORIES;
+  savingEdit = false;
+
+  editingBusiness: BusinessProfile | null = null;
+  bizDraft = {
+    name: '',
+    category: 'restaurants' as BusinessCategory,
+    description: '',
+    address: '',
+    serviceAreaText: '',
+    openingHours: '',
+    contactPhone: '',
+    websiteUrl: '',
+    status: 'active' as 'pending' | 'active' | 'suspended',
+    isVerified: false,
+  };
+
+  editingEvent: Record<string, unknown> | null = null;
+  eventDraft = {
+    name: '',
+    category: '',
+    description: '',
+    recurrencePattern: '',
+    typicalMonth: null as number | null,
+  };
+
+  editingListing: MarketplaceListing | null = null;
+  listingDraft = {
+    title: '',
+    category: 'furniture' as MarketplaceCategory,
+    description: '',
+    priceInr: 0,
+    isFree: false,
+    status: 'active' as 'active' | 'reserved' | 'sold' | 'removed',
+  };
+
+  formatBizCategory(cat: BusinessCategory): string {
+    return getBusinessCategoryLabel(cat);
+  }
+
+  openBusinessEdit(biz: BusinessProfile): void {
+    this.editingBusiness = biz;
+    this.bizDraft = {
+      name: biz.name || '',
+      category: biz.category,
+      description: biz.description || '',
+      address: biz.address || '',
+      serviceAreaText: biz.serviceAreaText || '',
+      openingHours: biz.openingHours || '',
+      contactPhone: biz.contactPhone || '',
+      websiteUrl: biz.websiteUrl || '',
+      status: biz.status,
+      isVerified: Boolean(biz.isVerified),
+    };
+  }
+
+  async saveBusinessEdit(): Promise<void> {
+    const biz = this.editingBusiness;
+    if (!biz || this.savingEdit || !this.bizDraft.name.trim()) return;
+    this.savingEdit = true;
+    try {
+      await this.cms.updateBusinessDetails(biz.id, {
+        ...this.bizDraft,
+        address: this.bizDraft.address || null,
+        openingHours: this.bizDraft.openingHours || null,
+        contactPhone: this.bizDraft.contactPhone || null,
+        websiteUrl: this.bizDraft.websiteUrl || null,
+      });
+      this.businesses = this.businesses.map((b) =>
+        b.id === biz.id
+          ? {
+              ...b,
+              name: this.bizDraft.name.trim(),
+              category: this.bizDraft.category,
+              description: this.bizDraft.description.trim(),
+              address: this.bizDraft.address.trim() || null,
+              serviceAreaText: this.bizDraft.serviceAreaText.trim(),
+              openingHours: this.bizDraft.openingHours.trim() || null,
+              contactPhone: this.bizDraft.contactPhone.trim() || null,
+              websiteUrl: this.bizDraft.websiteUrl.trim() || null,
+              status: this.bizDraft.status,
+              isVerified: this.bizDraft.isVerified,
+              updatedAt: Date.now(),
+            }
+          : b
+      );
+      this.editingBusiness = null;
+      this.snack.open(`Updated ${this.bizDraft.name.trim()}.`, 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
+    } finally {
+      this.savingEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  openEventEdit(evt: Record<string, unknown>): void {
+    this.editingEvent = evt;
+    this.eventDraft = {
+      name: String(evt['name'] ?? evt['title'] ?? ''),
+      category: String(evt['category'] ?? ''),
+      description: String(evt['description'] ?? ''),
+      recurrencePattern: String(evt['recurrencePattern'] ?? ''),
+      typicalMonth: Number(evt['typicalMonth']) || null,
+    };
+  }
+
+  async saveEventEdit(): Promise<void> {
+    const evt = this.editingEvent;
+    const id = String(evt?.['id'] ?? '');
+    if (!evt || !id || this.savingEdit || !this.eventDraft.name.trim()) return;
+    this.savingEdit = true;
+    try {
+      await this.cms.updateCmsEventDetails(id, this.eventDraft);
+      this.eventSeries = this.eventSeries.map((item) =>
+        String(item['id'] ?? '') === id
+          ? {
+              ...item,
+              name: this.eventDraft.name.trim(),
+              title: this.eventDraft.name.trim(),
+              category: this.eventDraft.category.trim(),
+              description: this.eventDraft.description.trim(),
+              recurrencePattern: this.eventDraft.recurrencePattern.trim(),
+              typicalMonth: this.eventDraft.typicalMonth,
+              updatedAt: Date.now(),
+            }
+          : item
+      );
+      this.editingEvent = null;
+      this.snack.open(`Updated ${this.eventDraft.name.trim()}.`, 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
+    } finally {
+      this.savingEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  openListingEdit(item: MarketplaceListing): void {
+    this.editingListing = item;
+    this.listingDraft = {
+      title: item.title || '',
+      category: item.category,
+      description: item.description || '',
+      priceInr: item.priceInr ?? 0,
+      isFree: Boolean(item.isFree),
+      status: item.status as 'active' | 'reserved' | 'sold' | 'removed',
+    };
+  }
+
+  async saveListingEdit(): Promise<void> {
+    const item = this.editingListing;
+    if (!item || this.savingEdit || !this.listingDraft.title.trim()) return;
+    this.savingEdit = true;
+    try {
+      await this.cms.updateSeededMarketplaceDetails(item.id, this.listingDraft);
+      this.marketplaceListings = this.marketplaceListings.map((l) =>
+        l.id === item.id
+          ? {
+              ...l,
+              title: this.listingDraft.title.trim(),
+              category: this.listingDraft.category,
+              description: this.listingDraft.description.trim(),
+              priceInr: this.listingDraft.isFree ? 0 : Math.max(0, Math.round(this.listingDraft.priceInr)),
+              isFree: this.listingDraft.isFree,
+              status: this.listingDraft.status,
+              updatedAt: Date.now(),
+            }
+          : l
+      );
+      this.editingListing = null;
+      this.snack.open(`Updated ${this.listingDraft.title.trim()}.`, 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
+    } finally {
+      this.savingEdit = false;
       this.cdr.detectChanges();
     }
   }

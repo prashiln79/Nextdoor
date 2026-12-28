@@ -105,6 +105,7 @@ const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
   parks_zoos: Trees,
   heritage_landmarks: Landmark,
   museums_culture: Palette,
+  public_services: ShieldCheck,
 };
 
 export function BusinessDetailScreen(): React.JSX.Element {
