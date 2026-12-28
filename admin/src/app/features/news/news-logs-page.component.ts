@@ -20,6 +20,7 @@ import type {
 } from '../../shared';
 import {
   GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
 } from '../../shared/components/admin-ag-grid';
@@ -127,8 +128,8 @@ import { formatTimestampSafe } from './news-ui-helpers';
               [columnDefs]="logColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25, 50]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="50"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -145,8 +146,8 @@ import { formatTimestampSafe } from './news-ui-helpers';
               [columnDefs]="jobColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25, 50]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="48"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -163,8 +164,8 @@ import { formatTimestampSafe } from './news-ui-helpers';
               [columnDefs]="auditColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25, 50]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="50"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -229,7 +230,9 @@ export class NewsLogsPageComponent implements OnInit {
     {
       headerName: 'Started At',
       field: 'startedAt',
-      width: 175,
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     {
@@ -273,7 +276,9 @@ export class NewsLogsPageComponent implements OnInit {
     {
       headerName: 'Started At',
       field: 'startedAt',
-      width: 175,
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     { headerName: 'Job ID', field: 'id', minWidth: 195, flex: 1 },
@@ -304,7 +309,9 @@ export class NewsLogsPageComponent implements OnInit {
     {
       headerName: 'Time',
       field: 'createdAt',
-      width: 175,
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     {

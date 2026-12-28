@@ -17,6 +17,7 @@ import { MatStepperModule } from '@angular/material/stepper';
 import {
   AdminActionButtonsCellComponent,
   GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
   type AdminGridAction,
@@ -928,11 +929,11 @@ import {
           [rowData]="filteredPublishers"
           [columnDefs]="publisherColDefs"
           [defaultColDef]="defaultColDef"
-          [rowHeight]="76"
-          [headerHeight]="44"
+          [rowHeight]="84"
+          [headerHeight]="48"
           [pagination]="true"
-          [paginationPageSize]="15"
-          [paginationPageSizeSelector]="[5, 10, 15, 25, 50]"
+          [paginationPageSize]="100"
+          [paginationPageSizeSelector]="[25, 50, 100, 250]"
           [getRowId]="getPublisherRowId"
           (gridReady)="onGridReady($event)"
         ></ag-grid-angular>
@@ -1434,7 +1435,9 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     {
       colId: 'lastSync',
       headerName: 'Last Sync',
-      width: 195,
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueGetter: (params) => params.data?.lastSuccessfulSyncAt ?? 0,
       valueFormatter: (params) => this.formatTime(params.value ? Number(params.value) : null),
     },
@@ -1471,8 +1474,8 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     {
       colId: 'actions',
       headerName: 'Actions',
-      width: 530,
-      minWidth: 530,
+      width: 580,
+      minWidth: 580,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
