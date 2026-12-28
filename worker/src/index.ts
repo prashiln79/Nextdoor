@@ -7,6 +7,7 @@ import {
 } from './lib/firebaseAuth';
 import { handleCmsFoundationRoutes, runScheduledCommunityPostPublication } from './lib/cmsRoutes';
 import {
+  FirestoreQuotaError,
   fetchMediaMetadataRecord,
   listMediaRecordsByField,
   markMediaDeletedInFirestore,
@@ -31,7 +32,12 @@ import {
   type NotificationQueueJobPayload,
 } from './lib/notifications';
 import { ExecutionBudgetTracker, acquireCronExecutionLock } from './lib/freeTierGuard';
-import { expireStaleAlertsAndNews, runScheduledNewsSyncCycle } from './lib/newsEngine';
+import { FirestoreRequestSession } from './lib/firestoreSession';
+import {
+  SyncConflictError,
+  expireStaleAlertsAndNews,
+  runScheduledNewsSyncCycle,
+} from './lib/newsEngine';
 import { createR2PresignedUrl } from './lib/r2SigV4';
 import type {
   QueueMessageBatch,
@@ -619,6 +625,36 @@ export async function handleWorkerRequest(
     if (err instanceof AuthError || err instanceof PolicyError) {
       return jsonResponse(err.status, { error: err.message }, corsHeaders);
     }
+    if (err instanceof SyncConflictError) {
+      return jsonResponse(
+        409,
+        { error: err.message, code: err.code, sourceId: err.sourceId },
+        corsHeaders
+      );
+    }
+    if (err instanceof FirestoreQuotaError) {
+      console.error(
+        JSON.stringify({
+          event: 'firestore_quota_429',
+          path: normalizedPathname,
+          isDailyQuotaExceeded: err.isDailyQuotaExceeded,
+          retryAfterSeconds: err.retryAfterSeconds,
+          message: err.message,
+        })
+      );
+      return jsonResponse(
+        429,
+        {
+          error: err.isDailyQuotaExceeded
+            ? 'Firestore daily free-tier read/write quota is exhausted. Please retry after quota resets or reduce repeated syncs.'
+            : 'Firestore is temporarily rate-limiting requests. Please retry shortly.',
+          code: err.isDailyQuotaExceeded ? 'FIRESTORE_DAILY_QUOTA_EXCEEDED' : 'FIRESTORE_RATE_LIMITED',
+          retryAfterSeconds: err.retryAfterSeconds,
+        },
+        corsHeaders,
+        { 'Retry-After': String(err.retryAfterSeconds) }
+      );
+    }
     const msg = err instanceof Error ? err.message : 'Internal worker error.';
     return jsonResponse(500, { error: msg }, corsHeaders);
   }
@@ -658,6 +694,9 @@ export default {
       return;
     }
 
+    const cronSession = new FirestoreRequestSession(env.FIREBASE_SERVICE_ACCOUNT_JSON, {
+      requestId: `cron_${controller.scheduledTime}`,
+    });
     const tasks: Promise<void>[] = [];
     tasks.push(runScheduledNewsSyncCycle({
       saJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
@@ -666,6 +705,8 @@ export default {
       userAgent: env.NEWS_BOT_USER_AGENT,
       maxSources: boundedConfig(env.CRON_MAX_SOURCES, 3, 1, 5),
       maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 15),
+      kv: env.RATE_LIMIT_KV,
+      requestId: cronSession.metrics.requestId,
     }).then((res) => {
       console.log(JSON.stringify({
         event: 'news_cron_completed',
@@ -693,7 +734,9 @@ export default {
       console.error(JSON.stringify({ event: 'community_post_schedule_failed', cron: controller.cron, error: err instanceof Error ? err.message : String(err) }));
     }));
     tasks.push(expireStaleAlertsAndNews(
-      env.FIREBASE_SERVICE_ACCOUNT_JSON
+      env.FIREBASE_SERVICE_ACCOUNT_JSON,
+      Date.now(),
+      cronSession
     ).then((result) => {
       console.log(JSON.stringify({
         event: 'expiry_cleanup_completed',

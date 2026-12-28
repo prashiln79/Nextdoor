@@ -345,10 +345,81 @@ export interface FirestoreBatchSetDocument {
   data: object;
 }
 
+export type FirestoreQueryOp =
+  | 'EQUAL'
+  | 'LESS_THAN'
+  | 'LESS_THAN_OR_EQUAL'
+  | 'GREATER_THAN'
+  | 'GREATER_THAN_OR_EQUAL';
+
+export interface FirestoreRequestHooks {
+  on429?: () => void;
+}
+
+export class FirestoreQuotaError extends Error {
+  readonly status = 429;
+  constructor(
+    message: string,
+    public readonly isDailyQuotaExceeded: boolean,
+    public readonly retryAfterSeconds = isDailyQuotaExceeded ? 3600 : 30
+  ) {
+    super(message);
+    this.name = 'FirestoreQuotaError';
+  }
+}
+
+function isDailyQuotaText(errText: string): boolean {
+  return /quota exceeded|daily limit|free tier quota|resource_exhausted/i.test(errText) &&
+    !/too many requests|rate limit/i.test(errText);
+}
+
+async function sleepJitteredMs(baseMs: number): Promise<void> {
+  const jitter = Math.floor(Math.random() * 140);
+  await new Promise((resolve) => setTimeout(resolve, baseMs + jitter));
+}
+
+async function fetchWithFirestoreRetry(
+  url: string,
+  init: RequestInit,
+  label: string,
+  hooks?: FirestoreRequestHooks
+): Promise<Response> {
+  const maxRetries = 2;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const res = await fetch(url, init);
+    if (res.status !== 429 && res.status !== 503) {
+      return res;
+    }
+
+    const errText = await res.text();
+    if (res.status === 429) {
+      hooks?.on429?.();
+      const daily = isDailyQuotaText(errText);
+      if (daily || attempt >= maxRetries) {
+        throw new FirestoreQuotaError(
+          `Firestore ${label} failed (429): ${errText}`,
+          daily,
+          daily ? 3600 : 15
+        );
+      }
+      await sleepJitteredMs(220 * 2 ** attempt);
+      continue;
+    }
+
+    // HTTP 503 transient service unavailable
+    if (attempt >= maxRetries) {
+      return new Response(errText, { status: 503, statusText: res.statusText });
+    }
+    await sleepJitteredMs(220 * 2 ** attempt);
+  }
+  throw new FirestoreQuotaError(`Firestore ${label} exhausted transient retries (429).`, false, 15);
+}
+
 /** Commits a small set of full-document writes atomically in one Firestore request. */
 export async function firestoreBatchSetDocs(
   serviceAccountJson: string,
-  documents: readonly FirestoreBatchSetDocument[]
+  documents: readonly FirestoreBatchSetDocument[],
+  hooks?: FirestoreRequestHooks
 ): Promise<void> {
   if (documents.length === 0) return;
   if (documents.length > 20) throw new Error('Firestore batch is limited to 20 documents.');
@@ -364,14 +435,19 @@ export async function firestoreBatchSetDocs(
       },
     };
   });
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes }),
     },
-    body: JSON.stringify({ writes }),
-  });
+    'batch write',
+    hooks
+  );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore batch write failed (${res.status}): ${errText}`);
@@ -380,7 +456,8 @@ export async function firestoreBatchSetDocs(
 
 export async function firestoreBatchDeleteDocs(
   serviceAccountJson: string,
-  documents: readonly { collectionPath: string; docId: string }[]
+  documents: readonly { collectionPath: string; docId: string }[],
+  hooks?: FirestoreRequestHooks
 ): Promise<void> {
   if (documents.length === 0) return;
   if (documents.length > 20) throw new Error('Firestore batch is limited to 20 documents.');
@@ -390,14 +467,19 @@ export async function firestoreBatchDeleteDocs(
   const writes = documents.map(({ collectionPath, docId }) => ({
     delete: `projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`,
   }));
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes }),
     },
-    body: JSON.stringify({ writes }),
-  });
+    'batch delete',
+    hooks
+  );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore batch delete failed (${res.status}): ${errText}`);
@@ -407,13 +489,19 @@ export async function firestoreBatchDeleteDocs(
 export async function firestoreGetDoc<T>(
   serviceAccountJson: string,
   collectionPath: string,
-  docId: string
+  docId: string,
+  hooks?: FirestoreRequestHooks
 ): Promise<T | null> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    `GET ${collectionPath}/${docId}`,
+    hooks
+  );
   if (res.status === 404) return null;
   if (!res.ok) {
     const errText = await res.text();
@@ -426,51 +514,73 @@ export async function firestoreGetDoc<T>(
 export async function firestoreBatchGetDocs<T>(
   serviceAccountJson: string,
   collectionPath: string,
-  docIds: string[]
+  docIds: readonly string[],
+  hooks?: FirestoreRequestHooks
 ): Promise<Array<T | null>> {
   if (!docIds.length) return [];
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:batchGet`;
-  const names = docIds.slice(0, 10).map((id) =>
-    `projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(id)}`
-  );
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ documents: names }),
-  });
-  if (!res.ok) {
-    const error = await res.text();
-    throw new Error(`Firestore batch get ${collectionPath} failed (${res.status}): ${error}`);
-  }
-  const results = (await res.json()) as Array<{ found?: { name?: string; fields?: Record<string, FirestoreRestValue> } }>;
+  const uniqueIds = Array.from(new Set(docIds.filter(Boolean)));
   const byId = new Map<string, T>();
-  for (const result of results) {
-    if (!result.found?.name || !result.found.fields) continue;
-    const foundId = decodeURIComponent(result.found.name.split('/').at(-1) ?? '');
-    byId.set(foundId, fromFirestoreFields<T>(result.found.fields));
+
+  // Firestore :batchGet accepts up to 100 document paths per request.
+  for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+    const chunk = uniqueIds.slice(offset, offset + 100);
+    const names = chunk.map(
+      (id) =>
+        `projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(id)}`
+    );
+    const res = await fetchWithFirestoreRetry(
+      url,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documents: names }),
+      },
+      `batchGet ${collectionPath}`,
+      hooks
+    );
+    if (!res.ok) {
+      const error = await res.text();
+      throw new Error(`Firestore batch get ${collectionPath} failed (${res.status}): ${error}`);
+    }
+    const results = (await res.json()) as Array<{
+      found?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+    }>;
+    for (const result of results) {
+      if (!result.found?.name || !result.found.fields) continue;
+      const foundId = decodeURIComponent(result.found.name.split('/').at(-1) ?? '');
+      byId.set(foundId, fromFirestoreFields<T>(result.found.fields));
+    }
   }
-  return docIds.slice(0, 10).map((id) => byId.get(id) ?? null);
+
+  return docIds.map((id) => byId.get(id) ?? null);
 }
 
 export async function firestoreSetDoc(
   serviceAccountJson: string,
   collectionPath: string,
   docId: string,
-  data: object
+  data: object,
+  hooks?: FirestoreRequestHooks
 ): Promise<void> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: encodeFieldsObject(data as Record<string, unknown>),
+      }),
     },
-    body: JSON.stringify({
-      fields: encodeFieldsObject(data as Record<string, unknown>),
-    }),
-  });
+    `SET ${collectionPath}/${docId}`,
+    hooks
+  );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore SET ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
@@ -485,11 +595,15 @@ export async function firestoreCreateDocIfAbsent(
 ): Promise<boolean> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?documentId=${encodeURIComponent(docId)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: encodeFieldsObject(data as Record<string, unknown>) }),
-  });
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: encodeFieldsObject(data as Record<string, unknown>) }),
+    },
+    `CREATE ${collectionPath}/${docId}`
+  );
   if (res.ok) return true;
   const error = await res.text();
   if (res.status === 409 || error.includes('ALREADY_EXISTS')) return false;
@@ -499,11 +613,17 @@ export async function firestoreCreateDocIfAbsent(
 export async function firestoreDeleteDoc(
   serviceAccountJson: string,
   collectionPath: string,
-  docId: string
+  docId: string,
+  hooks?: FirestoreRequestHooks
 ): Promise<void> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}`;
-  const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } });
+  const res = await fetchWithFirestoreRetry(
+    url,
+    { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } },
+    `DELETE ${collectionPath}/${docId}`,
+    hooks
+  );
   if (!res.ok && res.status !== 404) {
     const error = await res.text();
     throw new Error(`Firestore DELETE ${collectionPath}/${docId} failed (${res.status}): ${error}`);
@@ -514,7 +634,8 @@ export async function firestorePatchDoc(
   serviceAccountJson: string,
   collectionPath: string,
   docId: string,
-  partial: Record<string, unknown>
+  partial: Record<string, unknown>,
+  hooks?: FirestoreRequestHooks
 ): Promise<void> {
   const cleanKeys = Object.keys(partial).filter((k) => partial[k] !== undefined);
   if (cleanKeys.length === 0) return;
@@ -524,16 +645,21 @@ export async function firestorePatchDoc(
     .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
     .join('&');
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}/${encodeURIComponent(docId)}?${maskParams}`;
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: encodeFieldsObject(partial),
+      }),
     },
-    body: JSON.stringify({
-      fields: encodeFieldsObject(partial),
-    }),
-  });
+    `PATCH ${collectionPath}/${docId}`,
+    hooks
+  );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore PATCH ${collectionPath}/${docId} failed (${res.status}): ${errText}`);
@@ -543,13 +669,19 @@ export async function firestorePatchDoc(
 export async function firestoreListCollection<T>(
   serviceAccountJson: string,
   collectionPath: string,
-  limitCount = 150
+  limitCount = 150,
+  hooks?: FirestoreRequestHooks
 ): Promise<T[]> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?pageSize=${Math.min(Math.max(1, limitCount), 300)}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    `LIST ${collectionPath}`,
+    hooks
+  );
   if (!res.ok) {
     if (res.status === 404) return [];
     const errText = await res.text();
@@ -561,35 +693,42 @@ export async function firestoreListCollection<T>(
   return (json.documents ?? []).map((d) => fromFirestoreFields<T>(d.fields));
 }
 
-export async function firestoreQueryByField<T>(
+export async function firestoreQueryFieldOp<T>(
   serviceAccountJson: string,
   collectionId: string,
   fieldPath: string,
+  op: FirestoreQueryOp,
   value: unknown,
-  limitCount = 100
+  limitCount = 100,
+  hooks?: FirestoreRequestHooks
 ): Promise<T[]> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data:runQuery`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath },
-            op: 'EQUAL',
-            value: toFirestoreValue(value),
-          },
-        },
-        limit: limitCount,
+  const res = await fetchWithFirestoreRetry(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
       },
-    }),
-  });
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath },
+              op,
+              value: toFirestoreValue(value),
+            },
+          },
+          limit: limitCount,
+        },
+      }),
+    },
+    `QUERY ${collectionId}`,
+    hooks
+  );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore QUERY ${collectionId} failed (${res.status}): ${errText}`);
@@ -600,6 +739,25 @@ export async function firestoreQueryByField<T>(
   return rows
     .filter((r) => Boolean(r.document?.fields))
     .map((r) => fromFirestoreFields<T>(r.document!.fields));
+}
+
+export async function firestoreQueryByField<T>(
+  serviceAccountJson: string,
+  collectionId: string,
+  fieldPath: string,
+  value: unknown,
+  limitCount = 100,
+  hooks?: FirestoreRequestHooks
+): Promise<T[]> {
+  return firestoreQueryFieldOp<T>(
+    serviceAccountJson,
+    collectionId,
+    fieldPath,
+    'EQUAL',
+    value,
+    limitCount,
+    hooks
+  );
 }
 
 export async function firestoreQueryScheduledPosts<T>(

@@ -39,6 +39,7 @@ import {
   paginateArray,
 } from './freeTierGuard';
 import { assertSafeExternalUrl } from './urlSecurity';
+import { invalidateLocationAliasesCache } from './newsEngine';
 import {
   buildMobileAlertProjection,
   buildMobileNewsProjection,
@@ -465,6 +466,7 @@ export async function handleCmsFoundationRoutes(params: {
       createdAt: now,
     };
     await firestoreSetDoc(saJson, 'cmsLocationAliases', id, record);
+    await invalidateLocationAliasesCache(env.RATE_LIMIT_KV);
     await writeCmsAuditLog({
       saJson,
       actorUid: user.uid,

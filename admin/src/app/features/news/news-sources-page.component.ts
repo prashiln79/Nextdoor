@@ -98,7 +98,7 @@ import {
           <mat-icon>{{ manualOpen ? 'close' : 'article' }}</mat-icon>
           {{ manualOpen ? 'Close URL Import' : 'Import Article URL' }}
         </button>
-        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading || refreshing">
+        <button mat-stroked-button type="button" (click)="loadAll({ forceRefresh: true })" [disabled]="loading || refreshing">
           <span class="btn-inline">
             @if (refreshing && !syncingAll && !syncingSourceId) {
               <mat-spinner diameter="16"></mat-spinner>
@@ -221,12 +221,23 @@ import {
           </mat-form-field>
 
           <mat-form-field appearance="outline">
+            <mat-label>Sync Mode</mat-label>
+            <mat-select [(ngModel)]="newAutoSyncEnabled">
+              <mat-option [value]="true">Automatic (Scheduled Cron)</mat-option>
+              <mat-option [value]="false">Manual Only (Click Sync Now)</mat-option>
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
             <mat-label>Sync Frequency (Days)</mat-label>
-            <mat-select [(ngModel)]="newSyncMinutes">
+            <mat-select [(ngModel)]="newSyncMinutes" [disabled]="!newAutoSyncEnabled">
               @for (opt of syncFrequencyOptions; track opt.minutes) {
                 <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
               }
             </mat-select>
+            @if (!newAutoSyncEnabled) {
+              <mat-hint>Manual only — skipped by cron; sync via Sync Now</mat-hint>
+            }
           </mat-form-field>
 
           @if (newSourceType === 'api') {
@@ -572,8 +583,22 @@ import {
               </mat-form-field>
 
               <mat-form-field appearance="outline">
+                <mat-label>Sync Mode</mat-label>
+                <mat-select
+                  [(ngModel)]="editAutoSyncEnabled"
+                  [disabled]="!isEditNewsOnlySource()"
+                >
+                  <mat-option [value]="true">Automatic (Scheduled Cron)</mat-option>
+                  <mat-option [value]="false">Manual Only (Click Sync Now)</mat-option>
+                </mat-select>
+                @if (!isEditNewsOnlySource()) {
+                  <mat-hint>Cron sync applies only to news, video, or alert feeds</mat-hint>
+                }
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
                 <mat-label>Sync Frequency (Days)</mat-label>
-                <mat-select [(ngModel)]="editSyncMinutes">
+                <mat-select [(ngModel)]="editSyncMinutes" [disabled]="!editAutoSyncEnabled || !isEditNewsOnlySource()">
                   @if (!hasPresetFrequency(editSyncMinutes)) {
                     <mat-option [value]="editSyncMinutes">
                       Every {{ formatSyncFrequency(editSyncMinutes) }}
@@ -583,6 +608,9 @@ import {
                     <mat-option [value]="opt.minutes">{{ opt.label }}</mat-option>
                   }
                 </mat-select>
+                @if (!editAutoSyncEnabled) {
+                  <mat-hint>Manual only — runs when you click Sync Now</mat-hint>
+                }
               </mat-form-field>
 
               <mat-form-field appearance="outline" class="span-2">
@@ -652,12 +680,6 @@ import {
 
             <div class="check-row">
               <mat-checkbox [(ngModel)]="editIsActive">Source Active</mat-checkbox>
-              <mat-checkbox
-                [(ngModel)]="editAutoSyncEnabled"
-                [disabled]="!isEditNewsOnlySource()"
-              >
-                Enable Automated Cron Sync
-              </mat-checkbox>
               <mat-checkbox [(ngModel)]="editOverrideRobotsTxt">
                 Override disallowed robots.txt rule
               </mat-checkbox>
@@ -924,6 +946,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   newContentType = 'news';
   newFeedUrl = '';
   newSyncMinutes = 1440;
+  newAutoSyncEnabled = true;
   newOverrideRobotsTxt = false;
   apiItemsPath = '';
   apiTitleField = 'title';
@@ -1154,11 +1177,13 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     {
       colId: 'schedule',
       headerName: 'Schedule & Cron',
-      width: 185,
+      width: 195,
       valueGetter: (params) => {
         const s = params.data;
         if (!s) return '';
-        return `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)} · ${s.autoSyncEnabled ? 'Cron ON' : 'Cron OFF'}`;
+        return s.autoSyncEnabled
+          ? `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)} · Auto Cron ON`
+          : 'Manual Only (Sync Now)';
       },
       cellRenderer: (params: { data?: PublisherSource }) => {
         const s = params.data;
@@ -1171,10 +1196,15 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         const freq = document.createElement('div');
         freq.style.fontSize = '13px';
         freq.style.fontWeight = '600';
-        freq.textContent = `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)}`;
+        freq.textContent = s.autoSyncEnabled
+          ? `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)}`
+          : 'Manual Only';
         wrap.appendChild(freq);
         wrap.appendChild(
-          createGridPill(s.autoSyncEnabled ? 'Cron ON' : 'Cron OFF', s.autoSyncEnabled ? 'ok' : 'neutral')
+          createGridPill(
+            s.autoSyncEnabled ? 'Auto Cron ON' : 'Manual (Sync Now)',
+            s.autoSyncEnabled ? 'ok' : 'neutral'
+          )
         );
         return wrap;
       },
@@ -1235,7 +1265,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
               onClick: () => void this.toggleSourceActive(src),
             },
             {
-              label: src.autoSyncEnabled ? 'Disable Cron' : 'Enable Cron',
+              label: src.autoSyncEnabled ? 'Set Manual Only' : 'Enable Auto Cron',
               disabled: !this.isNewsOnlySource(src),
               onClick: () => void this.toggleAutoSync(src),
             },
@@ -1276,7 +1306,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     this.sourcesChangedSub = this.newsService.sourcesChanged$.subscribe(() => {
-      void this.loadAll({ silent: true });
+      void this.loadAll({ silent: true, forceRefresh: true });
     });
     await this.loadAll();
   }
@@ -1325,7 +1355,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  async loadAll(options: { silent?: boolean } = {}): Promise<void> {
+  async loadAll(options: { silent?: boolean; forceRefresh?: boolean } = {}): Promise<void> {
     if (this.loadInFlight) {
       return this.loadInFlight;
     }
@@ -1338,10 +1368,11 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
     this.loadInFlight = (async () => {
       try {
+        const forceRefresh = Boolean(options.forceRefresh);
         const [pubs, srcs, contentTypes] = await Promise.all([
-          this.newsService.fetchPublishers(),
-          this.newsService.fetchSources(),
-          this.newsService.fetchContentTypes(),
+          this.newsService.fetchPublishers({ forceRefresh }),
+          this.newsService.fetchSources({ forceRefresh }),
+          this.newsService.fetchContentTypes({ forceRefresh }),
         ]);
         this.publishers = pubs;
         this.sources = srcs;
@@ -1606,6 +1637,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         description: tested.feedDescription,
         syncFrequencyMinutes: this.newSyncMinutes,
         autoSyncEnabled:
+          this.newAutoSyncEnabled &&
           isValidated &&
           (isYt || ['news', 'government_notice', 'public_alert'].includes(this.newContentType)) &&
           (tested.contentClassification === 'news_article' ||
@@ -1640,6 +1672,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       this.newSourcePreset = 'rss';
       this.newSourceType = 'rss';
       this.newContentType = 'news';
+      this.newAutoSyncEnabled = true;
       this.newOverrideRobotsTxt = false;
       this.newTestPreview = null;
       this.connectOpen = false;
@@ -1796,7 +1829,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         'OK',
         { duration: 4000 }
       );
-      await this.loadAll({ silent: true });
+      await this.loadAll({ silent: true, forceRefresh: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Sync failed', 'Close', {
         duration: 4000,
@@ -1820,7 +1853,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         'OK',
         { duration: 4000 }
       );
-      await this.loadAll({ silent: true });
+      await this.loadAll({ silent: true, forceRefresh: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Bulk sync failed', 'Close', {
         duration: 4000,
@@ -1907,9 +1940,17 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   }
 
   async toggleAutoSync(src: PublisherSource): Promise<void> {
+    const nextAuto = !src.autoSyncEnabled;
     try {
-      await this.newsService.updateSource(src.id, { autoSyncEnabled: !src.autoSyncEnabled });
-      await this.loadAll({ silent: true });
+      await this.newsService.updateSource(src.id, { autoSyncEnabled: nextAuto });
+      this.snack.open(
+        nextAuto
+          ? `Enabled automated cron sync for "${src.title}".`
+          : `Switched "${src.title}" to Manual Only — run it anytime via Sync Now.`,
+        'OK',
+        { duration: 3500 }
+      );
+      await this.loadAll({ silent: true, forceRefresh: true });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', {
         duration: 4000,

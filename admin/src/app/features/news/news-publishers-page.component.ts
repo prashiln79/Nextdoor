@@ -85,7 +85,7 @@ import {
         </p>
       </div>
       <div class="btn-row">
-        <button mat-stroked-button type="button" (click)="loadAll()" [disabled]="loading">
+        <button mat-stroked-button type="button" (click)="loadAll({ forceRefresh: true })" [disabled]="loading">
           <mat-icon>refresh</mat-icon>
           Refresh
         </button>
@@ -1753,9 +1753,6 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   deletingSourceId: string | null = null;
   publishers: Publisher[] = [];
   sources: PublisherSource[] = [];
-  articles: NewsArticle[] = [];
-  readonly articleFetchLimit = 500;
-  private articleStatsByPublisher = new Map<string, { imported: number; published: number }>();
   quickFilterText = '';
   gridDisplayedCount = 0;
 
@@ -1911,7 +1908,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     this.sourcesChangedSub = this.newsService.sourcesChanged$.subscribe(() => {
-      void this.loadAll();
+      void this.loadAll({ forceRefresh: true });
     });
     await this.loadAll();
   }
@@ -1920,7 +1917,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     this.sourcesChangedSub?.unsubscribe();
   }
 
-  async loadAll(): Promise<void> {
+  async loadAll(options: { forceRefresh?: boolean } = {}): Promise<void> {
     if (this.loadInFlight) {
       return this.loadInFlight;
     }
@@ -1928,18 +1925,16 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
     this.loadInFlight = (async () => {
       try {
-        const [pubs, srcs, articles, settings, types, contentTypes] = await Promise.all([
-          this.newsService.fetchPublishers(),
-          this.newsService.fetchSources(),
-          this.newsService.fetchArticles(this.articleFetchLimit).catch(() => [] as NewsArticle[]),
-          this.newsService.fetchPublishingSettings(),
-          this.newsService.fetchPublisherTypes(),
-          this.newsService.fetchContentTypes(),
+        const forceRefresh = Boolean(options.forceRefresh);
+        const [pubs, srcs, settings, types, contentTypes] = await Promise.all([
+          this.newsService.fetchPublishers({ forceRefresh }),
+          this.newsService.fetchSources({ forceRefresh }),
+          this.newsService.fetchPublishingSettings({ forceRefresh }),
+          this.newsService.fetchPublisherTypes({ forceRefresh }),
+          this.newsService.fetchContentTypes({ forceRefresh }),
         ]);
         this.publishers = pubs;
         this.sources = srcs;
-        this.articles = articles;
-        this.rebuildArticleStats();
         this.globalPaused = settings.pauseAllAutoPublishing;
         this.publisherTypes = types;
         this.publisherContentTypes = contentTypes;
@@ -2032,30 +2027,12 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  private rebuildArticleStats(): void {
-    const next = new Map<string, { imported: number; published: number }>();
-    for (const art of this.articles) {
-      if (!art.publisherId) continue;
-      const entry = next.get(art.publisherId) ?? { imported: 0, published: 0 };
-      entry.imported += 1;
-      if (art.publishingStatus === 'published' && !art.isWithdrawn) {
-        entry.published += 1;
-      }
-      next.set(art.publisherId, entry);
-    }
-    this.articleStatsByPublisher = next;
-  }
-
   importedCountFor(pub: Publisher): number {
-    const live = this.articleStatsByPublisher.get(pub.id)?.imported ?? 0;
-    if (this.articles.length < this.articleFetchLimit) return live;
-    return Math.max(pub.importedArticleCount ?? 0, live);
+    return pub.importedArticleCount ?? 0;
   }
 
   publishedCountFor(pub: Publisher): number {
-    const live = this.articleStatsByPublisher.get(pub.id)?.published ?? 0;
-    if (this.articles.length < this.articleFetchLimit) return live;
-    return Math.max(pub.publishedArticleCount ?? 0, live);
+    return pub.publishedArticleCount ?? 0;
   }
 
   sourceCountFor(pubId: string): number {
