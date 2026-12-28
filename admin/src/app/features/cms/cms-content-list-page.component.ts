@@ -2,6 +2,8 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -13,6 +15,13 @@ import {
   CMS_CONTENT_TYPES,
   CMS_WORKFLOW_STATES,
 } from '../../shared';
+import {
+  AdminActionButtonsCellComponent,
+  GOA_AG_GRID_THEME,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+  type AdminGridAction,
+} from '../../shared/components/admin-ag-grid';
 import { CmsFoundationService } from '../../core/services/cms-foundation.service';
 
 @Component({
@@ -29,6 +38,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
     MatSelectModule,
     MatIconModule,
     MatSnackBarModule,
+    AgGridAngular,
   ],
   template: `
     <div class="header-row">
@@ -80,64 +90,20 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         <p class="muted">No CMS content items match this filter yet. Open Content Studio to create one.</p>
       </mat-card>
     } @else {
-      <div class="stack">
-        @for (item of items; track item['id']) {
-          <mat-card class="panel item-card">
-            <div class="row-between">
-              <div>
-                <strong>{{ item['title'] }}</strong>
-                <span class="pill">{{ item['contentType'] }}</span>
-                <span class="pill state-pill">{{ item['workflowState'] }}</span>
-                <span class="pill">v{{ item['currentVersion'] }}</span>
-                <div class="muted">
-                  {{ item['summary'] || 'No summary' }}
-                  · Localities: {{ $any(item['localityIds'])?.join(', ') || item['primaryLocalityId'] }}
-                </div>
-              </div>
-              <div class="actions">
-                <a
-                  mat-stroked-button
-                  [routerLink]="['/dashboard/cms/studio', item['id']]"
-                >
-                  Open in Studio
-                </a>
-                @if (item['workflowState'] === 'draft' || item['workflowState'] === 'needs_verification') {
-                  <button
-                    mat-stroked-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="transition(item, 'pending_approval', false)"
-                  >
-                    Submit for Approval
-                  </button>
-                }
-                @if (item['workflowState'] === 'pending_approval' || item['workflowState'] === 'approved' || item['workflowState'] === 'draft') {
-                  <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="transition(item, 'published', true)"
-                  >
-                    Verify &amp; Publish
-                  </button>
-                }
-                @if (item['workflowState'] === 'published') {
-                  <button
-                    mat-stroked-button
-                    type="button"
-                    [disabled]="busy"
-                    (click)="transition(item, 'archived', false)"
-                  >
-                    Archive
-                  </button>
-                }
-              </div>
-            </div>
-          </mat-card>
-        }
-      </div>
+      <mat-card class="panel table-card">
+        <ag-grid-angular
+          class="cms-ag-grid"
+          [theme]="gridTheme"
+          [rowData]="items"
+          [columnDefs]="colDefs"
+          [defaultColDef]="defaultColDef"
+          [pagination]="true"
+          [paginationPageSize]="15"
+          [paginationPageSizeSelector]="[10, 15, 25, 50]"
+          [rowHeight]="60"
+          [headerHeight]="44"
+        ></ag-grid-angular>
+      </mat-card>
     }
   `,
   styles: [
@@ -169,40 +135,15 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         flex: 1;
         min-width: 220px;
       }
-      .stack {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
+      .table-card {
+        padding: 0;
+        overflow: hidden;
       }
-      .row-between {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 12px;
-        flex-wrap: wrap;
-      }
-      .actions {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      .pill {
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 600;
-        background: #eef2ee;
-        margin-left: 6px;
-      }
-      .state-pill {
-        background: #e6f4eb;
-        color: #0d6538;
-      }
-      .muted {
-        font-size: 12px;
-        color: var(--gc-text-secondary);
-        margin-top: 4px;
+      .cms-ag-grid {
+        width: 100%;
+        height: calc(100vh - 270px);
+        min-height: 460px;
+        display: block;
       }
     `,
   ],
@@ -214,6 +155,112 @@ export class CmsContentListPageComponent implements OnInit {
 
   readonly contentTypes = CMS_CONTENT_TYPES;
   readonly workflowStates = CMS_WORKFLOW_STATES;
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+
+  readonly colDefs: ColDef<Record<string, unknown>>[] = [
+    {
+      headerName: 'Title & Summary',
+      minWidth: 280,
+      flex: 1.5,
+      valueGetter: (p) => String(p.data?.['title'] ?? ''),
+      cellRenderer: (p: { data?: Record<string, unknown> }) => {
+        const d = p.data;
+        if (!d) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.flexDirection = 'column';
+        wrap.style.justifyContent = 'center';
+        wrap.style.lineHeight = '1.3';
+        const title = document.createElement('strong');
+        title.textContent = String(d['title'] ?? '');
+        title.style.whiteSpace = 'nowrap';
+        title.style.overflow = 'hidden';
+        title.style.textOverflow = 'ellipsis';
+        const summary = document.createElement('span');
+        summary.textContent = String(d['summary'] ?? 'No summary');
+        summary.style.fontSize = '11px';
+        summary.style.color = '#64748b';
+        summary.style.whiteSpace = 'nowrap';
+        summary.style.overflow = 'hidden';
+        summary.style.textOverflow = 'ellipsis';
+        wrap.append(title, summary);
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Content Type',
+      width: 165,
+      valueGetter: (p) => String(p.data?.['contentType'] ?? ''),
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Workflow State',
+      width: 165,
+      valueGetter: (p) => String(p.data?.['workflowState'] ?? ''),
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'published' ? 'ok' : 'warn'),
+    },
+    {
+      headerName: 'Ver',
+      width: 85,
+      valueGetter: (p) => `v${p.data?.['currentVersion'] ?? 1}`,
+    },
+    {
+      headerName: 'Localities',
+      minWidth: 180,
+      flex: 1,
+      valueGetter: (p) => {
+        const locs = p.data?.['localityIds'];
+        if (Array.isArray(locs) && locs.length > 0) return locs.join(', ');
+        return String(p.data?.['primaryLocalityId'] ?? '');
+      },
+    },
+    {
+      headerName: 'Actions',
+      width: 420,
+      minWidth: 420,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (item: Record<string, unknown>): AdminGridAction[] => {
+          const state = String(item['workflowState'] ?? '');
+          const actions: AdminGridAction[] = [
+            {
+              label: 'Open in Studio',
+              routerLink: ['/dashboard/cms/studio', item['id']],
+            },
+          ];
+          if (state === 'draft' || state === 'needs_verification') {
+            actions.push({
+              label: 'Submit for Approval',
+              tone: 'primary',
+              disabled: this.busy,
+              onClick: () => void this.transition(item, 'pending_approval', false),
+            });
+          }
+          if (state === 'pending_approval' || state === 'approved' || state === 'draft') {
+            actions.push({
+              label: 'Verify & Publish',
+              tone: 'primary',
+              flat: true,
+              disabled: this.busy,
+              onClick: () => void this.transition(item, 'published', true),
+            });
+          }
+          if (state === 'published') {
+            actions.push({
+              label: 'Archive',
+              disabled: this.busy,
+              onClick: () => void this.transition(item, 'archived', false),
+            });
+          }
+          return actions;
+        },
+      },
+    },
+  ];
 
   filterType = '';
   filterState = '';
