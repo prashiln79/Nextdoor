@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Building2, Plus } from 'lucide-react-native';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { useFeatureFlags } from '../../../config/useFeatureFlags';
@@ -42,6 +43,7 @@ import {
 
 export function BusinessesScreen(): React.JSX.Element {
   const { colors, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const flags = useFeatureFlags();
@@ -334,7 +336,13 @@ export function BusinessesScreen(): React.JSX.Element {
       <Modal visible={addOpen} animationType="slide" onRequestClose={() => setAddOpen(false)}>
         <ScrollView
           style={[styles.container, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
         >
           <View style={styles.headerRow}>
             <Text style={[typography.h2, { color: colors.textPrimary }]}>Add a Goa Business</Text>

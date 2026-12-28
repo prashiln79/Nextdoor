@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Award,
   Briefcase,
@@ -110,6 +111,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
   const route = useRoute<RouteProp<RootStackParamList, 'BusinessDetail'>>();
   const queryClient = useQueryClient();
   const { colors, radii, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const { profile, isGuest, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const { businessId } = route.params;
@@ -740,7 +742,16 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
       {/* Recommend Modal */}
       <Modal visible={recOpen} animationType="slide" onRequestClose={() => setRecOpen(false)}>
-        <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.lg, gap: spacing.md }]}>
+        <ScrollView
+          style={[styles.container, { backgroundColor: colors.background }]}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
+        >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             Recommend {business.name}
           </Text>
@@ -794,14 +805,20 @@ export function BusinessDetailScreen(): React.JSX.Element {
             />
           ) : null}
           <AppButton title="Cancel" variant="ghost" onPress={() => setRecOpen(false)} />
-        </View>
+        </ScrollView>
       </Modal>
 
       {/* Claim Business Modal */}
       <Modal visible={claimOpen} animationType="slide" onRequestClose={() => setClaimOpen(false)}>
         <ScrollView
           style={[styles.container, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
         >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             Claim {business.name}
@@ -845,7 +862,13 @@ export function BusinessDetailScreen(): React.JSX.Element {
       <Modal visible={editOpen} animationType="slide" onRequestClose={() => setEditOpen(false)}>
         <ScrollView
           style={[styles.container, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
         >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>Manage Business Profile</Text>
           <AppInput label="Name" value={editName} onChangeText={setEditName} />
@@ -889,7 +912,13 @@ export function BusinessDetailScreen(): React.JSX.Element {
       >
         <ScrollView
           style={[styles.container, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
         >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             {reportTarget?.targetType === 'businessRecommendation'
