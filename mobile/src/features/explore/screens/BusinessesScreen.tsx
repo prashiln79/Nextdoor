@@ -87,6 +87,20 @@ export function BusinessesScreen(): React.JSX.Element {
     [businessesQuery.data, activeLocality.id]
   );
 
+  const availableCategories = useMemo(() => {
+    const counts = new Map<BusinessCategory, number>();
+    for (const b of businessesQuery.data ?? []) {
+      if (scopeMode === 'local' && !matchesLocalityScope(b, activeLocality.id)) {
+        continue;
+      }
+      counts.set(b.category, (counts.get(b.category) ?? 0) + 1);
+    }
+    return BUSINESS_CATEGORIES.filter((cat) => (counts.get(cat) ?? 0) > 0).map((cat) => ({
+      category: cat,
+      count: counts.get(cat) ?? 0,
+    }));
+  }, [businessesQuery.data, activeLocality.id, scopeMode]);
+
   const discoverySections = useMemo(
     () =>
       buildBusinessDiscoverySections(
@@ -244,12 +258,18 @@ export function BusinessesScreen(): React.JSX.Element {
           <CategoryChip
             label={`${activeLocality.name} (${localCount})`}
             selected={scopeMode === 'local'}
-            onPress={() => setScopeMode('local')}
+            onPress={() => {
+              setScopeMode('local');
+              setCategoryFilter('all');
+            }}
           />
           <CategoryChip
             label={`All Goa (${businessesQuery.data?.length ?? 0})`}
             selected={scopeMode === 'all_goa'}
-            onPress={() => setScopeMode('all_goa')}
+            onPress={() => {
+              setScopeMode('all_goa');
+              setCategoryFilter('all');
+            }}
           />
         </ScrollView>
 
@@ -259,12 +279,12 @@ export function BusinessesScreen(): React.JSX.Element {
             selected={categoryFilter === 'all'}
             onPress={() => setCategoryFilter('all')}
           />
-          {BUSINESS_CATEGORIES.map((cat) => (
+          {availableCategories.map(({ category, count }) => (
             <CategoryChip
-              key={cat}
-              label={getBusinessCategoryLabel(cat)}
-              selected={categoryFilter === cat}
-              onPress={() => setCategoryFilter(cat)}
+              key={category}
+              label={`${getBusinessCategoryLabel(category)} (${count})`}
+              selected={categoryFilter === category}
+              onPress={() => setCategoryFilter(category)}
             />
           ))}
         </ScrollView>
