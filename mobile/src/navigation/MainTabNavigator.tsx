@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { invalidateOnLocalityChanged } from '../cache/cacheInvalidation';
 import { useFeatureFlags } from '../config/useFeatureFlags';
@@ -18,6 +18,7 @@ import { useAuth } from '../features/auth/context/AuthContext';
 import { trackGuestActivityIfApplicable } from '../features/auth/services/guestAccessService';
 import { HomeScreen } from '../features/feed/HomeScreen';
 import { MarketplaceScreen } from '../features/marketplace/MarketplaceScreen';
+import { fetchMarketplaceInquiriesMobile } from '../features/marketplace/services/marketplaceService';
 import { NewsScreen } from '../features/news/NewsScreen';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
 import { useUnreadNotificationsCount } from '../features/notifications/hooks/useNotifications';
@@ -34,6 +35,15 @@ export function MainTabNavigator(): React.JSX.Element {
 
   const homeLocality = useLocalityStore((s) => s.homeLocality);
   const unreadNotificationsCount = useUnreadNotificationsCount();
+  const inquiriesQuery = useQuery({
+    queryKey: ['marketplaceInquiries', profile?.id ?? 'guest'],
+    enabled: Boolean(profile?.id) && !isGuest,
+    staleTime: 60_000,
+    queryFn: () => fetchMarketplaceInquiriesMobile(profile!.id),
+  });
+  const unreadMessagesCount = (inquiriesQuery.data ?? []).filter(
+    (inq) => inq.status === 'open'
+  ).length;
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const setActiveLocality = useLocalityStore((s) => s.setActiveLocality);
@@ -82,10 +92,12 @@ export function MainTabNavigator(): React.JSX.Element {
             <AppHeader
               localityName={activeLocality.name}
               unreadNotificationsCount={unreadNotificationsCount}
+              unreadMessagesCount={unreadMessagesCount}
               userName={profile?.displayName ?? 'Neighbour'}
               userAvatarUrl={profile?.avatarUrl ?? null}
               onPressLocality={() => setLocalitySheetOpen(true)}
               onPressSearch={() => navigation.navigate('Search')}
+              onPressMessages={() => navigation.navigate('MessagesCenter')}
               onPressNotifications={() => navigation.navigate('Notifications')}
               onPressAvatar={() =>
                 navigation.navigate('MainTabs', { screen: 'ProfileTab' })

@@ -15,6 +15,7 @@ export const APP_LINKING_CONFIG: LinkingOptions<RootStackParamList> = {
         },
       },
       Notifications: 'notifications',
+      MessagesCenter: 'messages',
       Search: 'search',
       PostDetail: 'posts/:postId',
       NewsDetail: 'news/:newsId',
