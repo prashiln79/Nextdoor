@@ -2,7 +2,10 @@ import {
   MARKETPLACE_LISTING_EXPIRY_DAYS,
   type BusinessCategory,
 } from '../constants/enums';
-import { GOA_LOCALITIES_SEED } from '../constants/goaLocalitiesSeed';
+import {
+  GOA_LOCALITIES_SEED,
+  resolveCanonicalLocalityId,
+} from '../constants/goaLocalitiesSeed';
 import type {
   BusinessProfile,
   MarketplaceListing,
@@ -43,7 +46,11 @@ for (const node of GOA_LOCALITIES_SEED) {
 }
 
 function canonicalizeLocalityId(id: string): string {
-  return canonicalLocalityIdByAnyId.get(id) ?? id;
+  if (!id) return id;
+  const direct = canonicalLocalityIdByAnyId.get(id);
+  if (direct) return direct;
+  const prefixResolved = resolveCanonicalLocalityId(id);
+  return canonicalLocalityIdByAnyId.get(prefixResolved) ?? prefixResolved;
 }
 
 function resolveLocalityCoords(localityId: string): [number, number] | null {

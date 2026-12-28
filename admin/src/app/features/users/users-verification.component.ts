@@ -716,7 +716,10 @@ export class UsersVerificationComponent implements OnInit {
       headerName: 'User',
       width: 280,
       minWidth: 230,
-      valueGetter: (p) => (p.data ? `${p.data.displayName} @${p.data.handle} ${p.data.id}` : ''),
+      valueGetter: (p) =>
+        p.data
+          ? `${p.data.displayName} @${p.data.handle} ${this.userEmails.get(p.data.id) || ''} ${p.data.id}`
+          : '',
       cellRenderer: (p: { data?: UserPublic }) => {
         const u = p.data;
         if (!u) return '';
@@ -750,6 +753,77 @@ export class UsersVerificationComponent implements OnInit {
         uid.style.whiteSpace = 'nowrap';
 
         wrap.append(top, uid);
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Email',
+      width: 265,
+      minWidth: 205,
+      valueGetter: (p) => (p.data ? this.userEmails.get(p.data.id) || '' : ''),
+      cellRenderer: (p: { data?: UserPublic; value?: string }) => {
+        const u = p.data;
+        const email = (p.value || '').trim();
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '8px';
+        wrap.style.minWidth = '0';
+
+        const makeInitials = () => {
+          const fallback = document.createElement('span');
+          const label = (u?.displayName || email || '?').trim();
+          const initials = label
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() || '')
+            .join('') || '?';
+          fallback.textContent = initials;
+          fallback.style.width = '28px';
+          fallback.style.height = '28px';
+          fallback.style.borderRadius = '999px';
+          fallback.style.flexShrink = '0';
+          fallback.style.display = 'inline-flex';
+          fallback.style.alignItems = 'center';
+          fallback.style.justifyContent = 'center';
+          fallback.style.fontSize = '11px';
+          fallback.style.fontWeight = '700';
+          fallback.style.background = '#e2e8f0';
+          fallback.style.color = '#475569';
+          return fallback;
+        };
+
+        const avatarUrl = u?.avatarUrl?.trim();
+        if (avatarUrl) {
+          const img = document.createElement('img');
+          img.src = avatarUrl;
+          img.alt = u?.displayName || 'User avatar';
+          img.loading = 'lazy';
+          img.referrerPolicy = 'no-referrer';
+          img.style.width = '28px';
+          img.style.height = '28px';
+          img.style.borderRadius = '999px';
+          img.style.objectFit = 'cover';
+          img.style.flexShrink = '0';
+          img.style.border = '1px solid #e2e8f0';
+          img.onerror = () => {
+            img.replaceWith(makeInitials());
+          };
+          wrap.append(img);
+        } else {
+          wrap.append(makeInitials());
+        }
+
+        const el = document.createElement('span');
+        el.textContent = email || '—';
+        el.title = email || 'No email on file';
+        el.style.color = email ? '#0f172a' : '#94a3b8';
+        el.style.fontSize = '12px';
+        el.style.overflow = 'hidden';
+        el.style.textOverflow = 'ellipsis';
+        el.style.whiteSpace = 'nowrap';
+        el.style.minWidth = '0';
+        wrap.append(el);
         return wrap;
       },
     },
@@ -974,6 +1048,7 @@ export class UsersVerificationComponent implements OnInit {
   loading = false;
   busyUserId: string | null = null;
   users: UserPublic[] = [];
+  userEmails = new Map<string, string>();
   verifications: VerificationRequest[] = [];
   businessClaims: BusinessClaimRequest[] = [];
   adminBusinesses: BusinessProfile[] = [];
@@ -1092,6 +1167,14 @@ export class UsersVerificationComponent implements OnInit {
       this.verifications = v;
       this.businessClaims = claims;
       this.adminBusinesses = biz;
+      // Load private email addresses silently so the table renders immediately
+      void this.adminData
+        .fetchUserEmails(u.map((user) => user.id))
+        .then((emailMap) => {
+          this.userEmails = emailMap;
+          this.gridApis.users?.refreshCells({ force: true });
+          this.cdr.detectChanges();
+        });
     } catch (err) {
       this.snack.open(
         err instanceof Error ? err.message : 'Failed to load users/verifications',

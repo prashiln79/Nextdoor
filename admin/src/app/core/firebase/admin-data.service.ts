@@ -378,6 +378,38 @@ export class AdminDataService {
     return snap.docs.map((d) => d.data() as UserPublic);
   }
 
+  /**
+   * Reads `email` from `users/{uid}/private/profile` for each user (moderator/admin only).
+   * Missing docs or read errors resolve gracefully so the table always renders.
+   */
+  async fetchUserEmails(userIds: readonly string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const unique = Array.from(new Set(userIds.filter(Boolean)));
+    if (unique.length === 0) return map;
+
+    const batchSize = 15;
+    for (let i = 0; i < unique.length; i += batchSize) {
+      const chunk = unique.slice(i, i + batchSize);
+      const entries = await Promise.all(
+        chunk.map(async (uid) => {
+          try {
+            const snap = await getDoc(adminDoc(this.fb.db, 'users', uid, 'private', 'profile'));
+            const email = snap.exists()
+              ? String((snap.data() as { email?: string | null }).email ?? '').trim()
+              : '';
+            return [uid, email] as const;
+          } catch {
+            return [uid, ''] as const;
+          }
+        })
+      );
+      for (const [uid, email] of entries) {
+        if (email) map.set(uid, email);
+      }
+    }
+    return map;
+  }
+
   async updateUserAccountStatusAndRole(params: {
     user: UserPublic;
     accountStatus?: 'active' | 'suspended';
