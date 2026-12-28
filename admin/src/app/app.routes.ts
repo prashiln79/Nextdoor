@@ -119,6 +119,13 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'cms/discovery',
+        loadComponent: () =>
+          import('./features/cms/data-discovery-page.component').then(
+            (m) => m.DataDiscoveryPageComponent
+          ),
+      },
+      {
         path: 'cms/content',
         loadComponent: () =>
           import('./features/cms/cms-content-list-page.component').then(
@@ -127,10 +134,8 @@ export const appRoutes: Routes = [
       },
       {
         path: 'cms/seeding',
-        loadComponent: () =>
-          import('./features/cms/initial-content-seeding-page.component').then(
-            (m) => m.InitialContentSeedingPageComponent
-          ),
+        redirectTo: 'cms/discovery',
+        pathMatch: 'full',
       },
       {
         path: 'cms/studio',

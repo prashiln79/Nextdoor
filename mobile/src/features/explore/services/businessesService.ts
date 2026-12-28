@@ -15,7 +15,9 @@ import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
   buildLocalitySnapshot,
   canUserRecommendBusiness,
+  computeBusinessRatingAggregate,
   GOA_LOCALITIES_SEED,
+  normalizeBusinessStarRating,
   type BusinessCategory,
   type BusinessClaimRelationship,
   type BusinessClaimRequest,
@@ -156,6 +158,8 @@ export async function createBusinessSubmissionMobile(input: {
     verifiedAt: null,
     isVerified: false,
     recommendationCount: 0,
+    ratingAverage: null,
+    ratingCount: 0,
     status: 'pending',
     createdAt: now,
     updatedAt: now,
@@ -276,18 +280,28 @@ export async function submitBusinessRecommendationMobile(
   business: BusinessProfile,
   user: UserPublic,
   locality: LocalitySnapshot,
-  note: string
-): Promise<{ recommendation: BusinessRecommendation; recommendationCount: number }> {
+  note: string,
+  rating?: number | null
+): Promise<{
+  recommendation: BusinessRecommendation;
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
   if (!canUserRecommendBusiness(business, user.id)) {
     throw new Error('Business owners and representatives cannot recommend their own business.');
   }
+  const normalizedRating = normalizeBusinessStarRating(rating);
 
   try {
     return await callCommunityWorker<{
       recommendation: BusinessRecommendation;
       recommendationCount: number;
+      ratingAverage: number | null;
+      ratingCount: number;
     }>(`/v1/community/businesses/${business.id}/recommend`, {
       note: note.trim(),
+      rating: normalizedRating,
       localityId: locality.id,
       localityName: locality.name,
       userName: user.displayName,
@@ -297,7 +311,10 @@ export async function submitBusinessRecommendationMobile(
     const db = getFirebaseDb();
     const now = Date.now();
     const recRef = appDoc(db, 'businesses', business.id, 'recommendations', user.id);
-    const existing = await getDoc(recRef);
+    const [existing, allRecsSnap] = await Promise.all([
+      getDoc(recRef),
+      getDocs(query(appCollection(db, 'businesses', business.id, 'recommendations'), limit(300))),
+    ]);
     const payload: BusinessRecommendation = {
       id: user.id,
       businessId: business.id,
@@ -314,6 +331,7 @@ export async function submitBusinessRecommendationMobile(
         level: locality.level,
       },
       note: note.trim().slice(0, 500),
+      rating: normalizedRating,
       status: 'active',
       moderationNote: null,
       createdAt: existing.exists()
@@ -321,46 +339,84 @@ export async function submitBusinessRecommendationMobile(
         : now,
       updatedAt: now,
     };
+    const mergedRecs = allRecsSnap.docs
+      .map((d) => d.data() as BusinessRecommendation)
+      .filter((r) => r.userId !== user.id);
+    mergedRecs.push(payload);
+    const stats = computeBusinessRatingAggregate(mergedRecs);
+    const nextCount = existing.exists()
+      ? business.recommendationCount || mergedRecs.filter((r) => r.status === 'active').length
+      : (business.recommendationCount || 0) + 1;
 
-    if (existing.exists()) {
-      await updateDoc(recRef, { note: payload.note, updatedAt: now });
-      return { recommendation: payload, recommendationCount: business.recommendationCount };
-    }
-
-    const nextCount = (business.recommendationCount || 0) + 1;
     const batch = writeBatch(db);
-    batch.set(recRef, payload);
+    if (existing.exists()) {
+      batch.update(recRef, {
+        note: payload.note,
+        rating: payload.rating,
+        updatedAt: now,
+      });
+    } else {
+      batch.set(recRef, payload);
+    }
     batch.update(appDoc(db, 'businesses', business.id), {
       recommendationCount: nextCount,
+      ratingAverage: stats.ratingAverage,
+      ratingCount: stats.ratingCount,
       updatedAt: now,
     });
     await batch.commit();
-    return { recommendation: payload, recommendationCount: nextCount };
+    return {
+      recommendation: payload,
+      recommendationCount: nextCount,
+      ratingAverage: stats.ratingAverage,
+      ratingCount: stats.ratingCount,
+    };
   }
 }
 
 export async function removeBusinessRecommendationMobile(
   business: BusinessProfile,
   userId: string
-): Promise<number> {
+): Promise<{
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
   try {
-    const res = await callCommunityWorker<{ recommendationCount: number }>(
-      `/v1/community/businesses/${business.id}/recommend`,
-      undefined,
-      'DELETE'
-    );
-    return res.recommendationCount;
+    const res = await callCommunityWorker<{
+      recommendationCount: number;
+      ratingAverage: number | null;
+      ratingCount: number;
+    }>(`/v1/community/businesses/${business.id}/recommend`, undefined, 'DELETE');
+    return {
+      recommendationCount: res.recommendationCount,
+      ratingAverage: res.ratingAverage ?? null,
+      ratingCount: res.ratingCount ?? 0,
+    };
   } catch {
     const db = getFirebaseDb();
+    const allRecsSnap = await getDocs(
+      query(appCollection(db, 'businesses', business.id, 'recommendations'), limit(300))
+    );
+    const remaining = allRecsSnap.docs
+      .map((d) => d.data() as BusinessRecommendation)
+      .filter((r) => r.userId !== userId);
+    const stats = computeBusinessRatingAggregate(remaining);
     const nextCount = Math.max(0, (business.recommendationCount || 1) - 1);
     const batch = writeBatch(db);
     batch.delete(appDoc(db, 'businesses', business.id, 'recommendations', userId));
     batch.update(appDoc(db, 'businesses', business.id), {
       recommendationCount: nextCount,
+      ratingAverage: stats.ratingAverage,
+      ratingCount: stats.ratingCount,
       updatedAt: Date.now(),
     });
     await batch.commit();
-    return nextCount;
+    return {
+      recommendationCount: nextCount,
+      ratingAverage: stats.ratingAverage,
+      ratingCount: stats.ratingCount,
+    };
   }
 }
 

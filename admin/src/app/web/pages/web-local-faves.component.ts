@@ -18,6 +18,7 @@ import {
   canUserManageBusiness,
   canUserRecommendBusiness,
   computeBusinessDiscoveryScore,
+  formatBusinessRatingText,
   formatIndianDateTime,
   getBusinessBrandTheme,
   getBusinessCategoryLabel,
@@ -205,10 +206,18 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                 </div>
                 <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
                 <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
-                  <span class="fave-pill">
-                    <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
-                    <span>{{ biz.recommendationCount }} Faves</span>
-                  </span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="fave-pill">
+                      <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
+                      <span>{{ biz.recommendationCount }} Faves</span>
+                    </span>
+                    @if (ratingText(biz); as rText) {
+                      <span class="rating-pill" [attr.aria-label]="'Rated ' + rText">
+                        <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #d97706;">star</mat-icon>
+                        <span>{{ rText }}</span>
+                      </span>
+                    }
+                  </div>
                   <div class="flex items-center gap-2">
                     <button
                       type="button"
@@ -282,10 +291,18 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                       </div>
                       <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
                       <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
-                        <span class="fave-pill">
-                          <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
-                          <span>{{ biz.recommendationCount }} Faves</span>
-                        </span>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="fave-pill">
+                            <mat-icon style="font-size: 14px; width: 14px; height: 14px; color: #16834a;">favorite</mat-icon>
+                            <span>{{ biz.recommendationCount }} Faves</span>
+                          </span>
+                          @if (ratingText(biz); as rText) {
+                            <span class="rating-pill" [attr.aria-label]="'Rated ' + rText">
+                              <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #d97706;">star</mat-icon>
+                              <span>{{ rText }}</span>
+                            </span>
+                          }
+                        </div>
                         <div class="flex items-center gap-2">
                           <button
                             type="button"
@@ -322,6 +339,8 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .cat-chip { border: 1px solid var(--gc-border); background: #fff; color: #374151; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
       .cat-chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
       .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: #fff; }
+      .star-btn { background: transparent; border: none; padding: 2px; cursor: pointer; color: #94a3b8; display: inline-flex; align-items: center; }
+      .star-btn.active { color: #d97706; }
       .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
       .biz-card:hover { border-color: var(--gc-primary); }
       .biz-cover { position: relative; width: 100%; height: 96px; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
@@ -334,6 +353,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .biz-card-body { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
       .logo-box { width: 50px; height: 50px; border-radius: 12px; overflow: hidden; border: 1px solid #e5e8e5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
       .fave-pill { display: inline-flex; align-items: center; gap: 5px; background: var(--gc-primary-light); color: var(--gc-primary-dark); padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+      .rating-pill { display: inline-flex; align-items: center; gap: 3px; background: #fef3c7; color: #92400e; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
       .dir-pill { display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #1b241d; border: 1px solid var(--gc-border); border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
       .dir-pill:hover { background: #f6f8f6; border-color: var(--gc-primary); }
       .claimed-pill { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f3f5f3; color: #374151; border: 1px solid var(--gc-border); }
@@ -494,6 +514,10 @@ export class WebLocalFavesComponent implements OnInit {
     return isBusinessClaimed(biz);
   }
 
+  ratingText(biz: WebBusinessProfile): string | null {
+    return formatBusinessRatingText(biz);
+  }
+
   brandTheme(biz: WebBusinessProfile): BusinessBrandTheme {
     return getBusinessBrandTheme(biz.category, biz.name);
   }
@@ -593,6 +617,12 @@ export class WebLocalFavesComponent implements OnInit {
                       <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #16834a;">favorite</mat-icon>
                       <span>{{ business()!.recommendationCount }} Neighbour Faves</span>
                     </span>
+                    @if (detailRatingText(); as rText) {
+                      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-xs font-bold">
+                        <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #d97706;">star</mat-icon>
+                        <span>{{ rText }}</span>
+                      </span>
+                    }
                   </div>
                 </div>
               </div>
@@ -689,6 +719,30 @@ export class WebLocalFavesComponent implements OnInit {
             <h2 class="m-0 text-base font-bold">
               {{ myRecommendation() ? 'Update your recommendation' : 'Recommend ' + business()!.name + ' to neighbours' }}
             </h2>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--gc-text-secondary)]">Your rating:</span>
+              <div class="flex items-center gap-1" role="radiogroup" aria-label="Star rating">
+                @for (star of starOptions; track star) {
+                  <button
+                    type="button"
+                    class="star-btn"
+                    [class.active]="recRating !== null && star <= recRating"
+                    (click)="recRating = recRating === star ? null : star"
+                    [attr.aria-label]="star + ' star' + (star > 1 ? 's' : '')"
+                  >
+                    <mat-icon style="font-size: 20px; width: 20px; height: 20px;">
+                      {{ recRating !== null && star <= recRating ? 'star' : 'star_border' }}
+                    </mat-icon>
+                  </button>
+                }
+              </div>
+              @if (recRating !== null) {
+                <span class="text-xs font-bold text-[#92400e]">{{ recRating }}/5</span>
+                <button type="button" class="text-xs text-[var(--gc-text-secondary)] bg-transparent border-none cursor-pointer underline" (click)="recRating = null">
+                  Clear
+                </button>
+              }
+            </div>
             <textarea
               class="ctrl"
               rows="2"
@@ -792,8 +846,14 @@ export class WebLocalFavesComponent implements OnInit {
           @for (rec of recommendations(); track rec.id) {
             <div class="p-3 rounded-xl border border-[var(--gc-border)] flex flex-col gap-1.5">
               <div class="flex items-center justify-between gap-2">
-                <div class="text-sm font-semibold">
-                  {{ rec.userSnapshot.displayName }}
+                <div class="text-sm font-semibold flex items-center gap-1.5 flex-wrap">
+                  <span>{{ rec.userSnapshot.displayName }}</span>
+                  @if (rec.rating) {
+                    <span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-[11px] font-bold">
+                      <mat-icon style="font-size: 12px; width: 12px; height: 12px; color: #d97706;">star</mat-icon>
+                      <span>{{ rec.rating }}/5</span>
+                    </span>
+                  }
                   <span class="text-xs font-normal text-[var(--gc-text-secondary)]">
                     · {{ rec.localitySnapshot.name }} · {{ data.formatRelativeTime(rec.updatedAt) }}
                   </span>
@@ -820,6 +880,8 @@ export class WebLocalFavesComponent implements OnInit {
       .gc-pill-primary { background: var(--gc-primary); color: #fff; border: none; border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
       .gc-pill-outline { background: #fff; color: #111827; border: 1px solid var(--gc-border); border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
       .ctrl { width: 100%; box-sizing: border-box; border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: #fff; }
+      .star-btn { background: transparent; border: none; padding: 2px; cursor: pointer; color: #94a3b8; display: inline-flex; align-items: center; }
+      .star-btn.active { color: #d97706; }
     `,
   ],
 })
@@ -842,6 +904,12 @@ export class WebBusinessDetailComponent implements OnInit {
   readonly showEditBox = signal(false);
 
   recNote = '';
+  recRating: number | null = null;
+  readonly starOptions = [1, 2, 3, 4, 5] as const;
+  readonly detailRatingText = computed(() => {
+    const b = this.business();
+    return b ? formatBusinessRatingText(b) : null;
+  });
   readonly claimRelationships = BUSINESS_CLAIM_RELATIONSHIPS;
   claimRelationship: BusinessClaimRelationship = 'owner';
   claimPhone = '';
@@ -932,7 +1000,10 @@ export class WebBusinessDetailComponent implements OnInit {
         this.recommendations.set(recs);
         this.updates.set(upds);
         const mine = recs.find((r) => r.userId === this.auth.user()?.uid);
-        if (mine) this.recNote = mine.note;
+        if (mine) {
+          this.recNote = mine.note;
+          this.recRating = mine.rating ?? null;
+        }
       }
     } finally {
       this.loading.set(false);
@@ -944,11 +1015,16 @@ export class WebBusinessDetailComponent implements OnInit {
     if (!b) return;
     this.savingRec.set(true);
     try {
-      const res = await this.community.submitBusinessRecommendation(b, this.recNote);
-      this.business.set({ ...b, recommendationCount: res.recommendationCount });
+      const res = await this.community.submitBusinessRecommendation(b, this.recNote, this.recRating);
+      this.business.set({
+        ...b,
+        recommendationCount: res.recommendationCount,
+        ratingAverage: res.ratingAverage,
+        ratingCount: res.ratingCount,
+      });
       this.recommendations.set(await this.community.fetchBusinessRecommendations(b.id));
       this.showRecommendBox.set(false);
-      this.feedback.set('Your Local Fave recommendation has been saved!');
+      this.feedback.set('Your Local Fave & rating have been saved!');
     } catch (err) {
       this.feedback.set(err instanceof Error ? err.message : 'Unable to save recommendation.');
     } finally {
@@ -959,10 +1035,16 @@ export class WebBusinessDetailComponent implements OnInit {
   async removeMyRecommendation(): Promise<void> {
     const b = this.business();
     if (!b) return;
-    const nextCount = await this.community.removeBusinessRecommendation(b);
-    this.business.set({ ...b, recommendationCount: nextCount });
+    const res = await this.community.removeBusinessRecommendation(b);
+    this.business.set({
+      ...b,
+      recommendationCount: res.recommendationCount,
+      ratingAverage: res.ratingAverage,
+      ratingCount: res.ratingCount,
+    });
     this.recommendations.set(await this.community.fetchBusinessRecommendations(b.id));
     this.recNote = '';
+    this.recRating = null;
     this.showRecommendBox.set(false);
     this.feedback.set('Recommendation removed.');
   }

@@ -1039,6 +1039,8 @@ export function buildLocalFavBusinessProfileLocal(params: {
     verifiedAt: isVerified ? now : null,
     isVerified,
     recommendationCount: 0,
+    ratingAverage: null,
+    ratingCount: 0,
     status,
     createdAt: now,
     updatedAt: now,

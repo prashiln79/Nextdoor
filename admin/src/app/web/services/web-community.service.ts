@@ -23,9 +23,11 @@ import {
   getPublicAgencyLocationAndDirections,
   buildLocalitySnapshot,
   canUserRecommendBusiness,
+  computeBusinessRatingAggregate,
   computeDefaultListingExpiry,
   estimateLocalityDistanceKm,
   isExpiredTimestamp,
+  normalizeBusinessStarRating,
   resolveCanonicalLocalityId,
   sortEventsByClosestUpcoming,
   type BusinessCategory,
@@ -815,6 +817,8 @@ export class WebCommunityService {
       verifiedAt: null,
       isVerified: false,
       recommendationCount: 0,
+      ratingAverage: null,
+      ratingCount: 0,
       status: 'pending',
       createdAt: now,
       updatedAt: now,
@@ -917,8 +921,14 @@ export class WebCommunityService {
 
   async submitBusinessRecommendation(
     business: WebBusinessProfile,
-    note: string
-  ): Promise<{ recommendation: BusinessRecommendation; recommendationCount: number }> {
+    note: string,
+    rating?: number | null
+  ): Promise<{
+    recommendation: BusinessRecommendation;
+    recommendationCount: number;
+    ratingAverage: number | null;
+    ratingCount: number;
+  }> {
     if (!this.appSettings.featureFlags().businessesEnabled) {
       throw new Error('Local Faves & Businesses feature is disabled.');
     }
@@ -929,13 +939,17 @@ export class WebCommunityService {
     if (!canUserRecommendBusiness(business, user.uid)) {
       throw new Error('Owners and representatives cannot recommend their own business.');
     }
+    const normalizedRating = normalizeBusinessStarRating(rating);
 
     try {
       return await this.firebase.callWorker<{
         recommendation: BusinessRecommendation;
         recommendationCount: number;
+        ratingAverage: number | null;
+        ratingCount: number;
       }>(`/v1/community/businesses/${business.id}/recommend`, {
         note: note.trim(),
+        rating: normalizedRating,
         localityId: this.data.activeLocalityId(),
         localityName: this.data.activeLocality().name,
         userName: user.displayName || user.email?.split('@')[0] || 'Neighbour',
@@ -950,7 +964,10 @@ export class WebCommunityService {
         'recommendations',
         user.uid
       );
-      const existing = await getDoc(recRef);
+      const [existing, allRecsSnap] = await Promise.all([
+        getDoc(recRef),
+        getDocs(query(adminCollection(this.firebase.db, 'businesses', business.id, 'recommendations'), limit(300))),
+      ]);
       const payload: BusinessRecommendation = {
         id: user.uid,
         businessId: business.id,
@@ -972,6 +989,7 @@ export class WebCommunityService {
           level: this.data.activeLocality().level,
         },
         note: note.trim().slice(0, 500),
+        rating: normalizedRating,
         status: 'active',
         moderationNote: null,
         createdAt: existing.exists()
@@ -979,40 +997,61 @@ export class WebCommunityService {
           : now,
         updatedAt: now,
       };
+      const mergedRecs = allRecsSnap.docs
+        .map((d) => d.data() as BusinessRecommendation)
+        .filter((r) => r.userId !== user.uid);
+      mergedRecs.push(payload);
+      const stats = computeBusinessRatingAggregate(mergedRecs);
+      const nextCount = existing.exists()
+        ? business.recommendationCount || mergedRecs.filter((r) => r.status === 'active').length
+        : (business.recommendationCount || 0) + 1;
+
+      const batch = writeBatch(this.firebase.db);
       if (existing.exists()) {
-        await updateDoc(recRef, {
+        batch.update(recRef, {
           note: payload.note,
+          rating: payload.rating,
           updatedAt: now,
         });
-        return {
-          recommendation: payload,
-          recommendationCount: business.recommendationCount,
-        };
+      } else {
+        batch.set(recRef, payload);
       }
-      const batch = writeBatch(this.firebase.db);
-      batch.set(recRef, payload);
       batch.update(adminDoc(this.firebase.db, 'businesses', business.id), {
-        recommendationCount: (business.recommendationCount || 0) + 1,
+        recommendationCount: nextCount,
+        ratingAverage: stats.ratingAverage,
+        ratingCount: stats.ratingCount,
         updatedAt: now,
       });
       await batch.commit();
       return {
         recommendation: payload,
-        recommendationCount: (business.recommendationCount || 0) + 1,
+        recommendationCount: nextCount,
+        ratingAverage: stats.ratingAverage,
+        ratingCount: stats.ratingCount,
       };
     }
   }
 
-  async removeBusinessRecommendation(business: WebBusinessProfile): Promise<number> {
+  async removeBusinessRecommendation(
+    business: WebBusinessProfile
+  ): Promise<{
+    recommendationCount: number;
+    ratingAverage: number | null;
+    ratingCount: number;
+  }> {
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
     try {
-      const res = await this.firebase.callWorker<{ recommendationCount: number }>(
-        `/v1/community/businesses/${business.id}/recommend`,
-        undefined,
-        'DELETE'
-      );
-      return res.recommendationCount;
+      const res = await this.firebase.callWorker<{
+        recommendationCount: number;
+        ratingAverage: number | null;
+        ratingCount: number;
+      }>(`/v1/community/businesses/${business.id}/recommend`, undefined, 'DELETE');
+      return {
+        recommendationCount: res.recommendationCount,
+        ratingAverage: res.ratingAverage ?? null,
+        ratingCount: res.ratingCount ?? 0,
+      };
     } catch {
       const recRef = adminDoc(
         this.firebase.db,
@@ -1021,15 +1060,28 @@ export class WebCommunityService {
         'recommendations',
         user.uid
       );
+      const allRecsSnap = await getDocs(
+        query(adminCollection(this.firebase.db, 'businesses', business.id, 'recommendations'), limit(300))
+      );
+      const remaining = allRecsSnap.docs
+        .map((d) => d.data() as BusinessRecommendation)
+        .filter((r) => r.userId !== user.uid);
+      const stats = computeBusinessRatingAggregate(remaining);
       const nextCount = Math.max(0, (business.recommendationCount || 1) - 1);
       const batch = writeBatch(this.firebase.db);
       batch.delete(recRef);
       batch.update(adminDoc(this.firebase.db, 'businesses', business.id), {
         recommendationCount: nextCount,
+        ratingAverage: stats.ratingAverage,
+        ratingCount: stats.ratingCount,
         updatedAt: Date.now(),
       });
       await batch.commit();
-      return nextCount;
+      return {
+        recommendationCount: nextCount,
+        ratingAverage: stats.ratingAverage,
+        ratingCount: stats.ratingCount,
+      };
     }
   }
 

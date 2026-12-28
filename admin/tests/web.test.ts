@@ -39,6 +39,13 @@ import {
   findDuplicateMatch,
 } from '../src/app/core/services/admin-firestore-helpers';
 import {
+  DATA_COLLECTOR_CATALOG,
+  buildDiscoveryExistingIndex,
+  buildDiscoverySampleJson,
+  classifyJsonRecordToCollector,
+  parseDataDiscoveryJson,
+} from '../src/app/core/services/data-discovery-engine';
+import {
   DEFAULT_GUEST_ACCESS_CONFIG,
   GOA_LOCALITIES_SEED,
   NEWS_CATEGORIES,
@@ -241,9 +248,14 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   ]) {
     assert.ok(childPaths.has(required), `Missing required web route: ${required}`);
   }
+  const dashboardRoute = appRoutes.find((r) => r.path === 'dashboard');
   assert.ok(
-    appRoutes.some((r) => r.path === 'dashboard' && (r.canActivate?.length ?? 0) > 0),
+    dashboardRoute && (dashboardRoute.canActivate?.length ?? 0) > 0,
     'Admin CMS /dashboard route must remain guard-protected'
+  );
+  assert.ok(
+    dashboardRoute?.children?.some((c) => c.path === 'cms/discovery'),
+    'Admin CMS should expose unified cms/discovery route'
   );
   console.log('PASS 2: Combined Web + Admin routing coverage verified');
 }
@@ -1024,4 +1036,125 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const groupedByDay = groupPublishedArticles(liveFiltered, 'day', newsNow);
   assert.ok(groupedByDay.length >= 1);
   console.log('PASS 16: Published News Management filtering, stats & grouping verified');
+}
+
+// ── PASS 17: Unified Goa Data Discovery & Import Engine (multi-collector routing & dedupe) ──
+{
+  assert.deepEqual(
+    DATA_COLLECTOR_CATALOG.map((c) => c.id),
+    ['local_faves', 'events', 'public_info', 'cms_content', 'marketplace']
+  );
+
+  // Collector classification in auto mode
+  assert.equal(
+    classifyJsonRecordToCollector({
+      name: 'Miramar Beach Walkway',
+      category: 'beaches',
+      address: 'Miramar, Panaji',
+    }),
+    'local_faves'
+  );
+  assert.equal(
+    classifyJsonRecordToCollector({
+      name: 'Goa Heritage Jazz Evening',
+      startDateIso: '2026-12-30',
+      venue: 'Fontainhas',
+    }),
+    'events'
+  );
+  assert.equal(
+    classifyJsonRecordToCollector({
+      title: 'Water Pipeline Repair — Ponda',
+      department: 'PWD Water Supply',
+      referenceNumber: 'PWD/2026/09',
+      body: 'Scheduled maintenance on 600mm trunk main in Curti Ponda.',
+    }),
+    'public_info'
+  );
+  assert.equal(
+    classifyJsonRecordToCollector({
+      title: 'Study Desk in Mapusa',
+      priceInr: 2200,
+      condition: 'good',
+    }),
+    'marketplace'
+  );
+
+  // Mixed structured Goa bundle parses cleanly across all 5 collectors
+  const emptyIdx = buildDiscoveryExistingIndex({});
+  const sampleBundle = buildDiscoverySampleJson('auto');
+  const firstRun = parseDataDiscoveryJson({
+    rawJson: sampleBundle,
+    mode: 'auto',
+    defaultLocalityId: 'all',
+    existingIndex: emptyIdx,
+  });
+  assert.equal(firstRun.error, null);
+  assert.equal(firstRun.summary.totalParsed, 7);
+  assert.equal(firstRun.summary.readyCount, 7);
+  assert.equal(firstRun.summary.duplicateCount, 0);
+  assert.equal(firstRun.summary.errorCount, 0);
+  assert.equal(firstRun.summary.byCollector.local_faves.ready, 2);
+  assert.equal(firstRun.summary.byCollector.events.ready, 1);
+  assert.equal(firstRun.summary.byCollector.public_info.ready, 2);
+  assert.equal(firstRun.summary.byCollector.cms_content.ready, 1);
+  assert.equal(firstRun.summary.byCollector.marketplace.ready, 1);
+
+  // Duplicate detection against both existing Firestore docs AND within same JSON batch
+  const existingIdx = buildDiscoveryExistingIndex({
+    businesses: [firstRun.rows.find((r) => r.collector === 'local_faves')!.localFavProfile!],
+    cmsContent: [
+      {
+        id: 'cmsc_existing_1',
+        title: firstRun.rows.find((r) => r.collector === 'public_info')!.cmsPayload!.title,
+        contentType: firstRun.rows.find((r) => r.collector === 'public_info')!.cmsPayload!.contentType,
+        primaryLocalityId:
+          firstRun.rows.find((r) => r.collector === 'public_info')!.cmsPayload!.primaryLocalityId,
+        localityIds:
+          firstRun.rows.find((r) => r.collector === 'public_info')!.cmsPayload!.localityIds,
+      },
+    ],
+  });
+  const dupMixedArray = JSON.stringify([
+    {
+      name: 'Bondla Wildlife Sanctuary',
+      category: 'parks_zoos',
+      localityId: 'loc_in_ga_sg_ponda',
+    },
+    {
+      collector: 'events',
+      name: 'Unique Mapusa Friday Market Walk',
+      category: 'cultural',
+      startDateIso: '2026-11-20',
+      localityId: 'loc_in_ga_ng_mapusa',
+    },
+    {
+      collector: 'events',
+      name: 'Unique Mapusa Friday Market Walk',
+      category: 'cultural',
+      startDateIso: '2026-11-20',
+      localityId: 'loc_in_ga_ng_mapusa',
+    },
+    {
+      collector: 'public_info',
+      contentType: 'service_update',
+      title: 'Planned 11kV Feeder Maintenance — Ponda & Farmagudi',
+      body: 'Goa Electricity Department has scheduled preventive maintenance.',
+      localityId: 'loc_in_ga_sg_ponda',
+    },
+  ]);
+  const dupRun = parseDataDiscoveryJson({
+    rawJson: dupMixedArray,
+    mode: 'auto',
+    defaultLocalityId: 'all',
+    existingIndex: existingIdx,
+  });
+  assert.equal(dupRun.error, null);
+  assert.equal(dupRun.summary.readyCount, 1);
+  assert.equal(dupRun.summary.duplicateCount, 3);
+  assert.equal(dupRun.rows[0].duplicateSource, 'existing');
+  assert.equal(dupRun.rows[1].status, 'ready');
+  assert.equal(dupRun.rows[2].duplicateSource, 'batch');
+  assert.equal(dupRun.rows[3].duplicateSource, 'existing');
+  console.log('PASS 17: Unified Data Discovery & Import Engine collectors & dedupe verified');
 }
