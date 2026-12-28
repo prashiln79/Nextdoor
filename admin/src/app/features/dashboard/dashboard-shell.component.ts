@@ -38,17 +38,13 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         </div>
 
         <mat-nav-list class="nav-list">
-          <div style="padding: 8px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            Dashboard
-          </div>
+          <div class="nav-section-title nav-section-title--first">Dashboard</div>
           <a mat-list-item routerLink="overview" routerLinkActive="active-link">
             <mat-icon matListItemIcon>dashboard</mat-icon>
             <span matListItemTitle>Overview & KPIs</span>
           </a>
 
-          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            Content & News
-          </div>
+          <div class="nav-section-title">Content &amp; CMS</div>
           <a mat-list-item routerLink="cms/content" routerLinkActive="active-link">
             <mat-icon matListItemIcon>inventory_2</mat-icon>
             <span matListItemTitle>Content Management</span>
@@ -69,6 +65,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>insights</mat-icon>
             <span matListItemTitle>Clusters, AI & Analytics</span>
           </a>
+
+          <div class="nav-section-title">News</div>
           <a mat-list-item routerLink="news/published" routerLinkActive="active-link">
             <mat-icon matListItemIcon>newspaper</mat-icon>
             <span matListItemTitle>Published News</span>
@@ -77,10 +75,6 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>fact_check</mat-icon>
             <span matListItemTitle>Editorial Queue</span>
           </a>
-
-          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            News Sources
-          </div>
           <a mat-list-item routerLink="news/publishers" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified</mat-icon>
             <span matListItemTitle>Publishers & Sources</span>
@@ -93,10 +87,12 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <mat-icon matListItemIcon>history</mat-icon>
             <span matListItemTitle>Fetch Logs</span>
           </a>
+          <a mat-list-item routerLink="news/settings" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>tune</mat-icon>
+            <span matListItemTitle>Publishing Settings</span>
+          </a>
 
-          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            Community & Civic
-          </div>
+          <div class="nav-section-title">Community &amp; Civic</div>
           <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
             <mat-icon matListItemIcon>gavel</mat-icon>
             <span matListItemTitle>Moderation & Alerts</span>
@@ -110,16 +106,10 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <span matListItemTitle>Users & Verifications</span>
           </a>
 
-          <div style="padding: 12px 16px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b;">
-            Locality & System
-          </div>
+          <div class="nav-section-title">Locality &amp; System</div>
           <a mat-list-item routerLink="localities" routerLinkActive="active-link">
             <mat-icon matListItemIcon>map</mat-icon>
             <span matListItemTitle>Localities & Flags</span>
-          </a>
-          <a mat-list-item routerLink="news/settings" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>tune</mat-icon>
-            <span matListItemTitle>Publishing Settings</span>
           </a>
           <a mat-list-item routerLink="cms/settings" routerLinkActive="active-link">
             <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
@@ -193,6 +183,17 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
       }
       .nav-list {
         padding: 8px;
+      }
+      .nav-section-title {
+        padding: 12px 16px 4px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #64748b;
+      }
+      .nav-section-title--first {
+        padding-top: 8px;
       }
       .active-link {
         background: var(--gc-primary-light) !important;
