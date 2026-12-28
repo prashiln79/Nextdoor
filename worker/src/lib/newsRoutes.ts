@@ -1950,6 +1950,33 @@ export async function handleNewsAdminRoutes(params: {
           preferQueue: true,
         }).catch(() => undefined);
       }
+    } else if (body.action === 'approve_publish' && updated.publishingStatus === 'published') {
+      const newsLocalities = Array.isArray(updated.localityIds) && updated.localityIds.length > 0
+        ? updated.localityIds
+        : ['loc_in_ga'];
+      const recipients = await findActiveLocalityRecipients(saJson, newsLocalities).catch(
+        () => [] as string[]
+      );
+      if (recipients.length > 0) {
+        await dispatchNotificationToRecipients({
+          env,
+          type: 'locality_post',
+          actorId: user.uid,
+          actorName: sanitizePushText(String(updated.publisherName || 'Goa Connect News'), 60),
+          targetType: 'post',
+          targetId: String(updated.id),
+          categoryTag: String(updated.categoryId || 'local_updates'),
+          title: sanitizePushText(String(updated.title || 'New local update'), 100),
+          body: sanitizePushText(
+            String(updated.description || ''),
+            140,
+            'Tap to read the latest update on Goa Connect.'
+          ),
+          dedupeKey: `news_pub_${String(updated.id)}`,
+          recipientUserIds: recipients,
+          preferQueue: true,
+        }).catch(() => undefined);
+      }
     }
     return respond(200, { article: updated });
   }

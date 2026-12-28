@@ -926,28 +926,58 @@ export async function dispatchNotificationToRecipients(params: {
   return { queued: 0, deliveredDirect };
 }
 
+const LEGACY_LOCALITY_ID_MAP: Record<string, string> = {
+  loc_in_ga_ng_ponda: 'loc_in_ga_sg_ponda',
+};
+
+function canonicalizeLocalityId(id: string): string {
+  const clean = id.trim();
+  return LEGACY_LOCALITY_ID_MAP[clean] ?? clean;
+}
+
+function localityMatchesScope(devLocRaw: string, targetLocRaw: string): boolean {
+  const devLoc = canonicalizeLocalityId(devLocRaw);
+  const targetLoc = canonicalizeLocalityId(targetLocRaw);
+  if (!devLoc || !targetLoc) return false;
+  if (targetLoc === 'loc_in_ga') return true;
+  if (devLoc === targetLoc) return true;
+  // Hierarchical prefix match: e.g. dev=loc_in_ga_sg_ponda_town matches target=loc_in_ga_sg_ponda
+  if (devLoc.startsWith(`${targetLoc}_`)) return true;
+  // Parent taluka device matches town-level target (but not state-wide 'loc_in_ga' unless exact)
+  if (targetLoc.startsWith(`${devLoc}_`) && devLoc !== 'loc_in_ga') return true;
+  return false;
+}
+
 export async function findActiveLocalityRecipients(
   saJson: string,
   localityIds: readonly string[],
   excludeUid?: string
 ): Promise<string[]> {
-  const scopeSet = new Set(localityIds.filter(Boolean));
-  if (scopeSet.size === 0) scopeSet.add('loc_in_ga');
+  const targets = localityIds.map(canonicalizeLocalityId).filter(Boolean);
+  if (targets.length === 0) targets.push('loc_in_ga');
   const activeDevices = await firestoreQueryByField<NotificationDeviceDoc>(
     saJson,
     'notificationDevices',
     'active',
     true,
     300
-  ).catch(() => [] as NotificationDeviceDoc[]);
+  ).catch((err) => {
+    console.warn(
+      JSON.stringify({
+        event: 'notification_recipients_query_failed',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return [] as NotificationDeviceDoc[];
+  });
 
   const recipientIds = new Set<string>();
   for (const dev of activeDevices) {
     if (!dev.userId || dev.userId === excludeUid) continue;
     const devLocs = Array.isArray(dev.localityIds) ? dev.localityIds : [];
     const matches =
-      scopeSet.has('loc_in_ga') ||
-      devLocs.some((loc) => scopeSet.has(loc));
+      targets.includes('loc_in_ga') ||
+      devLocs.some((devLoc) => targets.some((target) => localityMatchesScope(devLoc, target)));
     if (matches) {
       recipientIds.add(dev.userId);
     }
