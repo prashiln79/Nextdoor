@@ -1,9 +1,20 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AgGridAngular } from 'ag-grid-angular';
+import type {
+  ColDef,
+  GridApi,
+  GridReadyEvent,
+  ModelUpdatedEvent,
+  RowSelectionOptions,
+  SelectionChangedEvent,
+} from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -11,9 +22,20 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
+  AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
+  GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+  createNewsHeadlineCell,
+  type AdminGridAction,
+} from '../../shared/components/admin-ag-grid';
+import {
   YouTubeIconComponent,
   formatEpochToLocalDateInput,
   formatEpochToLocalTimeInput,
+  fromDatePickerValue,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   inferAlertSeverityFromText,
@@ -22,6 +44,7 @@ import {
   isYouTubeSourceRecord,
   resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
+  toDatePickerValue,
   type AlertSeverity,
   type EventCategory,
   type EventItem,
@@ -42,11 +65,13 @@ import {
 @Component({
   selector: 'app-news-import-queue-page',
   standalone: true,
+  providers: [provideNativeDateAdapter()],
   imports: [
     CommonModule,
     FormsModule,
     MatCardModule,
     MatButtonModule,
+    MatDatepickerModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
@@ -55,6 +80,8 @@ import {
     MatSnackBarModule,
     MatIconModule,
     YouTubeIconComponent,
+    AgGridAngular,
+    AdminAutoGridHeightDirective,
   ],
   template: `
     <div class="page-head">
@@ -82,108 +109,509 @@ import {
       </div>
     </div>
 
-    <!-- Filters & Bulk Selection Bar -->
-    <mat-card class="filters-card">
-      <div class="filters-row">
-        <mat-form-field appearance="outline" class="search-field">
-          <mat-label>Search headline, URL, or publisher</mat-label>
-          <input matInput [(ngModel)]="searchText" (ngModelChange)="applyFilter()" />
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Queue Status</mat-label>
-          <mat-select [(ngModel)]="statusFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="queued">Awaiting Review (queued)</mat-option>
-            <mat-option value="imported_draft">Import Only (imported_draft)</mat-option>
-            <mat-option value="rejected">Rejected / Failed Validation</mat-option>
-            <mat-option value="duplicate">Duplicates</mat-option>
-            <mat-option value="archived">Archived / Ignored</mat-option>
-            <mat-option value="all_reviewable">All Non-Published</mat-option>
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Publisher</mat-label>
-          <mat-select [(ngModel)]="publisherFilter" (ngModelChange)="applyFilter()">
-            <mat-option value="ALL">All Publishers</mat-option>
-            @for (pub of publishers; track pub.id) {
-              <mat-option [value]="pub.id">{{ pub.name }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
+    <!-- Queue Quick-Filter Status Strip -->
+    @if (!loading) {
+      <div class="stats-strip">
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'queued'"
+          (click)="setQueueTab('queued')"
+        >
+          Awaiting Review <strong>{{ statusCount('queued') }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'imported_draft'"
+          (click)="setQueueTab('imported_draft')"
+        >
+          Import Draft <strong>{{ statusCount('imported_draft') }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'rejected'"
+          (click)="setQueueTab('rejected')"
+        >
+          Rejected / Failed <strong>{{ statusCount('rejected') }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'duplicate'"
+          (click)="setQueueTab('duplicate')"
+        >
+          Duplicates <strong>{{ statusCount('duplicate') }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'archived'"
+          (click)="setQueueTab('archived')"
+        >
+          Archived / Ignored <strong>{{ statusCount('archived') }}</strong>
+        </button>
+        <button
+          type="button"
+          class="stat-pill"
+          [class.active]="statusFilter === 'all_reviewable'"
+          (click)="setQueueTab('all_reviewable')"
+        >
+          All Non-Published <strong>{{ statusCount('all_reviewable') }}</strong>
+        </button>
       </div>
+    }
 
-      <div class="bulk-bar">
+    @if (!loading && (selectedCount() > 0 || pendingBulkAction)) {
+      <div class="bulk-action-banner">
         <div class="bulk-left">
-          <mat-checkbox
-            [checked]="allVisibleSelected()"
-            [indeterminate]="someVisibleSelected() && !allVisibleSelected()"
-            (change)="toggleSelectAllVisible($event.checked)"
-          >
-            Select all visible ({{ filtered.length }})
-          </mat-checkbox>
-          @if (selectedCount() > 0) {
-            <span class="selected-pill">{{ selectedCount() }} selected</span>
-          }
-        </div>
-
-        <div class="btn-row">
-          <button
-            mat-flat-button
-            color="primary"
-            type="button"
-            [disabled]="selectedCount() === 0 || busy"
-            (click)="requestBulkAction('approve_publish')"
-          >
-            Bulk Approve & Publish ({{ selectedCount() }})
-          </button>
-          <button
-            mat-stroked-button
-            color="warn"
-            type="button"
-            [disabled]="selectedCount() === 0 || busy"
-            (click)="requestBulkAction('reject')"
-          >
-            Bulk Reject ({{ selectedCount() }})
-          </button>
-        </div>
-      </div>
-
-      @if (pendingBulkAction) {
-        <div class="confirm-banner">
-          <div>
-            <strong>
-              Confirm {{ pendingBulkAction === 'approve_publish' ? 'Bulk Approve & Publish' : 'Bulk Reject' }}
-            </strong>
-            for {{ selectedCount() }} selected article(s)?
-            <mat-form-field appearance="outline" class="inline-note">
-              <mat-label>Review note (optional)</mat-label>
-              <input matInput [(ngModel)]="bulkNote" placeholder="Reason or editorial note" />
-            </mat-form-field>
-          </div>
+          <span class="selected-pill">{{ selectedCount() }} selected</span>
           <div class="btn-row">
-            <button mat-button type="button" (click)="pendingBulkAction = null">Cancel</button>
             <button
               mat-flat-button
-              [color]="pendingBulkAction === 'approve_publish' ? 'primary' : 'warn'"
+              color="primary"
+              type="button"
+              [disabled]="selectedCount() === 0 || busy"
+              (click)="requestBulkAction('approve_publish')"
+            >
+              Bulk Approve &amp; Publish ({{ selectedCount() }})
+            </button>
+            <button
+              mat-stroked-button
+              color="warn"
+              type="button"
+              [disabled]="selectedCount() === 0 || busy"
+              (click)="requestBulkAction('reject')"
+            >
+              Bulk Reject ({{ selectedCount() }})
+            </button>
+            <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
+              Clear
+            </button>
+          </div>
+        </div>
+
+        @if (pendingBulkAction) {
+          <div class="confirm-banner">
+            <div>
+              <strong>
+                Confirm {{ pendingBulkAction === 'approve_publish' ? 'Bulk Approve & Publish' : 'Bulk Reject' }}
+              </strong>
+              for {{ selectedCount() }} selected article(s)?
+              <mat-form-field appearance="outline" class="inline-note">
+                <mat-label>Review note (optional)</mat-label>
+                <input matInput [(ngModel)]="bulkNote" placeholder="Reason or editorial note" />
+              </mat-form-field>
+            </div>
+            <div class="btn-row">
+              <button mat-button type="button" (click)="pendingBulkAction = null">Cancel</button>
+              <button
+                mat-flat-button
+                [color]="pendingBulkAction === 'approve_publish' ? 'primary' : 'warn'"
+                type="button"
+                [disabled]="busy"
+                (click)="executeBulkAction()"
+              >
+                <span class="btn-inline">
+                  @if (busy) {
+                    <mat-spinner diameter="16" class="btn-spinner-light"></mat-spinner>
+                    <span>Processing...</span>
+                  } @else {
+                    <span>Confirm Execute</span>
+                  }
+                </span>
+              </button>
+            </div>
+          </div>
+        }
+      </div>
+    }
+
+    <ng-template #queueDrawers let-art>
+      <!-- Inline Metadata Editor -->
+      @if (editingId === art.id) {
+        <div class="editor-box">
+          <div class="editor-grid">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Headline Title</mat-label>
+              <input matInput [(ngModel)]="editDraft.title" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Short Excerpt / Summary (max 420 chars recommended)</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="editDraft.description"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Category</mat-label>
+              <mat-select [(ngModel)]="editDraft.categoryId">
+                @for (cat of categoryOptions; track cat.value) {
+                  <mat-option [value]="cat.value">{{ cat.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Goa Localities</mat-label>
+              <mat-select multiple [(ngModel)]="editDraft.localityIds">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide after Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="queueEditExpiresPicker"
+                [ngModel]="toDatePickerValue(editDraft.expiresDate)"
+                (ngModelChange)="editDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="queueEditExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="queueEditExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #queueEditExpiresPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide at Time (optional, default 23:59)</mat-label>
+              <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Editorial / Moderation Note</mat-label>
+              <input matInput [(ngModel)]="editDraft.note" />
+            </mat-form-field>
+          </div>
+
+          <div class="btn-row">
+            <button
+              mat-stroked-button
+              color="primary"
               type="button"
               [disabled]="busy"
-              (click)="executeBulkAction()"
+              (click)="saveMetadata(art)"
             >
-              Confirm Execute
+              Save Metadata Only
+            </button>
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="busy"
+              (click)="decide(art, 'approve_publish', true)"
+            >
+              <span class="btn-inline">
+                @if (busyArticleId === art.id && busyAction === 'approve_publish') {
+                  <mat-spinner diameter="16" class="btn-spinner-light"></mat-spinner>
+                  <span>Publishing...</span>
+                } @else {
+                  <span>Save &amp; Approve Publish</span>
+                }
+              </span>
+            </button>
+            <button mat-button type="button" [disabled]="busy" (click)="closeDrawers()">
+              Close
             </button>
           </div>
         </div>
       }
-    </mat-card>
+
+      <!-- Inline Alert / Civic Advisory Publisher Panel -->
+      @if (alertingId === art.id) {
+        <div class="editor-box">
+          <h3 style="margin: 0 0 10px; font-size: 15px;">
+            {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from News' }}
+          </h3>
+          <div class="editor-grid">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Alert Title (5-140 chars)</mat-label>
+              <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Advisory Details (10-1000 chars)</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Severity</mat-label>
+              <mat-select [(ngModel)]="alertDraft.severity">
+                <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
+                <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
+                <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Target Goa Locality</mat-label>
+              <mat-select [(ngModel)]="alertDraft.localityId">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide after Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="queueAlertExpiresPicker"
+                [ngModel]="toDatePickerValue(alertDraft.expiresDate)"
+                (ngModelChange)="alertDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="queueAlertExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="queueAlertExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #queueAlertExpiresPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Hide at Time (default 23:59)</mat-label>
+              <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
+            </mat-form-field>
+          </div>
+
+          <div style="margin-bottom: 10px;">
+            <mat-checkbox [(ngModel)]="alertDraft.approveArticle">
+              Also approve &amp; publish this story to Local News feed
+            </mat-checkbox>
+          </div>
+
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="warn"
+              type="button"
+              [disabled]="busy"
+              (click)="publishAsAlert(art)"
+            >
+              <mat-icon>campaign</mat-icon>
+              Publish to Alerts &amp; Civic Advisories
+            </button>
+            <button mat-stroked-button type="button" [disabled]="busy" (click)="closeDrawers()">
+              Cancel
+            </button>
+          </div>
+        </div>
+      }
+
+      <!-- Inline Event Publisher Panel -->
+      @if (eventingId === art.id) {
+        <div class="editor-box">
+          <h3 style="margin: 0 0 10px; font-size: 15px;">
+            {{ getEventForArticle(art.id) ? 'Update Community Event from News' : 'Create Event from News' }}
+          </h3>
+          <div class="editor-grid">
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Event Title (3-140 chars)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Event Description (5-2500 chars)</mat-label>
+              <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Event Category</mat-label>
+              <mat-select [(ngModel)]="eventDraft.category">
+                @for (ec of eventCategoryOptions; track ec.value) {
+                  <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Target Goa Locality</mat-label>
+              <mat-select [(ngModel)]="eventDraft.localityId">
+                @for (loc of goaLocalities; track loc.id) {
+                  <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Venue / Location (2-200 chars)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Start Date *</mat-label>
+              <input
+                matInput
+                [matDatepicker]="queueEventStartPicker"
+                [ngModel]="toDatePickerValue(eventDraft.startDate)"
+                (ngModelChange)="eventDraft.startDate = fromDatePickerValue($event)"
+                (click)="queueEventStartPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="queueEventStartPicker"></mat-datepicker-toggle>
+              <mat-datepicker #queueEventStartPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Start Time (default 09:00)</mat-label>
+              <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>End Date (optional)</mat-label>
+              <input
+                matInput
+                [matDatepicker]="queueEventEndPicker"
+                [ngModel]="toDatePickerValue(eventDraft.endDate)"
+                (ngModelChange)="eventDraft.endDate = fromDatePickerValue($event)"
+                (click)="queueEventEndPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="queueEventEndPicker"></mat-datepicker-toggle>
+              <mat-datepicker #queueEventEndPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>End Time (optional)</mat-label>
+              <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="span-2">
+              <mat-label>Cover Image URL (optional)</mat-label>
+              <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
+            </mat-form-field>
+          </div>
+
+          <div style="margin-bottom: 10px;">
+            <mat-checkbox [(ngModel)]="eventDraft.approveArticle">
+              Also approve &amp; publish this story to Local News feed
+            </mat-checkbox>
+          </div>
+
+          <div class="btn-row">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
+              (click)="publishAsEvent(art)"
+            >
+              <mat-icon>event</mat-icon>
+              Publish to Events &amp; Festivals
+            </button>
+            <button mat-stroked-button type="button" [disabled]="busy" (click)="closeDrawers()">
+              Cancel
+            </button>
+          </div>
+        </div>
+      }
+    </ng-template>
 
     @if (loading) {
       <div class="center-loader"><mat-spinner diameter="36" /></div>
-    } @else if (filtered.length === 0) {
-      <mat-card class="empty-card">
-        No articles match this queue filter.
-      </mat-card>
     } @else {
+      @if (viewMode === 'table') {
+        <mat-card class="panel table-card">
+          <div class="grid-toolbar">
+            <input
+              type="search"
+              class="grid-quick-input"
+              [(ngModel)]="quickFilterText"
+              placeholder="Quick filter across all columns (headline, publisher, category, locality, validation)..."
+            />
+            <span class="muted small-meta">
+              Showing <strong>{{ gridDisplayedCount }}</strong> of
+              <strong>{{ filtered.length }}</strong> matching
+            </span>
+            <div class="btn-row">
+              @if (hasActiveGridFilters) {
+                <button mat-stroked-button type="button" (click)="resetGridFilters()">
+                  Reset Filters
+                </button>
+              }
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="toggleSelectAllVisible(!allVisibleSelected())"
+                [disabled]="filtered.length === 0"
+              >
+                {{ allVisibleSelected() ? 'Unselect All' : 'Select All' }}
+              </button>
+              <button mat-stroked-button type="button" (click)="toggleViewMode()">
+                <mat-icon>view_agenda</mat-icon>
+                Cards View
+              </button>
+            </div>
+          </div>
+
+          <ag-grid-angular
+            class="queue-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="filtered"
+            [columnDefs]="queueColDefs"
+            [defaultColDef]="defaultColDef"
+            [quickFilterText]="quickFilterText"
+            [rowSelection]="rowSelectionConfig"
+            [pagination]="true"
+            [paginationPageSize]="100"
+            [paginationPageSizeSelector]="[25, 50, 100, 250]"
+            [rowHeight]="142"
+            [headerHeight]="50"
+            [getRowId]="getArticleRowId"
+            (gridReady)="onQueueGridReady($event)"
+            (modelUpdated)="onQueueModelUpdated($event)"
+            (selectionChanged)="onGridSelectionChanged($event)"
+          ></ag-grid-angular>
+        </mat-card>
+
+        @if (activeDrawerArticle; as drawerArt) {
+          <div class="drawer-backdrop" (click)="closeDrawers()">
+            <mat-card class="drawer-modal" (click)="$event.stopPropagation()">
+              <div class="drawer-head">
+                <div>
+                  <div class="muted small-meta">{{ drawerArt.publisherName }}</div>
+                  <h2 style="margin: 2px 0 0; font-size: 18px;">{{ drawerArt.title }}</h2>
+                </div>
+                <button mat-icon-button type="button" (click)="closeDrawers()" aria-label="Close panel">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+              <div class="drawer-body">
+                <ng-container
+                  [ngTemplateOutlet]="queueDrawers"
+                  [ngTemplateOutletContext]="{ $implicit: drawerArt }"
+                ></ng-container>
+              </div>
+            </mat-card>
+          </div>
+        }
+      } @else {
+      <mat-card class="filters-card">
+        <div class="filters-row" style="justify-content: space-between; align-items: center;">
+          <span class="muted small-meta">Showing {{ filtered.length }} article(s)</span>
+          <div class="btn-row">
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="toggleSelectAllVisible(!allVisibleSelected())"
+              [disabled]="filtered.length === 0"
+            >
+              {{ allVisibleSelected() ? 'Unselect All' : 'Select All' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="toggleViewMode()">
+              <mat-icon>table_chart</mat-icon>
+              Table View (AG Grid)
+            </button>
+          </div>
+        </div>
+      </mat-card>
+
+      @if (filtered.length === 0) {
+        <mat-card class="empty-card">
+          No articles match this queue filter.
+        </mat-card>
+      } @else {
       <div class="queue-list">
         @for (art of filtered; track art.id) {
           <mat-card class="article-card">
@@ -288,236 +716,10 @@ import {
               </div>
             </div>
 
-            <!-- Inline Metadata Editor -->
-            @if (editingId === art.id) {
-              <div class="editor-box">
-                <div class="editor-grid">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Headline Title</mat-label>
-                    <input matInput [(ngModel)]="editDraft.title" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Short Excerpt / Summary (max 420 chars recommended)</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="editDraft.description"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Category</mat-label>
-                    <mat-select [(ngModel)]="editDraft.categoryId">
-                      @for (cat of categoryOptions; track cat.value) {
-                        <mat-option [value]="cat.value">{{ cat.label }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Goa Localities</mat-label>
-                    <mat-select multiple [(ngModel)]="editDraft.localityIds">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide after Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="editDraft.expiresDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide at Time (optional, default 23:59)</mat-label>
-                    <input matInput type="time" [(ngModel)]="editDraft.expiresTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Editorial / Moderation Note</mat-label>
-                    <input matInput [(ngModel)]="editDraft.note" />
-                  </mat-form-field>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-stroked-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="saveMetadata(art)"
-                  >
-                    Save Metadata Only
-                  </button>
-                  <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="decide(art, 'approve_publish', true)"
-                  >
-                    Save & Approve Publish
-                  </button>
-                </div>
-              </div>
-            }
-
-            <!-- Inline Alert / Civic Advisory Publisher Panel -->
-            @if (alertingId === art.id) {
-              <div class="editor-box">
-                <h3 style="margin: 0 0 10px; font-size: 15px;">
-                  {{ getAlertForArticle(art.id) ? 'Update Alerts & Civic Advisory' : 'Create Alert & Civic Advisory from News' }}
-                </h3>
-                <div class="editor-grid">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Alert Title (5-140 chars)</mat-label>
-                    <input matInput [(ngModel)]="alertDraft.title" maxlength="140" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Advisory Details (10-1000 chars)</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="alertDraft.body" maxlength="950"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Severity</mat-label>
-                    <mat-select [(ngModel)]="alertDraft.severity">
-                      <mat-option value="advisory">Advisory (Info / Schedule)</mat-option>
-                      <mat-option value="warning">Warning (Disruption / Outage / Road)</mat-option>
-                      <mat-option value="emergency">Emergency (Urgent Safety Alert)</mat-option>
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Target Goa Locality</mat-label>
-                    <mat-select [(ngModel)]="alertDraft.localityId">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide after Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="alertDraft.expiresDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Hide at Time (default 23:59)</mat-label>
-                    <input matInput type="time" [(ngModel)]="alertDraft.expiresTime" />
-                  </mat-form-field>
-                </div>
-
-                <div style="margin-bottom: 10px;">
-                  <mat-checkbox [(ngModel)]="alertDraft.approveArticle">
-                    Also approve &amp; publish this story to Local News feed
-                  </mat-checkbox>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-flat-button
-                    color="warn"
-                    type="button"
-                    [disabled]="busy"
-                    (click)="publishAsAlert(art)"
-                  >
-                    <mat-icon>campaign</mat-icon>
-                    Publish to Alerts &amp; Civic Advisories
-                  </button>
-                  <button mat-stroked-button type="button" [disabled]="busy" (click)="alertingId = null">
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            }
-
-            <!-- Inline Event Publisher Panel -->
-            @if (eventingId === art.id) {
-              <div class="editor-box">
-                <h3 style="margin: 0 0 10px; font-size: 15px;">
-                  {{ getEventForArticle(art.id) ? 'Update Community Event from News' : 'Create Event from News' }}
-                </h3>
-                <div class="editor-grid">
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Event Title (3-140 chars)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.title" maxlength="140" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Event Description (5-2500 chars)</mat-label>
-                    <textarea matInput rows="2" [(ngModel)]="eventDraft.description" maxlength="2400"></textarea>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Event Category</mat-label>
-                    <mat-select [(ngModel)]="eventDraft.category">
-                      @for (ec of eventCategoryOptions; track ec.value) {
-                        <mat-option [value]="ec.value">{{ ec.label }}</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Target Goa Locality</mat-label>
-                    <mat-select [(ngModel)]="eventDraft.localityId">
-                      @for (loc of goaLocalities; track loc.id) {
-                        <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
-                      }
-                    </mat-select>
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Venue / Location (2-200 chars)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.venue" maxlength="200" placeholder="e.g. Kala Academy, Panaji" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Start Date *</mat-label>
-                    <input matInput type="date" [(ngModel)]="eventDraft.startDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>Start Time (default 09:00)</mat-label>
-                    <input matInput type="time" [(ngModel)]="eventDraft.startTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>End Date (optional)</mat-label>
-                    <input matInput type="date" [(ngModel)]="eventDraft.endDate" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline">
-                    <mat-label>End Time (optional)</mat-label>
-                    <input matInput type="time" [(ngModel)]="eventDraft.endTime" />
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="span-2">
-                    <mat-label>Cover Image URL (optional)</mat-label>
-                    <input matInput [(ngModel)]="eventDraft.coverUrl" placeholder="https://..." />
-                  </mat-form-field>
-                </div>
-
-                <div style="margin-bottom: 10px;">
-                  <mat-checkbox [(ngModel)]="eventDraft.approveArticle">
-                    Also approve &amp; publish this story to Local News feed
-                  </mat-checkbox>
-                </div>
-
-                <div class="btn-row">
-                  <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    [disabled]="busy || !eventDraft.title.trim() || !eventDraft.startDate"
-                    (click)="publishAsEvent(art)"
-                  >
-                    <mat-icon>event</mat-icon>
-                    Publish to Events &amp; Festivals
-                  </button>
-                  <button mat-stroked-button type="button" [disabled]="busy" (click)="eventingId = null">
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            }
+            <ng-container
+              [ngTemplateOutlet]="queueDrawers"
+              [ngTemplateOutletContext]="{ $implicit: art }"
+            ></ng-container>
 
             <!-- Quick Row Actions -->
             <div class="card-actions">
@@ -528,7 +730,14 @@ import {
                 [disabled]="busy"
                 (click)="decide(art, 'approve_publish', editingId === art.id)"
               >
-                Approve & Publish
+                <span class="btn-inline">
+                  @if (busyArticleId === art.id && busyAction === 'approve_publish') {
+                    <mat-spinner diameter="16" class="btn-spinner-light"></mat-spinner>
+                    <span>Publishing...</span>
+                  } @else {
+                    <span>Approve &amp; Publish</span>
+                  }
+                </span>
               </button>
               <button
                 mat-stroked-button
@@ -593,6 +802,8 @@ import {
           </mat-card>
         }
       </div>
+      }
+      }
     }
   `,
   styles: [
@@ -608,7 +819,94 @@ import {
       .page-head h1 { margin: 0 0 4px; font-size: 24px; font-weight: 700; }
       .muted { color: #64748b; }
       .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .btn-inline { display: inline-flex; align-items: center; gap: 6px; }
+      .btn-spinner-light { --mdc-circular-progress-active-indicator-color: currentColor; }
+      .stats-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .stat-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        border: 1px solid #d1d5db;
+        background: #ffffff;
+        color: #1f2937;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .stat-pill.active {
+        background: #e6f4eb;
+        border-color: #16834a;
+        color: #0d6538;
+      }
+      .bulk-action-banner {
+        margin-bottom: 12px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+      }
+      .table-card { padding: 0; overflow: hidden; width: 100%; }
+      .grid-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #fafcfa;
+      }
+      .grid-quick-input {
+        flex: 1;
+        min-width: 260px;
+        height: 40px;
+        padding: 0 14px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 15px;
+        background: #ffffff;
+        color: #0f172a;
+        outline: none;
+      }
+      .grid-quick-input:focus { border-color: #16834a; }
+      .queue-ag-grid { width: 100%; height: 520px; display: block; }
       .filters-card { padding: 14px; margin-bottom: 16px; }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        background: rgba(15, 23, 42, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: 100%;
+        max-width: 780px;
+        max-height: 90vh;
+        overflow-y: auto;
+        padding: 20px;
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-body .editor-box { margin-top: 14px; }
       .filters-row { display: flex; gap: 12px; flex-wrap: wrap; }
       .search-field { flex: 1; min-width: 240px; }
       .bulk-bar {
@@ -718,9 +1016,13 @@ export class NewsImportQueuePageComponent implements OnInit {
   readonly categoryOptions = NEWS_CATEGORY_OPTIONS;
   readonly eventCategoryOptions = EVENT_CATEGORY_OPTIONS;
   readonly goaLocalities = GOA_ASSIGNABLE_LOCALITIES;
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly fromDatePickerValue = fromDatePickerValue;
 
   loading = true;
   busy = false;
+  busyArticleId: string | null = null;
+  busyAction: string | null = null;
   backfillingLocalities = false;
   articles: NewsArticle[] = [];
   filtered: NewsArticle[] = [];
@@ -729,8 +1031,188 @@ export class NewsImportQueuePageComponent implements OnInit {
   linkedEvents: Record<string, EventItem> = {};
 
   searchText = '';
+  quickFilterText = '';
+  gridDisplayedCount = 0;
+  viewMode: 'table' | 'cards' = 'table';
   statusFilter = 'queued';
   publisherFilter = 'ALL';
+  private queueGridApi: GridApi<NewsArticle> | null = null;
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly rowSelectionConfig: RowSelectionOptions = {
+    mode: 'multiRow',
+    checkboxes: true,
+    headerCheckbox: true,
+    enableClickSelection: false,
+  };
+  readonly getArticleRowId = (params: { data: NewsArticle }): string => params.data.id;
+
+  readonly queueColDefs: ColDef<NewsArticle>[] = [
+    {
+      colId: 'headline',
+      headerName: 'Headline',
+      field: 'title',
+      width: 740,
+      minWidth: 580,
+      pinned: typeof window !== 'undefined' && window.innerWidth >= 1600 ? 'left' : undefined,
+      tooltipValueGetter: (p) => {
+        const d = p.data;
+        if (!d) return '';
+        const errs = d.validationErrors?.length ? `\n\nValidation: ${d.validationErrors.join(', ')}` : '';
+        return `${d.title}${d.description ? '\n\n' + d.description : ''}${errs}`;
+      },
+      cellRenderer: (p: { data?: NewsArticle }) =>
+        p.data ? createNewsHeadlineCell(p.data) : '',
+    },
+    {
+      headerName: 'Publisher',
+      field: 'publisherName',
+      minWidth: 205,
+      cellRenderer: (p: { data?: NewsArticle }) => {
+        const art = p.data;
+        if (!art) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '6px';
+        const name = document.createElement('span');
+        name.textContent = art.publisherName;
+        wrap.appendChild(name);
+        if (this.isYouTubeArticle(art)) {
+          wrap.appendChild(createGridPill('YT', 'yt'));
+        } else {
+          wrap.appendChild(createGridPill(art.sourceType, 'neutral'));
+        }
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Status',
+      field: 'publishingStatus',
+      width: 145,
+      cellRenderer: (p: { value?: string }) => {
+        const v = p.value ?? 'queued';
+        const tone = v === 'rejected' ? 'err' : v === 'queued' ? 'warn' : 'neutral';
+        return createGridPill(v, tone);
+      },
+    },
+    {
+      headerName: 'Validation',
+      field: 'validationStatus',
+      width: 150,
+      tooltipValueGetter: (p) => p.data?.validationErrors?.join('\n') || '',
+      cellRenderer: (p: { data?: NewsArticle; value?: string }) => {
+        const v = p.value ?? 'valid';
+        const errCount = p.data?.validationErrors?.length ?? 0;
+        const label = errCount > 0 ? `${v} (${errCount})` : v;
+        return createGridPill(label, v === 'valid' ? 'ok' : 'err');
+      },
+    },
+    {
+      headerName: 'Category',
+      field: 'categoryLabel',
+      width: 205,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    {
+      headerName: 'Localities',
+      minWidth: 185,
+      valueGetter: (p) => (p.data ? this.formatLocalities(p.data.localityIds) : ''),
+    },
+    {
+      headerName: 'Source Date',
+      field: 'originalPublishedAt',
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      headerName: 'Imported',
+      field: 'importedAt',
+      sort: 'desc',
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(p.value),
+    },
+    {
+      colId: 'actions',
+      headerName: 'Actions',
+      width: 820,
+      minWidth: 820,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (art: NewsArticle): AdminGridAction[] => {
+          const isRowBusy = this.busyArticleId === art.id;
+          const isAction = (name: string) => isRowBusy && this.busyAction === name;
+          return [
+            {
+              label: isAction('approve_publish') ? 'Publishing...' : 'Approve & Publish',
+              tone: 'primary',
+              flat: true,
+              loading: isAction('approve_publish'),
+              disabled: this.busy,
+              onClick: () => void this.decide(art, 'approve_publish', this.editingId === art.id),
+            },
+            {
+              label: this.editingId === art.id ? 'Close Edit' : 'Edit Metadata',
+              disabled: this.busy,
+              onClick: () => this.toggleEdit(art),
+            },
+            {
+              label: this.getAlertForArticle(art.id)?.active ? 'Edit Alert' : 'Alert',
+              tone: 'warn',
+              disabled: this.busy,
+              onClick: () => this.toggleAlertPanel(art),
+            },
+            {
+              label: this.isEventActive(art.id) ? 'Edit Event' : 'Event',
+              tone: 'primary',
+              disabled: this.busy,
+              onClick: () => this.toggleEventPanel(art),
+            },
+            {
+              label: 'Original',
+              href: /^https?:\/\//i.test(art.originalUrl) ? art.originalUrl : undefined,
+              onClick: /^https?:\/\//i.test(art.originalUrl)
+                ? undefined
+                : () => this.openOriginal(art.originalUrl),
+            },
+            {
+              label: isAction('reject') ? 'Rejecting...' : 'Reject',
+              tone: 'warn',
+              loading: isAction('reject'),
+              disabled: this.busy,
+              onClick: () => void this.decide(art, 'reject', this.editingId === art.id),
+            },
+            {
+              label: isAction('ignore') ? 'Ignoring...' : 'Ignore',
+              loading: isAction('ignore'),
+              disabled: this.busy,
+              onClick: () => void this.decide(art, 'ignore', false),
+            },
+            {
+              label: isAction('mark_duplicate') ? 'Updating...' : 'Duplicate',
+              loading: isAction('mark_duplicate'),
+              disabled: this.busy,
+              onClick: () => void this.decide(art, 'mark_duplicate', false),
+            },
+            {
+              label: isAction('flag_source') ? 'Flagging...' : 'Flag Source',
+              tone: 'warn',
+              loading: isAction('flag_source'),
+              disabled: this.busy,
+              onClick: () => void this.decide(art, 'flag_source', false),
+            },
+          ];
+        },
+      },
+    },
+  ];
 
   selectedMap: Record<string, boolean> = {};
   pendingBulkAction: 'approve_publish' | 'reject' | null = null;
@@ -850,6 +1332,90 @@ export class NewsImportQueuePageComponent implements OnInit {
         a.description.toLowerCase().includes(q)
       );
     });
+    queueMicrotask(() => this.queueGridApi?.refreshCells({ force: true }));
+  }
+
+  get activeDrawerArticle(): NewsArticle | null {
+    const id = this.editingId ?? this.alertingId ?? this.eventingId;
+    if (!id) return null;
+    return this.articles.find((a) => a.id === id) ?? null;
+  }
+
+  get hasActiveGridFilters(): boolean {
+    return (
+      Boolean(this.quickFilterText.trim()) ||
+      Boolean(this.queueGridApi?.isAnyFilterPresent()) ||
+      this.statusFilter !== 'queued'
+    );
+  }
+
+  statusCount(tab: string): number {
+    if (tab === 'all_reviewable') {
+      return this.articles.filter((a) => a.publishingStatus !== 'published').length;
+    }
+    return this.articles.filter((a) => a.publishingStatus === tab).length;
+  }
+
+  setQueueTab(tab: string): void {
+    this.statusFilter = tab;
+    this.selectedMap = {};
+    this.queueGridApi?.deselectAll();
+    this.applyFilter();
+  }
+
+  onQueueGridReady(event: GridReadyEvent<NewsArticle>): void {
+    this.queueGridApi = event.api;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = event.api.getDisplayedRowCount();
+      this.cdr.detectChanges();
+    });
+  }
+
+  onQueueModelUpdated(event: ModelUpdatedEvent<NewsArticle>): void {
+    const count = event.api.getDisplayedRowCount();
+    if (count === this.gridDisplayedCount) return;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = count;
+      this.cdr.detectChanges();
+    });
+  }
+
+  onGridSelectionChanged(event: SelectionChangedEvent<NewsArticle>): void {
+    const next: Record<string, boolean> = {};
+    for (const row of event.api.getSelectedRows()) {
+      next[row.id] = true;
+    }
+    this.selectedMap = next;
+    this.cdr.detectChanges();
+  }
+
+  toggleViewMode(): void {
+    this.viewMode = this.viewMode === 'table' ? 'cards' : 'table';
+    this.cdr.detectChanges();
+  }
+
+  closeDrawers(): void {
+    this.editingId = null;
+    this.alertingId = null;
+    this.eventingId = null;
+    this.queueGridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
+  }
+
+  resetGridFilters(): void {
+    this.quickFilterText = '';
+    this.searchText = '';
+    this.publisherFilter = 'ALL';
+    this.statusFilter = 'queued';
+    this.queueGridApi?.setFilterModel(null);
+    this.applyFilter();
+  }
+
+  clearSelection(): void {
+    this.selectedMap = {};
+    this.pendingBulkAction = null;
+    this.queueGridApi?.deselectAll();
+    this.cdr.detectChanges();
   }
 
   isSelected(id: string): boolean {
@@ -877,6 +1443,14 @@ export class NewsImportQueuePageComponent implements OnInit {
   }
 
   toggleSelectAllVisible(checked: boolean): void {
+    if (this.viewMode === 'table' && this.queueGridApi) {
+      if (checked) {
+        this.queueGridApi.selectAllFiltered();
+      } else {
+        this.queueGridApi.deselectAll();
+      }
+      return;
+    }
     for (const art of this.filtered) {
       this.selectedMap[art.id] = checked;
     }
@@ -920,6 +1494,8 @@ export class NewsImportQueuePageComponent implements OnInit {
   toggleEdit(art: NewsArticle): void {
     if (this.editingId === art.id) {
       this.editingId = null;
+      this.queueGridApi?.refreshCells({ force: true });
+      this.cdr.detectChanges();
       return;
     }
     this.alertingId = null;
@@ -934,6 +1510,8 @@ export class NewsImportQueuePageComponent implements OnInit {
       expiresTime: formatEpochToLocalTimeInput(art.expiresAt),
       note: art.rejectionReason ?? '',
     };
+    this.queueGridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
   }
 
   getAlertForArticle(articleId: string): LocalityAlert | null {
@@ -956,6 +1534,8 @@ export class NewsImportQueuePageComponent implements OnInit {
   toggleAlertPanel(art: NewsArticle): void {
     if (this.alertingId === art.id) {
       this.alertingId = null;
+      this.queueGridApi?.refreshCells({ force: true });
+      this.cdr.detectChanges();
       return;
     }
     this.editingId = null;
@@ -974,6 +1554,8 @@ export class NewsImportQueuePageComponent implements OnInit {
       expiresTime: formatEpochToLocalTimeInput(baseExpiry),
       approveArticle: true,
     };
+    this.queueGridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
   }
 
   async publishAsAlert(art: NewsArticle): Promise<void> {
@@ -1032,6 +1614,8 @@ export class NewsImportQueuePageComponent implements OnInit {
   toggleEventPanel(art: NewsArticle): void {
     if (this.eventingId === art.id) {
       this.eventingId = null;
+      this.queueGridApi?.refreshCells({ force: true });
+      this.cdr.detectChanges();
       return;
     }
     this.editingId = null;
@@ -1055,6 +1639,8 @@ export class NewsImportQueuePageComponent implements OnInit {
       coverUrl: existingEvent?.coverUrl ?? art.thumbnailUrl ?? '',
       approveArticle: true,
     };
+    this.queueGridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
   }
 
   async publishAsEvent(art: NewsArticle): Promise<void> {
@@ -1139,6 +1725,9 @@ export class NewsImportQueuePageComponent implements OnInit {
     includeEdits: boolean
   ): Promise<void> {
     this.busy = true;
+    this.busyArticleId = art.id;
+    this.busyAction = action;
+    this.queueGridApi?.refreshCells({ columns: ['actions'], force: true });
     this.cdr.detectChanges();
     try {
       const catOpt = this.categoryOptions.find((c) => c.value === this.editDraft.categoryId);
@@ -1172,6 +1761,9 @@ export class NewsImportQueuePageComponent implements OnInit {
       });
     } finally {
       this.busy = false;
+      this.busyArticleId = null;
+      this.busyAction = null;
+      this.queueGridApi?.refreshCells({ columns: ['actions'], force: true });
       this.cdr.detectChanges();
     }
   }

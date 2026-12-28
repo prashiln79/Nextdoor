@@ -163,6 +163,69 @@ export function resolveExpiryTimestampFromDate(
   return Number.isFinite(ms) ? ms : null;
 }
 
+const DATE_PICKER_CACHE = new Map<string, Date>();
+
+/** Parses a YYYY-MM-DD string into a memoized local Date for Material Datepicker ngModel. */
+export function toDatePickerValue(ymd: string | null | undefined): Date | null {
+  const clean = (ymd ?? '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!m) return null;
+  const cached = DATE_PICKER_CACHE.get(clean);
+  if (cached) return cached;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  DATE_PICKER_CACHE.set(clean, dt);
+  return dt;
+}
+
+/** Converts a Datepicker Date (or typed string) back to canonical YYYY-MM-DD. */
+export function fromDatePickerValue(val: Date | string | null | undefined): string {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    const clean = val.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+    const parsed = new Date(clean);
+    if (Number.isNaN(parsed.getTime())) return '';
+    val = parsed;
+  }
+  if (!(val instanceof Date) || Number.isNaN(val.getTime())) return '';
+  const y = val.getFullYear();
+  const m = String(val.getMonth() + 1).padStart(2, '0');
+  const d = String(val.getDate()).padStart(2, '0');
+  const ymd = `${y}-${m}-${d}`;
+  DATE_PICKER_CACHE.set(ymd, new Date(y, val.getMonth(), val.getDate()));
+  return ymd;
+}
+
+/** Extracts YYYY-MM-DD from a local YYYY-MM-DDTHH:mm string. */
+export function extractDateFromLocalDateTime(localDateTime: string | null | undefined): string {
+  const clean = (localDateTime ?? '').trim();
+  return /^\d{4}-\d{2}-\d{2}/.test(clean) ? clean.slice(0, 10) : '';
+}
+
+/** Extracts HH:mm from a local YYYY-MM-DDTHH:mm string (or fallback). */
+export function extractTimeFromLocalDateTime(
+  localDateTime: string | null | undefined,
+  fallback = '09:00'
+): string {
+  const clean = (localDateTime ?? '').trim();
+  const m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/.exec(clean);
+  return m ? m[1] : fallback;
+}
+
+/** Combines a YYYY-MM-DD date and HH:mm time into YYYY-MM-DDTHH:mm (or empty if no date). */
+export function combineDateAndTimeLocal(
+  ymd: string | null | undefined,
+  hhmm?: string | null,
+  fallbackTime = '09:00'
+): string {
+  const cleanDate = (ymd ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return '';
+  const cleanTime = /^\d{2}:\d{2}$/.test((hhmm ?? '').trim())
+    ? (hhmm ?? '').trim()
+    : fallbackTime;
+  return `${cleanDate}T${cleanTime}`;
+}
+
 export function resolveEventTimestampFromDate(
   dateStr?: string | null,
   timeStr?: string | null,

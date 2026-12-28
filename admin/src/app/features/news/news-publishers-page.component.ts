@@ -3,7 +3,7 @@ import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angula
 import { FormsModule } from '@angular/forms';
 import type { Subscription } from 'rxjs';
 import { AgGridAngular } from 'ag-grid-angular';
-import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
+import type { ColDef, GridApi, GridReadyEvent, ModelUpdatedEvent } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -16,6 +16,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatStepperModule } from '@angular/material/stepper';
 import {
   AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
   GOA_AG_GRID_THEME,
   GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
@@ -69,6 +70,7 @@ import {
     MatCheckboxModule,
     MatStepperModule,
     AgGridAngular,
+    AdminAutoGridHeightDirective,
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
@@ -821,88 +823,30 @@ import {
       </mat-card>
     }
 
-    <!-- Filter & Search Bar -->
-    <mat-card class="panel" style="margin-bottom: 16px;">
-      <div class="filter-row">
-        <mat-form-field appearance="outline" class="search-field">
-          <mat-label>Search publisher name or website</mat-label>
-          <input matInput [(ngModel)]="searchQuery" (ngModelChange)="applyFilters()" />
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Publisher Type</mat-label>
-          <mat-select [(ngModel)]="filterType" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All Types</mat-option>
-            @for (type of publisherTypes; track type.id) {
-              <mat-option [value]="type.id">{{ type.label }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Coverage Location</mat-label>
-          <mat-select [(ngModel)]="filterLocality" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All Locations</mat-option>
-            @for (locality of assignableLocalities; track locality.id) {
-              <mat-option [value]="locality.id">{{ locality.name }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Content Format</mat-label>
-          <mat-select [(ngModel)]="filterFormat" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All Formats</mat-option>
-            @for (format of publisherContentFormats; track format.id) {
-              <mat-option [value]="format.id">{{ format.label }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Verification</mat-label>
-          <mat-select [(ngModel)]="filterVerification" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All</mat-option>
-            <mat-option value="verified">verified</mat-option>
-            <mat-option value="pending">pending</mat-option>
-            <mat-option value="in_progress">in progress</mat-option>
-            <mat-option value="unverified">unverified</mat-option>
-            <mat-option value="rejected">rejected</mat-option>
-            <mat-option value="suspended">suspended</mat-option>
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Publishing Mode</mat-label>
-          <mat-select [(ngModel)]="filterMode" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All</mat-option>
-            @for (m of publishingModes; track m) {
-              <mat-option [value]="m">{{ m }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Trust Level</mat-label>
-          <mat-select [(ngModel)]="filterTrust" (ngModelChange)="applyFilters()">
-            <mat-option value="all">All</mat-option>
-            @for (tl of trustLevels; track tl) {
-              <mat-option [value]="tl">{{ tl }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-      </div>
-    </mat-card>
-
     @if (loading) {
       <div class="center-pad"><mat-spinner diameter="32"></mat-spinner></div>
     } @else {
       <mat-card class="panel table-card">
         <div class="table-toolbar">
-          <div class="muted">
-            {{ filteredPublishers.length }} publisher(s) · Drag columns to resize, click headers to sort/filter, or slide horizontally
-          </div>
+          <input
+            type="search"
+            class="grid-quick-input"
+            [(ngModel)]="quickFilterText"
+            placeholder="Search publisher name, website, type, coverage location, format, verification, trust..."
+          />
+          <span class="muted">
+            Showing <strong>{{ gridDisplayedCount }}</strong> of <strong>{{ publishers.length }}</strong> publisher(s) · Use column filters below headers to filter
+          </span>
           <div class="slide-controls">
+            @if (hasActiveFilters) {
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="resetFilters()"
+              >
+                Reset Filters
+              </button>
+            }
             <button
               mat-stroked-button
               type="button"
@@ -925,28 +869,44 @@ import {
         </div>
         <ag-grid-angular
           class="pub-ag-grid"
+          appAutoGridHeight
           [theme]="gridTheme"
-          [rowData]="filteredPublishers"
+          [rowData]="publishers"
           [columnDefs]="publisherColDefs"
           [defaultColDef]="defaultColDef"
-          [rowHeight]="84"
+          [quickFilterText]="quickFilterText"
+          [rowHeight]="92"
           [headerHeight]="48"
           [pagination]="true"
           [paginationPageSize]="100"
           [paginationPageSizeSelector]="[25, 50, 100, 250]"
           [getRowId]="getPublisherRowId"
           (gridReady)="onGridReady($event)"
+          (modelUpdated)="onModelUpdated($event)"
         ></ag-grid-angular>
       </mat-card>
     }
 
-    <!-- Selected Publisher Governance, Trust & Edit Panel -->
+    <!-- Selected Publisher Governance, Trust & Edit Modal Popup -->
     @if (selectedPublisher; as sp) {
-      <mat-card class="panel" style="margin-top: 16px;">
-        <div class="row-between">
-          <h2>Publisher Governance & Trust: {{ sp.name }}</h2>
-          <button mat-button type="button" (click)="selectedPublisher = null">Close</button>
-        </div>
+      <div class="drawer-backdrop" (click)="selectedPublisher = null">
+        <mat-card class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <div class="muted">Publisher Governance &amp; Trust</div>
+              <h2 style="margin: 2px 0 0;">{{ sp.name }}</h2>
+            </div>
+            <button
+              mat-icon-button
+              type="button"
+              (click)="selectedPublisher = null"
+              aria-label="Close publisher details popup"
+            >
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div class="drawer-body">
 
         <div class="form-grid">
           <mat-form-field appearance="outline">
@@ -1159,28 +1119,46 @@ import {
           }
         </mat-card>
 
-        <mat-card class="sub-card stack">
-          <h3>Content History ({{ publisherContentHistory.length }})</h3>
-          @for (article of publisherContentHistory; track article.id) {
-            <div class="row-item">
-              <strong>{{ article.title }}</strong>
-              <span class="pill">{{ article.publishingStatus }}</span>
-              <div class="muted">{{ article.categoryLabel }} · {{ formatTime(article.importedAt) }}</div>
-            </div>
-          } @empty {
-            <p class="muted">No imported news history found for this publisher.</p>
+        <mat-card class="sub-card stack" style="margin-top: 12px;">
+          <button
+            type="button"
+            class="collapse-head"
+            (click)="contentHistoryExpanded = !contentHistoryExpanded"
+            [attr.aria-expanded]="contentHistoryExpanded"
+          >
+            <h3 style="margin: 0;">Content History ({{ publisherContentHistory.length }})</h3>
+            <span class="collapse-hint">
+              <span>{{ contentHistoryExpanded ? 'Hide' : 'Show' }}</span>
+              <mat-icon>{{ contentHistoryExpanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+            </span>
+          </button>
+          @if (contentHistoryExpanded) {
+            @for (article of publisherContentHistory; track article.id) {
+              <div class="row-item">
+                <strong>{{ article.title }}</strong>
+                <span class="pill">{{ article.publishingStatus }}</span>
+                <div class="muted">{{ article.categoryLabel }} · {{ formatTime(article.importedAt) }}</div>
+              </div>
+            } @empty {
+              <p class="muted">No imported news history found for this publisher.</p>
+            }
           }
         </mat-card>
+          </div>
 
-        <div class="step-actions">
-          <button mat-stroked-button type="button" (click)="savePublisherVerification(sp)">
-            Save Verification & Trust
-          </button>
-          <button mat-flat-button color="primary" type="button" (click)="savePublisherMetadataAndConfig(sp)">
-            Save Metadata & Publishing Config
-          </button>
-        </div>
-      </mat-card>
+          <div class="drawer-foot">
+            <button mat-button type="button" (click)="selectedPublisher = null">
+              Close
+            </button>
+            <button mat-stroked-button type="button" (click)="savePublisherVerification(sp)">
+              Save Verification &amp; Trust
+            </button>
+            <button mat-flat-button color="primary" type="button" (click)="savePublisherMetadataAndConfig(sp)">
+              Save Metadata &amp; Publishing Config
+            </button>
+          </div>
+        </mat-card>
+      </div>
     }
   `,
   styles: [
@@ -1192,6 +1170,11 @@ import {
       .panel { padding: 18px; border-radius: 12px; border: 1px solid var(--gc-border); }
       .wizard-card { margin-bottom: 18px; }
       .sub-card { padding: 12px; border-radius: 10px; border: 1px solid var(--gc-border); }
+      .collapse-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+        padding: 2px 0; border: none; background: transparent; cursor: pointer; text-align: left; color: inherit;
+      }
+      .collapse-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--gc-primary-dark); }
       .selected-card { border-color: var(--gc-primary); background: var(--gc-primary-light); }
       .warn-banner { padding: 12px 16px; border-radius: 10px; background: #fff3e0; color: #7a4100; border: 1px solid #f0b35e; margin-bottom: 14px; }
       .error-box { padding: 10px; border-radius: 8px; background: #fdecec; color: #b71c1c; font-size: 13px; }
@@ -1209,10 +1192,23 @@ import {
       .table-card { width: 100%; padding: 0; overflow: hidden; }
       .table-toolbar {
         display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-        padding: 10px 14px; border-bottom: 1px solid var(--gc-border); background: #fafcfa;
+        padding: 12px 14px; border-bottom: 1px solid var(--gc-border); background: #fafcfa;
       }
-      .slide-controls { display: inline-flex; align-items: center; gap: 6px; }
-      .pub-ag-grid { width: 100%; height: calc(100vh - 290px); min-height: 480px; display: block; }
+      .grid-quick-input {
+        flex: 1;
+        min-width: 260px;
+        height: 40px;
+        padding: 0 14px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 15px;
+        background: #ffffff;
+        color: #0f172a;
+        outline: none;
+      }
+      .grid-quick-input:focus { border-color: #16834a; }
+      .slide-controls { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .pub-ag-grid { width: 100%; height: 520px; display: block; }
       .pub-logo { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
       .pub-avatar { width: 34px; height: 34px; border-radius: 8px; background: var(--gc-primary-light); color: var(--gc-primary-dark); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
       .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; vertical-align: middle; }
@@ -1229,6 +1225,55 @@ import {
       .dir-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
       .dir-card { padding: 12px; border-radius: 10px; border: 1px solid var(--gc-border); background: var(--gc-bg); }
       .center-pad { padding: 32px; display: flex; justify-content: center; }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        background: rgba(15, 23, 42, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: 100%;
+        max-width: 980px;
+        max-height: 90vh;
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+        overflow: hidden;
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 16px 20px 12px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #ffffff;
+        flex-shrink: 0;
+      }
+      .drawer-body {
+        flex: 1;
+        min-height: 0;
+        padding: 16px 20px 20px;
+        overflow-y: auto;
+      }
+      .drawer-foot {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 12px 20px;
+        border-top: 1px solid #e2e8f0;
+        background: #fafcfa;
+        flex-shrink: 0;
+      }
     `,
   ],
 })
@@ -1248,10 +1293,14 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     {
       colId: 'publisher',
       headerName: 'Publisher',
-      minWidth: 320,
-      flex: 1.5,
-      pinned: typeof window !== 'undefined' && window.innerWidth >= 900 ? 'left' : undefined,
-      valueGetter: (params) => params.data?.name ?? '',
+      width: 440,
+      minWidth: 420,
+      pinned: typeof window !== 'undefined' && window.innerWidth >= 1100 ? 'left' : undefined,
+      valueGetter: (params) => {
+        const pub = params.data;
+        if (!pub) return '';
+        return `${pub.name} ${pub.websiteUrl || ''}`.trim();
+      },
       cellRenderer: (params: { data?: Publisher }) => {
         const pub = params.data;
         if (!pub) return '';
@@ -1290,9 +1339,11 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
 
         const info = document.createElement('div');
         info.style.minWidth = '0';
+        info.style.flex = '1';
         const title = document.createElement('strong');
         title.textContent = pub.name;
         title.style.display = 'block';
+        title.style.fontSize = '15px';
         title.style.whiteSpace = 'nowrap';
         title.style.overflow = 'hidden';
         title.style.textOverflow = 'ellipsis';
@@ -1323,7 +1374,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
           link.textContent = pub.websiteUrl;
           link.title = pub.websiteUrl;
           link.style.display = 'inline-block';
-          link.style.maxWidth = '240px';
+          link.style.maxWidth = '360px';
           link.style.overflow = 'hidden';
           link.style.textOverflow = 'ellipsis';
           link.style.whiteSpace = 'nowrap';
@@ -1337,21 +1388,57 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       },
     },
     {
+      colId: 'publisherType',
+      headerName: 'Publisher Type',
+      width: 175,
+      valueGetter: (params) => (params.data ? this.publisherTypeLabel(params.data.type) : ''),
+      cellRenderer: (params: { value?: string }) => createGridPill(params.value || 'Other', 'neutral'),
+    },
+    {
+      colId: 'coverageLocation',
+      headerName: 'Coverage Location',
+      width: 230,
+      valueGetter: (params) => (params.data ? this.coverageLabelsFor(params.data) : ''),
+      cellStyle: {
+        whiteSpace: 'normal',
+        lineHeight: '1.35',
+        display: 'flex',
+        alignItems: 'center',
+      },
+    },
+    {
+      colId: 'contentFormat',
+      headerName: 'Content Format',
+      width: 195,
+      valueGetter: (params) => (params.data ? this.contentFormatLabelsFor(params.data) : ''),
+      cellStyle: {
+        whiteSpace: 'normal',
+        lineHeight: '1.35',
+        display: 'flex',
+        alignItems: 'center',
+      },
+    },
+    {
       colId: 'verification',
       headerName: 'Verification',
-      width: 140,
+      width: 145,
       valueGetter: (params) => {
         const p = params.data;
         if (!p) return '';
-        return p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
+        return p.status === 'suspended' || p.isActive === false
+          ? 'suspended'
+          : p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
       },
       cellRenderer: (params: { value?: string }) =>
-        createGridPill(params.value ?? 'unverified', params.value === 'verified' ? 'ok' : 'neutral'),
+        createGridPill(
+          params.value ?? 'unverified',
+          params.value === 'verified' ? 'ok' : params.value === 'suspended' ? 'warn' : 'neutral'
+        ),
     },
     {
       colId: 'trust',
-      headerName: 'Trust',
-      width: 165,
+      headerName: 'Trust Level',
+      width: 175,
       valueGetter: (params) => {
         const p = params.data;
         return p ? `${p.trustLevel ?? 'UNVERIFIED'} (${p.trustScore ?? 0})` : '';
@@ -1365,7 +1452,8 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     {
       colId: 'publishingMode',
       headerName: 'Publishing Mode',
-      minWidth: 215,
+      width: 230,
+      minWidth: 220,
       valueGetter: (params) => params.data?.publishingMode ?? 'REVIEW_REQUIRED',
       cellRenderer: (params: { data?: Publisher }) => {
         const p = params.data;
@@ -1512,6 +1600,32 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
 
   onGridReady(event: GridReadyEvent<Publisher>): void {
     this.gridApi = event.api;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = event.api.getDisplayedRowCount();
+      this.cdr.detectChanges();
+    });
+  }
+
+  onModelUpdated(event: ModelUpdatedEvent<Publisher>): void {
+    const count = event.api.getDisplayedRowCount();
+    if (count === this.gridDisplayedCount) return;
+    queueMicrotask(() => {
+      this.gridDisplayedCount = count;
+      this.cdr.detectChanges();
+    });
+  }
+
+  get hasActiveFilters(): boolean {
+    return (
+      Boolean(this.quickFilterText.trim()) ||
+      Boolean(this.gridApi?.isAnyFilterPresent())
+    );
+  }
+
+  resetFilters(): void {
+    this.quickFilterText = '';
+    this.gridApi?.setFilterModel(null);
+    this.gridApi?.setGridOption('quickFilterText', '');
   }
 
   scrollTableBy(deltaX: number): void {
@@ -1560,15 +1674,8 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   articles: NewsArticle[] = [];
   readonly articleFetchLimit = 500;
   private articleStatsByPublisher = new Map<string, { imported: number; published: number }>();
-  filteredPublishers: Publisher[] = [];
-
-  searchQuery = '';
-  filterVerification = 'all';
-  filterType = 'all';
-  filterLocality = 'all';
-  filterFormat = 'all';
-  filterMode = 'all';
-  filterTrust = 'all';
+  quickFilterText = '';
+  gridDisplayedCount = 0;
 
   // Goa Directory state
   readonly goaDirectory = SUGGESTED_GOA_PUBLISHERS;
@@ -1634,6 +1741,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   selectedPublisher: Publisher | null = null;
   verificationHistory: Record<string, unknown>[] = [];
   publisherContentHistory: NewsArticle[] = [];
+  contentHistoryExpanded = false;
   savingVerificationRecord = false;
   editName = '';
   editWebsite = '';
@@ -1711,7 +1819,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
         if (!this.publisherTypes.some((type) => type.id === this.wizType)) {
           this.wizType = this.publisherTypes[0]?.id ?? 'other';
         }
-        this.applyFilters();
+        this.refreshGrid();
       } catch (err) {
         this.snack.open(err instanceof Error ? err.message : 'Failed loading publishers', 'Close', {
           duration: 4000,
@@ -1725,29 +1833,29 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     return this.loadInFlight;
   }
 
-  applyFilters(): void {
-    const q = this.searchQuery.trim().toLowerCase();
-    this.filteredPublishers = this.publishers.filter((p) => {
-      if (q && !p.name.toLowerCase().includes(q) && !p.websiteUrl.toLowerCase().includes(q)) {
-        return false;
-      }
-      const ver = p.status === 'suspended' || p.isActive === false
-        ? 'suspended'
-        : p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
-      if (this.filterVerification !== 'all' && ver !== this.filterVerification) return false;
-      if (this.filterType !== 'all' && p.type !== this.filterType) return false;
-      if (this.filterLocality !== 'all' &&
-        !(p.allowedLocalities ?? p.approvedLocalityIds ?? []).includes(this.filterLocality)) return false;
-      if (this.filterFormat !== 'all' && !(p.supportedContentFormats ?? []).includes(this.filterFormat)) return false;
-      if (this.filterMode !== 'all' && (p.publishingMode ?? 'REVIEW_REQUIRED') !== this.filterMode) {
-        return false;
-      }
-      if (this.filterTrust !== 'all' && (p.trustLevel ?? 'UNVERIFIED') !== this.filterTrust) {
-        return false;
-      }
-      return true;
+  refreshGrid(): void {
+    this.publishers = [...this.publishers];
+    queueMicrotask(() => {
+      this.gridApi?.refreshCells({ force: true });
+      this.gridDisplayedCount = this.gridApi?.getDisplayedRowCount() ?? this.publishers.length;
+      this.cdr.detectChanges();
     });
-    queueMicrotask(() => this.gridApi?.refreshCells({ force: true }));
+  }
+
+  coverageLabelsFor(pub: Publisher): string {
+    const ids = pub.allowedLocalities ?? pub.approvedLocalityIds ?? [];
+    if (ids.length === 0) return 'All Goa';
+    return ids
+      .map((id) => this.assignableLocalities.find((loc) => loc.id === id)?.name ?? id)
+      .join(', ');
+  }
+
+  contentFormatLabelsFor(pub: Publisher): string {
+    const formats = pub.supportedContentFormats ?? pub.supportedContentTypes ?? [];
+    if (formats.length === 0) return 'Articles / Text';
+    return formats
+      .map((id) => this.publisherContentFormats.find((fmt) => fmt.id === id)?.label ?? id)
+      .join(', ');
   }
 
   publisherTypeLabel(typeId: string): string {
@@ -2181,10 +2289,15 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       evidenceUrl: '',
       note: '',
     };
+    this.verificationHistory = [];
+    this.publisherContentHistory = [];
+    this.contentHistoryExpanded = false;
+    this.cdr.detectChanges();
     const [verificationHistory, contentHistory] = await Promise.all([
       this.newsService.fetchPublisherVerifications(pub.id).catch(() => []),
       this.newsService.fetchPublisherContent(pub.id).catch(() => []),
     ]);
+    if (this.selectedPublisher?.id !== pub.id) return;
     this.verificationHistory = verificationHistory;
     this.publisherContentHistory = contentHistory;
     this.cdr.detectChanges();
@@ -2249,7 +2362,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       this.publishers = this.publishers.filter((item) => item.id !== pub.id);
       this.sources = this.sources.filter((source) => source.publisherId !== pub.id);
       if (this.selectedPublisher?.id === pub.id) this.selectedPublisher = null;
-      this.applyFilters();
+      this.refreshGrid();
       this.snack.open(`Deleted ${pub.name}. Imported articles were preserved.`, 'OK', {
         duration: 3500,
       });

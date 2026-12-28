@@ -1,6 +1,18 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import {
+  AfterViewInit,
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  Directive,
+  ElementRef,
+  Input,
+  NgZone,
+  OnDestroy,
+  inject,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { RouterLink } from '@angular/router';
 import type { ICellRendererAngularComp } from 'ag-grid-angular';
 import {
@@ -61,6 +73,7 @@ export interface AdminGridAction {
   tone?: 'default' | 'primary' | 'warn';
   flat?: boolean;
   disabled?: boolean;
+  loading?: boolean;
   routerLink?: string | unknown[];
   href?: string;
   onClick?: () => void;
@@ -110,14 +123,73 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
   return span;
 }
 
+/** Builds a clean news headline + excerpt + thumbnail cell element for AG Grid tables. */
+export function createNewsHeadlineCell(art: {
+  title: string;
+  description?: string | null;
+  thumbnailUrl?: string | null;
+}): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.gap = '14px';
+  wrap.style.width = '100%';
+  wrap.style.padding = '10px 0';
+
+  if (art.thumbnailUrl && /^https?:\/\//i.test(art.thumbnailUrl)) {
+    const img = document.createElement('img');
+    img.src = art.thumbnailUrl;
+    img.alt = '';
+    img.style.width = '76px';
+    img.style.height = '56px';
+    img.style.borderRadius = '8px';
+    img.style.objectFit = 'cover';
+    img.style.flexShrink = '0';
+    wrap.appendChild(img);
+  }
+
+  const textCol = document.createElement('div');
+  textCol.style.minWidth = '0';
+  textCol.style.flex = '1';
+  textCol.style.display = 'flex';
+  textCol.style.flexDirection = 'column';
+  textCol.style.gap = '5px';
+
+  const title = document.createElement('strong');
+  title.textContent = art.title;
+  title.style.display = '-webkit-box';
+  title.style.webkitBoxOrient = 'vertical';
+  title.style.webkitLineClamp = '3';
+  title.style.overflow = 'hidden';
+  title.style.whiteSpace = 'normal';
+  title.style.fontSize = '17px';
+  title.style.lineHeight = '1.38';
+  title.style.color = '#0f172a';
+
+  const excerpt = document.createElement('span');
+  excerpt.textContent = art.description || '';
+  excerpt.style.display = '-webkit-box';
+  excerpt.style.webkitBoxOrient = 'vertical';
+  excerpt.style.webkitLineClamp = '2';
+  excerpt.style.overflow = 'hidden';
+  excerpt.style.whiteSpace = 'normal';
+  excerpt.style.fontSize = '14px';
+  excerpt.style.lineHeight = '1.38';
+  excerpt.style.color = '#64748b';
+
+  textCol.append(title, excerpt);
+  wrap.appendChild(textCol);
+  return wrap;
+}
+
 @Component({
   selector: 'app-admin-action-buttons-cell',
   standalone: true,
-  imports: [CommonModule, MatButtonModule, RouterLink],
+  imports: [CommonModule, MatButtonModule, MatProgressSpinnerModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="ag-actions-wrap" (click)="$event.stopPropagation()">
-      @for (act of actions; track act.label) {
+      @for (act of actions; track $index) {
         @if (act.routerLink) {
           <a
             mat-stroked-button
@@ -144,10 +216,15 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
             type="button"
             class="ag-compact-btn"
             [color]="act.tone === 'default' ? undefined : act.tone"
-            [disabled]="act.disabled"
+            [disabled]="act.disabled || act.loading"
             (click)="act.onClick?.()"
           >
-            {{ act.label }}
+            <span class="ag-btn-inner">
+              @if (act.loading) {
+                <mat-spinner diameter="15" class="ag-btn-spinner"></mat-spinner>
+              }
+              <span>{{ act.label }}</span>
+            </span>
           </button>
         } @else {
           <button
@@ -155,10 +232,15 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
             type="button"
             class="ag-compact-btn"
             [color]="act.tone === 'default' ? undefined : act.tone"
-            [disabled]="act.disabled"
+            [disabled]="act.disabled || act.loading"
             (click)="act.onClick?.()"
           >
-            {{ act.label }}
+            <span class="ag-btn-inner">
+              @if (act.loading) {
+                <mat-spinner diameter="15" class="ag-btn-spinner"></mat-spinner>
+              }
+              <span>{{ act.label }}</span>
+            </span>
           </button>
         }
       }
@@ -182,10 +264,19 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
         line-height: 32px !important;
         white-space: nowrap;
       }
+      .ag-btn-inner {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ag-btn-spinner {
+        --mdc-circular-progress-active-indicator-color: currentColor;
+      }
     `,
   ],
 })
 export class AdminActionButtonsCellComponent implements ICellRendererAngularComp {
+  private readonly cdr = inject(ChangeDetectorRef);
   actions: AdminGridAction[] = [];
 
   agInit(params: AdminActionCellParams): void {
@@ -200,6 +291,7 @@ export class AdminActionButtonsCellComponent implements ICellRendererAngularComp
   private syncActions(params: AdminActionCellParams): void {
     this.actions =
       params.data && params.getActions ? params.getActions(params.data) : [];
+    this.cdr.markForCheck();
   }
 }
 
@@ -271,5 +363,78 @@ export class AdminSelectCellComponent implements ICellRendererAngularComp {
       this.options = [];
       this.currentValue = '';
     }
+  }
+}
+
+/**
+ * Automatically sizes an `<ag-grid-angular>` host element to fill the remaining
+ * viewport height cleanly on any screen size, updating whenever panels above it
+ * expand/collapse, tabs become visible, or the browser window resizes.
+ */
+@Directive({
+  selector: '[appAutoGridHeight]',
+  standalone: true,
+})
+export class AdminAutoGridHeightDirective implements AfterViewInit, OnDestroy {
+  @Input() minGridHeight = 360;
+  @Input() bottomGap = 24;
+
+  private readonly el = inject(ElementRef<HTMLElement>);
+  private readonly zone = inject(NgZone);
+  private resizeObserver: ResizeObserver | null = null;
+  private mutationObserver: MutationObserver | null = null;
+  private rafId: number | null = null;
+  private readonly onWindowResize = () => this.scheduleMeasure();
+
+  ngAfterViewInit(): void {
+    this.zone.runOutsideAngular(() => {
+      window.addEventListener('resize', this.onWindowResize);
+
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => this.scheduleMeasure());
+        this.resizeObserver.observe(this.el.nativeElement);
+        const mainBody = this.el.nativeElement.closest('.main-body');
+        if (mainBody) {
+          this.resizeObserver.observe(mainBody);
+        }
+      }
+
+      if (typeof MutationObserver !== 'undefined') {
+        const container =
+          this.el.nativeElement.closest('.main-body') ?? this.el.nativeElement.parentElement;
+        if (container) {
+          this.mutationObserver = new MutationObserver(() => this.scheduleMeasure());
+          this.mutationObserver.observe(container, { childList: true, subtree: true });
+        }
+      }
+
+      this.scheduleMeasure();
+    });
+  }
+
+  ngOnDestroy(): void {
+    window.removeEventListener('resize', this.onWindowResize);
+    this.resizeObserver?.disconnect();
+    this.mutationObserver?.disconnect();
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+    }
+  }
+
+  private scheduleMeasure(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      const host = this.el.nativeElement;
+      const rect = host.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      const available = Math.floor(window.innerHeight - Math.max(0, rect.top) - this.bottomGap);
+      const nextHeight = `${Math.max(this.minGridHeight, available)}px`;
+      if (host.style.height !== nextHeight) {
+        host.style.height = nextHeight;
+      }
+    });
   }
 }

@@ -51,6 +51,7 @@ import {
   OfflineBanner,
   SocialPostCard,
   UserAvatar,
+  YouTubePlayerModal,
   useTheme,
 } from '../../design-system';
 import { useTranslation } from 'react-i18next';
@@ -131,6 +132,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     media: readonly MediaAttachment[];
     index: number;
   }>({ visible: false, media: [], index: 0 });
+  const [activeYouTubeVideo, setActiveYouTubeVideo] = useState<{
+    videoId: string;
+    title: string;
+    subtitle?: string;
+    watchUrl: string | null;
+  } | null>(null);
 
   const outboxPostStateById = useMemo(() => {
     const map = new Map<string, { id: string; status: 'pending' | 'failed'; lastError: string | null }>();
@@ -253,18 +260,34 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     [followingActionAuthor, profile, queryClient]
   );
 
-  const handleOpenSourceUrl = useCallback(async (rawUrl: string | null | undefined) => {
-    const resolved = resolveYouTubeWatchUrl(rawUrl);
-    if (!resolved) {
-      Alert.alert('Video link unavailable', 'No valid link was provided for this item.');
-      return;
-    }
-    try {
-      await Linking.openURL(resolved);
-    } catch {
-      Alert.alert('Could not open video', 'Unable to open YouTube or your browser for this link.');
-    }
-  }, []);
+  const handleOpenSourceUrl = useCallback(
+    async (
+      rawUrl: string | null | undefined,
+      meta?: { title?: string; subtitle?: string }
+    ) => {
+      const ytId = extractYouTubeVideoId(rawUrl);
+      if (ytId) {
+        setActiveYouTubeVideo({
+          videoId: ytId,
+          title: meta?.title || 'YouTube Video',
+          subtitle: meta?.subtitle,
+          watchUrl: resolveYouTubeWatchUrl(rawUrl),
+        });
+        return;
+      }
+      const resolved = resolveYouTubeWatchUrl(rawUrl);
+      if (!resolved) {
+        Alert.alert('Video link unavailable', 'No valid link was provided for this item.');
+        return;
+      }
+      try {
+        await Linking.openURL(resolved);
+      } catch {
+        Alert.alert('Could not open video', 'Unable to open YouTube or your browser for this link.');
+      }
+    },
+    []
+  );
 
   const handleOpenAuthor = useCallback(
     (authorId: string) => {
@@ -431,7 +454,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 article={article}
                 variant="carousel"
                 onPressCard={() => navigation.navigate('NewsDetail', { newsId: article.id })}
-                onPressReadOriginal={() => void handleOpenSourceUrl(article.sourceUrl)}
+                onPressReadOriginal={() =>
+                  void handleOpenSourceUrl(article.sourceUrl, {
+                    title: article.headline,
+                    subtitle: `${article.publisherSnapshot.name} · ${article.localitySnapshot.name}`,
+                  })
+                }
                 onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
                 onPressShare={() => void handleShareNews(article)}
               />
@@ -662,7 +690,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 const candidateUrl =
                   cmsNews?.sourceUrl ?? item.externalLinks?.[0] ?? mediaItem?.url ?? null;
                 if (mediaItem?.type === 'video' && extractYouTubeVideoId(candidateUrl)) {
-                  void handleOpenSourceUrl(candidateUrl);
+                  void handleOpenSourceUrl(candidateUrl, {
+                    title: cmsNews?.headline || item.body,
+                    subtitle: `${item.authorSnapshot.displayName} · ${item.localitySnapshot.name}`,
+                  });
                   return;
                 }
                 setGalleryState({ visible: true, media: item.media, index });
@@ -763,6 +794,15 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         media={galleryState.media}
         initialIndex={galleryState.index}
         onClose={() => setGalleryState({ visible: false, media: [], index: 0 })}
+      />
+
+      <YouTubePlayerModal
+        visible={Boolean(activeYouTubeVideo)}
+        videoId={activeYouTubeVideo?.videoId ?? null}
+        title={activeYouTubeVideo?.title}
+        subtitle={activeYouTubeVideo?.subtitle}
+        watchUrl={activeYouTubeVideo?.watchUrl}
+        onClose={() => setActiveYouTubeVideo(null)}
       />
     </View>
   );
