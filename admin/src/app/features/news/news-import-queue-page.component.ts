@@ -186,6 +186,15 @@ import {
             >
               Bulk Reject ({{ selectedCount() }})
             </button>
+            <button
+              mat-flat-button
+              color="warn"
+              type="button"
+              [disabled]="selectedCount() === 0 || busy"
+              (click)="requestBulkAction('delete')"
+            >
+              Bulk Delete ({{ selectedCount() }})
+            </button>
             <button mat-button type="button" [disabled]="busy" (click)="clearSelection()">
               Clear
             </button>
@@ -196,9 +205,18 @@ import {
           <div class="confirm-banner">
             <div>
               <strong>
-                Confirm {{ pendingBulkAction === 'approve_publish' ? 'Bulk Approve & Publish' : 'Bulk Reject' }}
+                Confirm {{
+                  pendingBulkAction === 'approve_publish'
+                    ? 'Bulk Approve & Publish'
+                    : pendingBulkAction === 'delete'
+                      ? 'Bulk Permanent Delete'
+                      : 'Bulk Reject'
+                }}
               </strong>
               for {{ selectedCount() }} selected article(s)?
+              @if (pendingBulkAction === 'delete') {
+                <span class="muted"> (Removes non-published records permanently from the queue.)</span>
+              }
               <mat-form-field appearance="outline" class="inline-note">
                 <mat-label>Review note (optional)</mat-label>
                 <input matInput [(ngModel)]="bulkNote" placeholder="Reason or editorial note" />
@@ -519,6 +537,17 @@ import {
               [(ngModel)]="quickFilterText"
               placeholder="Quick filter across all columns (headline, publisher, category, locality, validation)..."
             />
+            <select
+              class="grid-publisher-select"
+              [(ngModel)]="publisherFilter"
+              (ngModelChange)="applyFilter()"
+              aria-label="Filter by publisher"
+            >
+              <option value="ALL">All Publishers</option>
+              @for (pub of availableQueuePublishers; track pub.id) {
+                <option [value]="pub.id">{{ pub.name }} ({{ pub.count }})</option>
+              }
+            </select>
             <span class="muted small-meta">
               Showing <strong>{{ gridDisplayedCount }}</strong> of
               <strong>{{ filtered.length }}</strong> matching
@@ -876,6 +905,20 @@ import {
         outline: none;
       }
       .grid-quick-input:focus { border-color: #16834a; }
+      .grid-publisher-select {
+        height: 40px;
+        min-width: 190px;
+        max-width: 260px;
+        padding: 0 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 14px;
+        background: #ffffff;
+        color: #0f172a;
+        outline: none;
+        cursor: pointer;
+      }
+      .grid-publisher-select:focus { border-color: #16834a; }
       .queue-ag-grid { width: 100%; height: 520px; display: block; }
       .filters-card { padding: 14px; margin-bottom: 16px; }
       .drawer-backdrop {
@@ -1053,39 +1096,32 @@ export class NewsImportQueuePageComponent implements OnInit {
       colId: 'headline',
       headerName: 'Headline',
       field: 'title',
-      width: 740,
-      minWidth: 580,
+      width: 680,
+      minWidth: 500,
+      wrapText: true,
+      autoHeight: true,
       pinned: typeof window !== 'undefined' && window.innerWidth >= 1600 ? 'left' : undefined,
+      filterValueGetter: (p) => {
+        const d = p.data;
+        if (!d) return '';
+        return `${d.title} ${d.publisherName} ${d.sourceType}`.trim();
+      },
       tooltipValueGetter: (p) => {
         const d = p.data;
         if (!d) return '';
         const errs = d.validationErrors?.length ? `\n\nValidation: ${d.validationErrors.join(', ')}` : '';
-        return `${d.title}${d.description ? '\n\n' + d.description : ''}${errs}`;
+        return `${d.title}\nPublisher: ${d.publisherName} (${d.sourceType})${d.description ? '\n\n' + d.description : ''}${errs}`;
       },
-      cellRenderer: (p: { data?: NewsArticle }) =>
-        p.data ? createNewsHeadlineCell(p.data) : '',
-    },
-    {
-      headerName: 'Publisher',
-      field: 'publisherName',
-      minWidth: 205,
-      cellRenderer: (p: { data?: NewsArticle }) => {
-        const art = p.data;
-        if (!art) return '';
-        const wrap = document.createElement('div');
-        wrap.style.display = 'inline-flex';
-        wrap.style.alignItems = 'center';
-        wrap.style.gap = '6px';
-        const name = document.createElement('span');
-        name.textContent = art.publisherName;
-        wrap.appendChild(name);
-        if (this.isYouTubeArticle(art)) {
-          wrap.appendChild(createGridPill('YT', 'yt'));
-        } else {
-          wrap.appendChild(createGridPill(art.sourceType, 'neutral'));
-        }
-        return wrap;
-      },
+      cellRenderer: (p: { data?: NewsArticle; api?: { onRowHeightChanged: () => void } }) =>
+        p.data
+          ? createNewsHeadlineCell({
+              ...p.data,
+              publisherName: p.data.publisherName,
+              sourceBadgeLabel: this.isYouTubeArticle(p.data) ? 'YT' : p.data.sourceType,
+              sourceBadgeTone: this.isYouTubeArticle(p.data) ? 'yt' : 'neutral',
+              onToggleExpand: () => requestAnimationFrame(() => p.api?.onRowHeightChanged()),
+            })
+          : '',
     },
     {
       headerName: 'Status',
@@ -1100,13 +1136,64 @@ export class NewsImportQueuePageComponent implements OnInit {
     {
       headerName: 'Validation',
       field: 'validationStatus',
-      width: 150,
-      tooltipValueGetter: (p) => p.data?.validationErrors?.join('\n') || '',
+      width: 320,
+      minWidth: 250,
+      wrapText: false,
+      filterValueGetter: (p) => {
+        const d = p.data;
+        if (!d) return '';
+        const reasons = [
+          ...(d.validationErrors ?? []),
+          ...(d.rejectionReason ? [d.rejectionReason] : []),
+        ];
+        return `${d.validationStatus ?? 'valid'} ${reasons.join(' ')}`.trim();
+      },
+      tooltipValueGetter: (p) => {
+        const d = p.data;
+        if (!d) return '';
+        const lines = [
+          ...(d.validationErrors ?? []),
+          ...(d.rejectionReason ? [`Reason: ${d.rejectionReason}`] : []),
+        ];
+        return lines.join('\n');
+      },
       cellRenderer: (p: { data?: NewsArticle; value?: string }) => {
+        const d = p.data;
         const v = p.value ?? 'valid';
-        const errCount = p.data?.validationErrors?.length ?? 0;
-        const label = errCount > 0 ? `${v} (${errCount})` : v;
-        return createGridPill(label, v === 'valid' ? 'ok' : 'err');
+        const errs = d?.validationErrors ?? [];
+        const rejection = d?.rejectionReason?.trim() ?? '';
+        const reasons = [...errs, ...(rejection && !errs.includes(rejection) ? [rejection] : [])];
+        const label = errs.length > 0 ? `${v} (${errs.length})` : v;
+        const tone = v === 'valid' && !rejection ? 'ok' : v === 'valid' ? 'warn' : 'err';
+
+        if (reasons.length === 0) {
+          return createGridPill(label, tone);
+        }
+
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.flexDirection = 'column';
+        wrap.style.alignItems = 'flex-start';
+        wrap.style.justifyContent = 'center';
+        wrap.style.gap = '3px';
+        wrap.style.padding = '4px 0';
+        wrap.style.minWidth = '0';
+        wrap.style.width = '100%';
+        wrap.style.lineHeight = '1.25';
+
+        wrap.appendChild(createGridPill(label, tone));
+
+        const reasonEl = document.createElement('div');
+        reasonEl.textContent = reasons.join(' · ');
+        reasonEl.style.fontSize = '11.5px';
+        reasonEl.style.color = tone === 'warn' ? '#92400e' : '#991b1b';
+        reasonEl.style.whiteSpace = 'nowrap';
+        reasonEl.style.overflow = 'hidden';
+        reasonEl.style.textOverflow = 'ellipsis';
+        reasonEl.style.maxWidth = '100%';
+        wrap.appendChild(reasonEl);
+
+        return wrap;
       },
     },
     {
@@ -1215,7 +1302,7 @@ export class NewsImportQueuePageComponent implements OnInit {
   ];
 
   selectedMap: Record<string, boolean> = {};
-  pendingBulkAction: 'approve_publish' | 'reject' | null = null;
+  pendingBulkAction: 'approve_publish' | 'reject' | 'delete' | null = null;
   bulkNote = '';
 
   editingId: string | null = null;
@@ -1341,10 +1428,33 @@ export class NewsImportQueuePageComponent implements OnInit {
     return this.articles.find((a) => a.id === id) ?? null;
   }
 
+  get availableQueuePublishers(): Array<{ id: string; name: string; count: number }> {
+    const counts = new Map<string, { id: string; name: string; count: number }>();
+    for (const a of this.articles) {
+      if (this.statusFilter === 'all_reviewable') {
+        if (a.publishingStatus === 'published') continue;
+      } else if (a.publishingStatus !== this.statusFilter) {
+        continue;
+      }
+      const existing = counts.get(a.publisherId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(a.publisherId, {
+          id: a.publisherId,
+          name: a.publisherName || a.publisherId,
+          count: 1,
+        });
+      }
+    }
+    return [...counts.values()].sort((x, y) => x.name.localeCompare(y.name));
+  }
+
   get hasActiveGridFilters(): boolean {
     return (
       Boolean(this.quickFilterText.trim()) ||
       Boolean(this.queueGridApi?.isAnyFilterPresent()) ||
+      this.publisherFilter !== 'ALL' ||
       this.statusFilter !== 'queued'
     );
   }
@@ -1358,6 +1468,12 @@ export class NewsImportQueuePageComponent implements OnInit {
 
   setQueueTab(tab: string): void {
     this.statusFilter = tab;
+    if (
+      this.publisherFilter !== 'ALL' &&
+      !this.availableQueuePublishers.some((p) => p.id === this.publisherFilter)
+    ) {
+      this.publisherFilter = 'ALL';
+    }
     this.selectedMap = {};
     this.queueGridApi?.deselectAll();
     this.applyFilter();
@@ -1456,7 +1572,7 @@ export class NewsImportQueuePageComponent implements OnInit {
     }
   }
 
-  requestBulkAction(action: 'approve_publish' | 'reject'): void {
+  requestBulkAction(action: 'approve_publish' | 'reject' | 'delete'): void {
     if (this.selectedCount() === 0) return;
     this.pendingBulkAction = action;
     this.bulkNote = '';
@@ -1469,6 +1585,32 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.busy = true;
     this.cdr.detectChanges();
     try {
+      if (action === 'delete') {
+        const nonPublishedIds = ids.filter((id) => {
+          const art = this.articles.find((a) => a.id === id);
+          return art && art.publishingStatus !== 'published';
+        });
+        if (nonPublishedIds.length === 0) {
+          this.snack.open('Only non-published articles can be bulk deleted here.', 'Close', {
+            duration: 3500,
+          });
+          return;
+        }
+        const res = await this.newsService.bulkDeleteArticles(
+          nonPublishedIds,
+          this.bulkNote.trim() || undefined
+        );
+        const deletedSet = new Set(res.deletedIds);
+        this.articles = this.articles.filter((article) => !deletedSet.has(article.id));
+        this.selectedMap = {};
+        this.queueGridApi?.deselectAll();
+        this.applyFilter();
+        this.pendingBulkAction = null;
+        this.bulkNote = '';
+        this.snack.open(`Deleted ${res.count} article(s).`, 'OK', { duration: 3500 });
+        return;
+      }
+
       const res = await this.newsService.bulkDecideArticles(
         ids,
         action,

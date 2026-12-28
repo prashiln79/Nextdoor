@@ -18,7 +18,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
 import { AgGridAngular } from 'ag-grid-angular';
-import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
+import type { ColDef, GridApi, GridReadyEvent, RowSelectionOptions } from 'ag-grid-community';
 import {
   AdminActionButtonsCellComponent,
   AdminAutoGridHeightDirective,
@@ -216,14 +216,11 @@ interface ImportExecutionSummary {
                 <span class="summary-chip err">{{ parseSummary.errorCount }} Invalid</span>
               }
             }
-            @if (rawJson.trim() && !previewFresh && !loadingIndex) {
-              <span class="summary-chip warn">Click Preview before importing</span>
-            }
             <button
               mat-flat-button
               color="primary"
               type="button"
-              [disabled]="importing || loadingIndex || !previewFresh || parseSummary.readyCount === 0"
+              [disabled]="importing || loadingIndex || parseSummary.readyCount === 0"
               (click)="importReadyItems()"
             >
               <mat-icon>{{ importing ? 'hourglass_top' : 'publish' }}</mat-icon>
@@ -282,7 +279,22 @@ interface ImportExecutionSummary {
           </mat-form-field>
           <span class="muted">
             Showing <strong>{{ previewRows.length }}</strong> discovered items
+            @if (selectedReadyRows.length > 0) {
+              · <strong>{{ selectedReadyRows.length }}</strong> selected
+            }
           </span>
+          @if (selectedReadyRows.length > 0) {
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="importing || loadingIndex"
+              (click)="importSelectedRows()"
+            >
+              <mat-icon>playlist_add_check</mat-icon>
+              Import Selected ({{ selectedReadyRows.length }})
+            </button>
+          }
           <button mat-stroked-button type="button" (click)="resetGridFilters()">
             Reset Filters
           </button>
@@ -295,12 +307,14 @@ interface ImportExecutionSummary {
           [rowData]="previewRows"
           [columnDefs]="columnDefs"
           [defaultColDef]="defaultColDef"
+          [rowSelection]="rowSelection"
           [pagination]="true"
           [paginationPageSize]="pageSize"
           [paginationPageSizeSelector]="pageSizeSelector"
           [animateRows]="true"
           [rowHeight]="54"
           (gridReady)="onGridReady($event)"
+          (selectionChanged)="onSelectionChanged()"
         />
       </mat-card>
     </div>
@@ -349,7 +363,19 @@ interface ImportExecutionSummary {
           </div>
 
           <div class="drawer-foot">
-            <button mat-flat-button color="primary" type="button" (click)="inspectedRow = null">
+            @if (row.status === 'ready') {
+              <button
+                mat-flat-button
+                color="primary"
+                type="button"
+                [disabled]="importing || loadingIndex || isRowImporting(row)"
+                (click)="importSingleRow(row, true)"
+              >
+                <mat-icon>{{ isRowImporting(row) ? 'hourglass_top' : 'publish' }}</mat-icon>
+                {{ isRowImporting(row) ? 'Importing...' : 'Import This Item' }}
+              </button>
+            }
+            <button mat-stroked-button type="button" (click)="inspectedRow = null">
               Close
             </button>
           </div>
@@ -628,9 +654,18 @@ export class DataDiscoveryPageComponent implements OnInit {
   readonly defaultColDef = GOA_DEFAULT_COL_DEF;
   readonly pageSize = GOA_PAGINATION_PAGE_SIZE;
   readonly pageSizeSelector = GOA_PAGINATION_SIZE_SELECTOR;
+  readonly rowSelection: RowSelectionOptions<DiscoveryPreviewRow> = {
+    mode: 'multiRow',
+    checkboxes: true,
+    headerCheckbox: true,
+    enableClickSelection: false,
+    isRowSelectable: (node) => node.data?.status === 'ready',
+  };
 
   private gridApi: GridApi<DiscoveryPreviewRow> | null = null;
   private existingIndex: DiscoveryExistingIndex = buildDiscoveryExistingIndex({});
+  private readonly importingRowKeys = new Set<string>();
+  selectedReadyRows: DiscoveryPreviewRow[] = [];
 
   collectorMode: DataCollectorMode = 'auto';
   defaultLocalityId = 'all';
@@ -740,23 +775,37 @@ export class DataDiscoveryPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 140,
-      minWidth: 130,
+      width: 220,
+      minWidth: 205,
       sortable: false,
       filter: false,
       floatingFilter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
-        getActions: (row: DiscoveryPreviewRow) => [
-          {
-            label: 'Inspect',
-            tone: 'primary',
-            onClick: () => {
-              this.inspectedRow = row;
-              this.cdr.detectChanges();
+        getActions: (row: DiscoveryPreviewRow) => {
+          const actions = [
+            {
+              label: 'Preview',
+              onClick: () => {
+                this.inspectedRow = row;
+                this.cdr.detectChanges();
+              },
             },
-          },
-        ],
+          ];
+          if (row.status === 'ready') {
+            actions.push({
+              label: this.isRowImporting(row) ? 'Importing...' : 'Import',
+              tone: 'primary',
+              flat: true,
+              loading: this.isRowImporting(row),
+              disabled: this.importing || this.loadingIndex || this.isRowImporting(row),
+              onClick: () => {
+                void this.importSingleRow(row, false);
+              },
+            } as any);
+          }
+          return actions;
+        },
       },
     },
   ];
@@ -769,6 +818,42 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.gridApi = event.api;
     if (this.quickFilterText) {
       this.gridApi.setGridOption('quickFilterText', this.quickFilterText);
+    }
+    this.onSelectionChanged();
+  }
+
+  onSelectionChanged(): void {
+    const selected = this.gridApi?.getSelectedRows() ?? [];
+    this.selectedReadyRows = selected.filter((r) => r.status === 'ready');
+    this.cdr.detectChanges();
+  }
+
+  isRowImporting(row: DiscoveryPreviewRow): boolean {
+    return this.importingRowKeys.has(row.rowKey);
+  }
+
+  async importSelectedRows(): Promise<void> {
+    const chosen = this.selectedReadyRows.filter((r) => r.status === 'ready');
+    if (chosen.length === 0 || this.importing || this.loadingIndex) return;
+    await this.importReadyItems(new Set(chosen.map((r) => r.rowKey)));
+  }
+
+  async importSingleRow(row: DiscoveryPreviewRow, closeModalAfter: boolean): Promise<void> {
+    if (row.status !== 'ready' || this.importing || this.loadingIndex || this.isRowImporting(row)) {
+      return;
+    }
+    this.importingRowKeys.add(row.rowKey);
+    this.gridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
+    try {
+      await this.importReadyItems(new Set([row.rowKey]));
+      if (closeModalAfter) {
+        this.inspectedRow = null;
+      }
+    } finally {
+      this.importingRowKeys.delete(row.rowKey);
+      this.gridApi?.refreshCells({ force: true });
+      this.cdr.detectChanges();
     }
   }
 
@@ -925,7 +1010,7 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.cdr.detectChanges();
   }
 
-  async importReadyItems(): Promise<void> {
+  async importReadyItems(targetRowKeys?: ReadonlySet<string>): Promise<void> {
     if (this.importing || this.loadingIndex) return;
 
     this.importing = true;
@@ -937,10 +1022,12 @@ export class DataDiscoveryPageComponent implements OnInit {
       // Always re-fetch the latest Firestore index right before writing so duplicates cannot slip in
       await this.reloadExistingIndex();
       this.previewFresh = !this.parseError;
-      const readyRows = this.previewRows.filter((r) => r.status === 'ready');
+      const readyRows = this.previewRows.filter(
+        (r) => r.status === 'ready' && (!targetRowKeys || targetRowKeys.has(r.rowKey))
+      );
       if (readyRows.length === 0) {
         this.snack.open(
-          'No new items to import — all valid entries already exist in Firestore.',
+          'No new items to import — all selected entries already exist in Firestore.',
           'OK',
           { duration: 4500 }
         );
@@ -969,7 +1056,7 @@ export class DataDiscoveryPageComponent implements OnInit {
       const runs: ImportExecutionSummary[] = [];
       let totalDone = 0;
 
-      // 1. Local Faves
+      // 1. Local Faves (bulk writeBatch)
       if (byCollector.local_faves.length > 0) {
         const res: ImportExecutionSummary = {
           collector: 'local_faves',
@@ -979,10 +1066,8 @@ export class DataDiscoveryPageComponent implements OnInit {
           failed: 0,
           notes: [],
         };
+        const batchPayloads: Record<string, unknown>[] = [];
         for (const row of byCollector.local_faves) {
-          totalDone += 1;
-          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
-          this.cdr.detectChanges();
           const profile = row.localFavProfile;
           if (!profile) continue;
           const keys = buildLocalFavDedupeKeys({
@@ -995,31 +1080,40 @@ export class DataDiscoveryPageComponent implements OnInit {
             res.skippedDuplicate += 1;
             continue;
           }
+          for (const k of keys) runtimeImportedKeys.local_faves.set(k, profile.name);
+          batchPayloads.push({
+            id: row.explicitId,
+            name: profile.name,
+            category: profile.category,
+            description: profile.description,
+            serviceAreaText: profile.serviceAreaText,
+            address: profile.address,
+            services: profile.services,
+            localityId: resolveCanonicalLocalityId(profile.localityId),
+            contactPhone: profile.contactPhone,
+            websiteUrl: profile.websiteUrl,
+            openingHours: profile.openingHours,
+            logoUrl: profile.logoUrl,
+            coverUrl: profile.coverUrl,
+          });
+        }
+        this.importProgressLabel = `Bulk importing ${batchPayloads.length} Local Fave(s)...`;
+        this.cdr.detectChanges();
+        if (batchPayloads.length > 0) {
           try {
-            await this.cms.saveLocalFavBusiness({
-              id: row.explicitId,
-              name: profile.name,
-              category: profile.category,
-              description: profile.description,
-              serviceAreaText: profile.serviceAreaText,
-              address: profile.address,
-              services: profile.services,
-              localityId: resolveCanonicalLocalityId(profile.localityId),
-              contactPhone: profile.contactPhone,
-              websiteUrl: profile.websiteUrl,
-              openingHours: profile.openingHours,
-              logoUrl: profile.logoUrl,
-              coverUrl: profile.coverUrl,
+            const out = await this.cms.bulkSaveLocalFavBusinesses(batchPayloads, {
               activateNow: this.publishImmediately,
               verifyNow: this.verifyPublicInfo,
             });
-            for (const k of keys) runtimeImportedKeys.local_faves.set(k, profile.name);
-            res.imported += 1;
+            res.imported = out.createdCount;
+            res.failed = out.failedCount;
+            res.notes.push(...out.errors);
           } catch (err) {
-            res.failed += 1;
-            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+            res.failed = batchPayloads.length;
+            res.notes.push(err instanceof Error ? err.message : 'Local Faves bulk import failed');
           }
         }
+        totalDone += byCollector.local_faves.length;
         runs.push(res);
       }
 
@@ -1068,22 +1162,21 @@ export class DataDiscoveryPageComponent implements OnInit {
         runs.push(res);
       }
 
-      // 3 & 4. Public Info & CMS Content Guides/Stories
+      // 3 & 4. Public Info & CMS Content Guides/Stories (bulk writeBatch)
       for (const collectorId of ['public_info', 'cms_content'] as const) {
         const rows = byCollector[collectorId];
         if (rows.length === 0) continue;
+        const label = collectorId === 'public_info' ? 'Public Info' : 'Guides & Stories';
         const res: ImportExecutionSummary = {
           collector: collectorId,
-          label: collectorId === 'public_info' ? 'Public Info' : 'Guides & Stories',
+          label,
           imported: 0,
           skippedDuplicate: this.parseSummary.byCollector[collectorId].duplicate,
           failed: 0,
           notes: [],
         };
+        const batchPayloads: Record<string, unknown>[] = [];
         for (const row of rows) {
-          totalDone += 1;
-          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
-          this.cdr.detectChanges();
           const c = row.cmsPayload;
           if (!c) continue;
           const keys = buildCmsContentDedupeKeys({
@@ -1098,47 +1191,50 @@ export class DataDiscoveryPageComponent implements OnInit {
             res.skippedDuplicate += 1;
             continue;
           }
+          for (const k of keys) runtimeImportedKeys[collectorId].set(k, c.title);
+          batchPayloads.push({
+            ...(c.id ? { id: c.id } : {}),
+            contentType: c.contentType,
+            title: c.title,
+            summary: c.summary,
+            body: c.body,
+            mappedFeedCategory: c.mappedFeedCategory,
+            language: c.language,
+            primaryLocalityId: c.primaryLocalityId,
+            localityIds: c.localityIds,
+            sourceAttribution: c.sourceAttribution,
+            sourceUrl: c.sourceUrl,
+            verificationChecklist: c.verificationChecklist,
+            templateFields: {
+              ...(c.department ? { department: c.department } : {}),
+              ...(c.referenceNumber ? { referenceNumber: c.referenceNumber } : {}),
+              ...(c.helpline ? { helpline: c.helpline } : {}),
+              ...(c.severity ? { severity: c.severity } : {}),
+            },
+          });
+        }
+        this.importProgressLabel = `Bulk importing ${batchPayloads.length} ${label} item(s)...`;
+        this.cdr.detectChanges();
+        if (batchPayloads.length > 0) {
           try {
-            const draft = await this.cms.saveContentDraft({
-              ...(c.id ? { id: c.id } : {}),
-              contentType: c.contentType,
-              title: c.title,
-              summary: c.summary,
-              body: c.body,
-              mappedFeedCategory: c.mappedFeedCategory,
-              language: c.language,
-              primaryLocalityId: c.primaryLocalityId,
-              localityIds: c.localityIds,
-              sourceAttribution: c.sourceAttribution,
-              sourceUrl: c.sourceUrl,
-              verificationChecklist: c.verificationChecklist,
-              templateFields: {
-                ...(c.department ? { department: c.department } : {}),
-                ...(c.referenceNumber ? { referenceNumber: c.referenceNumber } : {}),
-                ...(c.helpline ? { helpline: c.helpline } : {}),
-                ...(c.severity ? { severity: c.severity } : {}),
-              },
-              changeNote: 'Imported via Unified Data Discovery & Import Engine',
+            const out = await this.cms.bulkSaveCmsContent(batchPayloads, {
+              publishImmediately: this.publishImmediately,
+              verifyNow: this.verifyPublicInfo,
+              label,
             });
-            const docId = String(draft['id'] ?? '');
-            if (this.publishImmediately && docId) {
-              await this.cms.transitionContent(docId, {
-                targetState: 'published',
-                verifyNow: this.verifyPublicInfo,
-                note: 'Published via Unified Data Discovery Engine',
-              });
-            }
-            for (const k of keys) runtimeImportedKeys[collectorId].set(k, c.title);
-            res.imported += 1;
+            res.imported = out.createdCount;
+            res.failed = out.failedCount;
+            res.notes.push(...out.errors);
           } catch (err) {
-            res.failed += 1;
-            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+            res.failed = batchPayloads.length;
+            res.notes.push(err instanceof Error ? err.message : `${label} bulk import failed`);
           }
         }
+        totalDone += rows.length;
         runs.push(res);
       }
 
-      // 5. Marketplace
+      // 5. Marketplace (bulk writeBatch)
       if (byCollector.marketplace.length > 0) {
         const res: ImportExecutionSummary = {
           collector: 'marketplace',
@@ -1148,10 +1244,8 @@ export class DataDiscoveryPageComponent implements OnInit {
           failed: 0,
           notes: [],
         };
+        const batchPayloads: Record<string, unknown>[] = [];
         for (const row of byCollector.marketplace) {
-          totalDone += 1;
-          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
-          this.cdr.detectChanges();
           const listing = row.marketplaceListing;
           if (!listing) continue;
           const keys = buildMarketplaceDedupeKeys({
@@ -1166,28 +1260,37 @@ export class DataDiscoveryPageComponent implements OnInit {
             res.skippedDuplicate += 1;
             continue;
           }
+          for (const k of keys) runtimeImportedKeys.marketplace.set(k, listing.title);
+          batchPayloads.push({
+            id: row.explicitId,
+            title: listing.title,
+            description: listing.description,
+            category: listing.category,
+            priceInr: listing.priceInr,
+            originalPriceInr: listing.originalPriceInr,
+            isFree: listing.isFree,
+            condition: listing.condition,
+            contactPreference: listing.contactPreference,
+            localityId: resolveCanonicalLocalityId(listing.localityId),
+            media: listing.media,
+          });
+        }
+        this.importProgressLabel = `Bulk importing ${batchPayloads.length} Marketplace listing(s)...`;
+        this.cdr.detectChanges();
+        if (batchPayloads.length > 0) {
           try {
-            await this.cms.saveSeededMarketplaceListing({
-              id: row.explicitId,
-              title: listing.title,
-              description: listing.description,
-              category: listing.category,
-              priceInr: listing.priceInr,
-              originalPriceInr: listing.originalPriceInr,
-              isFree: listing.isFree,
-              condition: listing.condition,
-              contactPreference: listing.contactPreference,
-              localityId: resolveCanonicalLocalityId(listing.localityId),
-              media: listing.media,
+            const out = await this.cms.bulkSaveMarketplaceListings(batchPayloads, {
               status: this.publishImmediately ? 'active' : 'reserved',
             });
-            for (const k of keys) runtimeImportedKeys.marketplace.set(k, listing.title);
-            res.imported += 1;
+            res.imported = out.createdCount;
+            res.failed = out.failedCount;
+            res.notes.push(...out.errors);
           } catch (err) {
-            res.failed += 1;
-            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+            res.failed = batchPayloads.length;
+            res.notes.push(err instanceof Error ? err.message : 'Marketplace bulk import failed');
           }
         }
+        totalDone += byCollector.marketplace.length;
         runs.push(res);
       }
 

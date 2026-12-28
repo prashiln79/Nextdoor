@@ -99,6 +99,7 @@ export interface UserPublic {
   authProviders?: string[];
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
+  lastActiveAt?: TimestampMillis | null;
 }
 
 export interface NotificationPreferences {

@@ -473,6 +473,16 @@ export function matchesLocalityScope(
   if ((item.localityAncestors ?? []).includes(activeLocalityId)) return true;
   const activeNode = localityById.get(activeLocalityId);
   if (!activeNode) return false;
+  if (activeNode.level === 'city_village' || activeNode.level === 'ward') {
+    const itemNode = localityById.get(item.localityId);
+    if (itemNode && itemNode.level === 'taluka') {
+      return activeNode.ancestors.includes(item.localityId);
+    }
+    if (itemNode && activeNode.level === 'ward' && itemNode.level === 'city_village') {
+      return activeNode.ancestors.includes(item.localityId);
+    }
+    return false;
+  }
   return activeNode.ancestors.includes(item.localityId);
 }
 
@@ -480,12 +490,16 @@ export function buildBusinessDiscoverySections(
   businesses: BusinessProfile[],
   activeLocalityId: string,
   nowMs: number = Date.now(),
-  maxPerSection = 10
+  maxPerSection = 10,
+  options?: { localityOnly?: boolean }
 ): BusinessDiscoverySection[] {
   const activeOnly = businesses.filter((b) => b.status === 'active');
+  const pool = options?.localityOnly
+    ? activeOnly.filter((b) => matchesLocalityScope(b, activeLocalityId))
+    : activeOnly;
 
   const scoreMap = new Map<string, number>();
-  for (const b of activeOnly) {
+  for (const b of pool) {
     scoreMap.set(b.id, computeBusinessDiscoveryScore(b, activeLocalityId, nowMs));
   }
 
@@ -495,14 +509,14 @@ export function buildBusinessDiscoverySections(
   return BUSINESS_DISCOVERY_SECTION_DEFS.map((def) => {
     let items: BusinessProfile[] = [];
     if (def.key === 'popular_locality') {
-      const localMatches = activeOnly.filter((b) =>
+      const localMatches = pool.filter((b) =>
         matchesLocalityScope(b, activeLocalityId)
       );
-      items = (localMatches.length > 0 ? localMatches : activeOnly)
+      items = (localMatches.length > 0 ? localMatches : options?.localityOnly ? [] : pool)
         .slice()
         .sort(byDiscoveryScore);
     } else if (def.key === 'most_recommended') {
-      items = activeOnly
+      items = pool
         .slice()
         .sort((a, b) => {
           const blendedA = (a.recommendationCount || 0) * 0.65 + (scoreMap.get(a.id) ?? 0);
@@ -510,10 +524,10 @@ export function buildBusinessDiscoverySections(
           return blendedB - blendedA;
         });
     } else if (def.key === 'recently_added') {
-      items = activeOnly.slice().sort((a, b) => b.createdAt - a.createdAt);
+      items = pool.slice().sort((a, b) => b.createdAt - a.createdAt);
     } else if (def.categories?.length) {
       const catSet = new Set(def.categories);
-      items = activeOnly
+      items = pool
         .filter((b) => catSet.has(b.category))
         .sort(byDiscoveryScore);
     }
@@ -1353,6 +1367,23 @@ export function getBusinessInitials(name: string): string {
   return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
 }
 
+const BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY: Readonly<Record<string, string>> = {
+  restaurants: 'placeholders/fave-food.jpg',
+  hotels: 'placeholders/fave-hotels.jpg',
+  shops: 'placeholders/fave-shops.jpg',
+  electricians: 'placeholders/fave-electricians.jpg',
+  plumbers: 'placeholders/fave-plumbers.jpg',
+  mechanics: 'placeholders/fave-mechanics.jpg',
+  healthcare: 'placeholders/fave-healthcare.jpg',
+  travel_operators: 'placeholders/fave-travel.jpg',
+  local_professionals: 'placeholders/fave-professionals.jpg',
+  home_services: 'placeholders/fave-services.jpg',
+  beaches: 'placeholders/fave-goa-places.jpg',
+  parks_zoos: 'placeholders/fave-parks-zoos.jpg',
+  heritage_landmarks: 'placeholders/fave-heritage.jpg',
+  museums_culture: 'placeholders/fave-museums.jpg',
+};
+
 export function resolveBusinessPlaceholderAssetPath(
   category: BusinessCategory | string
 ): string {
@@ -1360,19 +1391,7 @@ export function resolveBusinessPlaceholderAssetPath(
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_');
-  if (key === 'restaurants' || key === 'hotels') {
-    return 'placeholders/fave-food.jpg';
-  }
-  if (
-    key === 'beaches' ||
-    key === 'parks_zoos' ||
-    key === 'heritage_landmarks' ||
-    key === 'museums_culture' ||
-    key === 'travel_operators'
-  ) {
-    return 'placeholders/fave-goa-places.jpg';
-  }
-  return 'placeholders/fave-services.jpg';
+  return BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY[key] ?? 'placeholders/fave-services.jpg';
 }
 
 export function getBusinessBrandTheme(
@@ -1392,11 +1411,11 @@ export function getBusinessBrandTheme(
       accentHex: famous.accentHex,
       borderHex: famous.borderHex,
       materialIcon: famous.materialIcon,
-      categoryLabel: famous.brandName,
+      categoryLabel: palette.categoryLabel,
       brandId: famous.id,
       brandName: famous.brandName,
       brandAssetPath: famous.assetPath ?? null,
-      coverAssetPath: null,
+      coverAssetPath: resolveBusinessPlaceholderAssetPath(key),
       heroStartHex: famous.heroStartHex,
       heroEndHex: famous.heroEndHex,
       heroTextHex: famous.heroTextHex,

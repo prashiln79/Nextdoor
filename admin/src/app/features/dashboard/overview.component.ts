@@ -5,11 +5,24 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { formatIndianDateTime } from '../../shared';
+import { formatIndianDateTime, type PublisherSource } from '../../shared';
 import {
   AdminDataService,
   type OverviewStats,
 } from '../../core/firebase/admin-data.service';
+import { AdminNewsService } from '../news/admin-news.service';
+
+interface AttentionItem {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  icon: string;
+  title: string;
+  count: number;
+  summary: string;
+  route: string;
+  queryParams?: Record<string, string>;
+  actionLabel: string;
+}
 
 @Component({
   selector: 'app-overview',
@@ -26,19 +39,131 @@ import {
     <div class="page-head">
       <div>
         <h1>Community Operations Overview</h1>
-        <p>Live snapshot from Firestore namespace <code>nextdoor/data/</code>.</p>
+        <p>
+          Health check, items needing attention, and live snapshot from
+          <code>nextdoor/data/</code>.
+          @if (lastUpdatedAt) {
+            <span> · Updated {{ formatTime(lastUpdatedAt) }}</span>
+          }
+        </p>
       </div>
-      <button mat-stroked-button type="button" (click)="load()" [disabled]="loading">
-        <mat-icon>refresh</mat-icon>
-        Refresh
+      <button mat-stroked-button type="button" (click)="load(true)" [disabled]="loading">
+        <mat-icon>{{ loading ? 'hourglass_top' : 'refresh' }}</mat-icon>
+        {{ loading ? 'Checking…' : 'Refresh' }}
       </button>
     </div>
 
-    @if (loading) {
+    @if (loading && !stats) {
       <div class="center-pad"><mat-spinner diameter="32"></mat-spinner></div>
     } @else if (errorMsg) {
       <mat-card class="panel error-card">{{ errorMsg }}</mat-card>
     } @else if (stats) {
+      <!-- System Health Banner -->
+      <div
+        class="health-banner"
+        [class.health-ok]="attentionItems.length === 0"
+        [class.health-warn]="attentionItems.length > 0 && criticalCount === 0"
+        [class.health-crit]="criticalCount > 0"
+      >
+        <mat-icon class="health-icon">
+          {{
+            attentionItems.length === 0
+              ? 'check_circle'
+              : criticalCount > 0
+                ? 'error'
+                : 'warning_amber'
+          }}
+        </mat-icon>
+        <div class="health-copy">
+          @if (attentionItems.length === 0) {
+            <strong>All systems healthy</strong>
+            <span>No failing feeds, pending reports, expired active alerts, or blocked queues.</span>
+          } @else {
+            <strong>
+              {{ attentionItems.length }} area{{ attentionItems.length === 1 ? '' : 's' }} need{{ attentionItems.length === 1 ? 's' : '' }} attention
+              @if (criticalCount > 0) {
+                ({{ criticalCount }} critical)
+              }
+            </strong>
+            <span>
+              {{ totalActionCount }} total item{{ totalActionCount === 1 ? '' : 's' }} waiting for review or fix across feeds, moderation, and queues.
+            </span>
+          }
+        </div>
+        @if (activeSourcesCount > 0) {
+          <div class="health-pill">
+            Feeds: {{ healthySourcesCount }}/{{ activeSourcesCount }} OK
+          </div>
+        }
+      </div>
+
+      <!-- Needs Attention Grid -->
+      @if (attentionItems.length > 0) {
+        <div class="section-head">
+          <h2>Needs Attention</h2>
+          <span class="section-sub">Prioritized issues &amp; pending queues</span>
+        </div>
+        <div class="attention-grid">
+          @for (item of attentionItems; track item.id) {
+            <mat-card class="attn-card" [class]="'attn-' + item.severity">
+              <div class="attn-top">
+                <div class="attn-title-row">
+                  <mat-icon class="attn-icon">{{ item.icon }}</mat-icon>
+                  <span class="attn-title">{{ item.title }}</span>
+                </div>
+                <span class="attn-count" [class]="'count-' + item.severity">{{ item.count }}</span>
+              </div>
+              <p class="attn-summary">{{ item.summary }}</p>
+              <a
+                class="attn-cta"
+                [routerLink]="item.route"
+                [queryParams]="item.queryParams ?? null"
+              >
+                {{ item.actionLabel }} →
+              </a>
+            </mat-card>
+          }
+        </div>
+      }
+
+      <!-- Failing News Sources Detail -->
+      @if (failingSources.length > 0) {
+        <mat-card class="panel failing-panel">
+          <div class="panel-head-row">
+            <h2>Failing News Feeds ({{ failingSources.length }})</h2>
+            <a routerLink="../news/sources" class="kpi-link">Open Sources &amp; Feeds →</a>
+          </div>
+          <div class="log-list">
+            @for (src of failingSources; track src.id) {
+              <div class="log-row fail-row">
+                <div style="min-width: 0;">
+                  <div class="fail-title">
+                    <span class="fail-pill">{{ src.consecutiveFailures }} fail{{ src.consecutiveFailures === 1 ? '' : 's' }}</span>
+                    <strong>{{ src.publisherName || src.publisherId }}</strong> · {{ src.title }}
+                  </div>
+                  @if (src.lastError) {
+                    <div class="fail-err">{{ src.lastError }}</div>
+                  }
+                </div>
+                <div class="log-meta">
+                  <span>{{ src.sourceType }}</span>
+                  @if (src.lastSuccessfulSyncAt) {
+                    <span>Last OK: {{ formatTime(src.lastSuccessfulSyncAt) }}</span>
+                  } @else {
+                    <span>Never synced OK</span>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </mat-card>
+      }
+
+      <!-- Platform Snapshot KPIs -->
+      <div class="section-head">
+        <h2>Platform Snapshot</h2>
+        <span class="section-sub">Core community &amp; publishing totals</span>
+      </div>
       <div class="kpi-grid">
         <mat-card class="kpi-card">
           <div class="kpi-label">Active Users</div>
@@ -58,32 +183,28 @@ import {
         <mat-card class="kpi-card">
           <div class="kpi-label">Published News</div>
           <div class="kpi-value">{{ stats.publishedNewsCount }}</div>
-          <a routerLink="../news" class="kpi-link">Manage news →</a>
+          <a routerLink="../news/published" class="kpi-link">Manage news →</a>
         </mat-card>
         <mat-card class="kpi-card">
-          <div class="kpi-label">Open Citizen Reports</div>
-          <div class="kpi-value">{{ stats.openCitizenReportsCount }}</div>
-          <a routerLink="../reports" class="kpi-link">Triage reports →</a>
-        </mat-card>
-        <mat-card class="kpi-card warn">
-          <div class="kpi-label">Pending Verifications</div>
-          <div class="kpi-value">{{ stats.pendingVerificationsCount }}</div>
-          <a routerLink="../users" class="kpi-link">Review proofs →</a>
-        </mat-card>
-        <mat-card class="kpi-card alert">
-          <div class="kpi-label">Pending Content Flags</div>
-          <div class="kpi-value">{{ stats.pendingContentReportsCount }}</div>
-          <a routerLink="../moderation" class="kpi-link">Moderate queue →</a>
-        </mat-card>
-        <mat-card class="kpi-card">
-          <div class="kpi-label">Active Locality Alerts</div>
+          <div class="kpi-label">Active Alerts</div>
           <div class="kpi-value">{{ stats.activeAlertsCount }}</div>
-          <a routerLink="../moderation" class="kpi-link">Broadcast alert →</a>
+          <a routerLink="../moderation" [queryParams]="{ tab: 'alerts' }" class="kpi-link">
+            Manage alerts →
+          </a>
+        </mat-card>
+        <mat-card class="kpi-card">
+          <div class="kpi-label">Active News Feeds</div>
+          <div class="kpi-value">{{ healthySourcesCount }} / {{ activeSourcesCount }}</div>
+          <a routerLink="../news/sources" class="kpi-link">Check sources →</a>
         </mat-card>
       </div>
 
+      <!-- Recent Moderation & Admin Audit Log -->
       <mat-card class="panel">
-        <h2>Recent Moderation & Admin Audit Log</h2>
+        <div class="panel-head-row">
+          <h2>Recent Moderation &amp; Admin Audit Log</h2>
+          <a routerLink="../moderation" class="kpi-link">View full log →</a>
+        </div>
         @if (stats.recentLogs.length === 0) {
           <p class="muted">No staff audit entries logged yet.</p>
         } @else {
@@ -112,7 +233,8 @@ import {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 20px;
+        gap: 12px;
+        margin-bottom: 18px;
       }
       .page-head h1 {
         margin: 0;
@@ -123,14 +245,194 @@ import {
         color: var(--gc-text-secondary);
         font-size: 13px;
       }
+      .health-banner {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px 20px;
+        border-radius: 14px;
+        border: 1px solid var(--gc-border);
+        margin-bottom: 22px;
+      }
+      .health-ok {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #14532d;
+      }
+      .health-warn {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #78350f;
+      }
+      .health-crit {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #7f1d1d;
+      }
+      .health-icon {
+        font-size: 28px;
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+      }
+      .health-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1;
+        min-width: 0;
+      }
+      .health-copy strong {
+        font-size: 15px;
+      }
+      .health-copy span {
+        font-size: 13px;
+        opacity: 0.9;
+      }
+      .health-pill {
+        font-size: 12px;
+        font-weight: 700;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.78);
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        white-space: nowrap;
+      }
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0 0 10px;
+      }
+      .section-head h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .section-sub {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .attention-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+      .attn-card {
+        padding: 16px 18px;
+        border-radius: 14px;
+        border: 1px solid var(--gc-border);
+        border-left-width: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .attn-critical {
+        border-left-color: #dc2626;
+        background: #fffafa;
+      }
+      .attn-warning {
+        border-left-color: #d97706;
+        background: #fffdf5;
+      }
+      .attn-info {
+        border-left-color: #2563eb;
+        background: #f8fbff;
+      }
+      .attn-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .attn-title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .attn-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+        color: #334155;
+      }
+      .attn-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #0f172a;
+      }
+      .attn-count {
+        font-size: 13px;
+        font-weight: 700;
+        color: #fff;
+        padding: 2px 10px;
+        border-radius: 999px;
+        min-width: 24px;
+        text-align: center;
+      }
+      .count-critical {
+        background: #dc2626;
+      }
+      .count-warning {
+        background: #d97706;
+      }
+      .count-info {
+        background: #2563eb;
+      }
+      .attn-summary {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.4;
+        color: #475569;
+        flex: 1;
+      }
+      .attn-cta {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--gc-primary-dark);
+        text-decoration: none;
+        align-self: flex-start;
+      }
+      .failing-panel {
+        margin-bottom: 22px;
+        border-color: #fecaca;
+        background: #fffafa;
+      }
+      .fail-row {
+        background: #ffffff;
+        border: 1px solid #fee2e2;
+      }
+      .fail-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 13px;
+      }
+      .fail-pill {
+        background: #fee2e2;
+        color: #991b1b;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .fail-err {
+        font-size: 12px;
+        color: #991b1b;
+        margin-top: 4px;
+        word-break: break-word;
+      }
       .kpi-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
         gap: 14px;
-        margin-bottom: 24px;
+        margin-bottom: 22px;
       }
       .kpi-card {
-        padding: 18px;
+        padding: 16px 18px;
         border-radius: 14px;
         border: 1px solid var(--gc-border);
       }
@@ -139,7 +441,7 @@ import {
         color: var(--gc-text-secondary);
       }
       .kpi-value {
-        font-size: 30px;
+        font-size: 28px;
         font-weight: 700;
         margin: 6px 0;
         color: var(--gc-text);
@@ -155,8 +457,15 @@ import {
         border-radius: 14px;
         border: 1px solid var(--gc-border);
       }
+      .panel-head-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
       .panel h2 {
-        margin: 0 0 14px;
+        margin: 0;
         font-size: 17px;
       }
       .log-list {
@@ -193,6 +502,8 @@ import {
         color: var(--gc-text-secondary);
         display: flex;
         flex-direction: column;
+        white-space: nowrap;
+        flex-shrink: 0;
       }
       .center-pad {
         padding: 40px;
@@ -208,22 +519,161 @@ import {
 })
 export class OverviewComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
+  private readonly newsService = inject(AdminNewsService);
   private readonly cdr = inject(ChangeDetectorRef);
 
   loading = false;
   errorMsg = '';
+  lastUpdatedAt = 0;
   stats: OverviewStats | null = null;
+  sources: PublisherSource[] = [];
 
-  async ngOnInit(): Promise<void> {
-    await this.load();
+  get activeSourcesCount(): number {
+    return this.sources.filter((s) => s.isActive).length;
   }
 
-  async load(): Promise<void> {
+  get failingSources(): PublisherSource[] {
+    return this.sources
+      .filter((s) => s.isActive && ((s.consecutiveFailures ?? 0) > 0 || Boolean(s.lastError)))
+      .sort((a, b) => (b.consecutiveFailures ?? 0) - (a.consecutiveFailures ?? 0));
+  }
+
+  get healthySourcesCount(): number {
+    return Math.max(0, this.activeSourcesCount - this.failingSources.length);
+  }
+
+  get attentionItems(): AttentionItem[] {
+    const s = this.stats;
+    if (!s) return [];
+    const items: AttentionItem[] = [];
+
+    if (this.failingSources.length > 0) {
+      const names = this.failingSources
+        .slice(0, 3)
+        .map((src) => src.publisherName || src.title)
+        .join(', ');
+      const extra = this.failingSources.length > 3 ? ` +${this.failingSources.length - 3} more` : '';
+      items.push({
+        id: 'failing_sources',
+        severity: 'critical',
+        icon: 'rss_feed',
+        title: 'Failing News Feeds',
+        count: this.failingSources.length,
+        summary: `Sync errors on: ${names}${extra}.`,
+        route: '../news/sources',
+        actionLabel: 'Inspect feeds',
+      });
+    }
+
+    if (s.pendingContentReportsCount > 0) {
+      items.push({
+        id: 'content_reports',
+        severity: 'critical',
+        icon: 'flag',
+        title: 'Pending Content Reports',
+        count: s.pendingContentReportsCount,
+        summary: 'Flagged posts, businesses, or comments awaiting moderator review.',
+        route: '../moderation',
+        actionLabel: 'Review flags',
+      });
+    }
+
+    if (s.expiredActiveAlertsCount > 0) {
+      items.push({
+        id: 'expired_alerts',
+        severity: 'warning',
+        icon: 'notifications_off',
+        title: 'Expired Active Alerts',
+        count: s.expiredActiveAlertsCount,
+        summary: 'Past their expiry date but still marked active — clean them up or extend.',
+        route: '../moderation',
+        queryParams: { tab: 'alerts' },
+        actionLabel: 'Clean up alerts',
+      });
+    }
+
+    if (s.openCitizenReportsCount > 0) {
+      items.push({
+        id: 'citizen_reports',
+        severity: 'warning',
+        icon: 'report_problem',
+        title: 'Open Citizen Reports',
+        count: s.openCitizenReportsCount,
+        summary: 'Civic issues submitted by neighbours awaiting triage or resolution.',
+        route: '../moderation',
+        queryParams: { tab: 'reports' },
+        actionLabel: 'Triage reports',
+      });
+    }
+
+    const queueTotal = s.queuedNewsCount + s.draftNewsCount;
+    if (queueTotal > 0) {
+      items.push({
+        id: 'news_queue',
+        severity: 'warning',
+        icon: 'fact_check',
+        title: 'Editorial Queue Waiting',
+        count: queueTotal,
+        summary: `${s.queuedNewsCount} awaiting review · ${s.draftNewsCount} import draft${s.draftNewsCount === 1 ? '' : 's'}.`,
+        route: '../news/queue',
+        actionLabel: 'Review queue',
+      });
+    }
+
+    const verifyTotal = s.pendingVerificationsCount + s.pendingBusinessClaimsCount;
+    if (verifyTotal > 0) {
+      items.push({
+        id: 'verifications',
+        severity: 'warning',
+        icon: 'verified_user',
+        title: 'Verifications & Claims',
+        count: verifyTotal,
+        summary: `${s.pendingVerificationsCount} neighbour verification${s.pendingVerificationsCount === 1 ? '' : 's'} · ${s.pendingBusinessClaimsCount} business claim${s.pendingBusinessClaimsCount === 1 ? '' : 's'}.`,
+        route: '../users',
+        actionLabel: 'Review requests',
+      });
+    }
+
+    if (s.rejectedNewsCount > 0) {
+      items.push({
+        id: 'rejected_news',
+        severity: 'info',
+        icon: 'block',
+        title: 'Rejected / Failed Articles',
+        count: s.rejectedNewsCount,
+        summary: 'Imported news items blocked by validation or manually rejected.',
+        route: '../news/queue',
+        actionLabel: 'Check reasons',
+      });
+    }
+
+    return items;
+  }
+
+  get criticalCount(): number {
+    return this.attentionItems.filter((i) => i.severity === 'critical').length;
+  }
+
+  get totalActionCount(): number {
+    return this.attentionItems.reduce((sum, i) => sum + i.count, 0);
+  }
+
+  async ngOnInit(): Promise<void> {
+    await this.load(false);
+  }
+
+  async load(forceRefresh = false): Promise<void> {
     this.loading = true;
     this.errorMsg = '';
     this.cdr.detectChanges();
     try {
-      this.stats = await this.adminData.fetchOverviewStats();
+      const [stats, sources] = await Promise.all([
+        this.adminData.fetchOverviewStats(),
+        this.newsService.fetchSources({ forceRefresh }).catch(() => [] as PublisherSource[]),
+      ]);
+      this.stats = stats;
+      this.sources = sources;
+      this.lastUpdatedAt = Date.now();
     } catch (err) {
       this.errorMsg = err instanceof Error ? err.message : 'Could not load overview metrics.';
     } finally {

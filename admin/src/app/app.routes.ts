@@ -92,10 +92,8 @@ export const appRoutes: Routes = [
       },
       {
         path: 'reports',
-        loadComponent: () =>
-          import('./features/reports/citizen-reports.component').then(
-            (m) => m.CitizenReportsComponent
-          ),
+        redirectTo: 'moderation',
+        pathMatch: 'full',
       },
       {
         path: 'moderation',
@@ -160,10 +158,8 @@ export const appRoutes: Routes = [
       },
       {
         path: 'cms/operations',
-        loadComponent: () =>
-          import('./features/cms/cms-operations-page.component').then(
-            (m) => m.CmsOperationsPageComponent
-          ),
+        redirectTo: 'cms/content',
+        pathMatch: 'full',
       },
       { path: '', redirectTo: 'overview', pathMatch: 'full' },
     ],

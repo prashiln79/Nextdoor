@@ -11,6 +11,20 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTabsModule } from '@angular/material/tabs';
+import { ActivatedRoute } from '@angular/router';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
+import {
+  AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
+  GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
+  GOA_DEFAULT_COL_DEF,
+  GOA_PAGINATION_PAGE_SIZE,
+  GOA_PAGINATION_SIZE_SELECTOR,
+  createGridPill,
+  type AdminGridAction,
+} from '../../shared/components/admin-ag-grid';
 import {
   ALERT_SEVERITIES,
   GOA_LOCALITIES_SEED,
@@ -32,6 +46,7 @@ import {
   type MediaAttachment,
 } from '../../shared';
 import { AdminDataService, type CommunityIdentityOption } from '../../core/firebase/admin-data.service';
+import { CitizenReportsComponent } from '../reports/citizen-reports.component';
 
 @Component({
   selector: 'app-moderation-alerts',
@@ -49,71 +64,74 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
     MatInputModule,
     MatSelectModule,
     MatSnackBarModule,
+    AgGridAngular,
+    AdminAutoGridHeightDirective,
+    CitizenReportsComponent,
   ],
   template: `
-    <h1>Content Moderation, Emergency Alerts & Audit Trail</h1>
+    <h1>Moderation, Citizen Reports, Alerts &amp; Audit Trail</h1>
 
-    <mat-tab-group>
+    <mat-tab-group [(selectedIndex)]="activeTabIndex">
       <mat-tab label="Reported Content ({{ pendingReportsCount }} pending)">
         <div class="tab-body stack">
-          @for (rep of contentReports; track rep.id) {
-            <mat-card class="panel">
-              <div class="row-between">
-                <div>
-                  <span class="pill">{{ rep.status }}</span>
-                  <span class="pill">{{ rep.targetType }}</span>
-                  <span class="pill">{{ rep.reason }}</span>
-                  <div class="muted">
-                    Target: <code>{{ rep.targetPath }}</code> · Reported
-                    {{ formatTime(rep.createdAt) }}
-                  </div>
-                  @if (rep.details) {
-                    <p>{{ rep.details }}</p>
-                  }
-              <div class="action-row">
-                <button mat-stroked-button type="button" [disabled]="loadingReportId === rep.id" (click)="viewReportedContent(rep)">
-                  {{ loadingReportId === rep.id ? 'Loading content…' : 'View reported content' }}
-                </button>
-              </div>
-              @if (viewedContent[rep.id]; as content) {
-                <mat-card class="reported-preview">
-                  <strong>{{ previewTitle(rep, content) }}</strong>
-                  <p>{{ previewBody(rep, content) || 'No text content is available for this record.' }}</p>
-                  @if (content['createdAt']) {
-                    <div class="muted">Content created {{ formatTime(asTimestamp(content['createdAt'])) }}</div>
-                  }
-                </mat-card>
-              }
-                </div>
-              </div>
-
-              @if (rep.status === 'pending' || rep.status === 'reviewing') {
-                <div class="action-row">
-                  <mat-form-field appearance="outline" class="note-input">
-                    <mat-label>Moderation note</mat-label>
-                    <input matInput [(ngModel)]="resolutionNotes[rep.id]" />
-                  </mat-form-field>
-                  <button
-                    mat-flat-button
-                    color="warn"
-                    type="button"
-                    (click)="resolve(rep, 'action_taken', true)"
-                  >
-                    Remove Content & Close
-                  </button>
-                  <button
-                    mat-stroked-button
-                    type="button"
-                    (click)="resolve(rep, 'dismissed', false)"
-                  >
-                    Dismiss Flag
-                  </button>
-                </div>
-              }
-            </mat-card>
-          } @empty {
-            <mat-card class="panel">No reported content in queue.</mat-card>
-          }
+          <div class="kpi-chip-row">
+            <button
+              type="button"
+              class="kpi-chip"
+              [class.active]="reportStatusFilter === 'all'"
+              (click)="reportStatusFilter = 'all'"
+            >
+              All <strong>{{ contentReports.length }}</strong>
+            </button>
+            <button
+              type="button"
+              class="kpi-chip warn"
+              [class.active]="reportStatusFilter === 'open'"
+              (click)="reportStatusFilter = 'open'"
+            >
+              Pending / Reviewing <strong>{{ pendingReportsCount }}</strong>
+            </button>
+            <button
+              type="button"
+              class="kpi-chip ok"
+              [class.active]="reportStatusFilter === 'action_taken'"
+              (click)="reportStatusFilter = 'action_taken'"
+            >
+              Action Taken <strong>{{ actionTakenReportsCount }}</strong>
+            </button>
+            <button
+              type="button"
+              class="kpi-chip"
+              [class.active]="reportStatusFilter === 'dismissed'"
+              (click)="reportStatusFilter = 'dismissed'"
+            >
+              Dismissed <strong>{{ dismissedReportsCount }}</strong>
+            </button>
+          </div>
+          <div class="table-toolbar">
+            <mat-form-field appearance="outline" class="quick-filter">
+              <mat-label>Search reporter, status, reason, target path, or details</mat-label>
+              <input matInput [(ngModel)]="quickFilters.reports" (ngModelChange)="applyQuickFilter('reports')" placeholder="Quick filter..." />
+            </mat-form-field>
+            <button mat-stroked-button type="button" (click)="resetFilter('reports'); reportStatusFilter = 'all'">Reset Filters</button>
+            <button mat-stroked-button color="primary" type="button" [disabled]="loadingQueue" (click)="refreshQueue()">
+              {{ loadingQueue ? 'Refreshing…' : 'Refresh Queue' }}
+            </button>
+          </div>
+          <ag-grid-angular
+            class="mod-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="filteredContentReports"
+            [columnDefs]="reportColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="pageSize"
+            [paginationPageSizeSelector]="pageSizeSelector"
+            [rowHeight]="56"
+            [headerHeight]="44"
+            (gridReady)="onGridReady('reports', $event)"
+          />
         </div>
       </mat-tab>
 
@@ -261,129 +279,27 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
               </div>
             </mat-card>
           }
-          @for (post of posts; track post.id) {
-            <mat-card class="panel">
-              <div class="row-between">
-                <div>
-                  <span class="pill">{{ post.moderationStatus }}</span>
-                  <span class="pill">{{ post.type }}</span>
-                  <span class="pill">{{ post.visibility }}</span>
-                  <span class="pill">{{ post.localitySnapshot.name }}</span>
-                  @if (post.workflowState) { <span class="pill">{{ post.workflowState.replace('_', ' ') }}</span> }
-                  <div class="muted">
-                    By <strong>{{ post.authorSnapshot.displayName }}</strong> ·
-                    {{ formatTime(post.createdAt) }} · Likes {{ post.engagement.likeCount }} ·
-                    Comments {{ post.engagement.commentCount }} · Photos {{ post.media.length }}
-                  </div>
-                  <p>{{ post.body }}</p>
-                  @if (post.publisherIdentity) { <div class="muted">Published as {{ post.publisherIdentity.label }}</div> }
-                </div>
-                <div class="action-row" style="border-top: 0; margin-top: 0; padding-top: 0;">
-                  @if (post.publisherIdentity && post.workflowState !== 'archived') {
-                    <button mat-stroked-button type="button" (click)="editCommunityPost(post)">Edit</button>
-                    @if (post.workflowState !== 'published') { <button mat-stroked-button color="primary" type="button" (click)="transitionCommunityPost(post, 'published')">Publish now</button> }
-                    <button mat-stroked-button type="button" (click)="transitionCommunityPost(post, 'archived')">Archive</button>
-                  }
-                  @if (post.publisherIdentity) {
-                    @if (post.workflowState === 'published') {
-                      <button mat-stroked-button color="warn" type="button" (click)="setPostStatus(post, 'hidden')">Hide Post</button>
-                    } @else if (post.workflowState === 'hidden') {
-                      <button mat-stroked-button color="primary" type="button" (click)="transitionCommunityPost(post, 'published')">Restore Published</button>
-                    }
-                  } @else if (post.moderationStatus === 'active') {
-                    <button
-                      mat-stroked-button
-                      color="warn"
-                      type="button"
-                      (click)="setPostStatus(post, 'hidden')"
-                    >
-                      Hide Post
-                    </button>
-                  } @else {
-                    <button
-                      mat-stroked-button
-                      color="primary"
-                      type="button"
-                      (click)="setPostStatus(post, 'active')"
-                    >
-                      Restore Active
-                    </button>
-                  }
-                  <button
-                    mat-stroked-button
-                    type="button"
-                    (click)="togglePostComments(post)"
-                  >
-                    {{
-                      expandedCommentPostIds[post.id]
-                        ? 'Hide Replies'
-                        : 'Replies (' + (postCommentsByPostId[post.id]?.length ?? post.engagement.commentCount) + ')'
-                    }}
-                  </button>
-                </div>
-              </div>
-
-              @if (expandedCommentPostIds[post.id]) {
-                <div class="reported-preview stack">
-                  @if (loadingCommentsPostId === post.id) {
-                    <div class="muted">Loading comments…</div>
-                  } @else {
-                    @for (comment of (postCommentsByPostId[post.id] ?? []); track comment.id) {
-                      <div>
-                        <strong>{{ comment.authorSnapshot.displayName }}</strong>
-                        @if (comment.moderationStatus !== 'active') {
-                          <span class="pill">{{ comment.moderationStatus }}</span>
-                        }
-                        <span class="muted"> · {{ formatTime(comment.createdAt) }}</span>
-                        <div>{{ comment.body }}</div>
-                      </div>
-                    } @empty {
-                      <div class="muted">No comments on this post yet.</div>
-                    }
-                  }
-
-                  @if (isAdminUser) {
-                    @if (post.moderationStatus === 'active') {
-                      <div class="action-row">
-                        <span class="pill" style="background: #dcfce7; color: #166534;">
-                          Admin-only reply
-                        </span>
-                        <mat-form-field appearance="outline" class="note-input">
-                          <mat-label>Reply as Admin (visible in feed)</mat-label>
-                          <textarea
-                            matInput
-                            rows="2"
-                            maxlength="1000"
-                            [(ngModel)]="adminReplyDrafts[post.id]"
-                            placeholder="Write an official admin reply to this post..."
-                          ></textarea>
-                        </mat-form-field>
-                        <button
-                          mat-flat-button
-                          color="primary"
-                          type="button"
-                          [disabled]="replyingPostId === post.id || !(adminReplyDrafts[post.id] || '').trim()"
-                          (click)="replyAsAdmin(post)"
-                        >
-                          {{ replyingPostId === post.id ? 'Posting…' : 'Reply as Admin' }}
-                        </button>
-                      </div>
-                    } @else {
-                      <div class="muted">
-                        Restore this post to active before posting an Admin reply.
-                      </div>
-                    }
-                  } @else {
-                    <div class="muted">
-                      Replying inside Moderation is restricted to Administrators.
-                    </div>
-                  }
-                </div>
-              }
-            </mat-card>
-          } @empty {
-            <mat-card class="panel">No community posts synced yet.</mat-card>
-          }
+          <div class="table-toolbar">
+            <mat-form-field appearance="outline" class="quick-filter">
+              <mat-label>Search post body, author, locality, type, or status</mat-label>
+              <input matInput [(ngModel)]="quickFilters.posts" (ngModelChange)="applyQuickFilter('posts')" placeholder="Quick filter..." />
+            </mat-form-field>
+            <button mat-stroked-button type="button" (click)="resetFilter('posts')">Reset Filters</button>
+          </div>
+          <ag-grid-angular
+            class="mod-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="posts"
+            [columnDefs]="postColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="pageSize"
+            [paginationPageSizeSelector]="pageSizeSelector"
+            [rowHeight]="58"
+            [headerHeight]="44"
+            (gridReady)="onGridReady('posts', $event)"
+          />
         </div>
       </mat-tab>
 
@@ -459,68 +375,523 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
             </div>
           </mat-card>
 
-          @for (alert of visibleAlerts; track alert.id) {
-            <mat-card class="panel">
-              <div class="row-between">
-                <div>
-                  <span class="pill">{{ alert.severity | uppercase }}</span>
-                  @if (!alert.active) {
-                    <span class="pill">INACTIVE · Hidden</span>
-                  } @else if (isAlertExpired(alert)) {
-                    <span class="pill" style="background: #fee2e2; color: #991b1b;">EXPIRED · Auto-Hidden</span>
-                  } @else {
-                    <span class="pill" style="background: #dcfce7; color: #166534;">ACTIVE</span>
-                  }
-                  <span class="pill">{{ alert.localitySnapshot.name }}</span>
-                  <h3>{{ alert.title }}</h3>
-                  <p>{{ alert.body }}</p>
-                  <div class="muted">
-                    Created {{ formatTime(alert.createdAt) }}
-                    @if (alert.expiresAt) {
-                      · {{ isAlertExpired(alert) ? 'Hidden since' : 'Visible until' }} {{ formatTime(alert.expiresAt) }}
-                    } @else {
-                      · No expiry date
-                    }
-                  </div>
-                </div>
-                @if (alert.active) {
-                  <button mat-stroked-button type="button" (click)="deactivate(alert)">
-                    Hide / Deactivate Alert
-                  </button>
-                }
-              </div>
-            </mat-card>
-          } @empty {
-            <mat-card class="panel">No alerts match the current filter.</mat-card>
-          }
+          <div class="table-toolbar">
+            <mat-form-field appearance="outline" class="quick-filter">
+              <mat-label>Search alert title, body, severity, or locality</mat-label>
+              <input matInput [(ngModel)]="quickFilters.alerts" (ngModelChange)="applyQuickFilter('alerts')" placeholder="Quick filter..." />
+            </mat-form-field>
+            <button mat-stroked-button type="button" (click)="resetFilter('alerts')">Reset Filters</button>
+          </div>
+          <ag-grid-angular
+            class="mod-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="visibleAlerts"
+            [columnDefs]="alertColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="pageSize"
+            [paginationPageSizeSelector]="pageSizeSelector"
+            [rowHeight]="56"
+            [headerHeight]="44"
+            (gridReady)="onGridReady('alerts', $event)"
+          />
+        </div>
+      </mat-tab>
+
+      <mat-tab label="Citizen Reports">
+        <div class="tab-body">
+          <app-citizen-reports></app-citizen-reports>
         </div>
       </mat-tab>
 
       <mat-tab label="Audit Logs ({{ logs.length }})">
         <div class="tab-body stack">
-          @for (log of logs; track log.id) {
-            <mat-card class="panel">
-              <div class="row-between">
-                <div>
-                  <span class="pill">{{ log.action }}</span>
-                  <strong>{{ log.targetType }}</strong> · <code>{{ log.targetId }}</code>
-                  <div class="muted">{{ log.note }}</div>
-                </div>
-                <div class="muted">
-                  {{ log.actorRole }} ({{ log.actorId }}) · {{ formatTime(log.createdAt) }}
-                </div>
-              </div>
-            </mat-card>
-          }
+          <div class="table-toolbar">
+            <mat-form-field appearance="outline" class="quick-filter">
+              <mat-label>Search action, target, actor, or note</mat-label>
+              <input matInput [(ngModel)]="quickFilters.logs" (ngModelChange)="applyQuickFilter('logs')" placeholder="Quick filter..." />
+            </mat-form-field>
+            <button mat-stroked-button type="button" (click)="resetFilter('logs')">Reset Filters</button>
+          </div>
+          <ag-grid-angular
+            class="mod-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="logs"
+            [columnDefs]="logColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="pageSize"
+            [paginationPageSizeSelector]="pageSizeSelector"
+            [rowHeight]="54"
+            [headerHeight]="44"
+            (gridReady)="onGridReady('logs', $event)"
+          />
         </div>
       </mat-tab>
     </mat-tab-group>
+
+    <!-- Centered Report Inspector / Resolution Modal -->
+    @if (selectedReport; as rep) {
+      <div class="drawer-backdrop" (click)="selectedReport = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Reported Content · {{ rep.reason }}</h2>
+              <div class="muted">
+                Status: <strong>{{ rep.status }}</strong> · Type: <strong>{{ rep.targetType }}</strong> ·
+                <code>{{ rep.targetPath }}</code>
+              </div>
+            </div>
+            <button mat-stroked-button type="button" (click)="selectedReport = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <div class="meta-grid">
+              <div class="meta-card">
+                <div class="meta-label">Reported By</div>
+                <div><strong>{{ formatReporter(rep.reporterId) }}</strong></div>
+                <div class="muted"><code>{{ rep.reporterId }}</code></div>
+              </div>
+              <div class="meta-card">
+                <div class="meta-label">Report Details</div>
+                <div><span class="pill">{{ rep.status }}</span> <span class="pill">{{ rep.targetType }}</span></div>
+                <div class="muted">Filed {{ formatTime(rep.createdAt) }}</div>
+              </div>
+              @if (rep.resolvedAt) {
+                <div class="meta-card meta-full">
+                  <div class="meta-label">Resolution History</div>
+                  <div>Reviewed by <strong>{{ formatReporter(rep.reviewedBy || '') }}</strong> · {{ formatTime(rep.resolvedAt) }}</div>
+                  @if (rep.resolutionNote) {
+                    <div class="muted">{{ rep.resolutionNote }}</div>
+                  }
+                </div>
+              }
+            </div>
+            @if (rep.details) {
+              <div class="meta-card">
+                <div class="meta-label">Reporter Note</div>
+                <div>{{ rep.details }}</div>
+              </div>
+            }
+            @if (loadingReportId === rep.id) {
+              <div class="muted">Loading reported content…</div>
+            } @else if (viewedContent[rep.id]; as content) {
+              <mat-card class="reported-preview">
+                <div class="preview-head">
+                  <div class="meta-label" style="margin-bottom: 0;">Reported Content Preview</div>
+                  @if (canEditReportedTarget(rep) && !editingReportedContent) {
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      (click)="startEditReportedContent(rep, content)"
+                    >
+                      Edit Content
+                    </button>
+                  }
+                </div>
+                @if (!editingReportedContent) {
+                  <strong>{{ previewTitle(rep, content) }}</strong>
+                  <p>{{ previewBody(rep, content) || 'No text content is available for this record.' }}</p>
+                } @else {
+                  <div class="stack edit-target-form">
+                    @if (rep.targetType === 'business') {
+                      <mat-form-field appearance="outline">
+                        <mat-label>Business Name</mat-label>
+                        <input matInput [(ngModel)]="reportedEditForm.name" maxlength="140" />
+                      </mat-form-field>
+                      <mat-form-field appearance="outline">
+                        <mat-label>Description</mat-label>
+                        <textarea matInput rows="3" [(ngModel)]="reportedEditForm.description" maxlength="2000"></textarea>
+                      </mat-form-field>
+                      <div class="form-grid">
+                        <mat-form-field appearance="outline">
+                          <mat-label>Address (optional)</mat-label>
+                          <input matInput [(ngModel)]="reportedEditForm.address" maxlength="300" />
+                        </mat-form-field>
+                        <mat-form-field appearance="outline">
+                          <mat-label>Opening Hours (optional)</mat-label>
+                          <input matInput [(ngModel)]="reportedEditForm.openingHours" maxlength="200" />
+                        </mat-form-field>
+                        <mat-form-field appearance="outline">
+                          <mat-label>Contact Phone (optional)</mat-label>
+                          <input matInput [(ngModel)]="reportedEditForm.contactPhone" maxlength="40" />
+                        </mat-form-field>
+                        <mat-form-field appearance="outline">
+                          <mat-label>Website URL (optional)</mat-label>
+                          <input matInput [(ngModel)]="reportedEditForm.websiteUrl" maxlength="400" />
+                        </mat-form-field>
+                      </div>
+                    } @else if (rep.targetType === 'post') {
+                      <mat-form-field appearance="outline">
+                        <mat-label>Post Body</mat-label>
+                        <textarea matInput rows="4" [(ngModel)]="reportedEditForm.body" maxlength="3000"></textarea>
+                      </mat-form-field>
+                    }
+                    <div class="actions">
+                      <button
+                        mat-flat-button
+                        color="primary"
+                        type="button"
+                        [disabled]="savingReportedEdit || !isReportedEditValid(rep)"
+                        (click)="saveReportedContentEdit(rep, false)"
+                      >
+                        {{ savingReportedEdit ? 'Saving…' : 'Save Changes' }}
+                      </button>
+                      @if (rep.status === 'pending' || rep.status === 'reviewing') {
+                        <button
+                          mat-flat-button
+                          color="primary"
+                          type="button"
+                          [disabled]="savingReportedEdit || !isReportedEditValid(rep)"
+                          (click)="saveReportedContentEdit(rep, true)"
+                        >
+                          {{ savingReportedEdit ? 'Saving…' : 'Save & Close Report' }}
+                        </button>
+                      }
+                      <button
+                        mat-stroked-button
+                        type="button"
+                        [disabled]="savingReportedEdit"
+                        (click)="cancelEditReportedContent()"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                }
+              </mat-card>
+            }
+            @if (rep.status === 'pending' || rep.status === 'reviewing') {
+              <mat-form-field appearance="outline" class="note-input">
+                <mat-label>Moderation note</mat-label>
+                <input matInput [(ngModel)]="resolutionNotes[rep.id]" placeholder="Optional note explaining your decision..." />
+              </mat-form-field>
+            }
+          </div>
+          <div class="drawer-foot">
+            @if (rep.status === 'pending' || rep.status === 'reviewing') {
+              <button
+                mat-flat-button
+                color="warn"
+                type="button"
+                [disabled]="resolvingReportId === rep.id"
+                (click)="resolveFromModal(rep, 'action_taken', true)"
+              >
+                {{ resolvingReportId === rep.id ? 'Processing…' : 'Remove Content & Close' }}
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [disabled]="resolvingReportId === rep.id"
+                (click)="resolveFromModal(rep, 'dismissed', false)"
+              >
+                Dismiss Flag
+              </button>
+            }
+            <button mat-stroked-button type="button" (click)="selectedReport = null">Close</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Centered Edit Locality Alert Modal -->
+    @if (editingAlert; as alert) {
+      <div class="drawer-backdrop" (click)="editingAlert = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Edit Locality Alert</h2>
+              <div class="muted"><code>{{ alert.id }}</code></div>
+            </div>
+            <button mat-stroked-button type="button" (click)="editingAlert = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <div class="form-grid">
+              <mat-form-field appearance="outline">
+                <mat-label>Target Goa Locality</mat-label>
+                <mat-select [(ngModel)]="editAlertForm.localityId">
+                  @for (loc of localityOptions; track loc.id) {
+                    <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Severity</mat-label>
+                <mat-select [(ngModel)]="editAlertForm.severity">
+                  @for (sev of severities; track sev) {
+                    <mat-option [value]="sev">{{ sev }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Expiry Date (optional)</mat-label>
+                <input
+                  matInput
+                  [matDatepicker]="editAlertExpiryPicker"
+                  [ngModel]="toDatePickerValue(editAlertForm.expiresDate)"
+                  (ngModelChange)="editAlertForm.expiresDate = fromDatePickerValue($event)"
+                  placeholder="Select date"
+                />
+                <mat-datepicker-toggle matIconSuffix [for]="editAlertExpiryPicker"></mat-datepicker-toggle>
+                <mat-datepicker #editAlertExpiryPicker></mat-datepicker>
+              </mat-form-field>
+            </div>
+            <mat-form-field appearance="outline">
+              <mat-label>Title</mat-label>
+              <input matInput [(ngModel)]="editAlertForm.title" maxlength="140" />
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>Body</mat-label>
+              <textarea matInput rows="4" [(ngModel)]="editAlertForm.body" maxlength="1500"></textarea>
+            </mat-form-field>
+            <mat-checkbox [(ngModel)]="editAlertForm.active">
+              Active (visible to users when not expired)
+            </mat-checkbox>
+          </div>
+          <div class="drawer-foot">
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="savingAlertEdit || deletingAlertId === alert.id || !editAlertForm.title.trim() || !editAlertForm.body.trim()"
+              (click)="saveEditedAlert()"
+            >
+              {{ savingAlertEdit ? 'Saving…' : 'Save Changes' }}
+            </button>
+            <button
+              mat-stroked-button
+              color="warn"
+              type="button"
+              [disabled]="savingAlertEdit || deletingAlertId === alert.id"
+              (click)="deleteAlert(alert)"
+            >
+              {{ deletingAlertId === alert.id ? 'Deleting…' : 'Delete Alert' }}
+            </button>
+            <button mat-stroked-button type="button" (click)="editingAlert = null">Cancel</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Centered Post Replies / Admin Reply Modal -->
+    @if (selectedReplyPost; as post) {
+      <div class="drawer-backdrop" (click)="selectedReplyPost = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Post Replies · {{ post.authorSnapshot.displayName }}</h2>
+              <div class="muted">{{ post.localitySnapshot.name }} · {{ formatTime(post.createdAt) }}</div>
+            </div>
+            <button mat-stroked-button type="button" (click)="selectedReplyPost = null">Close</button>
+          </div>
+          <div class="drawer-body stack">
+            <mat-card class="reported-preview">
+              <p style="margin: 0;">{{ post.body }}</p>
+            </mat-card>
+            @if (loadingCommentsPostId === post.id) {
+              <div class="muted">Loading comments…</div>
+            } @else {
+              @for (comment of (postCommentsByPostId[post.id] ?? []); track comment.id) {
+                <div class="comment-row">
+                  <strong>{{ comment.authorSnapshot.displayName }}</strong>
+                  @if (comment.moderationStatus !== 'active') {
+                    <span class="pill">{{ comment.moderationStatus }}</span>
+                  }
+                  <span class="muted"> · {{ formatTime(comment.createdAt) }}</span>
+                  <div>{{ comment.body }}</div>
+                </div>
+              } @empty {
+                <div class="muted">No comments on this post yet.</div>
+              }
+            }
+            @if (isAdminUser && post.moderationStatus === 'active') {
+              <mat-form-field appearance="outline" class="note-input">
+                <mat-label>Reply as Admin (visible in feed)</mat-label>
+                <textarea matInput rows="2" maxlength="1000" [(ngModel)]="adminReplyDrafts[post.id]" placeholder="Write an official admin reply..."></textarea>
+              </mat-form-field>
+            }
+          </div>
+          <div class="drawer-foot">
+            @if (isAdminUser && post.moderationStatus === 'active') {
+              <button
+                mat-flat-button
+                color="primary"
+                type="button"
+                [disabled]="replyingPostId === post.id || !(adminReplyDrafts[post.id] || '').trim()"
+                (click)="replyAsAdmin(post)"
+              >
+                {{ replyingPostId === post.id ? 'Posting…' : 'Reply as Admin' }}
+              </button>
+            }
+            <button mat-stroked-button type="button" (click)="selectedReplyPost = null">Close</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
       h1 {
         margin: 0 0 16px;
         font-size: 22px;
+      }
+      .kpi-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .kpi-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 14px;
+        border-radius: 999px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        color: #1e293b;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .kpi-chip.active {
+        border-color: #16834a;
+        background: #dcfce7;
+        color: #14532d;
+      }
+      .kpi-chip.warn:not(.active) {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+      }
+      .kpi-chip.ok:not(.active) {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #166534;
+      }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+      }
+      .meta-card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .meta-full {
+        grid-column: 1 / -1;
+      }
+      .meta-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
+        margin-bottom: 4px;
+      }
+      .preview-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+      .edit-target-form {
+        margin-top: 8px;
+      }
+      .table-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .quick-filter {
+        flex: 1 1 320px;
+      }
+      .mod-ag-grid {
+        width: 100%;
+        min-height: 400px;
+        display: block;
+        border: 1px solid #dbe4de;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      :host ::ng-deep .mod-ag-grid .ag-header {
+        background: #f1f7f3;
+        border-bottom: 2px solid #cfe0d5;
+      }
+      :host ::ng-deep .mod-ag-grid .ag-header-cell {
+        border-right: 1px solid #e2ece6;
+        padding-left: 12px;
+        padding-right: 12px;
+      }
+      :host ::ng-deep .mod-ag-grid .ag-header-cell-text {
+        color: #14532d;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      :host ::ng-deep .mod-ag-grid .ag-floating-filter {
+        background: #f8fbf9;
+        border-right: 1px solid #e2ece6;
+        padding-left: 10px;
+        padding-right: 10px;
+      }
+      :host ::ng-deep .mod-ag-grid .ag-cell {
+        display: flex;
+        align-items: center;
+      }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        z-index: 1200;
+      }
+      .drawer-modal {
+        background: #fff;
+        border-radius: 14px;
+        width: min(760px, 100%);
+        max-height: 86vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 16px 20px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-head h2 {
+        margin: 0 0 4px;
+        font-size: 18px;
+      }
+      .drawer-body {
+        padding: 16px 20px;
+        overflow-y: auto;
+      }
+      .drawer-foot {
+        padding: 12px 20px;
+        border-top: 1px solid #e2e8f0;
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        background: #f8fafc;
+      }
+      .comment-row {
+        padding: 8px 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #f8fafc;
       }
       .tab-body {
         padding-top: 16px;
@@ -590,10 +961,462 @@ import { AdminDataService, type CommunityIdentityOption } from '../../core/fireb
 })
 export class ModerationAlertsComponent implements OnInit {
   private readonly adminData = inject(AdminDataService);
+  private readonly route = inject(ActivatedRoute);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
 
+  activeTabIndex = 0;
+
   readonly severities = ALERT_SEVERITIES;
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly pageSize = GOA_PAGINATION_PAGE_SIZE;
+  readonly pageSizeSelector = GOA_PAGINATION_SIZE_SELECTOR;
+  private readonly gridApis: Partial<Record<'reports' | 'posts' | 'alerts' | 'logs', GridApi>> = {};
+  quickFilters = { reports: '', posts: '', alerts: '', logs: '' };
+  reportStatusFilter: 'all' | 'open' | 'action_taken' | 'dismissed' = 'all';
+  loadingQueue = false;
+  resolvingReportId: string | null = null;
+  selectedReport: ContentReport | null = null;
+  selectedReplyPost: Post | null = null;
+  reporterNameById: Record<string, string> = {};
+
+  get filteredContentReports(): ContentReport[] {
+    if (this.reportStatusFilter === 'all') return this.contentReports;
+    if (this.reportStatusFilter === 'open') {
+      return this.contentReports.filter((r) => r.status === 'pending' || r.status === 'reviewing');
+    }
+    return this.contentReports.filter((r) => r.status === this.reportStatusFilter);
+  }
+
+  get actionTakenReportsCount(): number {
+    return this.contentReports.filter((r) => r.status === 'action_taken').length;
+  }
+
+  get dismissedReportsCount(): number {
+    return this.contentReports.filter((r) => r.status === 'dismissed').length;
+  }
+
+  editingAlert: LocalityAlert | null = null;
+  savingAlertEdit = false;
+  editAlertForm: {
+    localityId: string;
+    title: string;
+    body: string;
+    severity: AlertSeverity;
+    active: boolean;
+    expiresDate: string;
+  } = {
+    localityId: 'loc_in_ga',
+    title: '',
+    body: '',
+    severity: 'advisory',
+    active: true,
+    expiresDate: '',
+  };
+
+  openEditAlertModal(alert: LocalityAlert): void {
+    this.editingAlert = alert;
+    let expiresDate = '';
+    if (alert.expiresAt) {
+      const dt = new Date(alert.expiresAt);
+      if (!Number.isNaN(dt.getTime())) {
+        expiresDate = fromDatePickerValue(dt);
+      }
+    }
+    this.editAlertForm = {
+      localityId: alert.localityId || 'loc_in_ga',
+      title: alert.title,
+      body: alert.body,
+      severity: alert.severity,
+      active: Boolean(alert.active),
+      expiresDate,
+    };
+    this.cdr.detectChanges();
+  }
+
+  async saveEditedAlert(): Promise<void> {
+    if (!this.editingAlert || this.savingAlertEdit) return;
+    this.savingAlertEdit = true;
+    this.cdr.detectChanges();
+    try {
+      const expiresAt = this.editAlertForm.expiresDate
+        ? resolveExpiryTimestampFromDate(this.editAlertForm.expiresDate)
+        : null;
+      await this.adminData.updateLocalityAlert({
+        alertId: this.editingAlert.id,
+        localityId: this.editAlertForm.localityId,
+        title: this.editAlertForm.title,
+        body: this.editAlertForm.body,
+        severity: this.editAlertForm.severity,
+        active: this.editAlertForm.active,
+        expiresAt,
+      });
+      this.snack.open('Alert updated.', 'OK', { duration: 3000 });
+      this.editingAlert = null;
+      await this.load();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Failed to update alert', 'Close', {
+        duration: 4500,
+      });
+    } finally {
+      this.savingAlertEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async refreshQueue(): Promise<void> {
+    this.loadingQueue = true;
+    this.cdr.detectChanges();
+    try {
+      await this.load();
+    } finally {
+      this.loadingQueue = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  formatReporter(reporterId: string): string {
+    if (!reporterId) return 'Unknown user';
+    return this.reporterNameById[reporterId] || reporterId;
+  }
+
+  onGridReady(key: 'reports' | 'posts' | 'alerts' | 'logs', event: GridReadyEvent): void {
+    this.gridApis[key] = event.api;
+    if (this.quickFilters[key]) {
+      event.api.setGridOption('quickFilterText', this.quickFilters[key]);
+    }
+  }
+
+  applyQuickFilter(key: 'reports' | 'posts' | 'alerts' | 'logs'): void {
+    this.gridApis[key]?.setGridOption('quickFilterText', this.quickFilters[key]);
+  }
+
+  resetFilter(key: 'reports' | 'posts' | 'alerts' | 'logs'): void {
+    this.quickFilters[key] = '';
+    this.gridApis[key]?.setGridOption('quickFilterText', '');
+    this.gridApis[key]?.setFilterModel(null);
+  }
+
+  openReportModal(rep: ContentReport): void {
+    this.selectedReport = rep;
+    this.editingReportedContent = false;
+    void this.viewReportedContent(rep);
+  }
+
+  canEditReportedTarget(rep: ContentReport): boolean {
+    return rep.targetType === 'business' || rep.targetType === 'post';
+  }
+
+  startEditReportedContent(rep: ContentReport, content: Record<string, unknown>): void {
+    const str = (key: string) => (typeof content[key] === 'string' ? (content[key] as string) : '');
+    this.reportedEditForm = {
+      name: str('name'),
+      description: str('description'),
+      address: str('address'),
+      openingHours: str('openingHours'),
+      contactPhone: str('contactPhone'),
+      websiteUrl: str('websiteUrl'),
+      body: str('body'),
+    };
+    this.editingReportedContent = true;
+  }
+
+  cancelEditReportedContent(): void {
+    this.editingReportedContent = false;
+  }
+
+  isReportedEditValid(rep: ContentReport): boolean {
+    if (rep.targetType === 'business') {
+      return (
+        this.reportedEditForm.name.trim().length >= 2 &&
+        this.reportedEditForm.description.trim().length >= 5
+      );
+    }
+    if (rep.targetType === 'post') {
+      return this.reportedEditForm.body.trim().length >= 2;
+    }
+    return false;
+  }
+
+  async saveReportedContentEdit(rep: ContentReport, resolveReport: boolean): Promise<void> {
+    if (this.savingReportedEdit || !this.isReportedEditValid(rep)) return;
+    this.savingReportedEdit = true;
+    this.cdr.detectChanges();
+    try {
+      await this.adminData.updateReportedTargetContent({
+        report: rep,
+        ...(rep.targetType === 'business'
+          ? {
+              businessPatch: {
+                name: this.reportedEditForm.name,
+                description: this.reportedEditForm.description,
+                address: this.reportedEditForm.address,
+                openingHours: this.reportedEditForm.openingHours,
+                contactPhone: this.reportedEditForm.contactPhone,
+                websiteUrl: this.reportedEditForm.websiteUrl,
+              },
+            }
+          : { postBody: this.reportedEditForm.body }),
+        resolveReport,
+        resolutionNote: this.resolutionNotes[rep.id] || '',
+      });
+
+      const current = this.viewedContent[rep.id];
+      if (current) {
+        const updated: Record<string, unknown> =
+          rep.targetType === 'business'
+            ? {
+                ...current,
+                name: this.reportedEditForm.name.trim(),
+                description: this.reportedEditForm.description.trim(),
+                address: this.reportedEditForm.address.trim() || null,
+                openingHours: this.reportedEditForm.openingHours.trim() || null,
+                contactPhone: this.reportedEditForm.contactPhone.trim() || null,
+                websiteUrl: this.reportedEditForm.websiteUrl.trim() || null,
+                updatedAt: Date.now(),
+              }
+            : {
+                ...current,
+                body: this.reportedEditForm.body.trim(),
+                updatedAt: Date.now(),
+              };
+        this.viewedContent = { ...this.viewedContent, [rep.id]: updated };
+      }
+
+      this.editingReportedContent = false;
+      this.snack.open(
+        resolveReport ? 'Content updated and report closed.' : 'Reported content updated.',
+        'OK',
+        { duration: 3000 }
+      );
+      if (resolveReport) {
+        this.selectedReport = null;
+        await this.load();
+      }
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not update reported content.',
+        'Close',
+        { duration: 4500 }
+      );
+    } finally {
+      this.savingReportedEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async resolveFromModal(rep: ContentReport, outcome: 'action_taken' | 'dismissed', removeTarget: boolean): Promise<void> {
+    if (this.resolvingReportId) return;
+    this.resolvingReportId = rep.id;
+    this.cdr.detectChanges();
+    try {
+      await this.resolve(rep, outcome, removeTarget);
+      this.selectedReport = null;
+    } finally {
+      this.resolvingReportId = null;
+      this.cdr.detectChanges();
+    }
+  }
+
+  openRepliesModal(post: Post): void {
+    this.selectedReplyPost = post;
+    void this.togglePostComments(post);
+  }
+
+  readonly reportColDefs: ColDef<ContentReport>[] = [
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 130,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'pending' ? 'warn' : p.value === 'action_taken' ? 'ok' : 'neutral'),
+    },
+    { headerName: 'Type', field: 'targetType', width: 135 },
+    { headerName: 'Reason', field: 'reason', width: 165 },
+    {
+      headerName: 'Reported By',
+      colId: 'reporter',
+      width: 220,
+      minWidth: 180,
+      valueGetter: (p) => {
+        const id = p.data?.reporterId ?? '';
+        const name = this.reporterNameById[id];
+        return name ? `${name} (${id.slice(0, 6)}…)` : id;
+      },
+    },
+    { headerName: 'Target Path', field: 'targetPath', width: 260, minWidth: 200 },
+    { headerName: 'Details', field: 'details', width: 250, minWidth: 180 },
+    {
+      headerName: 'Reported',
+      field: 'createdAt',
+      width: 175,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(Number(p.value ?? 0)),
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 210,
+      minWidth: 190,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (rep: ContentReport): AdminGridAction[] => [
+          {
+            label: rep.status === 'pending' || rep.status === 'reviewing' ? 'Review' : 'View',
+            tone: 'primary',
+            flat: rep.status === 'pending',
+            onClick: () => this.openReportModal(rep),
+          },
+        ],
+      },
+    },
+  ];
+
+  readonly postColDefs: ColDef<Post>[] = [
+    { headerName: 'Post Body', field: 'body', width: 340, minWidth: 240 },
+    { headerName: 'Author', width: 180, valueGetter: (p) => p.data?.authorSnapshot?.displayName || '' },
+    { headerName: 'Type', field: 'type', width: 135 },
+    {
+      headerName: 'Status',
+      field: 'moderationStatus',
+      width: 125,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'active' ? 'ok' : 'warn'),
+    },
+    { headerName: 'Locality', width: 170, valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '' },
+    {
+      headerName: 'Engagement',
+      width: 145,
+      valueGetter: (p) => `${p.data?.engagement?.likeCount ?? 0} likes · ${p.data?.engagement?.commentCount ?? 0} cmt`,
+    },
+    {
+      headerName: 'Created',
+      field: 'createdAt',
+      width: 175,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(Number(p.value ?? 0)),
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 340,
+      minWidth: 300,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (post: Post): AdminGridAction[] => {
+          const actions: AdminGridAction[] = [
+            {
+              label: `Replies (${post.engagement?.commentCount ?? 0})`,
+              onClick: () => this.openRepliesModal(post),
+            },
+          ];
+          if (post.publisherIdentity && post.workflowState !== 'archived') {
+            actions.push({ label: 'Edit', onClick: () => this.editCommunityPost(post) });
+          }
+          if (post.moderationStatus === 'active') {
+            actions.push({ label: 'Hide', tone: 'warn', onClick: () => void this.setPostStatus(post, 'hidden') });
+          } else {
+            actions.push({ label: 'Restore', tone: 'primary', onClick: () => void this.setPostStatus(post, 'active') });
+          }
+          return actions;
+        },
+      },
+    },
+  ];
+
+  readonly alertColDefs: ColDef<LocalityAlert>[] = [
+    { headerName: 'Title', field: 'title', width: 280, minWidth: 220 },
+    {
+      headerName: 'Severity',
+      field: 'severity',
+      width: 130,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(String(p.value ?? '').toUpperCase(), p.value === 'emergency' ? 'err' : p.value === 'warning' ? 'warn' : 'neutral'),
+    },
+    {
+      headerName: 'Status',
+      width: 165,
+      valueGetter: (p) => {
+        const a = p.data;
+        if (!a) return '';
+        if (!a.active) return 'INACTIVE';
+        return this.isAlertExpired(a) ? 'EXPIRED' : 'ACTIVE';
+      },
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? '', p.value === 'ACTIVE' ? 'ok' : p.value === 'EXPIRED' ? 'err' : 'neutral'),
+    },
+    { headerName: 'Locality', width: 175, valueGetter: (p) => p.data?.localitySnapshot?.name || '' },
+    { headerName: 'Body', field: 'body', width: 280, minWidth: 200 },
+    {
+      headerName: 'Expires',
+      field: 'expiresAt',
+      width: 175,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => (p.value ? this.formatTime(Number(p.value)) : 'No expiry'),
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 320,
+      minWidth: 280,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (alert: LocalityAlert): AdminGridAction[] => {
+          const actions: AdminGridAction[] = [
+            {
+              label: 'Edit',
+              tone: 'primary',
+              onClick: () => this.openEditAlertModal(alert),
+            },
+          ];
+          if (alert.active) {
+            actions.push({ label: 'Deactivate', tone: 'warn', onClick: () => void this.deactivate(alert) });
+          }
+          actions.push({
+            label: this.deletingAlertId === alert.id ? 'Deleting…' : 'Delete',
+            tone: 'warn',
+            disabled: this.deletingAlertId === alert.id,
+            onClick: () => void this.deleteAlert(alert),
+          });
+          return actions;
+        },
+      },
+    },
+  ];
+
+  readonly logColDefs: ColDef<ModerationLog>[] = [
+    {
+      headerName: 'Action',
+      field: 'action',
+      width: 210,
+      cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
+    },
+    { headerName: 'Target Type', field: 'targetType', width: 170 },
+    { headerName: 'Target ID', field: 'targetId', width: 240, minWidth: 180 },
+    { headerName: 'Note', field: 'note', width: 320, minWidth: 220 },
+    { headerName: 'Actor', width: 210, valueGetter: (p) => `${p.data?.actorRole ?? ''} (${p.data?.actorId ?? ''})` },
+    {
+      headerName: 'Timestamp',
+      field: 'createdAt',
+      width: 185,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueFormatter: (p) => this.formatTime(Number(p.value ?? 0)),
+    },
+  ];
   readonly toDatePickerValue = toDatePickerValue;
   readonly fromDatePickerValue = fromDatePickerValue;
   readonly extractDateFromLocalDateTime = extractDateFromLocalDateTime;
@@ -664,6 +1487,17 @@ export class ModerationAlertsComponent implements OnInit {
   resolutionNotes: Record<string, string> = {};
   viewedContent: Record<string, Record<string, unknown> | null> = {};
   loadingReportId: string | null = null;
+  editingReportedContent = false;
+  savingReportedEdit = false;
+  reportedEditForm = {
+    name: '',
+    description: '',
+    address: '',
+    openingHours: '',
+    contactPhone: '',
+    websiteUrl: '',
+    body: '',
+  };
   isAdminUser = false;
   expandedCommentPostIds: Record<string, boolean> = {};
   loadingCommentsPostId: string | null = null;
@@ -707,18 +1541,36 @@ export class ModerationAlertsComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    const tabParam = this.route.snapshot.queryParamMap.get('tab');
+    if (tabParam === 'reports' || tabParam === 'citizen_reports') {
+      this.activeTabIndex = 3;
+    } else if (tabParam === 'alerts') {
+      this.activeTabIndex = 2;
+    } else if (tabParam === 'posts') {
+      this.activeTabIndex = 1;
+    } else if (tabParam === 'logs') {
+      this.activeTabIndex = 4;
+    }
     await this.load();
   }
 
   async load(): Promise<void> {
     try {
-      const [cr, rp, al, overview, staff] = await Promise.all([
+      const [cr, rp, al, overview, staff, users] = await Promise.all([
         this.adminData.fetchContentReports(),
         this.adminData.fetchRecentPosts(),
         this.adminData.fetchLocalityAlerts(),
         this.adminData.fetchOverviewStats(),
         this.adminData.fetchCurrentStaffContext(),
+        this.adminData.fetchUsers(200).catch(() => []),
       ]);
+      const nameMap: Record<string, string> = {};
+      for (const u of users) {
+        if (u.id && u.displayName) {
+          nameMap[u.id] = u.displayName;
+        }
+      }
+      this.reporterNameById = nameMap;
       this.contentReports = cr;
       this.posts = rp;
       this.alerts = al;
@@ -1135,10 +1987,38 @@ export class ModerationAlertsComponent implements OnInit {
     await this.load();
   }
 
+  deletingAlertId: string | null = null;
+
   async deactivate(alert: LocalityAlert): Promise<void> {
     await this.adminData.deactivateLocalityAlert(alert);
     this.snack.open('Alert deactivated.', 'OK', { duration: 2500 });
     await this.load();
+  }
+
+  async deleteAlert(alert: LocalityAlert): Promise<void> {
+    if (this.deletingAlertId) return;
+    if (!window.confirm(`Permanently delete alert "${alert.title}"? This cannot be undone.`)) {
+      return;
+    }
+    this.deletingAlertId = alert.id;
+    this.cdr.detectChanges();
+    try {
+      await this.adminData.deleteLocalityAlert(alert);
+      this.alerts = this.alerts.filter((a) => a.id !== alert.id);
+      if (this.editingAlert?.id === alert.id) {
+        this.editingAlert = null;
+      }
+      this.snack.open('Alert deleted.', 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not delete alert.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.deletingAlertId = null;
+      this.cdr.detectChanges();
+    }
   }
 
   async deactivateAllExpired(): Promise<void> {

@@ -458,14 +458,25 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const goaBeach = getBusinessBrandTheme('beaches', 'Miramar Beach');
   assert.equal(goaBeach.coverAssetPath, 'placeholders/fave-goa-places.jpg');
   const goaMechanic = getBusinessBrandTheme('mechanics', 'Ponda Auto Garage');
-  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-services.jpg');
+  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-mechanics.jpg');
   for (const fileName of [
     'event-festivals.jpg',
     'event-music.jpg',
     'event-community.jpg',
     'fave-food.jpg',
+    'fave-hotels.jpg',
+    'fave-shops.jpg',
+    'fave-electricians.jpg',
+    'fave-plumbers.jpg',
+    'fave-mechanics.jpg',
+    'fave-healthcare.jpg',
+    'fave-travel.jpg',
+    'fave-professionals.jpg',
     'fave-services.jpg',
     'fave-goa-places.jpg',
+    'fave-parks-zoos.jpg',
+    'fave-heritage.jpg',
+    'fave-museums.jpg',
   ]) {
     assert.ok(fs.existsSync(path.resolve('public', 'placeholders', fileName)), `Missing Web placeholder ${fileName}`);
   }
@@ -1156,5 +1167,27 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(dupRun.rows[1].status, 'ready');
   assert.equal(dupRun.rows[2].duplicateSource, 'batch');
   assert.equal(dupRun.rows[3].duplicateSource, 'existing');
+
+  // Verify `content` field alias maps to body for cms_content JSON payloads
+  const contentAliasRun = parseDataDiscoveryJson({
+    rawJson: JSON.stringify({
+      cms_content: [
+        {
+          title: 'Explore Tiswadi Heritage Guide',
+          contentType: 'local_guide',
+          mappedFeedCategory: 'tourism',
+          localityId: 'loc_in_ga_ng_tiswadi',
+          sourceUrl: 'https://goa-tourism.com/guide/old-goa-heritage/',
+          content: 'Tiswadi brings together Old Goa heritage churches, Panaji Fontainhas, and peaceful Divar Island.',
+        },
+      ],
+    }),
+    mode: 'auto',
+    defaultLocalityId: 'all',
+    existingIndex: emptyIdx,
+  });
+  assert.equal(contentAliasRun.error, null);
+  assert.equal(contentAliasRun.summary.readyCount, 1);
+  assert.ok(contentAliasRun.rows[0].cmsPayload!.body.startsWith('Tiswadi brings together'));
   console.log('PASS 17: Unified Data Discovery & Import Engine collectors & dedupe verified');
 }

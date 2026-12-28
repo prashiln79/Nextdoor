@@ -160,6 +160,16 @@ export async function fetchNewsFeedPage(params: {
       .filter((item) => !seenIds.has(item.id))
       .filter((item) => shouldShowNewsInPublicFeed(item))
       .filter((item) => {
+        const lbl = String(item.categoryLabel ?? '').trim().toLowerCase().replace(/_/g, ' ');
+        return (
+          lbl !== 'local guide' &&
+          lbl !== 'guide' &&
+          lbl !== 'editorial original' &&
+          lbl !== 'community update' &&
+          lbl !== 'event'
+        );
+      })
+      .filter((item) => {
         if (params.category === 'all') return true;
         if (isLocalNewsTab) {
           return (

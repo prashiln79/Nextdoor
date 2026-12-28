@@ -516,7 +516,7 @@ export class CmsFoundationService {
         targetState === 'scheduled'
           ? payload.scheduledAt ?? existing.scheduledAt ?? now + 3600_000
           : existing.scheduledAt,
-      publishedAt: targetState === 'published' ? existing.publishedAt ?? now : existing.publishedAt,
+      publishedAt: targetState === 'published' ? now : existing.publishedAt,
       currentVersion: nextVersion,
       updatedBy: staff.uid,
       updatedAt: now,
@@ -563,11 +563,20 @@ export class CmsFoundationService {
         const alertProj = buildMobileAlertProjectionLocal(updated, now);
         batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj);
       } else {
-        const newsProj = buildMobileNewsProjectionLocal(updated, now);
-        batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+        if (
+          updated.contentType === 'news' ||
+          updated.contentType === 'publisher_news' ||
+          updated.contentType === 'official_notice' ||
+          updated.contentType === 'service_update' ||
+          updated.contentType === 'sponsored_content'
+        ) {
+          const newsProj = buildMobileNewsProjectionLocal(updated, now);
+          batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+        }
         if (
           updated.contentType === 'community_update' ||
           updated.contentType === 'local_guide' ||
+          updated.contentType === 'guide' ||
           updated.contentType === 'editorial_original' ||
           updated.contentType === 'official_notice' ||
           updated.contentType === 'service_update' ||
@@ -589,6 +598,7 @@ export class CmsFoundationService {
     });
 
     await batch.commit();
+    let syncWarning: string | undefined;
     if (postProjToSync) {
       try {
         const postRef = adminDoc(this.fb.db, 'posts', String(postProjToSync['id']));
@@ -596,17 +606,111 @@ export class CmsFoundationService {
         if (existingPost.exists()) {
           await updateDoc(postRef, {
             moderationStatus: targetState === 'published' ? 'active' : 'hidden',
+            ...(targetState === 'published' ? { createdAt: now } : {}),
             updatedAt: now,
           });
         } else if (targetState === 'published') {
           await setDoc(postRef, postProjToSync);
         }
-      } catch {
-        // Non-blocking: posts collection enforces stricter client create schema on some deployments
+      } catch (err) {
+        syncWarning = `Posts projection skipped: ${err instanceof Error ? err.message : 'schema/permission restriction'}`;
+        console.warn('[cms] posts projection failed', id, err);
       }
     }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
-    return updated as unknown as Record<string, unknown>;
+    return {
+      ...(updated as unknown as Record<string, unknown>),
+      ...(syncWarning ? { syncWarning } : {}),
+    };
+  }
+
+  /**
+   * Re-projects an already-published CMS item into `news` / `localityAlerts` / `posts`
+   * with a fresh `publishedAt` / `sourcePublishedAt` timestamp so it surfaces immediately on feeds.
+   */
+  async republishContentToFeed(id: string): Promise<{ ok: boolean; syncWarning?: string }> {
+    const snap = await getDoc(adminDoc(this.fb.db, 'cmsContent', id));
+    if (!snap.exists()) {
+      throw new Error(`Content "${id}" not found.`);
+    }
+    const existing = snap.data() as CmsContentDoc;
+    const requiredPerm = requiredPermissionForTransitionLocal(
+      existing.contentType as CmsContentType,
+      'published'
+    );
+    const staff = await requireStaffContext(this.fb, { permission: requiredPerm });
+    const now = Date.now();
+    const updated: CmsContentDoc = {
+      ...existing,
+      workflowState: 'published',
+      publishedAt: now,
+      verifiedBy: existing.verifiedBy ?? staff.uid,
+      verifiedAt: existing.verifiedAt ?? now,
+      updatedBy: staff.uid,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContent', id), updated);
+    let postProjToSync: Record<string, unknown> | null = null;
+    if (updated.contentType === 'public_alert') {
+      const alertProj = buildMobileAlertProjectionLocal(updated, now);
+      batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj);
+    } else {
+      if (
+        updated.contentType === 'news' ||
+        updated.contentType === 'publisher_news' ||
+        updated.contentType === 'official_notice' ||
+        updated.contentType === 'service_update' ||
+        updated.contentType === 'sponsored_content'
+      ) {
+        const newsProj = buildMobileNewsProjectionLocal(updated, now);
+        batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+      }
+      if (
+        updated.contentType === 'community_update' ||
+        updated.contentType === 'local_guide' ||
+        updated.contentType === 'guide' ||
+        updated.contentType === 'editorial_original' ||
+        updated.contentType === 'official_notice' ||
+        updated.contentType === 'service_update' ||
+        updated.contentType === 'event'
+      ) {
+        postProjToSync = buildMobilePostProjectionLocal(updated, now);
+      }
+    }
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_content_republished_to_feed',
+      targetCollection: 'cmsContent',
+      targetId: id,
+      summary: `Republished to live feeds: ${updated.title}`,
+      nowMs: now,
+    });
+    await batch.commit();
+
+    let syncWarning: string | undefined;
+    if (postProjToSync) {
+      try {
+        const postRef = adminDoc(this.fb.db, 'posts', String(postProjToSync['id']));
+        const existingPost = await getDoc(postRef);
+        if (existingPost.exists()) {
+          await updateDoc(postRef, {
+            moderationStatus: 'active',
+            createdAt: now,
+            updatedAt: now,
+          });
+        } else {
+          await setDoc(postRef, postProjToSync);
+        }
+      } catch (err) {
+        syncWarning = `Posts projection skipped: ${err instanceof Error ? err.message : 'schema/permission restriction'}`;
+        console.warn('[cms] republish posts projection failed', id, err);
+      }
+    }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return { ok: true, ...(syncWarning ? { syncWarning } : {}) };
   }
 
   async fetchContentVersions(id: string): Promise<Record<string, unknown>[]> {
@@ -1278,5 +1382,268 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  /**
+   * Bulk-imports Local Faves / Goa Places via chunked Firestore writeBatch commits (max 400 ops/batch).
+   */
+  async bulkSaveLocalFavBusinesses(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { activateNow: boolean; verifyNow: boolean }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      try {
+        const record = buildLocalFavBusinessProfileLocal({
+          id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+          ownerId: staff.uid,
+          name: payload['name'],
+          category: payload['category'],
+          description: payload['description'],
+          serviceAreaText: payload['serviceAreaText'],
+          address: payload['address'],
+          services: payload['services'],
+          localityId: payload['localityId'],
+          contactPhone: payload['contactPhone'],
+          websiteUrl: payload['websiteUrl'],
+          openingHours: payload['openingHours'],
+          logoUrl: payload['logoUrl'],
+          coverUrl: payload['coverUrl'],
+          isVerified: options.verifyNow,
+          status: options.activateNow ? 'active' : 'pending',
+          nowMs: now + idx,
+        });
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'businesses', record.id), record));
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['name'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_local_fav_bulk_imported',
+          targetCollection: 'businesses',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} Local Fave(s) (active=${options.activateNow}, verified=${options.verifyNow})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
+
+  /**
+   * Bulk-imports Marketplace listings via chunked Firestore writeBatch commits (max 400 ops/batch).
+   */
+  async bulkSaveMarketplaceListings(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { status: 'active' | 'reserved' }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      try {
+        const record = buildSeededMarketplaceListingLocal({
+          id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+          sellerId: staff.uid,
+          sellerName: typeof payload['sellerName'] === 'string' ? payload['sellerName'] : 'Goa Connect Local Seller',
+          title: payload['title'],
+          description: payload['description'],
+          category: payload['category'],
+          priceInr: payload['priceInr'],
+          originalPriceInr: payload['originalPriceInr'],
+          isFree: payload['isFree'],
+          condition: payload['condition'],
+          contactPreference: payload['contactPreference'],
+          localityId: payload['localityId'],
+          media: Array.isArray(payload['media']) ? (payload['media'] as MediaAttachment[]) : undefined,
+          imageUrl: payload['imageUrl'],
+          status: options.status,
+          nowMs: now + idx,
+        });
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'marketplaceListings', record.id), record));
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['title'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_marketplace_bulk_imported',
+          targetCollection: 'marketplaceListings',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} Marketplace listing(s) (status=${options.status})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
+
+  /**
+   * Bulk-imports Public Info & CMS Guide/Story items via chunked Firestore writeBatch commits.
+   */
+  async bulkSaveCmsContent(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { publishImmediately: boolean; verifyNow: boolean; label?: string }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      const itemNow = now + idx;
+      try {
+        const draft = sanitizeCmsContentInputLocal({
+          input: payload as Partial<CmsContentDoc>,
+          existing: null,
+          uid: staff.uid,
+          nowMs: itemNow,
+        });
+        const needsVerification =
+          draft.requiresHumanVerification ||
+          draft.contentType === 'official_notice' ||
+          draft.contentType === 'public_alert' ||
+          draft.contentType === 'service_update';
+        const publish = options.publishImmediately && (!needsVerification || options.verifyNow);
+        const doc: CmsContentDoc = publish
+          ? {
+              ...draft,
+              workflowState: 'published',
+              verifiedBy: options.verifyNow ? staff.uid : null,
+              verifiedAt: options.verifyNow ? itemNow : null,
+              publishedAt: itemNow,
+            }
+          : draft;
+
+        const versionId = `${doc.id}_v${doc.currentVersion}`;
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'cmsContent', doc.id), doc));
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'cmsContentVersions', versionId), {
+            id: versionId,
+            contentId: doc.id,
+            version: doc.currentVersion,
+            workflowState: doc.workflowState,
+            title: doc.title,
+            summary: doc.summary,
+            body: doc.body,
+            localityIds: doc.localityIds,
+            templateFields: doc.templateFields,
+            editedBy: staff.uid,
+            editedByRole: staff.cmsRole,
+            changeNote: 'Bulk imported via Unified Data Discovery & Import Engine',
+            createdAt: itemNow,
+          })
+        );
+        if (publish) {
+          if (doc.contentType === 'public_alert') {
+            const alertProj = buildMobileAlertProjectionLocal(doc, itemNow);
+            ops.push((batch) =>
+              batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj)
+            );
+          } else {
+            if (
+              doc.contentType === 'news' ||
+              doc.contentType === 'publisher_news' ||
+              doc.contentType === 'official_notice' ||
+              doc.contentType === 'service_update' ||
+              doc.contentType === 'sponsored_content'
+            ) {
+              const newsProj = buildMobileNewsProjectionLocal(doc, itemNow);
+              ops.push((batch) =>
+                batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj)
+              );
+            }
+            if (
+              doc.contentType === 'community_update' ||
+              doc.contentType === 'local_guide' ||
+              doc.contentType === 'guide' ||
+              doc.contentType === 'editorial_original' ||
+              doc.contentType === 'official_notice' ||
+              doc.contentType === 'service_update' ||
+              doc.contentType === 'event'
+            ) {
+              const postProj = buildMobilePostProjectionLocal(doc, itemNow);
+              ops.push((batch) =>
+                batch.set(adminDoc(this.fb.db, 'posts', String(postProj['id'])), postProj)
+              );
+            }
+          }
+        }
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['title'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_content_bulk_imported',
+          targetCollection: 'cmsContent',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} ${options.label ?? 'CMS'} item(s) (publish=${options.publishImmediately})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
   }
 }
