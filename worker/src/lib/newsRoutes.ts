@@ -21,6 +21,11 @@ import {
 } from './feedDiscoveryAndParser';
 import { PolicyError } from './mediaPolicy';
 import {
+  FirestoreRequestSession,
+  getCachedSharedReference,
+  invalidateSharedReferenceCache,
+} from './firestoreSession';
+import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
   sanitizePushText,
@@ -39,7 +44,9 @@ import {
   evaluateArticleValidationAndDecision,
   formatNewsCategoryLabel,
   getDeterministicPublisherAlertId,
+  getLocationAliasesCached,
   getPublishingSettings,
+  invalidatePublishingSettingsCache,
   isSyncableNewsOrAlertSource,
   mapRawCategoryToFeedCategory,
   recordPublisherAuditLog,
@@ -425,7 +432,7 @@ export async function handleNewsAdminRoutes(params: {
     if (typeof explicit === 'boolean') return explicit;
     try {
       const cred = resolveFirestoreCredential(env, request);
-      const settings = await getPublishingSettings(cred);
+      const settings = await getPublishingSettings(cred, { kv: env.RATE_LIMIT_KV });
       return settings.respectRobotsTxt;
     } catch {
       return true;
@@ -513,15 +520,31 @@ export async function handleNewsAdminRoutes(params: {
 
   // Use Service Account when configured; otherwise use the verified staff member's Firebase ID Token
   const saJson = resolveFirestoreCredential(env, request);
+  const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const session = new FirestoreRequestSession(saJson, { requestId });
+  const PUBLISHER_TYPES_CACHE_KEY = 'publisherTypes:all';
+  const CONTENT_TYPES_CACHE_KEY = 'contentTypes:all';
+  const NEWS_CATEGORIES_CACHE_KEY = 'newsCategories:all';
+
+  const loadPublisherTypesCached = async (): Promise<PublisherTypeRecord[]> =>
+    getCachedSharedReference<PublisherTypeRecord[]>({
+      cacheKey: PUBLISHER_TYPES_CACHE_KEY,
+      ttlMs: 10 * 60_000,
+      kv: env.RATE_LIMIT_KV,
+      session,
+      loader: async () => {
+        const configured = await session.listCollection<PublisherTypeRecord>('publisherTypes', 200);
+        const byId = new Map(DEFAULT_PUBLISHER_TYPES.map((type) => [type.id, type]));
+        for (const type of configured) byId.set(type.id, type);
+        return [...byId.values()].filter((type) => type.isActive !== false);
+      },
+    });
 
   // ── Publishers Collection ─────────────────────────────────────────────────
   if (request.method === 'GET' && pathname === '/v1/admin/news/publisher-types') {
     requireStaff(user);
-    const configured = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
-    const byId = new Map(DEFAULT_PUBLISHER_TYPES.map((type) => [type.id, type]));
-    for (const type of configured) byId.set(type.id, type);
     return respond(200, {
-      types: [...byId.values()].filter((type) => type.isActive !== false),
+      types: await loadPublisherTypesCached(),
     });
   }
 
@@ -533,7 +556,7 @@ export async function handleNewsAdminRoutes(params: {
     const id = (body.id?.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''))
       .slice(0, 60);
     if (!id) throw new PolicyError(400, 'A valid publisher type id could not be generated.');
-    const existing = await firestoreGetDoc<PublisherTypeRecord>(saJson, 'publisherTypes', id);
+    const existing = await session.getDoc<PublisherTypeRecord>('publisherTypes', id);
     if (existing?.isActive !== false) throw new PolicyError(409, 'That publisher type already exists.');
     const now = Date.now();
     const type: PublisherTypeRecord = {
@@ -544,7 +567,8 @@ export async function handleNewsAdminRoutes(params: {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    await firestoreSetDoc(saJson, 'publisherTypes', id, type);
+    await session.setDoc('publisherTypes', id, type);
+    await invalidateSharedReferenceCache(PUBLISHER_TYPES_CACHE_KEY, env.RATE_LIMIT_KV);
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -553,16 +577,25 @@ export async function handleNewsAdminRoutes(params: {
       targetId: id,
       publisherId: null,
       details: `Created publisher type "${label}"`,
-    });
+    }, session);
     return respond(201, { type });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/content-types') {
     requireStaff(user);
-    const configured = await firestoreListCollection<PublisherTypeRecord>(saJson, 'contentTypes', 200);
-    const byId = new Map(DEFAULT_PUBLISHER_CONTENT_TYPES.map((type) => [type.id, type]));
-    for (const type of configured) byId.set(type.id, type);
-    return respond(200, { types: [...byId.values()].filter((type) => type.isActive !== false) });
+    const types = await getCachedSharedReference<PublisherTypeRecord[]>({
+      cacheKey: CONTENT_TYPES_CACHE_KEY,
+      ttlMs: 10 * 60_000,
+      kv: env.RATE_LIMIT_KV,
+      session,
+      loader: async () => {
+        const configured = await session.listCollection<PublisherTypeRecord>('contentTypes', 200);
+        const byId = new Map(DEFAULT_PUBLISHER_CONTENT_TYPES.map((type) => [type.id, type]));
+        for (const type of configured) byId.set(type.id, type);
+        return [...byId.values()].filter((type) => type.isActive !== false);
+      },
+    });
+    return respond(200, { types });
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/content-types') {
@@ -572,21 +605,22 @@ export async function handleNewsAdminRoutes(params: {
     if (label.length < 2) throw new PolicyError(400, 'Content type label must be at least 2 characters.');
     const id = (body.id?.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')).slice(0, 60);
     if (!id) throw new PolicyError(400, 'A valid content type id could not be generated.');
-    const existing = await firestoreGetDoc<PublisherTypeRecord>(saJson, 'contentTypes', id);
+    const existing = await session.getDoc<PublisherTypeRecord>('contentTypes', id);
     if (existing?.isActive !== false) throw new PolicyError(409, 'That content type already exists.');
     const now = Date.now();
     const type: PublisherTypeRecord = { id, label, isActive: true, isSystem: false, createdAt: existing?.createdAt ?? now, updatedAt: now };
-    await firestoreSetDoc(saJson, 'contentTypes', id, type);
+    await session.setDoc('contentTypes', id, type);
+    await invalidateSharedReferenceCache(CONTENT_TYPES_CACHE_KEY, env.RATE_LIMIT_KV);
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid, actorRole: 'admin', action: 'content_type_created', targetType: 'settings',
       targetId: id, publisherId: null, details: `Created content type "${label}"`,
-    });
+    }, session);
     return respond(201, { type });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/publishers') {
     requireStaff(user);
-    const publishers = await firestoreListCollection<PublisherRecord>(saJson, 'publishers', 200);
+    const publishers = await session.listCollection<PublisherRecord>('publishers', 200);
     publishers.sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     return respond(200, { publishers });
   }
@@ -619,8 +653,8 @@ export async function handleNewsAdminRoutes(params: {
     const websiteUrl = assertSafeExternalUrl(body.websiteUrl ?? '').toString();
     const logoUrl = body.logoUrl?.trim() ? assertSafeExternalUrl(body.logoUrl).toString() : null;
     const publisherType = body.type?.trim() || 'news_agency';
-    const configuredTypes = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
-    if (![...DEFAULT_PUBLISHER_TYPES, ...configuredTypes].some((type) => type.id === publisherType && type.isActive !== false)) {
+    const configuredTypes = await loadPublisherTypesCached();
+    if (!configuredTypes.some((type) => type.id === publisherType)) {
       throw new PolicyError(400, 'Select an active publisher type.');
     }
     const verificationEvidenceUrls = (body.verificationEvidenceUrls ?? [])
@@ -831,7 +865,7 @@ export async function handleNewsAdminRoutes(params: {
   if (request.method === 'POST' && pubVerifyMatch) {
     requireAdmin(user);
     const pubId = decodeURIComponent(pubVerifyMatch[1]!);
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    const pub = await session.getDoc<PublisherRecord>('publishers', pubId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
 
     const body = await parseJson<{
@@ -874,7 +908,7 @@ export async function handleNewsAdminRoutes(params: {
       }
     }
 
-    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
+    await session.patchDoc('publishers', pubId, patch);
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -883,9 +917,9 @@ export async function handleNewsAdminRoutes(params: {
       targetId: pubId,
       publisherId: pubId,
       details: `verification=${verificationStatus}, trust=${trustLevel}. ${body.reason ?? ''}`.trim(),
-    });
+    }, session);
     const verificationId = `pver_${now}_${crypto.randomUUID().slice(0, 6)}`;
-    await firestoreSetDoc(saJson, 'publisherVerifications', verificationId, {
+    await session.setDoc('publisherVerifications', verificationId, {
       id: verificationId,
       publisherId: pubId,
       verificationType: 'publisher_identity',
@@ -896,7 +930,7 @@ export async function handleNewsAdminRoutes(params: {
       reviewerEmail: user.email,
       reviewedAt: now,
     });
-    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    const updated = { ...pub, ...patch } as PublisherRecord;
     return respond(200, { publisher: updated });
   }
 
@@ -904,7 +938,7 @@ export async function handleNewsAdminRoutes(params: {
   if (request.method === 'POST' && pubConfigMatch) {
     requireAdmin(user);
     const pubId = decodeURIComponent(pubConfigMatch[1]!);
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    const pub = await session.getDoc<PublisherRecord>('publishers', pubId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
 
     const body = await parseJson<{
@@ -960,21 +994,25 @@ export async function handleNewsAdminRoutes(params: {
       updatedAt: now,
     };
 
-    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
-    await syncPublisherDimensionDocs(
-      saJson,
-      pubId,
-      'publisherCategories',
-      'categoryId',
-      body.allowedCategories ?? pub.allowedCategories ?? ['goa_news']
-    );
-    await syncPublisherDimensionDocs(
-      saJson,
-      pubId,
-      'publisherLocations',
-      'localityId',
-      body.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga']
-    );
+    await session.patchDoc('publishers', pubId, patch);
+    if (Array.isArray(body.allowedCategories)) {
+      await syncPublisherDimensionDocs(
+        saJson,
+        pubId,
+        'publisherCategories',
+        'categoryId',
+        body.allowedCategories
+      );
+    }
+    if (Array.isArray(body.allowedLocalities)) {
+      await syncPublisherDimensionDocs(
+        saJson,
+        pubId,
+        'publisherLocations',
+        'localityId',
+        body.allowedLocalities
+      );
+    }
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -983,8 +1021,8 @@ export async function handleNewsAdminRoutes(params: {
       targetId: pubId,
       publisherId: pubId,
       details: `mode=${nextMode}, autoPublish=${wantsAuto}, maxPerSync=${maxArticlesPerSync}. ${body.note ?? ''}`.trim(),
-    });
-    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    }, session);
+    const updated = { ...pub, ...patch } as PublisherRecord;
     return respond(200, { publisher: updated });
   }
 
@@ -992,7 +1030,7 @@ export async function handleNewsAdminRoutes(params: {
   if (pubIdMatch && request.method === 'PATCH') {
     requireAdmin(user);
     const pubId = decodeURIComponent(pubIdMatch[1]!);
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    const pub = await session.getDoc<PublisherRecord>('publishers', pubId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
 
     const body = await parseJson<{
@@ -1016,8 +1054,8 @@ export async function handleNewsAdminRoutes(params: {
     }>(request);
 
     if (body.type) {
-      const configuredTypes = await firestoreListCollection<PublisherTypeRecord>(saJson, 'publisherTypes', 200);
-      if (![...DEFAULT_PUBLISHER_TYPES, ...configuredTypes].some((type) => type.id === body.type && type.isActive !== false)) {
+      const configuredTypes = await loadPublisherTypesCached();
+      if (!configuredTypes.some((type) => type.id === body.type)) {
         throw new PolicyError(400, 'Select an active publisher type.');
       }
     }
@@ -1061,21 +1099,25 @@ export async function handleNewsAdminRoutes(params: {
         : {}),
     };
 
-    await firestorePatchDoc(saJson, 'publishers', pubId, patch);
-    await syncPublisherDimensionDocs(
-      saJson,
-      pubId,
-      'publisherCategories',
-      'categoryId',
-      body.allowedCategories ?? pub.allowedCategories ?? ['goa_news']
-    );
-    await syncPublisherDimensionDocs(
-      saJson,
-      pubId,
-      'publisherLocations',
-      'localityId',
-      body.allowedLocalities ?? pub.allowedLocalities ?? ['loc_in_ga']
-    );
+    await session.patchDoc('publishers', pubId, patch);
+    if (Array.isArray(body.allowedCategories)) {
+      await syncPublisherDimensionDocs(
+        saJson,
+        pubId,
+        'publisherCategories',
+        'categoryId',
+        body.allowedCategories
+      );
+    }
+    if (Array.isArray(body.allowedLocalities)) {
+      await syncPublisherDimensionDocs(
+        saJson,
+        pubId,
+        'publisherLocations',
+        'localityId',
+        body.allowedLocalities
+      );
+    }
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -1084,8 +1126,8 @@ export async function handleNewsAdminRoutes(params: {
       targetId: pubId,
       publisherId: pubId,
       details: `Updated metadata/scope for publisher "${pub.name}"`,
-    });
-    const updated = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', pubId);
+    }, session);
+    const updated = { ...pub, ...patch } as PublisherRecord;
     return respond(200, { publisher: updated });
   }
 
@@ -1326,15 +1368,15 @@ export async function handleNewsAdminRoutes(params: {
   if (request.method === 'POST' && sourceSyncMatch) {
     requireAdmin(user);
     const sourceId = decodeURIComponent(sourceSyncMatch[1]!);
-    const source = await firestoreGetDoc<PublisherSourceRecord>(saJson, 'publisherSources', sourceId);
+    const source = await session.getDoc<PublisherSourceRecord>('publisherSources', sourceId);
     if (!source || !source.id) throw new PolicyError(404, 'Publisher source not found.');
     if (!isSyncableNewsOrAlertSource(source)) {
       throw new PolicyError(400, 'This source is registered for non-news content and cannot be imported into the news feed.');
     }
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', source.publisherId);
+    const pub = await session.getDoc<PublisherRecord>('publishers', source.publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Parent publisher not found.');
 
-    const settings = await getPublishingSettings(saJson);
+    const settings = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
     const summary = await syncPublisherSource({
       saJson,
       publisher: pub,
@@ -1343,6 +1385,8 @@ export async function handleNewsAdminRoutes(params: {
       triggerType: 'manual_source',
       triggeredBy: user.uid,
       userAgent: env.NEWS_BOT_USER_AGENT,
+      session,
+      kv: env.RATE_LIMIT_KV,
     });
     return respond(200, summary);
   }
@@ -1575,13 +1619,13 @@ export async function handleNewsAdminRoutes(params: {
     }>(request);
 
     const publisherId = body.publisherId?.trim() ?? '';
-    const pub = await firestoreGetDoc<PublisherRecord>(saJson, 'publishers', publisherId);
+    const pub = await session.getDoc<PublisherRecord>('publishers', publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Publisher not found.');
     if (pub.supportedContentTypes && !pub.supportedContentTypes.includes('news')) {
       throw new PolicyError(400, 'This publisher is not configured to submit news content.');
     }
 
-    const settings = await getPublishingSettings(saJson);
+    const settings = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
     const tested = await testExternalNewsSource({
       feedUrl: body.articleUrl ?? '',
       sourceType: 'manual_url',
@@ -1595,26 +1639,23 @@ export async function handleNewsAdminRoutes(params: {
     const sample = tested.samples[0]!;
     const canonicalUrl = canonicalizeArticleUrl(sample.canonicalUrl || sample.originalUrl);
     const canonicalUrlHash = await sha256Hex(canonicalUrl);
+    const articleId = `art_${canonicalUrlHash.slice(0, 20)}`;
     const fingerprint = await computeArticleContentFingerprint({
       publisherId: pub.id,
       title: sample.title,
     });
 
-    const existingArticles = await firestoreQueryByField<NewsArticleRecord>(
-      saJson,
-      'newsArticles',
-      'publisherId',
-      pub.id,
-      150
-    );
-    const dup = detectDuplicateArticle({
-      canonicalUrlHash,
-      canonicalUrl,
-      publisherId: pub.id,
-      externalArticleId: sample.externalArticleId,
-      contentFingerprint: fingerprint,
-      existingArticles,
-    });
+    // Deterministic ID lookup first (1 read vs 150-doc publisher query)
+    let dup = await session.getDoc<NewsArticleRecord>('newsArticles', articleId);
+    if (!dup && (pub.importedArticleCount ?? 0) > 0) {
+      const fpMatches = await session.queryByField<NewsArticleRecord>(
+        'newsArticles',
+        'contentFingerprint',
+        fingerprint,
+        3
+      );
+      dup = fpMatches.find((row) => row.publisherId === pub.id) ?? null;
+    }
     if (dup) {
       throw new PolicyError(409, `Duplicate article already exists ("${dup.title}").`);
     }
@@ -1644,11 +1685,7 @@ export async function handleNewsAdminRoutes(params: {
     const hasExplicitLocalities = Array.isArray(body.localityIds) && body.localityIds.length > 0;
     const locationAliases = hasExplicitLocalities
       ? []
-      : await firestoreListCollection<LocationAliasHint>(
-          saJson,
-          'cmsLocationAliases',
-          200
-        ).catch(() => [] as LocationAliasHint[]);
+      : await getLocationAliasesCached(saJson, { kv: env.RATE_LIMIT_KV, session });
 
     const detectedLocs = detectGoaLocalitiesForNews({
       title: sample.title,
@@ -1661,7 +1698,6 @@ export async function handleNewsAdminRoutes(params: {
     });
 
     const now = Date.now();
-    const articleId = `art_${canonicalUrlHash.slice(0, 20)}`;
     const articleDoc: NewsArticleRecord = {
       id: articleId,
       publisherId: pub.id,
@@ -1921,13 +1957,13 @@ export async function handleNewsAdminRoutes(params: {
   // ── Global Publishing Settings & Categories ───────────────────────────────
   if (request.method === 'GET' && pathname === '/v1/admin/news/settings') {
     requireStaff(user);
-    const settings = await getPublishingSettings(saJson);
+    const settings = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
     return respond(200, { settings });
   }
 
   if (request.method === 'PATCH' && pathname === '/v1/admin/news/settings') {
     requireAdmin(user);
-    const current = await getPublishingSettings(saJson);
+    const current = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
     const body = await parseJson<Partial<PublishingSettingsRecord> & { pauseReason?: string }>(request);
     const now = Date.now();
     const nextPaused =
@@ -1974,7 +2010,8 @@ export async function handleNewsAdminRoutes(params: {
       updatedAt: now,
     };
 
-    await firestoreSetDoc(saJson, 'newsPublishingSettings', 'global', updated);
+    await session.setDoc('newsPublishingSettings', 'global', updated);
+    await invalidatePublishingSettingsCache(env.RATE_LIMIT_KV);
     if (nextPaused !== current.pauseAllAutoPublishing) {
       await createPublisherAdminAlert(saJson, {
         type: 'auto_publish_paused',
@@ -1987,7 +2024,7 @@ export async function handleNewsAdminRoutes(params: {
         message: nextPaused
           ? 'All newly imported articles are held in Import Queue until resumed.'
           : 'Trusted, authorized publishers may now resume auto-publishing.',
-      });
+      }, session);
     }
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
@@ -1997,18 +2034,20 @@ export async function handleNewsAdminRoutes(params: {
       targetId: 'global',
       publisherId: null,
       details: `pauseAllAutoPublishing=${updated.pauseAllAutoPublishing}, scheduledSync=${updated.scheduledSyncEnabled}`,
-    });
+    }, session);
 
     return respond(200, { settings: updated });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/categories') {
     requireStaff(user);
-    const categories = await firestoreListCollection<Record<string, unknown>>(
-      saJson,
-      'newsCategories',
-      100
-    );
+    const categories = await getCachedSharedReference<Record<string, unknown>[]>({
+      cacheKey: NEWS_CATEGORIES_CACHE_KEY,
+      ttlMs: 10 * 60_000,
+      kv: env.RATE_LIMIT_KV,
+      session,
+      loader: () => session.listCollection<Record<string, unknown>>('newsCategories', 100),
+    });
     return respond(200, { categories });
   }
 
@@ -2040,7 +2079,8 @@ export async function handleNewsAdminRoutes(params: {
       sortOrder: body.sortOrder ?? 100,
       updatedAt: Date.now(),
     };
-    await firestoreSetDoc(saJson, 'newsCategories', id, catDoc);
+    await session.setDoc('newsCategories', id, catDoc);
+    await invalidateSharedReferenceCache(NEWS_CATEGORIES_CACHE_KEY, env.RATE_LIMIT_KV);
     await recordPublisherAuditLog(saJson, {
       actorId: user.uid,
       actorRole: 'admin',
@@ -2089,6 +2129,8 @@ export async function handleNewsAdminRoutes(params: {
       triggerType: 'bulk_sync',
       userAgent: env.NEWS_BOT_USER_AGENT,
       maxSources: 10,
+      kv: env.RATE_LIMIT_KV,
+      requestId: session.metrics.requestId,
     });
     return respond(200, result);
   }

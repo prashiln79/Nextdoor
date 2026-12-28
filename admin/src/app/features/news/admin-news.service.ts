@@ -130,16 +130,63 @@ export class AdminNewsService {
   private readonly sourcesChangedSubject = new Subject<void>();
   readonly sourcesChanged$ = this.sourcesChangedSubject.asObservable();
 
+  private readonly readCache = new Map<string, { value: unknown; expiresAtMs: number }>();
+  private readonly inFlightReads = new Map<string, Promise<unknown>>();
+  private readonly syncSourceInFlight = new Map<string, Promise<any>>();
+  private syncDueInFlight: Promise<any> | null = null;
+
+  private async cachedRead<T>(
+    key: string,
+    ttlMs: number,
+    loader: () => Promise<T>,
+    forceRefresh = false
+  ): Promise<T> {
+    if (!forceRefresh) {
+      const hit = this.readCache.get(key);
+      if (hit && Date.now() < hit.expiresAtMs) {
+        return hit.value as T;
+      }
+      const inFlight = this.inFlightReads.get(key);
+      if (inFlight) {
+        return (await inFlight) as T;
+      }
+    }
+    const promise = (async () => {
+      try {
+        const value = await loader();
+        this.readCache.set(key, { value, expiresAtMs: Date.now() + ttlMs });
+        return value;
+      } finally {
+        this.inFlightReads.delete(key);
+      }
+    })();
+    this.inFlightReads.set(key, promise);
+    return promise;
+  }
+
+  invalidateCache(...keys: string[]): void {
+    for (const key of keys) {
+      this.readCache.delete(key);
+    }
+  }
+
   // ── Publishers ────────────────────────────────────────────────────────────
 
-  async fetchPublishers(): Promise<Publisher[]> {
-    await requireStaffContext(this.fb);
-    const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(500))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(500))));
-    return snap.docs
-      .map((d) => d.data() as Publisher)
-      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
+  async fetchPublishers(options: { forceRefresh?: boolean } = {}): Promise<Publisher[]> {
+    return this.cachedRead(
+      'publishers',
+      60_000,
+      async () => {
+        await requireStaffContext(this.fb);
+        const snap = await getDocs(
+          query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(500))
+        ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(500))));
+        return snap.docs
+          .map((d) => d.data() as Publisher)
+          .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
+      },
+      Boolean(options.forceRefresh)
+    );
   }
 
   async createPublisher(input: {
@@ -266,21 +313,30 @@ export class AdminNewsService {
       }),
     ]);
 
+    this.invalidateCache('publishers');
     return created;
   }
 
   private async fetchConfiguredTypeOptions(
     collectionName: 'publisherTypes' | 'contentTypes',
-    defaults: readonly PublisherTypeOption[]
+    defaults: readonly PublisherTypeOption[],
+    forceRefresh = false
   ): Promise<PublisherTypeOption[]> {
-    await requireStaffContext(this.fb);
-    const snap = await getDocs(query(adminCollection(this.fb.db, collectionName), limit(200)));
-    const byId = new Map(defaults.map((t) => [t.id, { ...t }]));
-    for (const docSnap of snap.docs) {
-      const item = docSnap.data() as PublisherTypeOption;
-      if (item.id) byId.set(item.id, item);
-    }
-    return [...byId.values()].filter((t) => t.isActive !== false);
+    return this.cachedRead(
+      collectionName,
+      5 * 60_000,
+      async () => {
+        await requireStaffContext(this.fb);
+        const snap = await getDocs(query(adminCollection(this.fb.db, collectionName), limit(200)));
+        const byId = new Map(defaults.map((t) => [t.id, { ...t }]));
+        for (const docSnap of snap.docs) {
+          const item = docSnap.data() as PublisherTypeOption;
+          if (item.id) byId.set(item.id, item);
+        }
+        return [...byId.values()].filter((t) => t.isActive !== false);
+      },
+      forceRefresh
+    );
   }
 
   private async createConfiguredTypeOption(
@@ -325,11 +381,12 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache(collectionName);
     return created;
   }
 
-  async fetchPublisherTypes(): Promise<PublisherTypeOption[]> {
-    return this.fetchConfiguredTypeOptions('publisherTypes', DEFAULT_PUBLISHER_TYPES);
+  async fetchPublisherTypes(options: { forceRefresh?: boolean } = {}): Promise<PublisherTypeOption[]> {
+    return this.fetchConfiguredTypeOptions('publisherTypes', DEFAULT_PUBLISHER_TYPES, Boolean(options.forceRefresh));
   }
 
   async createPublisherType(label: string): Promise<PublisherTypeOption> {
@@ -342,8 +399,8 @@ export class AdminNewsService {
     );
   }
 
-  async fetchContentTypes(): Promise<PublisherTypeOption[]> {
-    return this.fetchConfiguredTypeOptions('contentTypes', DEFAULT_PUBLISHER_CONTENT_TYPES);
+  async fetchContentTypes(options: { forceRefresh?: boolean } = {}): Promise<PublisherTypeOption[]> {
+    return this.fetchConfiguredTypeOptions('contentTypes', DEFAULT_PUBLISHER_CONTENT_TYPES, Boolean(options.forceRefresh));
   }
 
   async createContentType(label: string): Promise<PublisherTypeOption> {
@@ -473,6 +530,7 @@ export class AdminNewsService {
       }),
     ]);
 
+    this.invalidateCache('publishers');
     return nextPublisher;
   }
 
@@ -552,6 +610,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishers');
     return updated;
   }
 
@@ -808,6 +867,7 @@ export class AdminNewsService {
       }),
     ]);
 
+    this.invalidateCache('publishers');
     return updated;
   }
 
@@ -852,6 +912,8 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishers', 'sources');
+    this.sourcesChangedSubject.next();
   }
 
   async deletePublisher(publisherId: string): Promise<void> {
@@ -892,6 +954,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
   }
 
@@ -918,14 +981,21 @@ export class AdminNewsService {
     return this.fb.callWorker('/v1/admin/news/sources/test', input, 'POST');
   }
 
-  async fetchSources(): Promise<PublisherSource[]> {
-    await requireStaffContext(this.fb);
-    const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(500))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(500))));
-    return snap.docs
-      .map((d) => d.data() as PublisherSource)
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  async fetchSources(options: { forceRefresh?: boolean } = {}): Promise<PublisherSource[]> {
+    return this.cachedRead(
+      'sources',
+      60_000,
+      async () => {
+        await requireStaffContext(this.fb);
+        const snap = await getDocs(
+          query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(500))
+        ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(500))));
+        return snap.docs
+          .map((d) => d.data() as PublisherSource)
+          .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      },
+      Boolean(options.forceRefresh)
+    );
   }
 
   async registerSource(input: {
@@ -1055,6 +1125,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
     return doc;
   }
@@ -1278,6 +1349,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
     return updated;
   }
@@ -1363,6 +1435,7 @@ export class AdminNewsService {
       // Non-blocking audit log write.
     }
 
+    this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
   }
 
@@ -1375,11 +1448,33 @@ export class AdminNewsService {
     duplicates: number;
     errors: string[];
   }> {
-    return this.fb.callWorker(
-      `/v1/admin/news/sources/${encodeURIComponent(sourceId)}/sync`,
-      {},
-      'POST'
-    );
+    const existing = this.syncSourceInFlight.get(sourceId);
+    if (existing) {
+      return existing;
+    }
+    const promise = (async () => {
+      try {
+        const res = await this.fb.callWorker<{
+          logId: string;
+          discovered: number;
+          imported: number;
+          published: number;
+          queued: number;
+          duplicates: number;
+          errors: string[];
+        }>(
+          `/v1/admin/news/sources/${encodeURIComponent(sourceId)}/sync`,
+          {},
+          'POST'
+        );
+        this.invalidateCache('publishers', 'sources');
+        return res;
+      } finally {
+        this.syncSourceInFlight.delete(sourceId);
+      }
+    })();
+    this.syncSourceInFlight.set(sourceId, promise);
+    return promise;
   }
 
   async syncAllDueSources(): Promise<{
@@ -1389,7 +1484,25 @@ export class AdminNewsService {
     totalPublished: number;
     totalQueued: number;
   }> {
-    return this.fb.callWorker('/v1/admin/news/sync-due', {}, 'POST');
+    if (this.syncDueInFlight) {
+      return this.syncDueInFlight;
+    }
+    this.syncDueInFlight = (async () => {
+      try {
+        const res = await this.fb.callWorker<{
+          skippedReason?: string;
+          sourcesChecked: number;
+          sourcesSynced: number;
+          totalPublished: number;
+          totalQueued: number;
+        }>('/v1/admin/news/sync-due', {}, 'POST');
+        this.invalidateCache('publishers', 'sources');
+        return res;
+      } finally {
+        this.syncDueInFlight = null;
+      }
+    })();
+    return this.syncDueInFlight;
   }
 
   // ── Articles: Manual URL, Queue & Published News ──────────────────────────
@@ -1782,6 +1895,7 @@ export class AdminNewsService {
         new Map([[existing.publisherId, { publishedDelta: isNowPublished ? 1 : -1 }]]),
         now
       );
+      this.invalidateCache('publishers');
     }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return updated;
@@ -2177,6 +2291,7 @@ export class AdminNewsService {
 
     if (pubDeltas.size > 0) {
       await this.adjustPublisherArticleCounts(pubDeltas, now);
+      this.invalidateCache('publishers');
     }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { count: updatedArticles.length, articles: updatedArticles };
@@ -2505,9 +2620,16 @@ export class AdminNewsService {
 
   // ── Settings, Categories, Logs & Alerts ───────────────────────────────────
 
-  async fetchPublishingSettings(): Promise<NewsPublishingSettings> {
-    await requireStaffContext(this.fb);
-    return fetchPublishingSettingsFirestore(this.fb.db);
+  async fetchPublishingSettings(options: { forceRefresh?: boolean } = {}): Promise<NewsPublishingSettings> {
+    return this.cachedRead(
+      'publishingSettings',
+      2 * 60_000,
+      async () => {
+        await requireStaffContext(this.fb);
+        return fetchPublishingSettingsFirestore(this.fb.db);
+      },
+      Boolean(options.forceRefresh)
+    );
   }
 
   async savePublishingSettings(
@@ -2590,17 +2712,25 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('publishingSettings');
     return updated;
   }
 
-  async fetchCategories(): Promise<NewsCategoryConfig[]> {
-    await requireStaffContext(this.fb);
-    const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'newsCategories'), limit(100))
+  async fetchCategories(options: { forceRefresh?: boolean } = {}): Promise<NewsCategoryConfig[]> {
+    return this.cachedRead(
+      'newsCategories',
+      5 * 60_000,
+      async () => {
+        await requireStaffContext(this.fb);
+        const snap = await getDocs(
+          query(adminCollection(this.fb.db, 'newsCategories'), limit(100))
+        );
+        return snap.docs
+          .map((d) => d.data() as NewsCategoryConfig)
+          .sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
+      },
+      Boolean(options.forceRefresh)
     );
-    return snap.docs
-      .map((d) => d.data() as NewsCategoryConfig)
-      .sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
   }
 
   async saveCategory(input: {
@@ -2644,6 +2774,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    this.invalidateCache('newsCategories');
     return catDoc;
   }
 
