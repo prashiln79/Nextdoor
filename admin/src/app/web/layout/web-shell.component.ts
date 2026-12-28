@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Subscription, filter } from 'rxjs';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
@@ -10,8 +11,10 @@ import { Store } from '@ngrx/store';
 import { GlobalComposerDialogComponent } from '../components/global-composer-dialog.component';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
+import { WebBadgesService } from '../services/web-badges.service';
 import { WebCommunityService } from '../services/web-community.service';
 import { WebDataService } from '../services/web-data.service';
+import { formatRelativeTime, type MarketplaceInquiry } from '../../shared';
 import { WebCacheActions } from '../store/web-cache.actions';
 import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
 
@@ -220,38 +223,68 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
         </main>
       </div>
 
-      <!-- Desktop Bottom-Right Floating Chat Widget (Matching Screenshot) -->
-      @if (appSettings.featureFlags().marketplaceEnabled) {
-        <div class="chat-dock">
+      <!-- Desktop Bottom-Right Floating Messages Bar -->
+      @if (appSettings.featureFlags().marketplaceEnabled && !isOnMessagesPage()) {
+        <div class="chat-dock" [class.chat-dock--open]="messagesOpen()">
           <div class="chat-bar" (click)="toggleMessagesWidget()" role="button" tabindex="0">
             <div class="chat-bar-left">
-              <span class="font-semibold text-sm">For Sale &amp; Free chats</span>
-              @if (unreadCount() > 0) {
-                <span class="chat-badge">{{ unreadCount() }}</span>
+              <span class="chat-bar-icon">
+                <mat-icon>chat_bubble</mat-icon>
+              </span>
+              <span class="chat-bar-title">Messages</span>
+              @if (unreadMessagesCount() > 0) {
+                <span class="chat-badge">{{ unreadMessagesCount() > 9 ? '9+' : unreadMessagesCount() }}</span>
               }
             </div>
             <div class="chat-bar-right">
-              <a routerLink="/messages" (click)="$event.stopPropagation()" aria-label="Open full messages">
+              <a
+                routerLink="/messages"
+                (click)="$event.stopPropagation()"
+                class="chat-icon-link"
+                aria-label="Open full Messages Center"
+                title="Open full Messages Center"
+              >
                 <mat-icon>open_in_new</mat-icon>
               </a>
-              <mat-icon>{{ messagesOpen() ? 'keyboard_arrow_down' : 'keyboard_arrow_up' }}</mat-icon>
+              <mat-icon class="chat-chev">{{ messagesOpen() ? 'keyboard_arrow_down' : 'keyboard_arrow_up' }}</mat-icon>
             </div>
           </div>
           @if (messagesOpen()) {
             <div class="chat-drawer">
-              <div class="text-xs text-[var(--gc-text-secondary)] mb-2">
-                Real-time 1:1 seller messaging requires dedicated Firestore <code>conversations</code> / <code>messages</code> collections (currently unprovisioned in security rules).
+              <div class="chat-thread-list">
+                @for (inq of chatInquiries().slice(0, 6); track inq.id) {
+                  <a
+                    routerLink="/messages"
+                    [queryParams]="{ inquiryId: inq.id }"
+                    (click)="toggleMessagesWidget()"
+                    class="chat-thread-row"
+                  >
+                    <span class="chat-avatar">{{ chatPeerInitial(inq) }}</span>
+                    <div class="chat-thread-body">
+                      <div class="chat-thread-top">
+                        <strong class="chat-thread-title">{{ inq.listingTitle }}</strong>
+                        <span class="chat-thread-time">{{ formatChatTime(inq.lastMessageAt) }}</span>
+                      </div>
+                      <div class="chat-thread-sub">
+                        <span class="chat-role-pill" [class.selling]="isChatSeller(inq)">
+                          {{ isChatSeller(inq) ? 'Selling' : 'Buying' }}
+                        </span>
+                        <span class="chat-thread-msg">{{ inq.lastMessage || 'No messages yet' }}</span>
+                      </div>
+                    </div>
+                  </a>
+                } @empty {
+                  <div class="chat-empty">
+                    <mat-icon>forum</mat-icon>
+                    <span>No conversations yet</span>
+                    <span class="chat-empty-sub">Message a seller from any Marketplace listing.</span>
+                  </div>
+                }
               </div>
-              <div class="flex flex-col gap-2">
-                <a routerLink="/notifications" class="chat-row">
-                  <mat-icon>notifications</mat-icon>
-                  <span>View listing &amp; post notifications</span>
-                </a>
-                <a routerLink="/messages" class="chat-row">
-                  <mat-icon>forum</mat-icon>
-                  <span>Open full Messages center →</span>
-                </a>
-              </div>
+              <a routerLink="/messages" (click)="toggleMessagesWidget()" class="chat-footer-cta">
+                <span>Open Messages Center</span>
+                <mat-icon>arrow_forward</mat-icon>
+              </a>
             </div>
           }
         </div>
@@ -326,13 +359,225 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
 
       .nd-main { min-width: 0; padding: 18px 24px 64px; background: #ffffff; }
 
-      .chat-dock { position: fixed; right: 24px; bottom: 0; width: 320px; z-index: 35; background: #ffffff; border: 1px solid var(--gc-border); border-bottom: none; border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px rgba(0,0,0,0.08); overflow: hidden; }
-      .chat-bar { padding: 11px 14px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; background: #ffffff; }
-      .chat-bar-left, .chat-bar-right { display: flex; align-items: center; gap: 8px; }
-      .chat-bar-right a { color: #374151; display: inline-flex; }
-      .chat-badge { background: #e11d48; color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; min-width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
-      .chat-drawer { padding: 12px 14px; border-top: 1px solid var(--gc-border); background: #fafbfa; }
-      .chat-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #16834a; text-decoration: none; padding: 6px 0; }
+      .chat-dock {
+        position: fixed;
+        right: 24px;
+        bottom: 0;
+        width: 340px;
+        z-index: 35;
+        background: #ffffff;
+        border: 1px solid #d7e2da;
+        border-bottom: none;
+        border-radius: 14px 14px 0 0;
+        box-shadow: 0 -4px 24px rgba(15, 23, 42, 0.12);
+        overflow: hidden;
+        transition: box-shadow 0.2s ease;
+      }
+      .chat-bar {
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        background: #ffffff;
+        user-select: none;
+        transition: background 0.15s ease;
+      }
+      .chat-bar:hover {
+        background: #f4f8f5;
+      }
+      .chat-bar-left, .chat-bar-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .chat-bar-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: #e6f4ec;
+        color: #16834a;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .chat-bar-icon mat-icon {
+        font-size: 15px;
+        width: 15px;
+        height: 15px;
+      }
+      .chat-bar-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #0f172a;
+      }
+      .chat-icon-link {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        color: #475569;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .chat-icon-link:hover {
+        background: #e2e8f0;
+        color: #0f172a;
+      }
+      .chat-icon-link mat-icon,
+      .chat-chev {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+        color: #475569;
+      }
+      .chat-badge {
+        background: #dc2626;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        border-radius: 999px;
+        min-width: 18px;
+        height: 18px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+        line-height: 1;
+      }
+      .chat-drawer {
+        border-top: 1px solid #e2ece6;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+      }
+      .chat-thread-list {
+        max-height: 310px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+      }
+      .chat-thread-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        text-decoration: none;
+        border-bottom: 1px solid #eef2f0;
+        transition: background 0.12s ease;
+      }
+      .chat-thread-row:hover {
+        background: #f3f9f5;
+      }
+      .chat-avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        background: #dcfce7;
+        color: #14532d;
+        font-size: 13px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .chat-thread-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .chat-thread-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .chat-thread-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #0f172a;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chat-thread-time {
+        font-size: 10.5px;
+        color: #64748b;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .chat-thread-sub {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .chat-role-pill {
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        background: #dbeafe;
+        color: #1e40af;
+        flex-shrink: 0;
+      }
+      .chat-role-pill.selling {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .chat-thread-msg {
+        font-size: 12px;
+        color: #64748b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chat-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 26px 16px;
+        color: #475569;
+        font-size: 13px;
+        font-weight: 600;
+        text-align: center;
+      }
+      .chat-empty mat-icon {
+        color: #94a3b8;
+        font-size: 28px;
+        width: 28px;
+        height: 28px;
+      }
+      .chat-empty-sub {
+        font-size: 11.5px;
+        font-weight: 400;
+        color: #64748b;
+      }
+      .chat-footer-cta {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 10px 14px;
+        background: #f8faf9;
+        border-top: 1px solid #e2ece6;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #16834a;
+        text-decoration: none;
+      }
+      .chat-footer-cta:hover {
+        background: #ecf7f0;
+      }
+      .chat-footer-cta mat-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+      }
 
       .nd-mobile-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #ffffff; border-top: 1px solid var(--gc-border); padding: 6px 4px calc(10px + env(safe-area-inset-bottom, 0px)); justify-content: space-around; }
       .mb-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: #4b5563; text-decoration: none; background: transparent; border: none; padding: 3px 0; }
@@ -356,10 +601,11 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
     `,
   ],
 })
-export class WebShellComponent implements OnInit {
+export class WebShellComponent implements OnInit, OnDestroy {
   readonly auth = inject(WebAuthService);
   readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
+  private readonly badges = inject(WebBadgesService);
   private readonly community = inject(WebCommunityService);
   private readonly store = inject(Store);
   private readonly dialog = inject(MatDialog);
@@ -370,23 +616,67 @@ export class WebShellComponent implements OnInit {
     .filter((l) => l.level === 'taluka' || l.level === 'city_village')
     .sort((a, b) => a.name.localeCompare(b.name));
   readonly drawerOpen = signal(false);
-  readonly unreadCount = signal(0);
-  readonly unreadMessagesCount = signal(0);
+  readonly unreadCount = this.badges.unreadNotifications;
+  readonly unreadMessagesCount = this.badges.unreadMessages;
+  readonly chatInquiries = signal<MarketplaceInquiry[]>([]);
   readonly messagesOpen = this.store.selectSignal(selectMessagesWidgetOpen);
+  private loadedShellUid: string | null = null;
+  private lastCountsRefreshAt = 0;
+  private navSub: Subscription | null = null;
   globalQuery = '';
+
+  constructor() {
+    effect(() => {
+      const uid = this.auth.user()?.uid;
+      const guest = this.auth.isGuest();
+      if (uid && !guest && this.loadedShellUid !== uid) {
+        this.loadedShellUid = uid;
+        void this.loadHeaderCounts(uid, true);
+      }
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     this.appSettings.startSync();
-    const uid = this.auth.user()?.uid;
-    if (uid && !this.auth.isGuest()) {
-      const [notifs, inquiries] = await Promise.all([
-        this.data.fetchNotifications(uid).catch(() => []),
-        this.community.fetchMarketplaceInquiriesForUser().catch(() => []),
-      ]);
-      this.unreadCount.set(notifs.filter((n) => !n['readAt']).length);
-      const openChats = inquiries.filter((inq) => inq.status === 'open').length;
-      this.unreadMessagesCount.set(openChats);
-    }
+    this.navSub = this.router.events
+      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe((e) => {
+        const uid = this.auth.user()?.uid;
+        if (!uid || this.auth.isGuest()) return;
+        const force =
+          e.urlAfterRedirects.startsWith('/notifications') ||
+          e.urlAfterRedirects.startsWith('/messages');
+        void this.loadHeaderCounts(uid, force);
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.navSub?.unsubscribe();
+  }
+
+  private async loadHeaderCounts(uid: string, force = false): Promise<void> {
+    const now = Date.now();
+    if (!force && now - this.lastCountsRefreshAt < 25_000) return;
+    this.lastCountsRefreshAt = now;
+    const [notifs, inquiries] = await Promise.all([
+      this.data.fetchNotifications(uid).catch(() => []),
+      this.community.fetchMarketplaceInquiriesForUser().catch(() => []),
+    ]);
+    const notifSeenAt = this.badges.getNotifSeenAt(uid);
+    const unreadNotifs = notifs.filter((n) => {
+      if (n['readAt'] || n['read'] === true || n['isRead'] === true) return false;
+      const raw = n['createdAt'];
+      const ts =
+        typeof raw === 'number'
+          ? raw
+          : raw && typeof raw === 'object' && 'toMillis' in raw && typeof (raw as { toMillis: () => number }).toMillis === 'function'
+            ? (raw as { toMillis: () => number }).toMillis()
+            : 0;
+      return ts > notifSeenAt;
+    }).length;
+    this.badges.unreadNotifications.set(unreadNotifs);
+    this.chatInquiries.set(inquiries);
+    this.badges.unreadMessages.set(this.badges.countUnreadInquiries(uid, inquiries));
   }
 
   submitGlobalSearch(): void {
@@ -403,7 +693,33 @@ export class WebShellComponent implements OnInit {
   }
 
   toggleMessagesWidget(): void {
-    this.store.dispatch(WebCacheActions.setMessagesWidgetOpen({ open: !this.messagesOpen() }));
+    const nextOpen = !this.messagesOpen();
+    this.store.dispatch(WebCacheActions.setMessagesWidgetOpen({ open: nextOpen }));
+    if (nextOpen) {
+      const uid = this.auth.user()?.uid;
+      if (uid && !this.auth.isGuest()) {
+        void this.loadHeaderCounts(uid, true);
+      }
+    }
+  }
+
+  isOnMessagesPage(): boolean {
+    return this.router.url.startsWith('/messages');
+  }
+
+  isChatSeller(inq: MarketplaceInquiry): boolean {
+    return inq.sellerId === this.auth.user()?.uid;
+  }
+
+  chatPeerInitial(inq: MarketplaceInquiry): string {
+    const name = this.isChatSeller(inq)
+      ? inq.buyerSnapshot.displayName
+      : inq.sellerSnapshot.displayName;
+    return (name || inq.listingTitle || 'N').trim().slice(0, 1).toUpperCase();
+  }
+
+  formatChatTime(ts: number): string {
+    return ts ? formatRelativeTime(ts) : '';
   }
 
   inviteNeighbors(): void {

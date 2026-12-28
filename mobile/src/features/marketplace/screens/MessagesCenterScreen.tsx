@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, MessageSquare, Send } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,23 +26,30 @@ import {
   StatusPill,
   useTheme,
 } from '../../../design-system';
+import type { RootStackParamList } from '../../../navigation/types';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
   fetchInquiryMessagesMobile,
   fetchMarketplaceInquiriesMobile,
+  fetchMarketplaceListingById,
   replyToMarketplaceInquiryMobile,
+  sendMarketplaceInquiryMobile,
 } from '../services/marketplaceService';
 
 export function MessagesCenterScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const route = useRoute<RouteProp<RootStackParamList, 'MessagesCenter'>>();
+  const requestedInquiryId = route.params?.inquiryId;
+  const requestedListingId = route.params?.listingId;
   const queryClient = useQueryClient();
   const { profile, isGuest, guardAction } = useAuth();
 
   const [roleFilter, setRoleFilter] = useState<'all' | 'selling' | 'buying'>('all');
   const [selectedInquiry, setSelectedInquiry] = useState<MarketplaceInquiry | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [newInquiryText, setNewInquiryText] = useState('Hi! Is this item still available?');
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -58,7 +65,22 @@ export function MessagesCenterScreen(): React.JSX.Element {
     queryFn: () => fetchInquiryMessagesMobile(selectedInquiry!.id),
   });
 
+  const pendingListingQuery = useQuery({
+    queryKey: ['pendingInquiryListing', requestedListingId ?? 'none'],
+    enabled: Boolean(requestedListingId) && !selectedInquiry && Boolean(profile?.id) && !isGuest,
+    queryFn: () => fetchMarketplaceListingById(requestedListingId!),
+  });
+
   const allInquiries = inquiriesQuery.data ?? [];
+  useEffect(() => {
+    if (allInquiries.length === 0) return;
+    const match =
+      (requestedInquiryId && allInquiries.find((i) => i.id === requestedInquiryId)) ||
+      (requestedListingId && allInquiries.find((i) => i.listingId === requestedListingId));
+    if (match && selectedInquiry?.id !== match.id) {
+      setSelectedInquiry(match);
+    }
+  }, [requestedInquiryId, requestedListingId, allInquiries, selectedInquiry?.id]);
   const sellingCount = useMemo(
     () => allInquiries.filter((i) => i.sellerId === profile?.id).length,
     [allInquiries, profile?.id]
@@ -105,6 +127,103 @@ export function MessagesCenterScreen(): React.JSX.Element {
       setSending(false);
     }
   };
+
+  if (!selectedInquiry && requestedListingId && pendingListingQuery.data && pendingListingQuery.data.sellerId !== profile.id) {
+    const pendingListing = pendingListingQuery.data;
+    const handleStartConversation = async () => {
+      if (!newInquiryText.trim() || sending) return;
+      setSending(true);
+      setFeedback('');
+      try {
+        const created = await sendMarketplaceInquiryMobile(pendingListing, profile, newInquiryText);
+        setSelectedInquiry(created);
+        void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries', profile.id] });
+      } catch (err) {
+        setFeedback(err instanceof Error ? err.message : 'Unable to send message.');
+      } finally {
+        setSending(false);
+      }
+    };
+
+    return (
+      <KeyboardAvoidingView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
+        <View
+          style={[
+            styles.chatHeader,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+              paddingHorizontal: spacing.lg,
+              paddingVertical: spacing.md,
+            },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1}>
+              {pendingListing.title}
+            </Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+              New inquiry · {pendingListing.sellerSnapshot.displayName || 'Seller'}
+            </Text>
+          </View>
+          <AppButton
+            title="Listing"
+            variant="outline"
+            size="sm"
+            onPress={() =>
+              navigation.navigate('MarketplaceListingDetail', {
+                listingId: pendingListing.id,
+              })
+            }
+          />
+        </View>
+        <View style={[styles.container, { padding: spacing.lg, justifyContent: 'center' }]}>
+          <EmptyState
+            title={`Message ${pendingListing.sellerSnapshot.displayName || 'Seller'}`}
+            body={`Ask about "${pendingListing.title}" below to start this conversation.`}
+            icon={<MessageSquare size={24} color={colors.primary} />}
+          />
+        </View>
+        {feedback ? (
+          <Text style={[typography.caption, { color: colors.error, paddingHorizontal: spacing.lg, paddingBottom: 4 }]}>
+            {feedback}
+          </Text>
+        ) : null}
+        <View
+          style={[
+            styles.composerRow,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              paddingHorizontal: spacing.md,
+              paddingTop: spacing.sm,
+              paddingBottom: Math.max(insets.bottom, spacing.md),
+            },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <AppInput
+              value={newInquiryText}
+              onChangeText={setNewInquiryText}
+              placeholder="Hi! Is this item still available?"
+              maxLength={1000}
+            />
+          </View>
+          <AppButton
+            title={sending ? '...' : 'Send'}
+            size="sm"
+            loading={sending}
+            leftIcon={<Send size={14} color={colors.onPrimary} />}
+            onPress={() => void handleStartConversation()}
+          />
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
 
   if (selectedInquiry) {
     const isSeller = selectedInquiry.sellerId === profile.id;

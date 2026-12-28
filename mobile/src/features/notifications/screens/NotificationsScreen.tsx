@@ -22,6 +22,7 @@ import {
   UserPlus,
 } from 'lucide-react-native';
 import {
+  formatIndianDateTime,
   formatRelativeTime,
   type NotificationItem,
   type NotificationType,
@@ -282,7 +283,7 @@ export function NotificationsScreen(): React.JSX.Element {
                       tone={isEmergency ? 'error' : isRead ? 'neutral' : 'brand'}
                     />
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {formatRelativeTime(item.createdAt)}
+                      {formatIndianDateTime(item.createdAt)} · {formatRelativeTime(item.createdAt)}
                     </Text>
                   </View>
                   <Text
