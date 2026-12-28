@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Calendar,
@@ -26,11 +26,16 @@ import {
 } from 'lucide-react-native';
 import {
   CITIZEN_REPORT_CATEGORIES,
+  VERIFIED_GOA_SOURCE_DIRECTORY,
   buildBusinessDiscoverySections,
   isExpiredTimestamp,
+  matchesLocalityScope,
   type CitizenReportCategory,
+  type MarketplaceListing,
+  type NewsItem,
 } from '../../shared';
 import { CACHE_POLICIES } from '../../cache/cachePolicies';
+import { queryKeys } from '../../cache/queryKeys';
 import { useFeatureFlags } from '../../config/useFeatureFlags';
 import {
   AlertCard,
@@ -59,9 +64,10 @@ import {
   CITIZEN_REPORT_CATEGORY_LABELS,
   formatReportShareText,
 } from '../reports/services/reportHelpers';
+import { fetchAllActiveBusinesses } from './services/businessesService';
 import {
-  fetchBusinessesForLocality,
   fetchEventsForLocality,
+  fetchGroupsForLocality,
   fetchNeighboursInLocality,
 } from './services/exploreService';
 
@@ -72,11 +78,13 @@ export interface ExploreScreenProps {
 export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const navigation = useNavigation();
+  const queryClient = useQueryClient();
   const { firebaseUser, guardAction } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const isOffline = useUiPrefsStore((s) => s.isOffline);
 
   const [selectedCategory, setSelectedCategory] = useState<CitizenReportCategory | 'all'>('all');
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const ancestors = useMemo(
     () => getSeedLocalityAncestors(activeLocality.id),
     [activeLocality.id]
@@ -104,17 +112,32 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
   });
 
   const businessesQuery = useQuery({
-    queryKey: ['exploreBusinesses', activeLocality.id, ancestors.join(',')],
+    queryKey: ['businesses', activeLocality.id],
     enabled: flags.businessesEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
-    queryFn: () => fetchBusinessesForLocality(activeLocality.id, ancestors),
+    queryFn: () => fetchAllActiveBusinesses(500),
   });
+
+  const localBusinessesCount = useMemo(
+    () =>
+      (businessesQuery.data ?? []).filter((b) =>
+        matchesLocalityScope(b, activeLocality.id)
+      ).length,
+    [businessesQuery.data, activeLocality.id]
+  );
 
   const eventsQuery = useQuery({
     queryKey: ['exploreEvents', activeLocality.id, ancestors.join(',')],
     enabled: flags.eventsEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
     queryFn: () => fetchEventsForLocality(activeLocality.id, ancestors),
+  });
+
+  const groupsQuery = useQuery({
+    queryKey: ['groups', activeLocality.id],
+    enabled: flags.groupsEnabled,
+    staleTime: CACHE_POLICIES.feed.staleTime,
+    queryFn: () => fetchGroupsForLocality(activeLocality.id, ancestors),
   });
 
   const neighboursQuery = useQuery({
@@ -132,21 +155,56 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
     ).slice(0, 4);
   }, [businessesQuery.data, activeLocality.id]);
 
-  const upcomingEvents = useMemo(() => {
+  const allUpcomingEvents = useMemo(() => {
     const now = Date.now();
-    return (eventsQuery.data ?? [])
-      .filter((e) => !isExpiredTimestamp(e.endAt ?? e.startAt, now))
-      .slice(0, 4);
+    return (eventsQuery.data ?? []).filter(
+      (e) => !isExpiredTimestamp(e.endAt ?? e.startAt, now)
+    );
   }, [eventsQuery.data]);
 
-  const handleRefresh = async () => {
-    await Promise.all([
-      alertsQuery.refetch(),
-      reportsQuery.refetch(),
-      neighboursQuery.refetch(),
-      ...(flags.businessesEnabled ? [businessesQuery.refetch()] : []),
-      ...(flags.eventsEnabled ? [eventsQuery.refetch()] : []),
+  const upcomingEvents = useMemo(
+    () => allUpcomingEvents.slice(0, 4),
+    [allUpcomingEvents]
+  );
+
+  // Read already-cached Marketplace & News counts without extra Firestore reads
+  const cachedListingsCount = useMemo(() => {
+    const cached = queryClient.getQueryData<MarketplaceListing[]>([
+      'marketplaceListings',
+      activeLocality.id,
+      firebaseUser?.uid ?? 'anon',
     ]);
+    if (!cached) return null;
+    return cached.filter((l) => l.status === 'active').length;
+  }, [activeLocality.id, firebaseUser?.uid, queryClient]);
+
+  const cachedNewsCount = useMemo(() => {
+    const carousel = queryClient.getQueryData<NewsItem[]>(
+      queryKeys.news.carousel(activeLocality.id)
+    );
+    const cms = queryClient.getQueryData<NewsItem[]>(['homeCmsFeed']);
+    const seen = new Set<string>();
+    for (const item of carousel ?? []) seen.add(item.id);
+    for (const item of cms ?? []) seen.add(item.id);
+    if (seen.size === 0) return null;
+    return seen.size;
+  }, [activeLocality.id, queryClient]);
+
+  const agenciesCount = VERIFIED_GOA_SOURCE_DIRECTORY.length;
+
+  const handleRefresh = async () => {
+    setManualRefreshing(true);
+    try {
+      await Promise.all([
+        alertsQuery.refetch(),
+        reportsQuery.refetch(),
+        neighboursQuery.refetch(),
+        ...(flags.businessesEnabled ? [businessesQuery.refetch()] : []),
+        ...(flags.eventsEnabled ? [eventsQuery.refetch()] : []),
+      ]);
+    } finally {
+      setManualRefreshing(false);
+    }
   };
 
   const discoverTiles = [
@@ -154,6 +212,13 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'local_faves',
       title: 'Local Faves',
       subtitle: 'Recommended shops & services',
+      meta: businessesQuery.data
+        ? localBusinessesCount > 0
+          ? `${localBusinessesCount} ${localBusinessesCount === 1 ? 'business' : 'businesses'}`
+          : businessesQuery.data.length > 0
+            ? `0 local · ${businessesQuery.data.length} in Goa`
+            : '0 businesses'
+        : null,
       icon: Heart,
       enabled: flags.businessesEnabled,
       disabledTitle: 'Local Faves is currently disabled',
@@ -165,6 +230,11 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'events',
       title: 'Events',
       subtitle: 'Festivals, talks & meetups',
+      meta: eventsQuery.data
+        ? allUpcomingEvents.length > 0
+          ? `${allUpcomingEvents.length} upcoming`
+          : 'No upcoming yet'
+        : null,
       icon: Calendar,
       enabled: flags.eventsEnabled,
       disabledTitle: 'Local Events is currently disabled',
@@ -176,6 +246,11 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'groups',
       title: 'Groups',
       subtitle: 'Village & interest circles',
+      meta: groupsQuery.data
+        ? groupsQuery.data.length > 0
+          ? `${groupsQuery.data.length} active ${groupsQuery.data.length === 1 ? 'group' : 'groups'}`
+          : 'Start a group'
+        : null,
       icon: Users,
       enabled: flags.groupsEnabled,
       disabledTitle: 'Groups is currently disabled',
@@ -187,6 +262,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'marketplace',
       title: 'For Sale & Free',
       subtitle: 'Buy, sell & give locally',
+      meta:
+        cachedListingsCount !== null
+          ? `${cachedListingsCount} ${cachedListingsCount === 1 ? 'listing' : 'listings'}`
+          : null,
       icon: ShoppingBag,
       enabled: flags.marketplaceEnabled,
       disabledTitle: 'For Sale & Free is currently disabled',
@@ -198,6 +277,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'news',
       title: 'Local News',
       subtitle: 'Verified Goa news & videos',
+      meta:
+        cachedNewsCount !== null
+          ? `${cachedNewsCount} new ${cachedNewsCount === 1 ? 'update' : 'updates'}`
+          : null,
       icon: Newspaper,
       enabled: true,
       disabledTitle: '',
@@ -208,6 +291,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
       key: 'agencies',
       title: 'Public Agencies',
       subtitle: 'Govt portals & directions',
+      meta: agenciesCount > 0 ? `${agenciesCount} verified portals` : null,
       icon: Landmark,
       enabled: true,
       disabledTitle: '',
@@ -228,12 +312,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
         }}
         refreshControl={
           <RefreshControl
-            refreshing={
-              alertsQuery.isRefetching ||
-              reportsQuery.isRefetching ||
-              businessesQuery.isRefetching ||
-              eventsQuery.isRefetching
-            }
+            refreshing={manualRefreshing}
             onRefresh={() => {
               void handleRefresh();
             }}
@@ -310,9 +389,17 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
 
         {/* Nextdoor Discover Directory Tiles */}
         <View style={{ gap: spacing.sm }}>
-          <Text style={[typography.h3, { color: colors.textPrimary }]}>
-            Explore Neighbourhood
-          </Text>
+          <View style={{ gap: 2 }}>
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>
+              Explore Neighbourhood
+            </Text>
+            <View style={styles.rowCenter}>
+              <MapPin size={13} color={colors.primary} />
+              <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: 4 }]}>
+                {activeLocality.name}
+              </Text>
+            </View>
+          </View>
           <View style={styles.tileGrid}>
             {discoverTiles.map((tile) => {
               const Icon = tile.icon;
@@ -371,6 +458,17 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   >
                     {tile.subtitle}
                   </Text>
+                  {tile.enabled && tile.meta ? (
+                    <Text
+                      style={[
+                        typography.caption,
+                        { color: colors.primary, fontWeight: '600', marginTop: spacing.xs },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {tile.meta}
+                    </Text>
+                  ) : null}
                 </Pressable>
               );
             })}

@@ -123,6 +123,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   const scrollKey = `${activeFeedFilter}:${activeLocality.id}`;
   const cacheHitRecordedRef = useRef<string>('');
 
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [actionPost, setActionPost] = useState<Post | null>(null);
   const [followingActionAuthor, setFollowingActionAuthor] = useState(false);
   const [confirmDeletePost, setConfirmDeletePost] = useState<Post | null>(null);
@@ -192,13 +193,8 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     }
   }, [feedQuery.isFetching, posts.length, scrollKey]);
 
-  const refetchNewsCarousel = newsQuery.refetch;
-  const refetchCmsFeed = cmsFeedQuery.refetch;
   useFocusEffect(
     useCallback(() => {
-      if (!isOffline) {
-        void Promise.all([refetchNewsCarousel(), refetchCmsFeed()]);
-      }
       const savedOffset = feedScrollOffsets.get(scrollKey) ?? 0;
       if (savedOffset > 0 && posts.length > 0) {
         const timer = setTimeout(() => {
@@ -207,7 +203,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         return () => clearTimeout(timer);
       }
       return undefined;
-    }, [isOffline, posts.length, refetchCmsFeed, refetchNewsCarousel, scrollKey])
+    }, [posts.length, scrollKey])
   );
 
   const likedMap = useMemo(() => {
@@ -310,8 +306,13 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     }
   }, []);
 
-  const handleRefresh = useCallback(() => {
-    void Promise.all([feedQuery.refetch(), newsQuery.refetch(), cmsFeedQuery.refetch()]);
+  const handleRefresh = useCallback(async () => {
+    setManualRefreshing(true);
+    try {
+      await Promise.all([feedQuery.refetch(), newsQuery.refetch(), cmsFeedQuery.refetch()]);
+    } finally {
+      setManualRefreshing(false);
+    }
   }, [cmsFeedQuery, feedQuery, newsQuery]);
 
   const handleEndReached = useCallback(() => {
@@ -728,8 +729,10 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         onEndReachedThreshold={0.45}
         refreshControl={
           <RefreshControl
-            refreshing={feedQuery.isRefetching && !feedQuery.isFetchingNextPage}
-            onRefresh={handleRefresh}
+            refreshing={manualRefreshing}
+            onRefresh={() => {
+              void handleRefresh();
+            }}
             colors={[colors.primary]}
             tintColor={colors.primary}
           />

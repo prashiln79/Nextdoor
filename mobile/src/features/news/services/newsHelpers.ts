@@ -214,6 +214,65 @@ export function matchesLocalNewsFilter(
 }
 
 /**
+ * Prioritizes news items by proximity to the user's active locality:
+ *   0. Exact locality (or child locality)
+ *   1. Same taluka
+ *   2. Same district
+ *   3. Other / statewide fallback
+ * Within each tier, stories are interleaved across publishers (newest first).
+ */
+export function prioritizeNewsByLocality<T extends NewsItem>(
+  items: readonly T[],
+  activeLocalityId: string,
+  activeAncestors: readonly string[]
+): T[] {
+  const canonicalId = resolveCanonicalLocalityId(activeLocalityId);
+  if (canonicalId === 'loc_in_ga') {
+    return interleaveNewsByPublisher(items);
+  }
+
+  const canonicalAncestors = activeAncestors.map((id) => resolveCanonicalLocalityId(id));
+  const districtId =
+    canonicalAncestors.find((id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')) ??
+    null;
+  const talukaId =
+    canonicalAncestors[3] && canonicalAncestors[3] !== canonicalId
+      ? canonicalAncestors[3]
+      : null;
+
+  const exactAndChild: T[] = [];
+  const sameTaluka: T[] = [];
+  const sameDistrict: T[] = [];
+  const other: T[] = [];
+
+  for (const item of items) {
+    const itemLoc = resolveCanonicalLocalityId(item.localityId);
+    const itemAncs = (item.localityAncestors ?? []).map((id) => resolveCanonicalLocalityId(id));
+    if (
+      itemLoc === canonicalId ||
+      item.localityId === activeLocalityId ||
+      itemLoc.startsWith(`${canonicalId}_`) ||
+      itemAncs.includes(canonicalId)
+    ) {
+      exactAndChild.push(item);
+    } else if (talukaId && (itemLoc === talukaId || itemAncs.includes(talukaId))) {
+      sameTaluka.push(item);
+    } else if (districtId && (itemLoc === districtId || itemAncs.includes(districtId))) {
+      sameDistrict.push(item);
+    } else {
+      other.push(item);
+    }
+  }
+
+  return [
+    ...interleaveNewsByPublisher(exactAndChild),
+    ...interleaveNewsByPublisher(sameTaluka),
+    ...interleaveNewsByPublisher(sameDistrict),
+    ...interleaveNewsByPublisher(other),
+  ];
+}
+
+/**
  * Selects up to `maxItems` for the Home "Today's Local News" carousel, strictly
  * prioritizing exact locality -> same taluka -> same district before falling back
  * to statewide Goa news only when no local/district stories exist.

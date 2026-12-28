@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { Newspaper } from 'lucide-react-native';
 import {
   NEWS_CATEGORIES,
@@ -49,6 +49,7 @@ export function NewsScreen(): React.JSX.Element {
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
   const [followedOnly, setFollowedOnly] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [activeYouTubeItem, setActiveYouTubeItem] = useState<{
     videoId: string;
     title: string;
@@ -84,14 +85,14 @@ export function NewsScreen(): React.JSX.Element {
     ancestors,
   });
 
-  const refetchNews = newsQuery.refetch;
-  useFocusEffect(
-    useCallback(() => {
-      if (!isOffline) {
-        void refetchNews();
-      }
-    }, [isOffline, refetchNews])
-  );
+  const handleManualRefresh = useCallback(async () => {
+    setManualRefreshing(true);
+    try {
+      await newsQuery.refetch();
+    } finally {
+      setManualRefreshing(false);
+    }
+  }, [newsQuery]);
 
   const articles = useMemo(() => {
     const seen = new Set<string>();
@@ -265,9 +266,9 @@ export function NewsScreen(): React.JSX.Element {
           contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
           refreshControl={
             <RefreshControl
-              refreshing={newsQuery.isRefetching && !newsQuery.isFetchingNextPage}
+              refreshing={manualRefreshing}
               onRefresh={() => {
-                void newsQuery.refetch();
+                void handleManualRefresh();
               }}
               tintColor={colors.primary}
             />
