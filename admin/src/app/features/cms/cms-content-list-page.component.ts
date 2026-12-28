@@ -256,12 +256,13 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         padding: 0;
         overflow: hidden;
         border-radius: 12px;
+        border: 1px solid #dbe4de;
       }
       .tab-content {
-        padding: 12px 14px 14px;
+        padding: 14px 16px 16px;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
       }
       .table-toolbar {
         display: flex;
@@ -276,6 +277,54 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         width: 100%;
         min-height: 420px;
         display: block;
+        border: 1px solid #dbe4de;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      :host ::ng-deep .tabs-card .mat-mdc-tab-header {
+        background: #f8fbf9;
+        border-bottom: 1px solid #dbe4de;
+      }
+      :host ::ng-deep .tabs-card .mdc-tab__text-label {
+        font-weight: 600;
+        font-size: 13.5px;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-header {
+        background: #f1f7f3;
+        border-bottom: 2px solid #cfe0d5;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-header-cell {
+        border-right: 1px solid #e2ece6;
+        padding-left: 12px;
+        padding-right: 12px;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-header-cell-text {
+        color: #14532d;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-floating-filter {
+        background: #f8fbf9;
+        border-right: 1px solid #e2ece6;
+        padding-left: 10px;
+        padding-right: 10px;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-header-row-floating-filter {
+        border-bottom: 1px solid #dbe4de;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-row-even {
+        background: #ffffff;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-row-odd {
+        background: #fbfdfb;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-row:hover {
+        background: #f0fdf4 !important;
+      }
+      :host ::ng-deep .cms-ag-grid .ag-cell {
+        display: flex;
+        align-items: center;
       }
     `,
   ],
@@ -338,26 +387,28 @@ export class CmsContentListPageComponent implements OnInit {
     },
     {
       headerName: 'Type',
-      width: 155,
+      width: 205,
+      minWidth: 185,
       valueGetter: (p) => String(p.data?.['contentType'] ?? ''),
       cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
     },
     {
       headerName: 'State',
-      width: 155,
+      width: 170,
+      minWidth: 150,
       valueGetter: (p) => String(p.data?.['workflowState'] ?? ''),
       cellRenderer: (p: { value?: string }) =>
         createGridPill(p.value ?? '', p.value === 'published' ? 'ok' : 'warn'),
     },
     {
       headerName: 'Ver',
-      width: 80,
+      width: 85,
       valueGetter: (p) => `v${p.data?.['currentVersion'] ?? 1}`,
     },
     {
       headerName: 'Localities',
-      width: 240,
-      minWidth: 180,
+      width: 250,
+      minWidth: 190,
       valueGetter: (p) => {
         const locs = p.data?.['localityIds'];
         if (Array.isArray(locs) && locs.length > 0) return locs.join(', ');
@@ -367,8 +418,8 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 390,
-      minWidth: 360,
+      width: 440,
+      minWidth: 410,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -423,18 +474,20 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Business / Place',
       field: 'name',
-      width: 300,
-      minWidth: 230,
+      width: 340,
+      minWidth: 260,
     },
     {
       headerName: 'Category',
       field: 'category',
-      width: 170,
+      width: 215,
+      minWidth: 190,
       cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
     },
     {
       headerName: 'Locality',
-      width: 210,
+      width: 220,
+      minWidth: 180,
       valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '',
     },
     {
@@ -445,27 +498,27 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Faves',
       field: 'recommendationCount',
-      width: 100,
+      width: 105,
     },
     {
       headerName: 'Verified',
       field: 'isVerified',
-      width: 120,
+      width: 140,
       cellRenderer: (p: { value?: boolean }) =>
         createGridPill(p.value ? 'Verified' : 'Unverified', p.value ? 'ok' : 'neutral'),
     },
     {
       headerName: 'Status',
       field: 'status',
-      width: 125,
+      width: 140,
       cellRenderer: (p: { value?: string }) =>
         createGridPill(p.value ?? '', p.value === 'active' ? 'ok' : p.value === 'suspended' ? 'err' : 'warn'),
     },
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 320,
-      minWidth: 290,
+      width: 370,
+      minWidth: 340,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -499,29 +552,31 @@ export class CmsContentListPageComponent implements OnInit {
   readonly eventColDefs: ColDef<Record<string, unknown>>[] = [
     {
       headerName: 'Event / Festival',
-      width: 320,
-      minWidth: 240,
+      width: 360,
+      minWidth: 260,
       valueGetter: (p) => String(p.data?.['name'] ?? p.data?.['title'] ?? ''),
     },
     {
       headerName: 'Category',
-      width: 165,
+      width: 210,
+      minWidth: 185,
       valueGetter: (p) => String(p.data?.['category'] ?? ''),
       cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
     },
     {
       headerName: 'Recurrence',
-      width: 155,
+      width: 175,
       valueGetter: (p) => String(p.data?.['recurrencePattern'] ?? ''),
     },
     {
       headerName: 'Month',
-      width: 95,
+      width: 105,
       valueGetter: (p) => Number(p.data?.['typicalMonth'] ?? 0) || '—',
     },
     {
       headerName: 'Localities',
-      width: 260,
+      width: 280,
+      minWidth: 200,
       valueGetter: (p) => {
         const locs = p.data?.['localityIds'];
         return Array.isArray(locs) ? locs.join(', ') : '';
@@ -530,8 +585,8 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 180,
-      minWidth: 160,
+      width: 200,
+      minWidth: 180,
       sortable: false,
       filter: false,
       floatingFilter: false,
