@@ -24,6 +24,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingSkeleton,
+  MarketplaceListingPlaceholder,
   StatusPill,
   useTheme,
 } from '../../../design-system';
@@ -256,7 +257,11 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
         {activePhoto ? (
           <CachedImage uri={activePhoto} recyclingKey={listing.id} style={styles.heroImg} />
         ) : (
-          <Text style={[typography.body, { color: colors.textSecondary }]}>No photos attached</Text>
+          <MarketplaceListingPlaceholder
+            category={listing.category}
+            isFree={listing.isFree}
+            size="hero"
+          />
         )}
       </View>
 

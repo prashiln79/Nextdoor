@@ -41,6 +41,35 @@ import {
 
 type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
 
+const MARKETPLACE_PLACEHOLDER_MAP: Record<
+  string,
+  { bg: string; fg: string; label: string; icon: string }
+> = {
+  furniture: { bg: '#FEF3C7', fg: '#B45309', label: 'Furniture', icon: 'chair' },
+  electronics: { bg: '#DBEAFE', fg: '#1D4ED8', label: 'Electronics', icon: 'laptop' },
+  vehicles: { bg: '#E0E7FF', fg: '#4338CA', label: 'Vehicles', icon: 'directions_car' },
+  home_appliances: { bg: '#E0F2FE', fg: '#0369A1', label: 'Appliances', icon: 'local_laundry_service' },
+  household: { bg: '#FFE4E6', fg: '#BE123C', label: 'Household', icon: 'home' },
+  gardening: { bg: '#DCFCE7', fg: '#15803D', label: 'Gardening', icon: 'yard' },
+  sports_equipment: { bg: '#FFEDD5', fg: '#C2410C', label: 'Sports', icon: 'fitness_center' },
+  free_items: { bg: '#D1FAE5', fg: '#047857', label: 'Free Item', icon: 'card_giftcard' },
+};
+
+function getMarketplacePlaceholderMeta(
+  category: string,
+  isFree?: boolean
+): { bg: string; fg: string; label: string; icon: string } {
+  if (isFree) return MARKETPLACE_PLACEHOLDER_MAP['free_items']!;
+  return (
+    MARKETPLACE_PLACEHOLDER_MAP[category] ?? {
+      bg: '#F1F5F9',
+      fg: '#475569',
+      label: String(category || 'Listing').replace(/_/g, ' '),
+      icon: 'shopping_bag',
+    }
+  );
+}
+
 @Component({
   selector: 'app-web-marketplace',
   standalone: true,
@@ -357,8 +386,12 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
                   @if (item.media && item.media.length > 0 && item.media[0].url) {
                     <img [src]="item.media[0].url" [alt]="item.title" loading="lazy" class="prod-img" />
                   } @else {
-                    <div class="prod-placeholder">
-                      <mat-icon>shopping_bag</mat-icon>
+                    @let ph = getPlaceholderMeta(item.category, item.isFree);
+                    <div class="prod-placeholder" [style.background]="ph.bg" [style.color]="ph.fg">
+                      <span class="ph-bubble">
+                        <mat-icon>{{ ph.icon }}</mat-icon>
+                      </span>
+                      <span class="ph-label">{{ ph.label }}</span>
                     </div>
                   }
 
@@ -436,6 +469,29 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
   `,
   styles: [
     `
+      .prod-placeholder {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+      }
+      .ph-bubble-hero {
+        width: 84px;
+        height: 84px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .ph-label-hero {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
       .mk-wrap { display: flex; flex-direction: column; gap: 12px; }
       .mk-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--gc-border); padding-bottom: 8px; }
       .mk-tabs { display: flex; gap: 18px; flex-wrap: wrap; }
@@ -459,7 +515,29 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
       .img-box { position: relative; aspect-ratio: 1 / 1; border-radius: 14px; overflow: hidden; background: #f3f5f4; display: block; border: 1px solid #eef0ee; }
       .prod-img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
       .img-box:hover .prod-img { transform: scale(1.03); }
-      .prod-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #9ca3af; }
+      .prod-placeholder {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .ph-bubble {
+        width: 52px;
+        height: 52px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .ph-label {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
       .new-badge { position: absolute; left: 8px; bottom: 8px; background: #1f2937; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .discount-badge { position: absolute; left: 8px; bottom: 8px; background: #b45309; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .free-badge { position: absolute; left: 8px; top: 8px; background: #16834a; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
@@ -781,6 +859,10 @@ export class WebMarketplaceComponent implements OnInit {
     return km === 0 ? 'Nearby' : `${km} km`;
   }
 
+  getPlaceholderMeta(category: string, isFree?: boolean) {
+    return getMarketplacePlaceholderMeta(category, isFree);
+  }
+
   formatLabel(val: string): string {
     return val.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
@@ -811,8 +893,12 @@ export class WebMarketplaceComponent implements OnInit {
               @if (activePhoto()) {
                 <img [src]="activePhoto()" [alt]="listing()!.title" class="w-full h-full object-cover" />
               } @else {
-                <div class="w-full h-full flex items-center justify-center text-gray-400">
-                  <mat-icon style="font-size: 48px; width: 48px; height: 48px;">shopping_bag</mat-icon>
+                @let ph = getPlaceholderMeta(listing()!.category, listing()!.isFree);
+                <div class="prod-placeholder prod-placeholder-hero" [style.background]="ph.bg" [style.color]="ph.fg">
+                  <span class="ph-bubble ph-bubble-hero">
+                    <mat-icon style="font-size: 46px; width: 46px; height: 46px;">{{ ph.icon }}</mat-icon>
+                  </span>
+                  <span class="ph-label ph-label-hero">{{ ph.label }}</span>
                 </div>
               }
             </div>
@@ -982,6 +1068,29 @@ export class WebMarketplaceComponent implements OnInit {
   `,
   styles: [
     `
+      .prod-placeholder {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+      }
+      .ph-bubble-hero {
+        width: 84px;
+        height: 84px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .ph-label-hero {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
       .gc-pill-primary { background: var(--gc-primary); color: #fff; border: none; border-radius: 999px; padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer; }
       .gc-pill-outline { background: #fff; color: #111827; border: 1px solid var(--gc-border); border-radius: 999px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
     `,
@@ -1157,6 +1266,10 @@ export class WebListingDetailComponent implements OnInit {
 
   formatDate(ts: number): string {
     return formatIndianDateTime(ts);
+  }
+
+  getPlaceholderMeta(category: string, isFree?: boolean) {
+    return getMarketplacePlaceholderMeta(category, isFree);
   }
 
   formatLabel(val: string): string {

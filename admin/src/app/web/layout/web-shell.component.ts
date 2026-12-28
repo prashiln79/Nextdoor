@@ -10,6 +10,7 @@ import { Store } from '@ngrx/store';
 import { GlobalComposerDialogComponent } from '../components/global-composer-dialog.component';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
+import { WebCommunityService } from '../services/web-community.service';
 import { WebDataService } from '../services/web-data.service';
 import { WebCacheActions } from '../store/web-cache.actions';
 import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
@@ -80,14 +81,17 @@ import { selectMessagesWidgetOpen } from '../store/web-cache.selectors';
             }
           </a>
 
-          <button
-            type="button"
+          <a
+            routerLink="/messages"
             class="hdr-icon-btn"
-            (click)="toggleMessagesWidget()"
-            aria-label="Messages"
+            aria-label="Messages Center"
+            title="Messages Center"
           >
             <mat-icon>chat_bubble_outline</mat-icon>
-          </button>
+            @if (unreadMessagesCount() > 0) {
+              <span class="unread-dot">{{ unreadMessagesCount() > 9 ? '9+' : unreadMessagesCount() }}</span>
+            }
+          </a>
 
           <button
             type="button"
@@ -356,16 +360,18 @@ export class WebShellComponent implements OnInit {
   readonly auth = inject(WebAuthService);
   readonly appSettings = inject(WebAppSettingsService);
   readonly data = inject(WebDataService);
+  private readonly community = inject(WebCommunityService);
   private readonly store = inject(Store);
   private readonly dialog = inject(MatDialog);
   private readonly snack = inject(MatSnackBar);
   private readonly router = inject(Router);
 
-  readonly localityChoices = this.data.allLocalities.filter(
-    (l) => l.level === 'taluka' || l.level === 'city_village'
-  );
+  readonly localityChoices = this.data.allLocalities
+    .filter((l) => l.level === 'taluka' || l.level === 'city_village')
+    .sort((a, b) => a.name.localeCompare(b.name));
   readonly drawerOpen = signal(false);
   readonly unreadCount = signal(0);
+  readonly unreadMessagesCount = signal(0);
   readonly messagesOpen = this.store.selectSignal(selectMessagesWidgetOpen);
   globalQuery = '';
 
@@ -373,8 +379,13 @@ export class WebShellComponent implements OnInit {
     this.appSettings.startSync();
     const uid = this.auth.user()?.uid;
     if (uid && !this.auth.isGuest()) {
-      const notifs = await this.data.fetchNotifications(uid).catch(() => []);
+      const [notifs, inquiries] = await Promise.all([
+        this.data.fetchNotifications(uid).catch(() => []),
+        this.community.fetchMarketplaceInquiriesForUser().catch(() => []),
+      ]);
       this.unreadCount.set(notifs.filter((n) => !n['readAt']).length);
+      const openChats = inquiries.filter((inq) => inq.status === 'open').length;
+      this.unreadMessagesCount.set(openChats);
     }
   }
 
