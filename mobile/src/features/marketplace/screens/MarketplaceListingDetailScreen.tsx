@@ -150,8 +150,18 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
 
   const handleToggleSave = async () => {
     if (!guardAction('bookmark', 'MarketplaceListingDetail') || !profile?.id) return;
-    await toggleSavedListingMobile(profile.id, listing.id, isSaved);
-    void queryClient.invalidateQueries({ queryKey: ['savedListings', profile.id] });
+    const uid = profile.id;
+    const wasSaved = isSaved;
+    const prev = queryClient.getQueryData<string[]>(['savedListings', uid]) ?? [];
+    const next = wasSaved
+      ? prev.filter((id) => id !== listing.id)
+      : Array.from(new Set([...prev, listing.id]));
+    queryClient.setQueryData<string[]>(['savedListings', uid], next);
+    try {
+      await toggleSavedListingMobile(uid, listing.id, wasSaved);
+    } catch {
+      queryClient.setQueryData<string[]>(['savedListings', uid], prev);
+    }
   };
 
   const handleSendInquiry = async () => {

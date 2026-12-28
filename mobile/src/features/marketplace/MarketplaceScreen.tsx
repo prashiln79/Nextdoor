@@ -542,9 +542,16 @@ export function MarketplaceScreen({
                               saved={savedIdsSet.has(item.id)}
                               onToggleSave={() => {
                                 if (!guardAction('bookmark', 'Marketplace') || !profile?.id) return;
-                                void toggleSavedListingMobile(profile.id, item.id, savedIdsSet.has(item.id)).then(
-                                  () => queryClient.invalidateQueries({ queryKey: ['savedListings', profile.id] })
-                                );
+                                const uid = profile.id;
+                                const wasSaved = savedIdsSet.has(item.id);
+                                const prev = queryClient.getQueryData<string[]>(['savedListings', uid]) ?? [];
+                                const next = wasSaved
+                                  ? prev.filter((id) => id !== item.id)
+                                  : Array.from(new Set([...prev, item.id]));
+                                queryClient.setQueryData<string[]>(['savedListings', uid], next);
+                                void toggleSavedListingMobile(uid, item.id, wasSaved).catch(() => {
+                                  queryClient.setQueryData<string[]>(['savedListings', uid], prev);
+                                });
                               }}
                               onPress={() => navigation.navigate('MarketplaceListingDetail', { listingId: item.id })}
                             />
