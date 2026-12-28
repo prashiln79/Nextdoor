@@ -155,6 +155,10 @@ export function createNewsHeadlineCell(art: {
   title: string;
   description?: string | null;
   thumbnailUrl?: string | null;
+  publisherName?: string | null;
+  sourceBadgeLabel?: string | null;
+  sourceBadgeTone?: AdminPillTone;
+  onToggleExpand?: () => void;
 }): HTMLDivElement {
   const wrap = document.createElement('div');
   wrap.style.display = 'flex';
@@ -184,27 +188,86 @@ export function createNewsHeadlineCell(art: {
 
   const title = document.createElement('strong');
   title.textContent = art.title;
-  title.style.display = '-webkit-box';
-  title.style.webkitBoxOrient = 'vertical';
-  title.style.webkitLineClamp = '3';
-  title.style.overflow = 'hidden';
+  title.style.display = 'block';
   title.style.whiteSpace = 'normal';
-  title.style.fontSize = '17px';
+  title.style.wordBreak = 'break-word';
+  title.style.fontSize = '16px';
   title.style.lineHeight = '1.38';
   title.style.color = '#0f172a';
 
-  const excerpt = document.createElement('span');
-  excerpt.textContent = art.description || '';
-  excerpt.style.display = '-webkit-box';
-  excerpt.style.webkitBoxOrient = 'vertical';
-  excerpt.style.webkitLineClamp = '2';
-  excerpt.style.overflow = 'hidden';
-  excerpt.style.whiteSpace = 'normal';
-  excerpt.style.fontSize = '14px';
-  excerpt.style.lineHeight = '1.38';
-  excerpt.style.color = '#64748b';
+  textCol.append(title);
+  if (art.description) {
+    const descText = art.description.trim();
+    const isLong = descText.length > 140;
+    const excerpt = document.createElement('span');
+    excerpt.textContent = descText;
+    excerpt.style.whiteSpace = 'normal';
+    excerpt.style.wordBreak = 'break-word';
+    excerpt.style.fontSize = '13.5px';
+    excerpt.style.lineHeight = '1.4';
+    excerpt.style.color = '#64748b';
 
-  textCol.append(title, excerpt);
+    if (isLong) {
+      excerpt.style.display = '-webkit-box';
+      excerpt.style.webkitBoxOrient = 'vertical';
+      excerpt.style.webkitLineClamp = '2';
+      excerpt.style.overflow = 'hidden';
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.textContent = 'Show more';
+      toggleBtn.style.alignSelf = 'flex-start';
+      toggleBtn.style.border = 'none';
+      toggleBtn.style.background = 'transparent';
+      toggleBtn.style.padding = '0';
+      toggleBtn.style.marginTop = '-2px';
+      toggleBtn.style.fontSize = '12px';
+      toggleBtn.style.fontWeight = '600';
+      toggleBtn.style.color = '#15803d';
+      toggleBtn.style.cursor = 'pointer';
+
+      let expanded = false;
+      toggleBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        expanded = !expanded;
+        if (expanded) {
+          excerpt.style.display = 'block';
+          excerpt.style.webkitLineClamp = 'unset';
+          excerpt.style.overflow = 'visible';
+          toggleBtn.textContent = 'Show less';
+        } else {
+          excerpt.style.display = '-webkit-box';
+          excerpt.style.webkitBoxOrient = 'vertical';
+          excerpt.style.webkitLineClamp = '2';
+          excerpt.style.overflow = 'hidden';
+          toggleBtn.textContent = 'Show more';
+        }
+        art.onToggleExpand?.();
+      });
+
+      textCol.append(excerpt, toggleBtn);
+    } else {
+      excerpt.style.display = 'block';
+      textCol.append(excerpt);
+    }
+  }
+  if (art.publisherName) {
+    const pubRow = document.createElement('div');
+    pubRow.style.display = 'inline-flex';
+    pubRow.style.alignItems = 'center';
+    pubRow.style.gap = '6px';
+    pubRow.style.marginTop = '2px';
+    const pub = document.createElement('span');
+    pub.textContent = art.publisherName;
+    pub.style.fontSize = '12.5px';
+    pub.style.fontWeight = '600';
+    pub.style.color = '#334155';
+    pubRow.appendChild(pub);
+    if (art.sourceBadgeLabel) {
+      pubRow.appendChild(createGridPill(art.sourceBadgeLabel, art.sourceBadgeTone ?? 'neutral'));
+    }
+    textCol.appendChild(pubRow);
+  }
   wrap.appendChild(textCol);
   return wrap;
 }

@@ -654,10 +654,19 @@ import { CitizenReportsComponent } from '../reports/citizen-reports.component';
               mat-flat-button
               color="primary"
               type="button"
-              [disabled]="savingAlertEdit || !editAlertForm.title.trim() || !editAlertForm.body.trim()"
+              [disabled]="savingAlertEdit || deletingAlertId === alert.id || !editAlertForm.title.trim() || !editAlertForm.body.trim()"
               (click)="saveEditedAlert()"
             >
               {{ savingAlertEdit ? 'Saving…' : 'Save Changes' }}
+            </button>
+            <button
+              mat-stroked-button
+              color="warn"
+              type="button"
+              [disabled]="savingAlertEdit || deletingAlertId === alert.id"
+              (click)="deleteAlert(alert)"
+            >
+              {{ deletingAlertId === alert.id ? 'Deleting…' : 'Delete Alert' }}
             </button>
             <button mat-stroked-button type="button" (click)="editingAlert = null">Cancel</button>
           </div>
@@ -1358,8 +1367,8 @@ export class ModerationAlertsComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 245,
-      minWidth: 220,
+      width: 320,
+      minWidth: 280,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -1376,6 +1385,12 @@ export class ModerationAlertsComponent implements OnInit {
           if (alert.active) {
             actions.push({ label: 'Deactivate', tone: 'warn', onClick: () => void this.deactivate(alert) });
           }
+          actions.push({
+            label: this.deletingAlertId === alert.id ? 'Deleting…' : 'Delete',
+            tone: 'warn',
+            disabled: this.deletingAlertId === alert.id,
+            onClick: () => void this.deleteAlert(alert),
+          });
           return actions;
         },
       },
@@ -1972,10 +1987,38 @@ export class ModerationAlertsComponent implements OnInit {
     await this.load();
   }
 
+  deletingAlertId: string | null = null;
+
   async deactivate(alert: LocalityAlert): Promise<void> {
     await this.adminData.deactivateLocalityAlert(alert);
     this.snack.open('Alert deactivated.', 'OK', { duration: 2500 });
     await this.load();
+  }
+
+  async deleteAlert(alert: LocalityAlert): Promise<void> {
+    if (this.deletingAlertId) return;
+    if (!window.confirm(`Permanently delete alert "${alert.title}"? This cannot be undone.`)) {
+      return;
+    }
+    this.deletingAlertId = alert.id;
+    this.cdr.detectChanges();
+    try {
+      await this.adminData.deleteLocalityAlert(alert);
+      this.alerts = this.alerts.filter((a) => a.id !== alert.id);
+      if (this.editingAlert?.id === alert.id) {
+        this.editingAlert = null;
+      }
+      this.snack.open('Alert deleted.', 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not delete alert.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.deletingAlertId = null;
+      this.cdr.detectChanges();
+    }
   }
 
   async deactivateAllExpired(): Promise<void> {
