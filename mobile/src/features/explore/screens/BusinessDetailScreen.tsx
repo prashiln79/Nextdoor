@@ -493,22 +493,34 @@ export function BusinessDetailScreen(): React.JSX.Element {
           </View>
 
           <View style={styles.badgeRow}>
-            <View style={[styles.faveRow, { backgroundColor: colors.primaryLight }]}>
+            <Pressable
+              accessibilityRole={canRecommend ? 'button' : 'text'}
+              accessibilityLabel={`${business.recommendationCount} Neighbour Faves. Tap to recommend or rate`}
+              disabled={!canRecommend}
+              onPress={openRecDrawer}
+              style={[styles.faveRow, { backgroundColor: colors.primaryLight }]}
+            >
               <Heart size={16} color={colors.primary} fill={colors.primary} />
               <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
                 {business.recommendationCount} Neighbour Faves
               </Text>
-            </View>
+            </Pressable>
             {(() => {
               const rText = formatBusinessRatingText(business);
               if (!rText) return null;
               return (
-                <View style={[styles.faveRow, { backgroundColor: '#FEF3C7' }]}>
+                <Pressable
+                  accessibilityRole={canRecommend ? 'button' : 'text'}
+                  accessibilityLabel={`Rating ${rText}. Tap to update your rating`}
+                  disabled={!canRecommend}
+                  onPress={openRecDrawer}
+                  style={[styles.faveRow, { backgroundColor: '#FEF3C7' }]}
+                >
                   <Star size={15} color="#D97706" fill="#D97706" />
                   <Text style={[typography.label, { color: '#92400E', fontWeight: '700' }]}>
                     {rText}
                   </Text>
-                </View>
+                </Pressable>
               );
             })()}
           </View>

@@ -34,6 +34,17 @@ export const GOA_LOCALITY_COORDS: Record<string, [number, number]> = {
 };
 
 const localityById = new Map(GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc]));
+const canonicalLocalityIdByAnyId = new Map<string, string>();
+for (const node of GOA_LOCALITIES_SEED) {
+  canonicalLocalityIdByAnyId.set(node.id, node.id);
+  for (const legacyId of node.legacyIds ?? []) {
+    canonicalLocalityIdByAnyId.set(legacyId, node.id);
+  }
+}
+
+function canonicalizeLocalityId(id: string): string {
+  return canonicalLocalityIdByAnyId.get(id) ?? id;
+}
 
 function resolveLocalityCoords(localityId: string): [number, number] | null {
   if (GOA_LOCALITY_COORDS[localityId]) return GOA_LOCALITY_COORDS[localityId];
@@ -468,23 +479,26 @@ export function matchesLocalityScope(
   item: Pick<BusinessProfile, 'localityId' | 'localityAncestors'>,
   activeLocalityId: string
 ): boolean {
-  if (!activeLocalityId || activeLocalityId === 'loc_in_ga') return true;
-  if (item.localityId === activeLocalityId) return true;
-  if ((item.localityAncestors ?? []).includes(activeLocalityId)) return true;
-  const activeNode = localityById.get(activeLocalityId);
+  const canonicalActiveId = canonicalizeLocalityId(activeLocalityId);
+  if (!canonicalActiveId || canonicalActiveId === 'loc_in_ga') return true;
+  const canonicalItemId = canonicalizeLocalityId(item.localityId);
+  const canonicalAncestors = (item.localityAncestors ?? []).map(canonicalizeLocalityId);
+  if (canonicalItemId === canonicalActiveId) return true;
+  if (canonicalAncestors.includes(canonicalActiveId)) return true;
+  const activeNode = localityById.get(canonicalActiveId);
   if (!activeNode) return false;
   // Match parent taluka (or exact active district/taluka) without pulling unrelated district-wide records into a town view
   if (activeNode.level === 'city_village' || activeNode.level === 'ward') {
-    const itemNode = localityById.get(item.localityId);
+    const itemNode = localityById.get(canonicalItemId);
     if (itemNode && itemNode.level === 'taluka') {
-      return activeNode.ancestors.includes(item.localityId);
+      return activeNode.ancestors.includes(canonicalItemId);
     }
     if (itemNode && activeNode.level === 'ward' && itemNode.level === 'city_village') {
-      return activeNode.ancestors.includes(item.localityId);
+      return activeNode.ancestors.includes(canonicalItemId);
     }
     return false;
   }
-  return activeNode.ancestors.includes(item.localityId);
+  return activeNode.ancestors.includes(canonicalItemId);
 }
 
 export function buildBusinessDiscoverySections(
