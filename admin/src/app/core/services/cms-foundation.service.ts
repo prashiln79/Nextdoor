@@ -1251,6 +1251,124 @@ export class CmsFoundationService {
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
+  async updateBusinessDetails(
+    businessId: string,
+    patch: {
+      name: string;
+      category: string;
+      description: string;
+      address: string | null;
+      serviceAreaText: string;
+      openingHours: string | null;
+      contactPhone: string | null;
+      websiteUrl: string | null;
+      status: 'pending' | 'active' | 'suspended';
+      isVerified: boolean;
+    }
+  ): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    await updateDoc(adminDoc(this.fb.db, 'businesses', businessId), {
+      name: patch.name.trim().slice(0, 140),
+      category: patch.category,
+      description: patch.description.trim().slice(0, 2000),
+      address: patch.address?.trim() ? patch.address.trim().slice(0, 300) : null,
+      serviceAreaText: patch.serviceAreaText.trim().slice(0, 120),
+      openingHours: patch.openingHours?.trim() ? patch.openingHours.trim().slice(0, 200) : null,
+      contactPhone: patch.contactPhone?.trim() ? patch.contactPhone.trim().slice(0, 40) : null,
+      websiteUrl: patch.websiteUrl?.trim() ? patch.websiteUrl.trim().slice(0, 400) : null,
+      status: patch.status,
+      isVerified: patch.isVerified,
+      verificationStatus: patch.isVerified ? 'verified' : 'unverified',
+      verifiedBy: patch.isVerified ? staff.uid : null,
+      verifiedAt: patch.isVerified ? now : null,
+      updatedAt: now,
+    });
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_local_fav_updated',
+      targetCollection: 'businesses',
+      targetId: businessId,
+      summary: `${patch.name.trim()} (${patch.category})`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async updateCmsEventDetails(
+    eventId: string,
+    patch: {
+      name: string;
+      category: string;
+      description: string;
+      recurrencePattern: string;
+      typicalMonth: number | null;
+    }
+  ): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    await updateDoc(adminDoc(this.fb.db, 'cmsEvents', eventId), {
+      name: patch.name.trim().slice(0, 160),
+      title: patch.name.trim().slice(0, 160),
+      category: patch.category.trim(),
+      description: patch.description.trim().slice(0, 2500),
+      recurrencePattern: patch.recurrencePattern.trim(),
+      typicalMonth: patch.typicalMonth,
+      updatedAt: now,
+    });
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_event_updated',
+      targetCollection: 'cmsEvents',
+      targetId: eventId,
+      summary: patch.name.trim(),
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async updateSeededMarketplaceDetails(
+    listingId: string,
+    patch: {
+      title: string;
+      category: string;
+      description: string;
+      priceInr: number;
+      isFree: boolean;
+      status: 'active' | 'reserved' | 'sold' | 'removed';
+    }
+  ): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const now = Date.now();
+    await updateDoc(adminDoc(this.fb.db, 'marketplaceListings', listingId), {
+      title: patch.title.trim().slice(0, 140),
+      category: patch.category,
+      description: patch.description.trim().slice(0, 2000),
+      priceInr: patch.isFree ? 0 : Math.max(0, Math.round(patch.priceInr)),
+      isFree: patch.isFree,
+      status: patch.status,
+      updatedAt: now,
+    });
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_marketplace_updated',
+      targetCollection: 'marketplaceListings',
+      targetId: listingId,
+      summary: `${patch.title.trim()} (${patch.category})`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
   async fetchMarketplaceEnabledFlag(): Promise<boolean> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
     const snap = await getDoc(adminDoc(this.fb.db, 'appSettings', 'global')).catch(() => null);

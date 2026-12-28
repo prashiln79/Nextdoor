@@ -1357,6 +1357,11 @@ const BUSINESS_BRAND_PALETTES: Record<
     materialIcon: 'museum',
     categoryLabel: 'Museums & Culture',
   },
+  public_services: {
+    ...BUSINESS_GREEN_SURFACE,
+    materialIcon: 'local_police',
+    categoryLabel: 'Public Services',
+  },
 };
 
 export function getBusinessCategoryLabel(category: BusinessCategory | string): string {
@@ -1397,6 +1402,7 @@ const BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY: Readonly<Record<string, string>> =
   parks_zoos: 'placeholders/fave-parks-zoos.jpg',
   heritage_landmarks: 'placeholders/fave-heritage.jpg',
   museums_culture: 'placeholders/fave-museums.jpg',
+  public_services: 'placeholders/fave-public-services.jpg',
 };
 
 export function resolveBusinessPlaceholderAssetPath(

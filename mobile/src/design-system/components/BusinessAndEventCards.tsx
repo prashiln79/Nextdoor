@@ -18,6 +18,7 @@ import {
   MapPin,
   Music2,
   Palette,
+  ShieldCheck,
   Sparkles,
   Star,
   Store,
@@ -73,6 +74,7 @@ const BUSINESS_CATEGORY_ICONS: Record<BusinessCategory, LucideIcon> = {
   parks_zoos: Trees,
   heritage_landmarks: Landmark,
   museums_culture: Palette,
+  public_services: ShieldCheck,
 };
 import { useTheme } from '../ThemeContext';
 import { AppButton } from './AppButton';
