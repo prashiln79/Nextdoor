@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
@@ -8,7 +8,9 @@ import { MatListModule } from '@angular/material/list';
 import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { signOut } from 'firebase/auth';
+import { Subscription, filter } from 'rxjs';
 import { CMS_ROLE_LABELS } from '../../shared';
+import { AdminDataService } from '../../core/firebase/admin-data.service';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 
 @Component({
@@ -62,6 +64,16 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           <a mat-list-item routerLink="news/queue" routerLinkActive="active-link">
             <mat-icon matListItemIcon>fact_check</mat-icon>
             <span matListItemTitle>Editorial Queue</span>
+            @if (urgentCounts.newsQueuePending > 0) {
+              <span matListItemMeta>
+                <span
+                  class="nav-badge nav-badge--warn"
+                  [title]="urgentCounts.newsQueuePending + ' article(s) awaiting review or draft'"
+                >
+                  {{ formatBadge(urgentCounts.newsQueuePending) }}
+                </span>
+              </span>
+            }
           </a>
           <a mat-list-item routerLink="news/publishers" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified</mat-icon>
@@ -84,10 +96,30 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
             <mat-icon matListItemIcon>gavel</mat-icon>
             <span matListItemTitle>Moderation, Reports &amp; Alerts</span>
+            @if (urgentCounts.moderationTotal > 0) {
+              <span matListItemMeta>
+                <span
+                  class="nav-badge nav-badge--urgent"
+                  [title]="urgentCounts.contentReportsPending + ' content report(s), ' + urgentCounts.citizenReportsOpen + ' open citizen report(s)'"
+                >
+                  {{ formatBadge(urgentCounts.moderationTotal) }}
+                </span>
+              </span>
+            }
           </a>
           <a mat-list-item routerLink="users" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified_user</mat-icon>
             <span matListItemTitle>Users & Verifications</span>
+            @if (urgentCounts.verificationsTotal > 0) {
+              <span matListItemMeta>
+                <span
+                  class="nav-badge nav-badge--warn"
+                  [title]="urgentCounts.verificationsTotal + ' pending verification(s) / claim(s)'"
+                >
+                  {{ formatBadge(urgentCounts.verificationsTotal) }}
+                </span>
+              </span>
+            }
           </a>
 
           <div class="nav-section-title">Locality &amp; System</div>
@@ -136,7 +168,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         background: var(--gc-bg);
       }
       .shell-sidenav {
-        width: 256px;
+        width: 280px;
         background: var(--gc-surface);
         border-right: 1px solid var(--gc-border);
       }
@@ -185,6 +217,32 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         border-radius: 10px;
         font-weight: 600;
       }
+      .nav-badge,
+      :host ::ng-deep .nav-list .nav-badge {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        min-width: 22px;
+        height: 20px;
+        padding: 0 6px;
+        border-radius: 999px;
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        line-height: 1 !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff;
+        box-sizing: border-box;
+        flex-shrink: 0;
+        align-self: center;
+      }
+      .nav-badge--urgent,
+      :host ::ng-deep .nav-list .nav-badge--urgent {
+        background: #dc2626 !important;
+      }
+      .nav-badge--warn,
+      :host ::ng-deep .nav-list .nav-badge--warn {
+        background: #d97706 !important;
+      }
       .topbar {
         background: var(--gc-surface);
         border-bottom: 1px solid var(--gc-border);
@@ -231,13 +289,23 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
     `,
   ],
 })
-export class DashboardShellComponent implements OnInit {
+export class DashboardShellComponent implements OnInit, OnDestroy {
   private readonly fb = inject(FirebaseService);
+  private readonly adminData = inject(AdminDataService);
   private readonly router = inject(Router);
   private readonly cdr = inject(ChangeDetectorRef);
+  private navSub: Subscription | null = null;
+  private lastBadgeRefreshAt = 0;
 
   staffEmail = '';
   staffRoleLabel = 'STAFF';
+  urgentCounts = {
+    moderationTotal: 0,
+    contentReportsPending: 0,
+    citizenReportsOpen: 0,
+    verificationsTotal: 0,
+    newsQueuePending: 0,
+  };
 
   async ngOnInit(): Promise<void> {
     const user = this.fb.auth.currentUser;
@@ -245,6 +313,33 @@ export class DashboardShellComponent implements OnInit {
     const cmsRole = await this.fb.getCurrentCmsRole(false);
     this.staffRoleLabel = cmsRole ? CMS_ROLE_LABELS[cmsRole].toUpperCase() : 'STAFF';
     this.cdr.detectChanges();
+
+    void this.refreshUrgentCounts(true);
+    this.navSub = this.router.events
+      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe(() => {
+        void this.refreshUrgentCounts(false);
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.navSub?.unsubscribe();
+  }
+
+  formatBadge(count: number): string {
+    return count > 99 ? '99+' : String(count);
+  }
+
+  private async refreshUrgentCounts(force: boolean): Promise<void> {
+    const now = Date.now();
+    if (!force && now - this.lastBadgeRefreshAt < 30_000) return;
+    this.lastBadgeRefreshAt = now;
+    try {
+      this.urgentCounts = await this.adminData.fetchUrgentAttentionCounts();
+      this.cdr.detectChanges();
+    } catch {
+      // Non-fatal: keep previous badge counts.
+    }
   }
 
   async logout(): Promise<void> {

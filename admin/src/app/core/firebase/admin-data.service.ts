@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
 import {
   deleteDoc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -9,6 +10,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { WebCacheActions } from '../../web/store/web-cache.actions';
@@ -72,7 +74,12 @@ export interface OverviewStats {
   openCitizenReportsCount: number;
   pendingContentReportsCount: number;
   pendingVerificationsCount: number;
+  pendingBusinessClaimsCount: number;
   activeAlertsCount: number;
+  expiredActiveAlertsCount: number;
+  queuedNewsCount: number;
+  draftNewsCount: number;
+  rejectedNewsCount: number;
   recentLogs: ModerationLog[];
 }
 
@@ -208,6 +215,15 @@ export class AdminDataService {
       }
     };
 
+    const safeCount = async (q: ReturnType<typeof query>): Promise<number> => {
+      try {
+        const snap = await getCountFromServer(q);
+        return snap.data().count ?? 0;
+      } catch {
+        return 0;
+      }
+    };
+
     const [
       usersSnap,
       locSnap,
@@ -218,6 +234,10 @@ export class AdminDataService {
       verificationsSnap,
       alertsSnap,
       logsSnap,
+      pendingBusinessClaimsCount,
+      queuedNewsCount,
+      draftNewsCount,
+      rejectedNewsCount,
     ] = await Promise.all([
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'users'), limit(100)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250)))),
@@ -232,6 +252,21 @@ export class AdminDataService {
           query(adminCollection(this.fb.db, 'moderationLogs'), orderBy('createdAt', 'desc'), limit(15))
         ).catch(() => getDocs(query(adminCollection(this.fb.db, 'moderationLogs'), limit(15))))
       ),
+      safeCount(
+        query(adminCollection(this.fb.db, 'businessClaims'), where('status', '==', 'pending'))
+      ),
+      safeCount(
+        query(adminCollection(this.fb.db, 'newsArticles'), where('publishingStatus', '==', 'queued'))
+      ),
+      safeCount(
+        query(
+          adminCollection(this.fb.db, 'newsArticles'),
+          where('publishingStatus', '==', 'imported_draft')
+        )
+      ),
+      safeCount(
+        query(adminCollection(this.fb.db, 'newsArticles'), where('publishingStatus', '==', 'rejected'))
+      ),
     ]);
 
     const posts = postsSnap.docs.map((d) => d.data() as Post);
@@ -240,6 +275,7 @@ export class AdminDataService {
     const contentReports = contentReportsSnap.docs.map((d) => d.data() as ContentReport);
     const verifications = verificationsSnap.docs.map((d) => d.data() as VerificationRequest);
     const alerts = alertsSnap.docs.map((d) => d.data() as LocalityAlert);
+    const now = Date.now();
     const recentLogs = logsSnap.docs
       .map((d) => d.data() as ModerationLog)
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -259,8 +295,77 @@ export class AdminDataService {
         (c) => c.status === 'pending' || c.status === 'reviewing'
       ).length,
       pendingVerificationsCount: verifications.filter((v) => v.status === 'pending').length,
-      activeAlertsCount: alerts.filter((a) => a.active).length,
+      pendingBusinessClaimsCount,
+      activeAlertsCount: alerts.filter((a) => a.active && !isExpiredTimestamp(a.expiresAt, now)).length,
+      expiredActiveAlertsCount: alerts.filter((a) => a.active && isExpiredTimestamp(a.expiresAt, now)).length,
+      queuedNewsCount,
+      draftNewsCount,
+      rejectedNewsCount,
       recentLogs,
+    };
+  }
+
+  /**
+   * Lightweight server-side counts for urgent sidebar badges (1 read per query).
+   */
+  async fetchUrgentAttentionCounts(): Promise<{
+    moderationTotal: number;
+    contentReportsPending: number;
+    citizenReportsOpen: number;
+    verificationsTotal: number;
+    newsQueuePending: number;
+  }> {
+    const safeCount = async (q: ReturnType<typeof query>): Promise<number> => {
+      try {
+        const snap = await getCountFromServer(q);
+        return snap.data().count ?? 0;
+      } catch {
+        return 0;
+      }
+    };
+
+    const [
+      contentReportsPending,
+      citizenReportsOpen,
+      verificationsPending,
+      businessClaimsPending,
+      newsQueuePending,
+    ] = await Promise.all([
+      safeCount(
+        query(
+          adminCollection(this.fb.db, 'contentReports'),
+          where('status', 'in', ['pending', 'reviewing'])
+        )
+      ),
+      safeCount(
+        query(
+          adminCollection(this.fb.db, 'citizenReports'),
+          where('status', 'in', ['submitted', 'under_review'])
+        )
+      ),
+      safeCount(
+        query(
+          adminCollection(this.fb.db, 'verificationRequests'),
+          where('status', '==', 'pending')
+        )
+      ),
+      safeCount(
+        query(adminCollection(this.fb.db, 'businessClaims'), where('status', '==', 'pending'))
+      ),
+      safeCount(
+        query(
+          adminCollection(this.fb.db, 'newsArticles'),
+          where('publishingStatus', 'in', ['queued', 'imported_draft'])
+        )
+      ),
+    ]);
+
+    return {
+      moderationTotal: contentReportsPending + citizenReportsOpen,
+      contentReportsPending,
+      citizenReportsOpen,
+      verificationsTotal: verificationsPending + businessClaimsPending,
+      newsQueuePending,
     };
   }
 
@@ -300,6 +405,16 @@ export class AdminDataService {
       'user',
       params.user.id,
       params.note || `Updated account (${params.user.displayName})`
+    );
+  }
+
+  async deleteUserProfile(user: UserPublic): Promise<void> {
+    await deleteDoc(adminDoc(this.fb.db, 'users', user.id));
+    await this.writeAuditLog(
+      'user_profile_deleted',
+      'user',
+      user.id,
+      `Deleted Firestore profile for ${user.displayName} (@${user.handle})`
     );
   }
 
@@ -1753,6 +1868,12 @@ export class AdminDataService {
     await updateDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog('locality_alert_deactivated', 'localityAlert', alert.id, alert.title);
+  }
+
+  async deleteLocalityAlert(alert: LocalityAlert): Promise<void> {
+    await deleteDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id));
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.writeAuditLog('locality_alert_deleted', 'localityAlert', alert.id, alert.title);
   }
 
   async updateLocalityAlert(input: {
