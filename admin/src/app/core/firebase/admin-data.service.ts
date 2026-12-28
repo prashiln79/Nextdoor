@@ -1628,6 +1628,78 @@ export class AdminDataService {
     );
   }
 
+  async updateReportedTargetContent(params: {
+    report: ContentReport;
+    businessPatch?: {
+      name: string;
+      description: string;
+      address?: string | null;
+      openingHours?: string | null;
+      contactPhone?: string | null;
+      websiteUrl?: string | null;
+    };
+    postBody?: string;
+    resolveReport?: boolean;
+    resolutionNote?: string;
+  }): Promise<void> {
+    const uid = this.fb.auth.currentUser?.uid ?? 'mod';
+    const now = Date.now();
+    const note = (params.resolutionNote ?? '').trim();
+
+    if (params.report.targetType === 'business' && params.businessPatch) {
+      const name = params.businessPatch.name.trim();
+      const description = params.businessPatch.description.trim();
+      if (name.length < 2 || description.length < 5) {
+        throw new Error('Business name (2+ chars) and description (5+ chars) are required.');
+      }
+      const patch: Record<string, unknown> = {
+        name: name.slice(0, 140),
+        description: description.slice(0, 2000),
+        address: params.businessPatch.address?.trim() ? params.businessPatch.address.trim().slice(0, 300) : null,
+        openingHours: params.businessPatch.openingHours?.trim()
+          ? params.businessPatch.openingHours.trim().slice(0, 200)
+          : null,
+        contactPhone: params.businessPatch.contactPhone?.trim()
+          ? params.businessPatch.contactPhone.trim().slice(0, 40)
+          : null,
+        websiteUrl: params.businessPatch.websiteUrl?.trim()
+          ? params.businessPatch.websiteUrl.trim().slice(0, 400)
+          : null,
+        updatedAt: now,
+      };
+      await updateDoc(adminDoc(this.fb.db, 'businesses', params.report.targetId), patch);
+    } else if (params.report.targetType === 'post' && typeof params.postBody === 'string') {
+      const body = params.postBody.trim();
+      if (body.length < 2) {
+        throw new Error('Post body must be at least 2 characters.');
+      }
+      await updateDoc(adminDoc(this.fb.db, 'posts', params.report.targetId), {
+        body: body.slice(0, 3000),
+        updatedAt: now,
+      });
+    } else {
+      throw new Error(`Direct editing is not supported for ${params.report.targetType}.`);
+    }
+
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+
+    if (params.resolveReport) {
+      await updateDoc(adminDoc(this.fb.db, 'contentReports', params.report.id), {
+        status: 'action_taken',
+        reviewedBy: uid,
+        resolutionNote: note || 'Updated reported content',
+        resolvedAt: now,
+      });
+    }
+
+    await this.writeAuditLog(
+      params.resolveReport ? 'content_report_updated_and_resolved' : 'content_report_target_updated',
+      params.report.targetType,
+      params.report.targetId,
+      note || `Updated ${params.report.targetType} from report ${params.report.id}`
+    );
+  }
+
   async fetchLocalityAlerts(): Promise<LocalityAlert[]> {
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'localityAlerts'), orderBy('createdAt', 'desc'), limit(60))
@@ -1681,6 +1753,37 @@ export class AdminDataService {
     await updateDoc(adminDoc(this.fb.db, 'localityAlerts', alert.id), { active: false });
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     await this.writeAuditLog('locality_alert_deactivated', 'localityAlert', alert.id, alert.title);
+  }
+
+  async updateLocalityAlert(input: {
+    alertId: string;
+    localityId: string;
+    title: string;
+    body: string;
+    severity: AlertSeverity;
+    active: boolean;
+    expiresAt: number | null;
+  }): Promise<void> {
+    const seedById = new Map(GOA_LOCALITIES_SEED.map((l) => [l.id, l]));
+    const node = seedById.get(input.localityId) ?? seedById.get('loc_in_ga')!;
+    const snapshot = buildLocalitySnapshot(node, seedById);
+    const title = input.title.trim().slice(0, 140);
+    const body = input.body.trim().slice(0, 1500);
+    if (title.length < 3 || body.length < 5) {
+      throw new Error('Alert title (3+ chars) and body (5+ chars) are required.');
+    }
+    await updateDoc(adminDoc(this.fb.db, 'localityAlerts', input.alertId), {
+      localityId: snapshot.id,
+      localityAncestors: node.ancestors,
+      localitySnapshot: snapshot,
+      title,
+      body,
+      severity: input.severity,
+      active: input.active,
+      expiresAt: input.expiresAt,
+    });
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.writeAuditLog('locality_alert_updated', 'localityAlert', input.alertId, title);
   }
 
   async deactivateExpiredLocalityAlerts(): Promise<number> {

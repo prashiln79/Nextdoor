@@ -54,6 +54,7 @@ import {
   resolveBusinessLogoUrl,
   type BusinessCategory,
   type BusinessClaimRelationship,
+  type ContentReportReason,
 } from '../../../shared';
 import {
   AppButton,
@@ -141,6 +142,17 @@ export function BusinessDetailScreen(): React.JSX.Element {
   const [updateTitle, setUpdateTitle] = useState('');
   const [updateBody, setUpdateBody] = useState('');
   const [feedback, setFeedback] = useState('');
+
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: 'business' | 'businessRecommendation';
+    targetId: string;
+    targetPath: string;
+    label: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<ContentReportReason>('misinformation');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportError, setReportError] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const businessQuery = useQuery({
     queryKey: ['businessDetail', businessId],
@@ -305,37 +317,86 @@ export function BusinessDetailScreen(): React.JSX.Element {
     await updatesQuery.refetch();
   };
 
-  const handleReportBusiness = async () => {
+  const handleReportBusiness = () => {
     if (!profile) {
       void guardAction('report_content', 'BusinessDetail');
       return;
     }
-    await reportBusinessOrRecommendationMobile({
-      reporterId: profile.id,
+    setReportReason('misinformation');
+    setReportDetails('');
+    setReportError('');
+    setReportTarget({
       targetType: 'business',
       targetId: business.id,
       targetPath: `nextdoor/data/businesses/${business.id}`,
-      reason: 'misinformation',
-      details: `Reported business: ${business.name}`,
+      label: business.name,
     });
-    setFeedback('Business reported for moderation.');
   };
 
-  const handleReportRecommendation = async (recUserId: string, authorName: string) => {
+  const handleReportRecommendation = (recUserId: string, authorName: string) => {
     if (!profile) {
       void guardAction('report_content', 'BusinessDetail');
       return;
     }
-    await reportBusinessOrRecommendationMobile({
-      reporterId: profile.id,
+    setReportReason('spam');
+    setReportDetails('');
+    setReportError('');
+    setReportTarget({
       targetType: 'businessRecommendation',
       targetId: recUserId,
       targetPath: `nextdoor/data/businesses/${business.id}/recommendations/${recUserId}`,
-      reason: 'spam',
-      details: `Reported recommendation by ${authorName} on ${business.name}`,
+      label: `recommendation by ${authorName} on ${business.name}`,
     });
-    setFeedback('Recommendation reported for moderation.');
   };
+
+  const handleSubmitReport = async () => {
+    if (!profile || !reportTarget || submittingReport) return;
+    const trimmed = reportDetails.trim();
+    if (trimmed.length < 5) {
+      setReportError('Please describe the issue (at least 5 characters) so moderators can review it.');
+      return;
+    }
+    setSubmittingReport(true);
+    setReportError('');
+    try {
+      await reportBusinessOrRecommendationMobile({
+        reporterId: profile.id,
+        targetType: reportTarget.targetType,
+        targetId: reportTarget.targetId,
+        targetPath: reportTarget.targetPath,
+        reason: reportReason,
+        details: trimmed,
+      });
+      setFeedback(
+        reportTarget.targetType === 'business'
+          ? 'Business reported for moderation.'
+          : 'Recommendation reported for moderation.'
+      );
+      setReportTarget(null);
+      setReportDetails('');
+    } catch {
+      setReportError('Could not submit your report right now. Please try again.');
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
+  const reportReasonOptions: Array<{ value: ContentReportReason; label: string }> =
+    reportTarget?.targetType === 'businessRecommendation'
+      ? [
+          { value: 'spam', label: 'Spam / Fake review' },
+          { value: 'harassment', label: 'Harassment / Abuse' },
+          { value: 'misinformation', label: 'False / Misleading' },
+          { value: 'hate_speech', label: 'Hate speech' },
+          { value: 'other', label: 'Other' },
+        ]
+      : [
+          { value: 'misinformation', label: 'Wrong info / hours' },
+          { value: 'scam_or_fraud', label: 'Scam / Fake listing' },
+          { value: 'spam', label: 'Duplicate / Spam' },
+          { value: 'inappropriate_media', label: 'Inappropriate photo' },
+          { value: 'other', label: 'Closed / Other' },
+        ];
 
   const brandTheme = getBusinessBrandTheme(business.category, business.name);
   const coverUri = resolveBusinessCoverImage(business);
@@ -803,6 +864,69 @@ export function BusinessDetailScreen(): React.JSX.Element {
           />
           <AppButton title="Save Changes" onPress={() => void handleSaveEdits()} />
           <AppButton title="Cancel" variant="ghost" onPress={() => setEditOpen(false)} />
+        </ScrollView>
+      </Modal>
+
+      {/* Report Business / Recommendation Modal */}
+      <Modal
+        visible={reportTarget !== null}
+        animationType="slide"
+        onRequestClose={() => {
+          if (!submittingReport) setReportTarget(null);
+        }}
+      >
+        <ScrollView
+          style={[styles.container, { backgroundColor: colors.background }]}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}
+        >
+          <Text style={[typography.h2, { color: colors.textPrimary }]}>
+            {reportTarget?.targetType === 'businessRecommendation'
+              ? 'Report Recommendation'
+              : 'Report Business'}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            Reporting: {reportTarget?.label}
+          </Text>
+          <Text style={[typography.label, { color: colors.textPrimary, fontWeight: '700' }]}>
+            What is the issue?
+          </Text>
+          <View style={styles.chipWrap}>
+            {reportReasonOptions.map((opt) => (
+              <CategoryChip
+                key={opt.value}
+                label={opt.label}
+                selected={reportReason === opt.value}
+                onPress={() => setReportReason(opt.value)}
+              />
+            ))}
+          </View>
+          <AppInput
+            label="Details for moderators"
+            placeholder="e.g. Wrong opening hours, permanently closed, incorrect address or phone..."
+            value={reportDetails}
+            onChangeText={(text) => {
+              setReportDetails(text);
+              if (reportError) setReportError('');
+            }}
+            multiline
+            maxLength={500}
+          />
+          {reportError ? (
+            <Text style={[typography.caption, { color: '#B91C1C' }]}>
+              {reportError}
+            </Text>
+          ) : null}
+          <AppButton
+            title={submittingReport ? 'Submitting...' : 'Submit Report'}
+            loading={submittingReport}
+            onPress={() => void handleSubmitReport()}
+          />
+          <AppButton
+            title="Cancel"
+            variant="ghost"
+            disabled={submittingReport}
+            onPress={() => setReportTarget(null)}
+          />
         </ScrollView>
       </Modal>
     </>
