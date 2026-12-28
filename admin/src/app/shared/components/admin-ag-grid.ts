@@ -9,6 +9,7 @@ import {
   themeQuartz,
   type ColDef,
   type ICellRendererParams,
+  type IDateFilterParams,
 } from 'ag-grid-community';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -21,8 +22,9 @@ export const GOA_AG_GRID_THEME = themeQuartz.withParams({
   headerFontWeight: 600,
   rowHoverColor: '#f0fdf4',
   fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-  fontSize: 14,
-  cellHorizontalPaddingScale: 1.15,
+  fontSize: 16,
+  headerFontSize: 16,
+  cellHorizontalPaddingScale: 1.2,
 });
 
 export const GOA_DEFAULT_COL_DEF: ColDef = {
@@ -31,6 +33,27 @@ export const GOA_DEFAULT_COL_DEF: ColDef = {
   floatingFilter: true,
   resizable: true,
   minWidth: 100,
+};
+
+export const GOA_PAGINATION_PAGE_SIZE = 100;
+export const GOA_PAGINATION_SIZE_SELECTOR = [25, 50, 100, 250];
+
+export const GOA_DATE_FILTER_PARAMS: IDateFilterParams = {
+  browserDatePicker: true,
+  minValidYear: 2020,
+  comparator: (filterLocalDateAtMidnight: Date, cellValue: unknown): number => {
+    if (cellValue === null || cellValue === undefined || cellValue === 0) return -1;
+    const rawDate = cellValue instanceof Date ? cellValue : new Date(Number(cellValue));
+    if (Number.isNaN(rawDate.getTime())) return -1;
+    const cellDay = new Date(
+      rawDate.getFullYear(),
+      rawDate.getMonth(),
+      rawDate.getDate()
+    ).getTime();
+    const targetDay = filterLocalDateAtMidnight.getTime();
+    if (cellDay === targetDay) return 0;
+    return cellDay < targetDay ? -1 : 1;
+  },
 };
 
 export interface AdminGridAction {
@@ -76,9 +99,9 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
   span.style.display = 'inline-flex';
   span.style.alignItems = 'center';
   span.style.gap = '4px';
-  span.style.padding = '2px 8px';
+  span.style.padding = '4px 10px';
   span.style.borderRadius = '999px';
-  span.style.fontSize = '11px';
+  span.style.fontSize = '13px';
   span.style.fontWeight = '600';
   span.style.lineHeight = '1.4';
   span.style.background = style.bg;
@@ -151,12 +174,12 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
         height: 100%;
       }
       .ag-compact-btn {
-        height: 30px !important;
-        min-height: 30px !important;
+        height: 34px !important;
+        min-height: 34px !important;
         min-width: unset !important;
-        padding: 0 10px !important;
-        font-size: 12px !important;
-        line-height: 28px !important;
+        padding: 0 12px !important;
+        font-size: 14px !important;
+        line-height: 32px !important;
         white-space: nowrap;
       }
     `,

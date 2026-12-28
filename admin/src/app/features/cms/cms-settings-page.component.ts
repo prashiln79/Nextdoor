@@ -29,6 +29,7 @@ import {
 } from '../../shared';
 import {
   GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
 } from '../../shared/components/admin-ag-grid';
@@ -118,7 +119,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
               [columnDefs]="staffColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="10"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="50"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -236,8 +238,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
               [columnDefs]="directoryColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="50"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -256,8 +258,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
               [columnDefs]="cmsAuditColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25, 50]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="50"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -433,7 +435,9 @@ export class CmsSettingsPageComponent implements OnInit {
     {
       headerName: 'Time',
       field: 'createdAt',
-      width: 170,
+      width: 205,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => (p.value ? new Date(p.value).toLocaleString() : '—'),
     },
     { headerName: 'Action', field: 'action', minWidth: 175 },

@@ -98,8 +98,8 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
           [columnDefs]="colDefs"
           [defaultColDef]="defaultColDef"
           [pagination]="true"
-          [paginationPageSize]="15"
-          [paginationPageSizeSelector]="[10, 15, 25, 50]"
+          [paginationPageSize]="100"
+          [paginationPageSizeSelector]="[25, 50, 100, 250]"
           [rowHeight]="60"
           [headerHeight]="44"
         ></ag-grid-angular>
@@ -218,8 +218,8 @@ export class CmsContentListPageComponent implements OnInit {
     },
     {
       headerName: 'Actions',
-      width: 420,
-      minWidth: 420,
+      width: 460,
+      minWidth: 460,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,

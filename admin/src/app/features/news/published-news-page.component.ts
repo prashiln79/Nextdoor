@@ -23,6 +23,7 @@ import { AdminDataService } from '../../core/firebase/admin-data.service';
 import {
   AdminActionButtonsCellComponent,
   GOA_AG_GRID_THEME,
+  GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
   type AdminGridAction,
@@ -635,10 +636,10 @@ import {
             [quickFilterText]="quickFilterText"
             [rowSelection]="rowSelectionConfig"
             [pagination]="true"
-            [paginationPageSize]="25"
-            [paginationPageSizeSelector]="[10, 15, 25, 50, 100]"
-            [rowHeight]="84"
-            [headerHeight]="46"
+            [paginationPageSize]="100"
+            [paginationPageSizeSelector]="[25, 50, 100, 250]"
+            [rowHeight]="142"
+            [headerHeight]="50"
             [getRowId]="getArticleRowId"
             (gridReady)="onNewsGridReady($event)"
             (modelUpdated)="onNewsModelUpdated($event)"
@@ -886,8 +887,8 @@ import {
               [columnDefs]="legacyColDefs"
               [defaultColDef]="defaultColDef"
               [pagination]="true"
-              [paginationPageSize]="15"
-              [paginationPageSizeSelector]="[10, 15, 25, 50]"
+              [paginationPageSize]="100"
+              [paginationPageSizeSelector]="[25, 50, 100, 250]"
               [rowHeight]="52"
               [headerHeight]="44"
             ></ag-grid-angular>
@@ -924,11 +925,11 @@ import {
       .grid-quick-input {
         flex: 1;
         min-width: 260px;
-        height: 36px;
-        padding: 0 12px;
+        height: 40px;
+        padding: 0 14px;
         border: 1px solid #cbd5e1;
         border-radius: 8px;
-        font-size: 13px;
+        font-size: 15px;
         background: #ffffff;
         color: #0f172a;
         outline: none;
@@ -948,12 +949,12 @@ import {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 6px 12px;
+        padding: 7px 14px;
         border-radius: 999px;
         border: 1px solid #d1d5db;
         background: #ffffff;
         color: #1f2937;
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
         cursor: pointer;
       }
@@ -1146,9 +1147,9 @@ export class PublishedNewsPageComponent implements OnInit {
       colId: 'headline',
       headerName: 'Headline',
       field: 'title',
-      width: typeof window !== 'undefined' && window.innerWidth >= 1200 ? 480 : 380,
-      minWidth: 340,
-      pinned: typeof window !== 'undefined' && window.innerWidth >= 900 ? 'left' : undefined,
+      width: 740,
+      minWidth: 580,
+      pinned: typeof window !== 'undefined' && window.innerWidth >= 1600 ? 'left' : undefined,
       tooltipValueGetter: (p) =>
         p.data ? `${p.data.title}${p.data.description ? '\n\n' + p.data.description : ''}` : '',
       cellRenderer: (p: { data?: NewsArticle }) => {
@@ -1157,17 +1158,17 @@ export class PublishedNewsPageComponent implements OnInit {
         const wrap = document.createElement('div');
         wrap.style.display = 'flex';
         wrap.style.alignItems = 'center';
-        wrap.style.gap = '12px';
+        wrap.style.gap = '14px';
         wrap.style.width = '100%';
-        wrap.style.padding = '6px 0';
+        wrap.style.padding = '10px 0';
 
         if (art.thumbnailUrl && /^https?:\/\//i.test(art.thumbnailUrl)) {
           const img = document.createElement('img');
           img.src = art.thumbnailUrl;
           img.alt = '';
-          img.style.width = '56px';
-          img.style.height = '42px';
-          img.style.borderRadius = '6px';
+          img.style.width = '76px';
+          img.style.height = '56px';
+          img.style.borderRadius = '8px';
           img.style.objectFit = 'cover';
           img.style.flexShrink = '0';
           wrap.appendChild(img);
@@ -1178,28 +1179,29 @@ export class PublishedNewsPageComponent implements OnInit {
         textCol.style.flex = '1';
         textCol.style.display = 'flex';
         textCol.style.flexDirection = 'column';
-        textCol.style.gap = '3px';
+        textCol.style.gap = '5px';
 
         const title = document.createElement('strong');
         title.textContent = art.title;
         title.style.display = '-webkit-box';
         title.style.webkitBoxOrient = 'vertical';
-        title.style.webkitLineClamp = '2';
+        title.style.webkitLineClamp = '3';
         title.style.overflow = 'hidden';
         title.style.whiteSpace = 'normal';
-        title.style.fontSize = '13.5px';
-        title.style.lineHeight = '1.3';
+        title.style.fontSize = '17px';
+        title.style.lineHeight = '1.38';
         title.style.color = '#0f172a';
 
         const excerpt = document.createElement('span');
         excerpt.textContent = art.description || '';
-        excerpt.style.display = 'block';
-        excerpt.style.fontSize = '11.5px';
-        excerpt.style.lineHeight = '1.25';
-        excerpt.style.color = '#64748b';
-        excerpt.style.whiteSpace = 'nowrap';
+        excerpt.style.display = '-webkit-box';
+        excerpt.style.webkitBoxOrient = 'vertical';
+        excerpt.style.webkitLineClamp = '2';
         excerpt.style.overflow = 'hidden';
-        excerpt.style.textOverflow = 'ellipsis';
+        excerpt.style.whiteSpace = 'normal';
+        excerpt.style.fontSize = '14px';
+        excerpt.style.lineHeight = '1.38';
+        excerpt.style.color = '#64748b';
 
         textCol.append(title, excerpt);
         wrap.appendChild(textCol);
@@ -1209,7 +1211,7 @@ export class PublishedNewsPageComponent implements OnInit {
     {
       headerName: 'Publisher',
       field: 'publisherName',
-      minWidth: 170,
+      minWidth: 195,
       cellRenderer: (p: { data?: NewsArticle }) => {
         const art = p.data;
         if (!art) return '';
@@ -1228,14 +1230,14 @@ export class PublishedNewsPageComponent implements OnInit {
     },
     {
       headerName: 'Format',
-      width: 115,
+      width: 130,
       valueGetter: (p) => (p.data && this.isYouTubeArticle(p.data) ? 'YouTube' : 'Article'),
       cellRenderer: (p: { value?: string }) =>
         createGridPill(p.value ?? 'Article', p.value === 'YouTube' ? 'yt' : 'neutral'),
     },
     {
       headerName: 'Status',
-      width: 125,
+      width: 140,
       valueGetter: (p) => {
         const art = p.data;
         if (!art) return '';
@@ -1253,25 +1255,29 @@ export class PublishedNewsPageComponent implements OnInit {
     {
       headerName: 'Category',
       field: 'categoryLabel',
-      width: 175,
+      width: 205,
       cellRenderer: (p: { value?: string }) => createGridPill(p.value ?? '', 'neutral'),
     },
     {
       headerName: 'Localities',
-      minWidth: 165,
+      minWidth: 185,
       valueGetter: (p) => (p.data ? this.formatLocalities(p.data.localityIds) : ''),
     },
     {
       headerName: 'Published',
       field: 'publishedAt',
       sort: 'desc',
-      width: 195,
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     {
       headerName: 'Source Date',
       field: 'originalPublishedAt',
-      width: 195,
+      width: 215,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     {
@@ -1314,8 +1320,8 @@ export class PublishedNewsPageComponent implements OnInit {
     {
       colId: 'actions',
       headerName: 'Actions',
-      width: 590,
-      minWidth: 590,
+      width: 685,
+      minWidth: 685,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
@@ -1414,7 +1420,9 @@ export class PublishedNewsPageComponent implements OnInit {
     {
       headerName: 'Source Date',
       field: 'sourcePublishedAt',
-      width: 165,
+      width: 195,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(p.value),
     },
     {

@@ -132,8 +132,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             [columnDefs]="userColDefs"
             [defaultColDef]="defaultColDef"
             [pagination]="true"
-            [paginationPageSize]="15"
-            [paginationPageSizeSelector]="[10, 15, 25, 50]"
+            [paginationPageSize]="100"
+            [paginationPageSizeSelector]="[25, 50, 100, 250]"
             [rowHeight]="56"
             [headerHeight]="44"
           ></ag-grid-angular>
@@ -200,8 +200,8 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             [columnDefs]="businessColDefs"
             [defaultColDef]="defaultColDef"
             [pagination]="true"
-            [paginationPageSize]="15"
-            [paginationPageSizeSelector]="[10, 15, 25, 50]"
+            [paginationPageSize]="100"
+            [paginationPageSizeSelector]="[25, 50, 100, 250]"
             [rowHeight]="54"
             [headerHeight]="44"
           ></ag-grid-angular>
@@ -426,8 +426,8 @@ export class UsersVerificationComponent implements OnInit {
     { headerName: 'Owner UID', field: 'ownerId', minWidth: 185 },
     {
       headerName: 'Actions',
-      width: 310,
-      minWidth: 310,
+      width: 345,
+      minWidth: 345,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
