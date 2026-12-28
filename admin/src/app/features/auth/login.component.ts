@@ -192,6 +192,15 @@ declare global {
               <span>Continue with Google</span>
             </button>
 
+            <button
+              type="button"
+              class="pill-btn gray-pill"
+              [disabled]="loading"
+              (click)="signInWithGoogleRedirect()"
+            >
+              <span>Sign in with Google (Redirect)</span>
+            </button>
+
             @if (!isAdminIntent && appSettings.guestAccess().guestAccessEnabled) {
               <button
                 type="button"
