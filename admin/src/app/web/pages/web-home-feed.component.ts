@@ -146,9 +146,12 @@ const CMS_FEED_ONLY_LABELS = new Set([
                       [attr.aria-label]="'Play YouTube video: ' + item.headline"
                     >
                       <img [src]="thumb" [alt]="item.headline" loading="lazy" class="news-thumb" />
+                      <span class="yt-play-overlay yt-play-overlay--sm" aria-hidden="true">
+                        <mat-icon>play_arrow</mat-icon>
+                      </span>
                       <span class="yt-play-badge">
-                        <app-youtube-icon [size]="14" />
-                        <span>Play</span>
+                        <app-youtube-icon [size]="13" />
+                        <span>YouTube</span>
                       </span>
                     </button>
                   } @else {
@@ -253,18 +256,24 @@ const CMS_FEED_ONLY_LABELS = new Set([
                   aria-label="Play YouTube video"
                 >
                   <img [src]="post.media[0].url" loading="lazy" alt="YouTube thumbnail" class="post-img" />
+                  <span class="yt-play-overlay yt-play-overlay--lg" aria-hidden="true">
+                    <mat-icon>play_arrow</mat-icon>
+                  </span>
                   <span class="yt-play-badge">
                     <app-youtube-icon [size]="14" />
-                    <span>Play YouTube Video</span>
+                    <span>YouTube</span>
                   </span>
                 </button>
               } @else {
                 <div class="relative overflow-hidden rounded-[10px]">
                   <img [src]="post.media[0].url" loading="lazy" alt="Post attachment" class="post-img" />
                   @if (post.media[0].type === 'video') {
+                    <span class="yt-play-overlay yt-play-overlay--lg" aria-hidden="true">
+                      <mat-icon>play_arrow</mat-icon>
+                    </span>
                     <span class="yt-play-badge">
-                      <mat-icon style="font-size: 18px; width: 18px; height: 18px;">play_arrow</mat-icon>
-                      <span>Watch Video</span>
+                      <mat-icon style="font-size: 16px; width: 16px; height: 16px;">videocam</mat-icon>
+                      <span>Video</span>
                     </span>
                   }
                 </div>
@@ -409,13 +418,19 @@ const CMS_FEED_ONLY_LABELS = new Set([
       .news-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
       .news-mini-card { border: 1px solid var(--gc-border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; background: #fff; }
       .news-thumb { width: 100%; height: 120px; object-fit: cover; display: block; }
-      .thumb-play-btn { border: none; padding: 0; background: #0f172a; cursor: pointer; display: block; text-align: left; }
+      .thumb-play-btn { position: relative; border: none; padding: 0; background: #0f172a; cursor: pointer; display: block; width: 100%; text-align: left; }
       .yt-inline-frame-wrap { width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #0f172a; }
       .yt-inline-frame { width: 100%; height: 100%; border: 0; display: block; }
       .news-yt-foot { padding: 0 10px 8px; }
       .yt-ext-link { font-size: 11px; font-weight: 600; color: #b91c1c; text-decoration: none; }
       .yt-ext-link:hover { text-decoration: underline; }
-      .yt-play-badge { position: absolute; bottom: 8px; left: 8px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; }
+      .yt-play-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border-radius: 999px; background: rgba(75, 85, 99, 0.52); backdrop-filter: blur(4px); color: #fff; border: 2px solid rgba(255, 255, 255, 0.88); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24); display: inline-flex; align-items: center; justify-content: center; transition: transform 0.16s ease, background-color 0.16s ease; pointer-events: none; }
+      .yt-play-overlay--sm { width: 42px; height: 42px; }
+      .yt-play-overlay--sm mat-icon { font-size: 24px; width: 24px; height: 24px; }
+      .yt-play-overlay--lg { width: 62px; height: 62px; }
+      .yt-play-overlay--lg mat-icon { font-size: 36px; width: 36px; height: 36px; }
+      .thumb-play-btn:hover .yt-play-overlay { transform: translate(-50%, -50%) scale(1.08); background: rgba(55, 65, 81, 0.72); }
+      .yt-play-badge { position: absolute; bottom: 8px; left: 8px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; pointer-events: none; }
       .news-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
       .news-headline { font-size: 14px; font-weight: 600; line-height: 1.3; }
       .badge { align-self: flex-start; background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
@@ -429,7 +444,7 @@ const CMS_FEED_ONLY_LABELS = new Set([
       .author-name { font-weight: 600; font-size: 14px; color: inherit; text-decoration: none; }
       .post-body-link { color: inherit; text-decoration: none; }
       .post-body { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-      .post-img { width: 100%; max-height: 420px; object-fit: cover; border-radius: 10px; }
+      .post-img { width: 100%; max-height: 420px; object-fit: cover; border-radius: 10px; display: block; }
       .post-actions { display: flex; gap: 10px; border-top: 1px solid #f1f4f1; padding-top: 8px; }
       .action-btn { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: none; color: var(--gc-text-secondary); font-size: 13px; cursor: pointer; text-decoration: none; padding: 4px 8px; border-radius: 8px; }
       .action-btn:hover { background: #f3f6f3; color: var(--gc-text); }

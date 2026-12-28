@@ -17,6 +17,7 @@ import {
 } from '../../shared';
 import {
   AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
   GOA_AG_GRID_THEME,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
@@ -39,6 +40,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
     MatIconModule,
     MatSnackBarModule,
     AgGridAngular,
+    AdminAutoGridHeightDirective,
   ],
   template: `
     <div class="header-row">
@@ -93,6 +95,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
       <mat-card class="panel table-card">
         <ag-grid-angular
           class="cms-ag-grid"
+          appAutoGridHeight
           [theme]="gridTheme"
           [rowData]="items"
           [columnDefs]="colDefs"
@@ -141,8 +144,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
       }
       .cms-ag-grid {
         width: 100%;
-        height: calc(100vh - 270px);
-        min-height: 460px;
+        height: 520px;
         display: block;
       }
     `,

@@ -2,6 +2,8 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
@@ -12,7 +14,15 @@ import {
   WebCommunityService,
 } from '../services/web-community.service';
 import { WEB_POST_CATEGORIES, WebDataService, type WebPostCategory } from '../services/web-data.service';
-import type { EventCategory, MarketplaceCategory } from '../../shared';
+import {
+  combineDateAndTimeLocal,
+  extractDateFromLocalDateTime,
+  extractTimeFromLocalDateTime,
+  fromDatePickerValue,
+  toDatePickerValue,
+  type EventCategory,
+  type MarketplaceCategory,
+} from '../../shared';
 
 type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
 
@@ -20,7 +30,8 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
   selector: 'app-global-composer-dialog',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatDialogModule, MatIconModule],
+  providers: [provideNativeDateAdapter()],
+  imports: [CommonModule, FormsModule, RouterLink, MatDialogModule, MatIconModule, MatDatepickerModule],
   template: `
     <div class="p-5 max-w-xl w-full bg-white">
       <div class="flex items-center justify-between border-b border-[var(--gc-border)] pb-3 mb-4">
@@ -163,7 +174,26 @@ type ComposeKind = 'post' | 'listing' | 'question' | 'event' | 'lost_found';
           </div>
 
           <label class="field-label">Start Date &amp; Time</label>
-          <input class="field-ctrl mb-3" type="datetime-local" [(ngModel)]="eventStartLocal" />
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div class="field-ctrl flex items-center gap-1" style="padding: 2px 6px;">
+              <input
+                class="w-full border-0 outline-none bg-transparent text-sm"
+                [matDatepicker]="composerEventDatePicker"
+                [ngModel]="toDatePickerValue(extractDateFromLocalDateTime(eventStartLocal))"
+                (ngModelChange)="onEventDateChange($event)"
+                (click)="composerEventDatePicker.open()"
+                placeholder="Start Date"
+              />
+              <mat-datepicker-toggle [for]="composerEventDatePicker"></mat-datepicker-toggle>
+              <mat-datepicker #composerEventDatePicker></mat-datepicker>
+            </div>
+            <input
+              class="field-ctrl"
+              type="time"
+              [ngModel]="extractTimeFromLocalDateTime(eventStartLocal, '09:00')"
+              (ngModelChange)="onEventTimeChange($event)"
+            />
+          </div>
 
           <label class="field-label">Description</label>
           <textarea
@@ -253,6 +283,21 @@ export class GlobalComposerDialogComponent {
   });
 
   readonly postCategories = WEB_POST_CATEGORIES;
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly extractDateFromLocalDateTime = extractDateFromLocalDateTime;
+  readonly extractTimeFromLocalDateTime = extractTimeFromLocalDateTime;
+
+  onEventDateChange(val: Date | string | null): void {
+    const ymd = fromDatePickerValue(val);
+    const time = extractTimeFromLocalDateTime(this.eventStartLocal, '09:00');
+    this.eventStartLocal = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
+
+  onEventTimeChange(time: string): void {
+    const ymd =
+      extractDateFromLocalDateTime(this.eventStartLocal) || fromDatePickerValue(new Date());
+    this.eventStartLocal = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
   readonly listingCategories = MARKETPLACE_CATEGORIES;
   readonly eventCategories = EVENT_CATEGORIES;
   readonly localityOptions = this.data.allLocalities.filter(

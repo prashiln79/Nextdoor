@@ -1,11 +1,18 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import {
   EVENT_CATEGORIES,
   EventCoverPlaceholderComponent,
+  combineDateAndTimeLocal,
+  extractDateFromLocalDateTime,
+  extractTimeFromLocalDateTime,
+  fromDatePickerValue,
+  toDatePickerValue,
   type EventCategory,
 } from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
@@ -17,7 +24,8 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
   selector: 'app-web-events',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, EventCoverPlaceholderComponent],
+  providers: [provideNativeDateAdapter()],
+  imports: [CommonModule, FormsModule, RouterLink, MatIconModule, MatDatepickerModule, EventCoverPlaceholderComponent],
   template: `
     <div class="max-w-5xl flex flex-col gap-4">
       @if (!appSettings.featureFlags().eventsEnabled) {
@@ -54,7 +62,27 @@ import { WebDataService, type WebEventItem } from '../services/web-data.service'
                   <option [value]="cat">{{ formatLabel(cat) }}</option>
                 }
               </select>
-              <input class="ctrl" type="datetime-local" [(ngModel)]="newStartLocal" />
+              <div class="flex items-center gap-1.5">
+                <div class="ctrl flex items-center gap-1 flex-1" style="padding: 2px 6px;">
+                  <input
+                    class="w-full border-0 outline-none bg-transparent text-sm"
+                    [matDatepicker]="webEventDatePicker"
+                    [ngModel]="toDatePickerValue(extractDateFromLocalDateTime(newStartLocal))"
+                    (ngModelChange)="onEventDateChange($event)"
+                    (click)="webEventDatePicker.open()"
+                    placeholder="Event Date"
+                  />
+                  <mat-datepicker-toggle [for]="webEventDatePicker"></mat-datepicker-toggle>
+                  <mat-datepicker #webEventDatePicker></mat-datepicker>
+                </div>
+                <input
+                  class="ctrl"
+                  style="width: 112px;"
+                  type="time"
+                  [ngModel]="extractTimeFromLocalDateTime(newStartLocal, '09:00')"
+                  (ngModelChange)="onEventTimeChange($event)"
+                />
+              </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <input class="ctrl" [(ngModel)]="newVenue" placeholder="Venue" />
@@ -203,6 +231,21 @@ export class WebEventsComponent implements OnInit, OnDestroy {
   private readonly community = inject(WebCommunityService);
 
   readonly categories = EVENT_CATEGORIES;
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly extractDateFromLocalDateTime = extractDateFromLocalDateTime;
+  readonly extractTimeFromLocalDateTime = extractTimeFromLocalDateTime;
+
+  onEventDateChange(val: Date | string | null): void {
+    const ymd = fromDatePickerValue(val);
+    const time = extractTimeFromLocalDateTime(this.newStartLocal, '09:00');
+    this.newStartLocal = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
+
+  onEventTimeChange(time: string): void {
+    const ymd =
+      extractDateFromLocalDateTime(this.newStartLocal) || fromDatePickerValue(new Date());
+    this.newStartLocal = combineDateAndTimeLocal(ymd, time, '09:00');
+  }
   readonly localityOptions = this.data.allLocalities.filter(
     (l) => l.level === 'taluka' || l.level === 'city_village'
   );

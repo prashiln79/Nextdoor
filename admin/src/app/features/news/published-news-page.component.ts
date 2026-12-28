@@ -13,6 +13,8 @@ import type {
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -22,16 +24,19 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
 import {
   AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
   GOA_AG_GRID_THEME,
   GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
   createGridPill,
+  createNewsHeadlineCell,
   type AdminGridAction,
 } from '../../shared/components/admin-ag-grid';
 import {
   YouTubeIconComponent,
   formatEpochToLocalDateInput,
   formatEpochToLocalTimeInput,
+  fromDatePickerValue,
   getDeterministicPublisherAlertId,
   getDeterministicPublisherEventId,
   inferAlertSeverityFromText,
@@ -40,6 +45,7 @@ import {
   isYouTubeSourceRecord,
   resolveEventTimestampFromDate,
   resolveExpiryTimestampFromDate,
+  toDatePickerValue,
   type AlertSeverity,
   type EventCategory,
   type EventItem,
@@ -74,12 +80,14 @@ import {
 @Component({
   selector: 'app-published-news-page',
   standalone: true,
+  providers: [provideNativeDateAdapter()],
   imports: [
     CommonModule,
     FormsModule,
     MatCardModule,
     MatButtonModule,
     MatCheckboxModule,
+    MatDatepickerModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
@@ -88,6 +96,7 @@ import {
     MatIconModule,
     YouTubeIconComponent,
     AgGridAngular,
+    AdminAutoGridHeightDirective,
   ],
   template: `
     <div class="page-head">
@@ -193,7 +202,16 @@ import {
 
           <mat-form-field appearance="outline">
             <mat-label>Hide after Date (optional)</mat-label>
-            <input matInput type="date" [(ngModel)]="manualForm.expiresDate" />
+            <input
+              matInput
+              [matDatepicker]="manualExpiresPicker"
+              [ngModel]="toDatePickerValue(manualForm.expiresDate)"
+              (ngModelChange)="manualForm.expiresDate = fromDatePickerValue($event)"
+              (click)="manualExpiresPicker.open()"
+              placeholder="MM/DD/YYYY"
+            />
+            <mat-datepicker-toggle matIconSuffix [for]="manualExpiresPicker"></mat-datepicker-toggle>
+            <mat-datepicker #manualExpiresPicker></mat-datepicker>
           </mat-form-field>
 
           <mat-form-field appearance="outline">
@@ -236,7 +254,16 @@ import {
               </mat-form-field>
               <mat-form-field appearance="outline">
                 <mat-label>Event Start Date</mat-label>
-                <input matInput type="date" [(ngModel)]="manualForm.eventStartDate" />
+                <input
+                  matInput
+                  [matDatepicker]="manualEventPicker"
+                  [ngModel]="toDatePickerValue(manualForm.eventStartDate)"
+                  (ngModelChange)="manualForm.eventStartDate = fromDatePickerValue($event)"
+                  (click)="manualEventPicker.open()"
+                  placeholder="MM/DD/YYYY"
+                />
+                <mat-datepicker-toggle matIconSuffix [for]="manualEventPicker"></mat-datepicker-toggle>
+                <mat-datepicker #manualEventPicker></mat-datepicker>
               </mat-form-field>
               <mat-form-field appearance="outline">
                 <mat-label>Event Start Time</mat-label>
@@ -392,7 +419,16 @@ import {
 
             <mat-form-field appearance="outline">
               <mat-label>Hide after Date (optional)</mat-label>
-              <input matInput type="date" [(ngModel)]="editDraft.expiresDate" />
+              <input
+                matInput
+                [matDatepicker]="editExpiresPicker"
+                [ngModel]="toDatePickerValue(editDraft.expiresDate)"
+                (ngModelChange)="editDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="editExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="editExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #editExpiresPicker></mat-datepicker>
             </mat-form-field>
 
             <mat-form-field appearance="outline">
@@ -468,7 +504,16 @@ import {
 
             <mat-form-field appearance="outline">
               <mat-label>Hide after Date (optional)</mat-label>
-              <input matInput type="date" [(ngModel)]="alertDraft.expiresDate" />
+              <input
+                matInput
+                [matDatepicker]="alertExpiresPicker"
+                [ngModel]="toDatePickerValue(alertDraft.expiresDate)"
+                (ngModelChange)="alertDraft.expiresDate = fromDatePickerValue($event)"
+                (click)="alertExpiresPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="alertExpiresPicker"></mat-datepicker-toggle>
+              <mat-datepicker #alertExpiresPicker></mat-datepicker>
             </mat-form-field>
 
             <mat-form-field appearance="outline">
@@ -541,7 +586,16 @@ import {
 
             <mat-form-field appearance="outline">
               <mat-label>Start Date *</mat-label>
-              <input matInput type="date" [(ngModel)]="eventDraft.startDate" />
+              <input
+                matInput
+                [matDatepicker]="eventStartPicker"
+                [ngModel]="toDatePickerValue(eventDraft.startDate)"
+                (ngModelChange)="eventDraft.startDate = fromDatePickerValue($event)"
+                (click)="eventStartPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="eventStartPicker"></mat-datepicker-toggle>
+              <mat-datepicker #eventStartPicker></mat-datepicker>
             </mat-form-field>
 
             <mat-form-field appearance="outline">
@@ -551,7 +605,16 @@ import {
 
             <mat-form-field appearance="outline">
               <mat-label>End Date (optional)</mat-label>
-              <input matInput type="date" [(ngModel)]="eventDraft.endDate" />
+              <input
+                matInput
+                [matDatepicker]="eventEndPicker"
+                [ngModel]="toDatePickerValue(eventDraft.endDate)"
+                (ngModelChange)="eventDraft.endDate = fromDatePickerValue($event)"
+                (click)="eventEndPicker.open()"
+                placeholder="MM/DD/YYYY"
+              />
+              <mat-datepicker-toggle matIconSuffix [for]="eventEndPicker"></mat-datepicker-toggle>
+              <mat-datepicker #eventEndPicker></mat-datepicker>
             </mat-form-field>
 
             <mat-form-field appearance="outline">
@@ -629,6 +692,7 @@ import {
 
           <ag-grid-angular
             class="news-ag-grid"
+            appAutoGridHeight
             [theme]="gridTheme"
             [rowData]="filteredArticles"
             [columnDefs]="newsColDefs"
@@ -648,16 +712,25 @@ import {
         </mat-card>
 
         @if (activeDrawerArticle; as drawerArt) {
-          <mat-card class="panel">
-            <div class="card-top">
-              <strong>Selected Story: {{ drawerArt.title }}</strong>
-              <button mat-button type="button" (click)="closeDrawers()">Close</button>
-            </div>
-            <ng-container
-              [ngTemplateOutlet]="articleDrawers"
-              [ngTemplateOutletContext]="{ $implicit: drawerArt }"
-            ></ng-container>
-          </mat-card>
+          <div class="drawer-backdrop" (click)="closeDrawers()">
+            <mat-card class="drawer-modal" (click)="$event.stopPropagation()">
+              <div class="drawer-head">
+                <div>
+                  <div class="muted small-meta">{{ drawerArt.publisherName }}</div>
+                  <h2 style="margin: 2px 0 0; font-size: 18px;">{{ drawerArt.title }}</h2>
+                </div>
+                <button mat-icon-button type="button" (click)="closeDrawers()" aria-label="Close panel">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+              <div class="drawer-body">
+                <ng-container
+                  [ngTemplateOutlet]="articleDrawers"
+                  [ngTemplateOutletContext]="{ $implicit: drawerArt }"
+                ></ng-container>
+              </div>
+            </mat-card>
+          </div>
         }
       } @else {
       <mat-card class="filters-card">
@@ -937,7 +1010,7 @@ import {
       .grid-quick-input:focus {
         border-color: #16834a;
       }
-      .news-ag-grid { width: 100%; height: calc(100vh - 280px); min-height: 480px; display: block; }
+      .news-ag-grid { width: 100%; height: 520px; display: block; }
       .legacy-ag-grid { width: 100%; height: calc(100vh - 300px); min-height: 400px; max-height: 680px; display: block; }
       .stats-strip {
         display: flex;
@@ -1044,6 +1117,37 @@ import {
       .editor-box {
         margin-top: 12px; padding: 14px; border-radius: 10px;
         background: #f8fafc; border: 1px solid #e2e8f0;
+      }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        background: rgba(15, 23, 42, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: 100%;
+        max-width: 780px;
+        max-height: 90vh;
+        overflow-y: auto;
+        padding: 20px;
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-body .editor-box {
+        margin-top: 14px;
       }
       .card-actions {
         margin-top: 10px; padding-top: 8px; border-top: 1px solid #e2e8f0;
@@ -1152,61 +1256,8 @@ export class PublishedNewsPageComponent implements OnInit {
       pinned: typeof window !== 'undefined' && window.innerWidth >= 1600 ? 'left' : undefined,
       tooltipValueGetter: (p) =>
         p.data ? `${p.data.title}${p.data.description ? '\n\n' + p.data.description : ''}` : '',
-      cellRenderer: (p: { data?: NewsArticle }) => {
-        const art = p.data;
-        if (!art) return '';
-        const wrap = document.createElement('div');
-        wrap.style.display = 'flex';
-        wrap.style.alignItems = 'center';
-        wrap.style.gap = '14px';
-        wrap.style.width = '100%';
-        wrap.style.padding = '10px 0';
-
-        if (art.thumbnailUrl && /^https?:\/\//i.test(art.thumbnailUrl)) {
-          const img = document.createElement('img');
-          img.src = art.thumbnailUrl;
-          img.alt = '';
-          img.style.width = '76px';
-          img.style.height = '56px';
-          img.style.borderRadius = '8px';
-          img.style.objectFit = 'cover';
-          img.style.flexShrink = '0';
-          wrap.appendChild(img);
-        }
-
-        const textCol = document.createElement('div');
-        textCol.style.minWidth = '0';
-        textCol.style.flex = '1';
-        textCol.style.display = 'flex';
-        textCol.style.flexDirection = 'column';
-        textCol.style.gap = '5px';
-
-        const title = document.createElement('strong');
-        title.textContent = art.title;
-        title.style.display = '-webkit-box';
-        title.style.webkitBoxOrient = 'vertical';
-        title.style.webkitLineClamp = '3';
-        title.style.overflow = 'hidden';
-        title.style.whiteSpace = 'normal';
-        title.style.fontSize = '17px';
-        title.style.lineHeight = '1.38';
-        title.style.color = '#0f172a';
-
-        const excerpt = document.createElement('span');
-        excerpt.textContent = art.description || '';
-        excerpt.style.display = '-webkit-box';
-        excerpt.style.webkitBoxOrient = 'vertical';
-        excerpt.style.webkitLineClamp = '2';
-        excerpt.style.overflow = 'hidden';
-        excerpt.style.whiteSpace = 'normal';
-        excerpt.style.fontSize = '14px';
-        excerpt.style.lineHeight = '1.38';
-        excerpt.style.color = '#64748b';
-
-        textCol.append(title, excerpt);
-        wrap.appendChild(textCol);
-        return wrap;
-      },
+      cellRenderer: (p: { data?: NewsArticle }) =>
+        p.data ? createNewsHeadlineCell(p.data) : '',
     },
     {
       headerName: 'Publisher',
@@ -1510,6 +1561,9 @@ export class PublishedNewsPageComponent implements OnInit {
     eventStartDate: '',
     eventStartTime: '09:00',
   };
+
+  readonly toDatePickerValue = toDatePickerValue;
+  readonly fromDatePickerValue = fromDatePickerValue;
 
   async ngOnInit(): Promise<void> {
     await this.loadAll();

@@ -19,6 +19,7 @@ import type {
   PublisherAuditLog,
 } from '../../shared';
 import {
+  AdminAutoGridHeightDirective,
   GOA_AG_GRID_THEME,
   GOA_DATE_FILTER_PARAMS,
   GOA_DEFAULT_COL_DEF,
@@ -40,6 +41,7 @@ import { formatTimestampSafe } from './news-ui-helpers';
     MatSelectModule,
     MatTabsModule,
     AgGridAngular,
+    AdminAutoGridHeightDirective,
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
@@ -123,6 +125,7 @@ import { formatTimestampSafe } from './news-ui-helpers';
 
             <ag-grid-angular
               class="logs-ag-grid"
+              appAutoGridHeight
               [theme]="gridTheme"
               [rowData]="filteredLogs"
               [columnDefs]="logColDefs"
@@ -141,6 +144,7 @@ import { formatTimestampSafe } from './news-ui-helpers';
           <div class="tab-body">
             <ag-grid-angular
               class="logs-ag-grid"
+              appAutoGridHeight
               [theme]="gridTheme"
               [rowData]="jobs"
               [columnDefs]="jobColDefs"
@@ -159,6 +163,7 @@ import { formatTimestampSafe } from './news-ui-helpers';
           <div class="tab-body">
             <ag-grid-angular
               class="logs-ag-grid"
+              appAutoGridHeight
               [theme]="gridTheme"
               [rowData]="auditLogs"
               [columnDefs]="auditColDefs"
@@ -196,7 +201,7 @@ import { formatTimestampSafe } from './news-ui-helpers';
       .tab-body { padding-top: 14px; }
       .filters-row { display: flex; gap: 12px; flex-wrap: wrap; }
       .search-field { flex: 1; min-width: 240px; }
-      .logs-ag-grid { width: 100%; height: calc(100vh - 300px); min-height: 440px; display: block; }
+      .logs-ag-grid { width: 100%; height: 500px; display: block; }
       .small-meta { font-size: 12px; }
       .badge {
         display: inline-block; padding: 2px 8px; border-radius: 999px;
