@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  BUSINESS_CATEGORIES,
   buildBusinessDiscoverySections,
   businessClaimSchema,
   businessRecommendationSchema,
@@ -376,7 +377,13 @@ assert.equal(nonBrandLocal.initials, 'BC');
 assert.equal(nonBrandLocal.coverAssetPath, 'placeholders/fave-food.jpg');
 
 const bondlaZoo = getBusinessBrandTheme('parks_zoos', 'Bondla Wildlife Sanctuary & Zoo');
-assert.equal(bondlaZoo.coverAssetPath, 'placeholders/fave-goa-places.jpg');
+assert.equal(bondlaZoo.coverAssetPath, 'placeholders/fave-parks-zoos.jpg');
+
+// Every Local Faves category resolves to its own unique placeholder cover asset
+const uniqueBizPlaceholders = new Set(
+  BUSINESS_CATEGORIES.map((cat) => getBusinessBrandTheme(cat, 'Test Local').coverAssetPath)
+);
+assert.equal(uniqueBizPlaceholders.size, BUSINESS_CATEGORIES.length);
 
 // Event Placeholder Fallback Theme & Date Badge
 const shigmoEvent = getEventPlaceholderTheme('festivals', 'Ponda Shigmo Parade', new Date(2026, 2, 18).getTime());

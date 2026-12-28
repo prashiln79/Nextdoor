@@ -458,14 +458,25 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   const goaBeach = getBusinessBrandTheme('beaches', 'Miramar Beach');
   assert.equal(goaBeach.coverAssetPath, 'placeholders/fave-goa-places.jpg');
   const goaMechanic = getBusinessBrandTheme('mechanics', 'Ponda Auto Garage');
-  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-services.jpg');
+  assert.equal(goaMechanic.coverAssetPath, 'placeholders/fave-mechanics.jpg');
   for (const fileName of [
     'event-festivals.jpg',
     'event-music.jpg',
     'event-community.jpg',
     'fave-food.jpg',
+    'fave-hotels.jpg',
+    'fave-shops.jpg',
+    'fave-electricians.jpg',
+    'fave-plumbers.jpg',
+    'fave-mechanics.jpg',
+    'fave-healthcare.jpg',
+    'fave-travel.jpg',
+    'fave-professionals.jpg',
     'fave-services.jpg',
     'fave-goa-places.jpg',
+    'fave-parks-zoos.jpg',
+    'fave-heritage.jpg',
+    'fave-museums.jpg',
   ]) {
     assert.ok(fs.existsSync(path.resolve('public', 'placeholders', fileName)), `Missing Web placeholder ${fileName}`);
   }

@@ -1368,6 +1368,23 @@ export function getBusinessInitials(name: string): string {
   return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
 }
 
+const BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY: Readonly<Record<string, string>> = {
+  restaurants: 'placeholders/fave-food.jpg',
+  hotels: 'placeholders/fave-hotels.jpg',
+  shops: 'placeholders/fave-shops.jpg',
+  electricians: 'placeholders/fave-electricians.jpg',
+  plumbers: 'placeholders/fave-plumbers.jpg',
+  mechanics: 'placeholders/fave-mechanics.jpg',
+  healthcare: 'placeholders/fave-healthcare.jpg',
+  travel_operators: 'placeholders/fave-travel.jpg',
+  local_professionals: 'placeholders/fave-professionals.jpg',
+  home_services: 'placeholders/fave-services.jpg',
+  beaches: 'placeholders/fave-goa-places.jpg',
+  parks_zoos: 'placeholders/fave-parks-zoos.jpg',
+  heritage_landmarks: 'placeholders/fave-heritage.jpg',
+  museums_culture: 'placeholders/fave-museums.jpg',
+};
+
 export function resolveBusinessPlaceholderAssetPath(
   category: BusinessCategory | string
 ): string {
@@ -1375,19 +1392,7 @@ export function resolveBusinessPlaceholderAssetPath(
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_');
-  if (key === 'restaurants' || key === 'hotels') {
-    return 'placeholders/fave-food.jpg';
-  }
-  if (
-    key === 'beaches' ||
-    key === 'parks_zoos' ||
-    key === 'heritage_landmarks' ||
-    key === 'museums_culture' ||
-    key === 'travel_operators'
-  ) {
-    return 'placeholders/fave-goa-places.jpg';
-  }
-  return 'placeholders/fave-services.jpg';
+  return BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY[key] ?? 'placeholders/fave-services.jpg';
 }
 
 export function getBusinessBrandTheme(
@@ -1407,11 +1412,11 @@ export function getBusinessBrandTheme(
       accentHex: famous.accentHex,
       borderHex: famous.borderHex,
       materialIcon: famous.materialIcon,
-      categoryLabel: famous.brandName,
+      categoryLabel: palette.categoryLabel,
       brandId: famous.id,
       brandName: famous.brandName,
       brandAssetPath: famous.assetPath ?? null,
-      coverAssetPath: null,
+      coverAssetPath: resolveBusinessPlaceholderAssetPath(key),
       heroStartHex: famous.heroStartHex,
       heroEndHex: famous.heroEndHex,
       heroTextHex: famous.heroTextHex,
