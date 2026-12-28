@@ -1085,10 +1085,14 @@ service cloud.firestore {
         isValidString(data.excerpt, 1, 500) &&
         data.category in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'sports', 'events', 'global_emergency'
         ] &&
         (!('categoryLabel' in data) || isValidString(data.categoryLabel, 1, 80)) &&
-        data.label in ['verified_news', 'official_update', 'citizen_report', 'under_review', 'sponsored'] &&
+        data.label in [
+          'verified_news', 'official_update', 'global_advisory',
+          'citizen_report', 'under_review', 'sponsored'
+        ] &&
         data.sourceType in ['publisher', 'journalist', 'official', 'admin', 'citizen'] &&
         isValidNullableString(data.publisherId, 2, 120) &&
         data.publisherSnapshot is map &&
@@ -1168,7 +1172,8 @@ service cloud.firestore {
         isValidNullableString(data.author, 1, 140) &&
         data.categoryId in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'sports', 'events', 'global_emergency'
         ] &&
         isValidString(data.categoryLabel, 1, 80) &&
         isValidStringList10(data.localityIds, 1, 10, 2, 120) &&
@@ -1268,7 +1273,8 @@ service cloud.firestore {
         isValidString(data.label, 2, 80) &&
         data.mappedFeedCategory in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture', 'sports', 'events'
+          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'sports', 'events', 'global_emergency'
         ] &&
         data.isDefault is bool &&
         data.isActive is bool &&

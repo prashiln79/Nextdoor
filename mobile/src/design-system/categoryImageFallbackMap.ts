@@ -33,6 +33,7 @@ const CATEGORY_ICON_NAME_MAP: Record<string, string> = {
   traffic: 'TrafficCone',
   public_safety: 'ShieldCheck',
   safety: 'AlertTriangle',
+  global_emergency: 'AlertTriangle',
 };
 
 export function getCategoryFallbackIconName(category?: string | null): string {

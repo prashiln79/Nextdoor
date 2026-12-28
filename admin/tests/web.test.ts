@@ -704,7 +704,17 @@ console.log('--- RUNNING GOA CONNECT WEB PLATFORM TESTS ---');
   assert.equal(formatNewsCategoryLabel('government', 'Uncategorized'), 'Politics & Govt');
   assert.equal(formatNewsCategoryLabel('roads', 'roads'), 'Roads & Transport');
   assert.equal(formatNewsCategoryLabel('food'), 'Food & Dining');
+  assert.equal(formatNewsCategoryLabel('global_emergency'), 'Global & Health Emergency');
+  assert.equal(formatNewsTrustLabel('global_advisory'), 'Global Advisory');
+  assert.equal(
+    detectNewsCategoryLocal({
+      title: 'WHO issues new COVID-19 variant health & travel advisory',
+      description: 'Global public health update and vaccination booster guidance.',
+    }).categoryId,
+    'global_emergency'
+  );
   assert.equal(mapRawCategoryToFeedCategory('Utilities').categoryLabel, 'Infrastructure');
+  assert.equal(mapRawCategoryToFeedCategory('Covid Advisory').categoryId, 'global_emergency');
   assert.equal(mapRawCategoryToFeedCategory('Uncategorized').categoryLabel, 'Goa News');
   for (const trust of NEWS_LABELS) {
     assert.ok(formatNewsTrustLabel(trust), `Missing trust label for ${trust}`);

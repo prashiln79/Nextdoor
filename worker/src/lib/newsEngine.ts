@@ -649,10 +649,16 @@ export function buildNewsLocalityFields(localityId: string): {
 }
 
 export function resolvePublicNewsLabel(
-  article: Pick<NewsArticleRecord, 'publisherVerified' | 'publishingStatus' | 'reviewRequired'>,
+  article: Pick<NewsArticleRecord, 'publisherVerified' | 'publishingStatus' | 'reviewRequired' | 'categoryId'>,
   publisherType?: string | null
-): 'verified_news' | 'official_update' | 'under_review' {
+): 'verified_news' | 'official_update' | 'global_advisory' | 'under_review' {
   const pubType = (publisherType ?? '').trim().toLowerCase();
+  const isTrustedOrPublished =
+    article.publisherVerified ||
+    (article.publishingStatus === 'published' && article.reviewRequired === false);
+  if (article.categoryId === 'global_emergency' && isTrustedOrPublished) {
+    return 'global_advisory';
+  }
   if (
     pubType === 'government_department' ||
     pubType === 'local_authority' ||
@@ -660,10 +666,7 @@ export function resolvePublicNewsLabel(
   ) {
     return 'official_update';
   }
-  if (
-    article.publisherVerified ||
-    (article.publishingStatus === 'published' && article.reviewRequired === false)
-  ) {
+  if (isTrustedOrPublished) {
     return 'verified_news';
   }
   return 'under_review';
