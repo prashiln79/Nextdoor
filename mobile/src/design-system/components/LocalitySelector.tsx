@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Check, ChevronRight, MapPin, Plus, Search, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
@@ -81,6 +82,7 @@ export function LocalitySelector({
   onToggleFollowLocality,
 }: LocalitySelectorProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const [selectedDistrictId, setSelectedDistrictId] = useState<string>('loc_in_ga_ng');
   const [selectedTalukaId, setSelectedTalukaId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,6 +150,7 @@ export function LocalitySelector({
               borderTopLeftRadius: radii.sheet,
               borderTopRightRadius: radii.sheet,
               padding: spacing.lg,
+              paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md,
             },
           ]}
           onPress={(e) => e.stopPropagation()}

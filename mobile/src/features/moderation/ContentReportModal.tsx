@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Flag, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   CONTENT_LIMITS,
   CONTENT_REPORT_REASONS,
@@ -52,6 +53,7 @@ export function ContentReportModal({
   onSubmitted,
 }: ContentReportModalProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const { firebaseUser, isGuest, guestConfig, guardAction } = useAuth();
   const [reason, setReason] = useState<ContentReportReason>('spam');
   const [details, setDetails] = useState('');
@@ -124,6 +126,7 @@ export function ContentReportModal({
               borderTopLeftRadius: radii.sheet,
               borderTopRightRadius: radii.sheet,
               padding: spacing.xl,
+              paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md,
             },
           ]}
         >

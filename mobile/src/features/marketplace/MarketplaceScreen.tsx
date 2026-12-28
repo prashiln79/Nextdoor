@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BookmarkPlus,
   Gift,
@@ -89,6 +90,7 @@ export function MarketplaceScreen({
   marketplaceEnabled,
 }: MarketplaceScreenProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
@@ -589,11 +591,12 @@ export function MarketplaceScreen({
         <Modal visible={composerOpen} animationType="slide" onRequestClose={() => setComposerOpen(false)}>
           <ScrollView
             style={[styles.container, { backgroundColor: colors.background }]}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
-              padding: spacing.lg,
-              paddingTop: spacing.xxxl,
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
               gap: spacing.md,
-              paddingBottom: spacing.xxxl,
+              paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
             }}
           >
             <View style={styles.headerRow}>
