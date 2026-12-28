@@ -230,10 +230,10 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         color: var(--gc-text-secondary);
       }
       .main-body {
-        padding: 24px;
+        padding: 20px 24px;
         width: 100%;
-        max-width: 1840px;
-        margin: 0 auto;
+        max-width: none;
+        margin: 0;
         box-sizing: border-box;
       }
       @media (max-width: 768px) {

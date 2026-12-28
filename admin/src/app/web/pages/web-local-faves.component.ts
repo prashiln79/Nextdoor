@@ -201,7 +201,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                   }
                 </div>
                 <div class="text-xs text-[var(--gc-text-secondary)]">
-                  {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
+                  {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot.name || biz.serviceAreaText }}
                 </div>
                 <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
                 <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
@@ -278,7 +278,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                         }
                       </div>
                       <div class="text-xs text-[var(--gc-text-secondary)]">
-                        {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot?.name || biz.serviceAreaText }}
+                        {{ formatLabel(biz.category) }} · {{ biz.localitySnapshot.name || biz.serviceAreaText }}
                       </div>
                       <p class="m-0 text-sm text-[#2b352e] line-clamp-2">{{ biz.description }}</p>
                       <div class="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center justify-between gap-2 text-xs font-semibold">
@@ -588,7 +588,7 @@ export class WebLocalFavesComponent implements OnInit {
                     </span>
                   </div>
                   <div class="flex items-center gap-2 flex-wrap text-sm text-[var(--gc-text-secondary)] mt-1">
-                    <span>{{ formatLabel(business()!.category) }} · {{ business()!.localitySnapshot?.name || business()!.serviceAreaText }}</span>
+                    <span>{{ formatLabel(business()!.category) }} · {{ business()!.localitySnapshot.name || business()!.serviceAreaText }}</span>
                     <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--gc-primary-light)] text-[var(--gc-primary-dark)] text-xs font-bold">
                       <mat-icon style="font-size: 13px; width: 13px; height: 13px; color: #16834a;">favorite</mat-icon>
                       <span>{{ business()!.recommendationCount }} Neighbour Faves</span>

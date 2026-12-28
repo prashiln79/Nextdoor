@@ -20,6 +20,8 @@
     "@angular/platform-browser": "^20.3.36",
     "@angular/router": "^20.3.36",
     "@ngrx/store": "^20.1.0",
+    "ag-grid-angular": "^36.3.0",
+    "ag-grid-community": "^36.3.0",
     "firebase": "^13.4.0",
     "postcss": "^8.5.35",
     "rxjs": "~7.8.0",

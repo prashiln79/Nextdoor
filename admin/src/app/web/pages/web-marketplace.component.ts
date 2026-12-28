@@ -402,7 +402,7 @@ type MarketplaceTab = 'all' | 'mine' | 'saved' | 'searches' | 'inquiries';
                     @if (distanceLabel(item)) {
                       <span> · {{ distanceLabel(item) }}</span>
                     }
-                    <span> · {{ item.localitySnapshot?.name || 'Goa' }}</span>
+                    <span> · {{ item.localitySnapshot.name || 'Goa' }}</span>
                   </div>
 
                   @if (tab() === 'mine' && item.sellerId === auth.user()?.uid) {
@@ -865,7 +865,7 @@ export class WebMarketplaceComponent implements OnInit {
             <h1 class="m-0 text-xl font-bold">{{ listing()!.title }}</h1>
             <div class="text-xs text-[var(--gc-text-secondary)]">
               Posted {{ data.formatRelativeTime(listing()!.createdAt) }} in
-              <strong>{{ listing()!.localitySnapshot?.name || 'Goa' }}</strong>
+              <strong>{{ listing()!.localitySnapshot.name || 'Goa' }}</strong>
               @if (listing()!.expiresAt) {
                 <span> · Expires {{ formatDate(listing()!.expiresAt!) }}</span>
               }
@@ -876,7 +876,7 @@ export class WebMarketplaceComponent implements OnInit {
             <div class="p-3 rounded-xl bg-[#f6f8f6] border border-[var(--gc-border)] text-sm">
               Seller:
               <a [routerLink]="['/profile', listing()!.sellerId]" class="font-semibold text-[var(--gc-primary)] no-underline">
-                {{ listing()!.sellerSnapshot?.displayName || 'Neighbour' }}
+                {{ listing()!.sellerSnapshot.displayName || 'Neighbour' }}
               </a>
             </div>
 
@@ -902,7 +902,7 @@ export class WebMarketplaceComponent implements OnInit {
 
             @if (inquiryOpen() && auth.user()?.uid !== listing()!.sellerId) {
               <div class="p-3 rounded-xl border border-[var(--gc-border)] bg-[#fafbfa] flex flex-col gap-2">
-                <strong class="text-xs">Message {{ listing()!.sellerSnapshot?.displayName || 'Seller' }}</strong>
+                <strong class="text-xs">Message {{ listing()!.sellerSnapshot.displayName || 'Seller' }}</strong>
                 @if (messages().length > 0) {
                   <div class="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
                     @for (m of messages(); track m.id) {

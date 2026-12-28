@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -16,6 +18,15 @@ import {
   type UserRole,
   type VerificationRequest,
 } from '../../shared';
+import {
+  AdminActionButtonsCellComponent,
+  AdminSelectCellComponent,
+  GOA_AG_GRID_THEME,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+  type AdminGridAction,
+  type AdminSelectOption,
+} from '../../shared/components/admin-ag-grid';
 import { AdminDataService } from '../../core/firebase/admin-data.service';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 
@@ -32,6 +43,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
     MatInputModule,
     MatSelectModule,
     MatSnackBarModule,
+    AgGridAngular,
   ],
   template: `
     <h1>Users, Verifications & Role Access</h1>
@@ -113,65 +125,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
             <input matInput [(ngModel)]="userSearch" placeholder="e.g. mapusa or prashil" />
           </mat-form-field>
 
-          <div class="stack">
-            @for (u of filteredUsers(); track u.id) {
-              <mat-card class="panel">
-                <div class="row-between">
-                  <div>
-                    <strong>{{ u.displayName }}</strong> (&#64;{{ u.handle }})
-                    <div class="muted">
-                      UID: <code>{{ u.id }}</code> · Locality:
-                      {{ u.homeLocalitySnapshot?.name || 'Unset' }}
-                    </div>
-                    <div class="badge-row">
-                      <span class="pill">Role: {{ u.role }}</span>
-                      <span class="pill">Status: {{ u.accountStatus }}</span>
-                      @if (u.badges.verifiedResident) {
-                        <span class="pill ok">Verified Resident</span>
-                      }
-                      @if (u.badges.verifiedPublisher) {
-                        <span class="pill ok">Verified Publisher</span>
-                      }
-                    </div>
-                  </div>
-
-                  <div class="role-controls">
-                    <mat-form-field appearance="outline" class="role-select">
-                      <mat-label>Role</mat-label>
-                      <mat-select
-                        [value]="u.role"
-                        (selectionChange)="changeRole(u, $event.value)"
-                      >
-                        <mat-option value="user">user</mat-option>
-                        <mat-option value="moderator">moderator</mat-option>
-                        <mat-option value="admin">admin</mat-option>
-                      </mat-select>
-                    </mat-form-field>
-
-                    @if (u.accountStatus === 'active') {
-                      <button
-                        mat-stroked-button
-                        color="warn"
-                        type="button"
-                        (click)="toggleSuspend(u, 'suspended')"
-                      >
-                        Suspend
-                      </button>
-                    } @else {
-                      <button
-                        mat-flat-button
-                        color="primary"
-                        type="button"
-                        (click)="toggleSuspend(u, 'active')"
-                      >
-                        Reinstate
-                      </button>
-                    }
-                  </div>
-                </div>
-              </mat-card>
-            }
-          </div>
+          <ag-grid-angular
+            class="users-ag-grid"
+            [theme]="gridTheme"
+            [rowData]="filteredUsers()"
+            [columnDefs]="userColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="15"
+            [paginationPageSizeSelector]="[10, 15, 25, 50]"
+            [rowHeight]="56"
+            [headerHeight]="44"
+          ></ag-grid-angular>
         </div>
       </mat-tab>
 
@@ -185,7 +150,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
                   <span class="pill status-{{ claim.status }}">{{ claim.status | uppercase }}</span>
                   <strong>{{ claim.businessName }}</strong>
                   <div class="muted">
-                    Claimant: <code>{{ claim.claimantUserId }}</code> ({{ claim.claimantSnapshot?.displayName }}) ·
+                    Claimant: <code>{{ claim.claimantUserId }}</code> ({{ claim.claimantSnapshot.displayName }}) ·
                     Submitted {{ formatTime(claim.createdAt) }}
                   </div>
                   @if (claim.businessEmail || claim.businessPhone) {
@@ -228,41 +193,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           }
 
           <h3>Business Directory Governance ({{ adminBusinesses.length }})</h3>
-          @for (biz of adminBusinesses; track biz.id) {
-            <mat-card class="panel">
-              <div class="row-between">
-                <div>
-                  <span class="pill">{{ biz.status | uppercase }}</span>
-                  <span class="pill">{{ biz.isVerified ? 'VERIFIED' : 'UNVERIFIED' }}</span>
-                  <span class="pill">{{ biz.claimedStatus || 'unclaimed' }}</span>
-                  <strong>{{ biz.name }}</strong> ({{ biz.category }})
-                  <div class="muted">
-                    {{ biz.localitySnapshot?.name }} · {{ biz.recommendationCount }} Faves · Owner: <code>{{ biz.ownerId }}</code>
-                  </div>
-                </div>
-                <div class="proof-actions">
-                  @if (!biz.isVerified) {
-                    <button mat-flat-button color="primary" type="button" (click)="moderateBusiness(biz, 'verified', 'active')">
-                      Verify &amp; Activate
-                    </button>
-                  } @else {
-                    <button mat-stroked-button type="button" (click)="moderateBusiness(biz, 'unverified', biz.status)">
-                      Revoke Verification
-                    </button>
-                  }
-                  @if (biz.status !== 'suspended') {
-                    <button mat-stroked-button color="warn" type="button" (click)="moderateBusiness(biz, biz.verificationStatus === 'verified' ? 'verified' : 'unverified', 'suspended')">
-                      Suspend
-                    </button>
-                  } @else {
-                    <button mat-stroked-button color="primary" type="button" (click)="moderateBusiness(biz, biz.verificationStatus === 'verified' ? 'verified' : 'unverified', 'active')">
-                      Restore Active
-                    </button>
-                  }
-                </div>
-              </div>
-            </mat-card>
-          }
+          <ag-grid-angular
+            class="biz-ag-grid"
+            [theme]="gridTheme"
+            [rowData]="adminBusinesses"
+            [columnDefs]="businessColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="15"
+            [paginationPageSizeSelector]="[10, 15, 25, 50]"
+            [rowHeight]="54"
+            [headerHeight]="44"
+          ></ag-grid-angular>
         </div>
       </mat-tab>
     </mat-tab-group>
@@ -342,8 +284,12 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
         width: 100%;
         max-width: 420px;
       }
-      .role-select {
-        width: 150px;
+      .users-ag-grid,
+      .biz-ag-grid {
+        width: 100%;
+        height: calc(100vh - 290px);
+        min-height: 440px;
+        display: block;
       }
     `,
   ],
@@ -353,6 +299,176 @@ export class UsersVerificationComponent implements OnInit {
   private readonly fb = inject(FirebaseService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+
+  private readonly roleOptions: AdminSelectOption[] = [
+    { value: 'user', label: 'user' },
+    { value: 'moderator', label: 'moderator' },
+    { value: 'admin', label: 'admin' },
+  ];
+
+  readonly userColDefs: ColDef<UserPublic>[] = [
+    {
+      headerName: 'User',
+      minWidth: 220,
+      flex: 1.2,
+      valueGetter: (p) => (p.data ? `${p.data.displayName} (@${p.data.handle})` : ''),
+    },
+    { headerName: 'UID', field: 'id', minWidth: 210 },
+    {
+      headerName: 'Locality',
+      minWidth: 160,
+      valueGetter: (p) => p.data?.homeLocalitySnapshot?.name || 'Unset',
+    },
+    {
+      headerName: 'Badges',
+      minWidth: 210,
+      valueGetter: (p) => {
+        const b = p.data?.badges;
+        if (!b) return 'Standard';
+        const list: string[] = [];
+        if (b.verifiedResident) list.push('Verified Resident');
+        if (b.verifiedPublisher) list.push('Verified Publisher');
+        return list.join(', ') || 'Standard';
+      },
+      cellRenderer: (p: { data?: UserPublic }) => {
+        const b = p.data?.badges;
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.gap = '4px';
+        if (b?.verifiedResident) wrap.appendChild(createGridPill('Verified Resident', 'ok'));
+        if (b?.verifiedPublisher) wrap.appendChild(createGridPill('Verified Publisher', 'ok'));
+        if (!b?.verifiedResident && !b?.verifiedPublisher) {
+          wrap.appendChild(createGridPill('Standard', 'neutral'));
+        }
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Status',
+      field: 'accountStatus',
+      width: 120,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'active', p.value === 'active' ? 'ok' : 'warn'),
+    },
+    {
+      headerName: 'Role',
+      field: 'role',
+      width: 145,
+      filter: true,
+      cellRenderer: AdminSelectCellComponent,
+      cellRendererParams: {
+        getOptions: () => this.roleOptions,
+        resolveValue: (u: UserPublic) => u.role,
+        onChange: (u: UserPublic, value: string) => void this.changeRole(u, value as UserRole),
+      },
+    },
+    {
+      headerName: 'Actions',
+      width: 135,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (u: UserPublic): AdminGridAction[] => [
+          u.accountStatus === 'active'
+            ? {
+                label: 'Suspend',
+                tone: 'warn',
+                onClick: () => void this.toggleSuspend(u, 'suspended'),
+              }
+            : {
+                label: 'Reinstate',
+                tone: 'primary',
+                flat: true,
+                onClick: () => void this.toggleSuspend(u, 'active'),
+              },
+        ],
+      },
+    },
+  ];
+
+  readonly businessColDefs: ColDef<BusinessProfile>[] = [
+    { headerName: 'Business', field: 'name', minWidth: 220, flex: 1.3 },
+    { headerName: 'Category', field: 'category', width: 150 },
+    {
+      headerName: 'Locality',
+      width: 160,
+      valueGetter: (p) => p.data?.localitySnapshot?.name || 'Goa',
+    },
+    { headerName: 'Faves', field: 'recommendationCount', width: 95 },
+    {
+      headerName: 'Claimed',
+      width: 120,
+      valueGetter: (p) => p.data?.claimedStatus || 'unclaimed',
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'unclaimed', p.value === 'claimed' ? 'ok' : 'neutral'),
+    },
+    {
+      headerName: 'Verification',
+      width: 135,
+      valueGetter: (p) => (p.data?.isVerified ? 'VERIFIED' : 'UNVERIFIED'),
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(p.value ?? 'UNVERIFIED', p.value === 'VERIFIED' ? 'ok' : 'neutral'),
+    },
+    {
+      headerName: 'Status',
+      field: 'status',
+      width: 115,
+      cellRenderer: (p: { value?: string }) =>
+        createGridPill(
+          (p.value ?? 'active').toUpperCase(),
+          p.value === 'active' ? 'ok' : p.value === 'suspended' ? 'warn' : 'neutral'
+        ),
+    },
+    { headerName: 'Owner UID', field: 'ownerId', minWidth: 185 },
+    {
+      headerName: 'Actions',
+      width: 310,
+      minWidth: 310,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (biz: BusinessProfile): AdminGridAction[] => [
+          !biz.isVerified
+            ? {
+                label: 'Verify & Activate',
+                tone: 'primary',
+                flat: true,
+                onClick: () => void this.moderateBusiness(biz, 'verified', 'active'),
+              }
+            : {
+                label: 'Revoke Verification',
+                onClick: () => void this.moderateBusiness(biz, 'unverified', biz.status),
+              },
+          biz.status !== 'suspended'
+            ? {
+                label: 'Suspend',
+                tone: 'warn',
+                onClick: () =>
+                  void this.moderateBusiness(
+                    biz,
+                    biz.verificationStatus === 'verified' ? 'verified' : 'unverified',
+                    'suspended'
+                  ),
+              }
+            : {
+                label: 'Restore Active',
+                tone: 'primary',
+                onClick: () =>
+                  void this.moderateBusiness(
+                    biz,
+                    biz.verificationStatus === 'verified' ? 'verified' : 'unverified',
+                    'active'
+                  ),
+              },
+        ],
+      },
+    },
+  ];
 
   users: UserPublic[] = [];
   verifications: VerificationRequest[] = [];

@@ -82,7 +82,7 @@ import {
           @for (item of matchedListings(); track item.id) {
             <a [routerLink]="['/marketplace/listing', item.id]" class="result-row">
               <strong>{{ item.title }} — {{ community.formatInr(item.priceInr, item.isFree) }}</strong>
-              <span class="muted small">{{ item.localitySnapshot?.name || 'Goa' }} · {{ item.category }}</span>
+              <span class="muted small">{{ item.localitySnapshot.name || 'Goa' }} · {{ item.category }}</span>
             </a>
           }
         </div>
@@ -137,7 +137,7 @@ import {
               }
               <div class="event-meta">
                 <strong>{{ b.name }}</strong>
-                <span class="muted small">{{ b.category }} · {{ b.localitySnapshot?.name || 'Goa' }}</span>
+                <span class="muted small">{{ b.category }} · {{ b.localitySnapshot.name || 'Goa' }}</span>
               </div>
             </a>
           }

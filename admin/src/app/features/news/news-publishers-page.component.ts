@@ -1,18 +1,26 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { Subscription } from 'rxjs';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatPaginatorModule, type PageEvent } from '@angular/material/paginator';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatStepperModule } from '@angular/material/stepper';
+import {
+  AdminActionButtonsCellComponent,
+  GOA_AG_GRID_THEME,
+  GOA_DEFAULT_COL_DEF,
+  createGridPill,
+  type AdminGridAction,
+} from '../../shared/components/admin-ag-grid';
 import {
   GOA_LOCALITIES_SEED,
   PUBLISHER_TRUST_LEVELS,
@@ -59,7 +67,7 @@ import {
     MatSelectModule,
     MatCheckboxModule,
     MatStepperModule,
-    MatPaginatorModule,
+    AgGridAngular,
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatIconModule,
@@ -891,7 +899,7 @@ import {
       <mat-card class="panel table-card">
         <div class="table-toolbar">
           <div class="muted">
-            Showing {{ pagedPublishers.length }} of {{ filteredPublishers.length }} publisher(s) · Slide horizontally or use arrows to view all columns
+            {{ filteredPublishers.length }} publisher(s) · Drag columns to resize, click headers to sort/filter, or slide horizontally
           </div>
           <div class="slide-controls">
             <button
@@ -914,149 +922,20 @@ import {
             </button>
           </div>
         </div>
-        <div #tableScrollRef class="table-scroll">
-          <table class="pub-table">
-            <thead>
-              <tr>
-                <th class="col-publisher sticky-col">Publisher</th>
-                <th class="col-verification">Verification</th>
-                <th class="col-trust">Trust</th>
-                <th class="col-mode">Publishing Mode</th>
-                <th class="col-sources">Sources</th>
-                <th class="col-sync">Last Sync</th>
-                <th class="col-counts">Imported / Published</th>
-                <th class="col-status">Status</th>
-                <th class="col-actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (pub of pagedPublishers; track pub.id) {
-                <tr>
-                  <td class="col-publisher sticky-col">
-                    <div class="pub-cell">
-                      @if (pub.logoUrl) {
-                        <img [src]="pub.logoUrl" alt="logo" class="pub-logo" />
-                      } @else {
-                        <div class="pub-avatar">{{ pub.name.slice(0, 2).toUpperCase() }}</div>
-                      }
-                      <div>
-                        <strong>{{ pub.name }}</strong>
-                        <div class="muted">
-                          <span class="pill">{{ publisherTypeLabel(pub.type) }}</span>
-                          @if (hasYouTubeSource(pub.id)) {
-                            <span class="pill yt-pill" title="YouTube channel source connected">
-                              <app-youtube-icon [size]="12" /> YouTube
-                            </span>
-                          }
-                          {{ (pub.supportedContentTypes ?? ['news']).join(', ') }}
-                        </div>
-                        <div class="muted">
-                          <a class="pub-url" [href]="pub.websiteUrl" target="_blank" rel="noopener" [title]="pub.websiteUrl">{{ pub.websiteUrl }}</a>
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td class="col-verification">
-                    <span class="pill" [class.ok]="(pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) === 'verified'">
-                      {{ pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified') }}
-                    </span>
-                  </td>
-                  <td class="col-trust">
-                    <span class="pill" [class.warn]="pub.trustLevel === 'SUSPENDED'">
-                      {{ pub.trustLevel ?? 'UNVERIFIED' }} ({{ pub.trustScore ?? 0 }})
-                    </span>
-                  </td>
-                  <td class="col-mode">
-                    <span class="pill" [class.ok]="pub.publishingMode === 'AUTO_PUBLISH' && pub.autoPublishEnabled && !globalPaused">
-                      {{ pub.publishingMode ?? 'REVIEW_REQUIRED' }}
-                    </span>
-                    @if (pub.publishingMode === 'AUTO_PUBLISH') {
-                      @if (globalPaused) {
-                        <div class="warn-text">Blocked: Global Pause ON</div>
-                      } @else if ((pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) !== 'verified' || (pub.trustLevel !== 'VERIFIED' && pub.trustLevel !== 'TRUSTED')) {
-                        <div class="warn-text">Blocked: Needs VERIFIED/TRUSTED</div>
-                      } @else if (!pub.autoPublishEnabled) {
-                        <div class="warn-text">Blocked: Authorization OFF</div>
-                      } @else {
-                        <div class="ok-text">Auto-publish ON</div>
-                      }
-                    } @else if (pub.autoPublishEnabled) {
-                      <div class="ok-text">Auto-publish ON</div>
-                    }
-                  </td>
-                  <td class="col-sources">
-                    <span>{{ sourceCountFor(pub.id) }}</span>
-                    @if (hasYouTubeSource(pub.id)) {
-                      <span class="pill yt-pill" style="margin-left: 6px;" title="YouTube channel source connected">
-                        <app-youtube-icon [size]="12" /> {{ youtubeSourceCountFor(pub.id) }} YT
-                      </span>
-                    }
-                  </td>
-                  <td class="col-sync muted">{{ formatTime(pub.lastSuccessfulSyncAt) }}</td>
-                  <td class="col-counts">{{ importedCountFor(pub) }} / {{ publishedCountFor(pub) }}</td>
-                  <td class="col-status">
-                    <span class="pill" [class.ok]="pub.isActive !== false && pub.status === 'active'" [class.warn]="pub.status === 'suspended'">
-                      {{ pub.isActive === false ? 'disconnected' : pub.status }}
-                    </span>
-                  </td>
-                  <td class="col-actions">
-                    <div class="btn-row actions-row">
-                      <button mat-stroked-button type="button" (click)="openInspector(pub)">
-                        Details / Trust
-                      </button>
-                      <button
-                        mat-stroked-button
-                        color="primary"
-                        type="button"
-                        (click)="quickVerify(pub)"
-                      >
-                        Verify
-                      </button>
-                      <button
-                        mat-stroked-button
-                        type="button"
-                        (click)="toggleActiveState(pub)"
-                      >
-                        {{ pub.isActive === false || pub.status === 'suspended' ? 'Activate' : 'Deactivate' }}
-                      </button>
-                      <button
-                        mat-stroked-button
-                        color="warn"
-                        type="button"
-                        (click)="disconnect(pub)"
-                      >
-                        Disconnect
-                      </button>
-                      <button
-                        mat-stroked-button
-                        color="warn"
-                        type="button"
-                        (click)="deletePublisher(pub)"
-                        [disabled]="deletingPublisherId === pub.id"
-                      >
-                        {{ deletingPublisherId === pub.id ? 'Deleting...' : 'Delete' }}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="9" class="muted" style="text-align:center; padding: 24px;">
-                    No publishers match the current filters.
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-
-        <mat-paginator
-          [length]="filteredPublishers.length"
-          [pageSize]="pageSize"
-          [pageIndex]="pageIndex"
-          [pageSizeOptions]="[5, 10, 25]"
-          (page)="onPageChange($event)"
-        ></mat-paginator>
+        <ag-grid-angular
+          class="pub-ag-grid"
+          [theme]="gridTheme"
+          [rowData]="filteredPublishers"
+          [columnDefs]="publisherColDefs"
+          [defaultColDef]="defaultColDef"
+          [rowHeight]="76"
+          [headerHeight]="44"
+          [pagination]="true"
+          [paginationPageSize]="15"
+          [paginationPageSizeSelector]="[5, 10, 15, 25, 50]"
+          [getRowId]="getPublisherRowId"
+          (gridReady)="onGridReady($event)"
+        ></ag-grid-angular>
       </mat-card>
     }
 
@@ -1332,39 +1211,7 @@ import {
         padding: 10px 14px; border-bottom: 1px solid var(--gc-border); background: #fafcfa;
       }
       .slide-controls { display: inline-flex; align-items: center; gap: 6px; }
-      .table-scroll {
-        width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
-        scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #cbd5e1 #f1f5f9;
-      }
-      .table-scroll::-webkit-scrollbar { height: 10px; }
-      .table-scroll::-webkit-scrollbar-track { background: #f1f5f9; }
-      .table-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
-      .table-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-      .pub-table { width: 100%; min-width: 1660px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-      .pub-table th, .pub-table td { padding: 12px 14px; border-bottom: 1px solid var(--gc-border); text-align: left; vertical-align: middle; background: #ffffff; }
-      .pub-table th { font-weight: 600; background: #f8faf8; white-space: nowrap; }
-      .col-publisher { min-width: 320px; max-width: 380px; }
-      .col-verification { min-width: 120px; white-space: nowrap; }
-      .col-trust { min-width: 155px; white-space: nowrap; }
-      .col-mode { min-width: 215px; white-space: nowrap; }
-      .col-sources { min-width: 130px; white-space: nowrap; }
-      .col-sync { min-width: 170px; white-space: nowrap; }
-      .col-counts { min-width: 150px; white-space: nowrap; }
-      .col-status { min-width: 120px; white-space: nowrap; }
-      .col-actions { min-width: 460px; white-space: nowrap; }
-      .actions-row { flex-wrap: nowrap; white-space: nowrap; }
-      @media (min-width: 900px) {
-        .pub-table th.sticky-col,
-        .pub-table td.sticky-col {
-          position: sticky;
-          left: 0;
-          z-index: 2;
-          box-shadow: 4px 0 10px -4px rgba(15, 23, 42, 0.08);
-        }
-        .pub-table th.sticky-col { z-index: 3; background: #f8faf8; }
-      }
-      .pub-cell { display: flex; align-items: center; gap: 10px; }
-      .pub-url { display: inline-block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+      .pub-ag-grid { width: 100%; height: calc(100vh - 290px); min-height: 480px; display: block; }
       .pub-logo { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
       .pub-avatar { width: 34px; height: 34px; border-radius: 8px; background: var(--gc-primary-light); color: var(--gc-primary-dark); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
       .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; vertical-align: middle; }
@@ -1385,18 +1232,291 @@ import {
   ],
 })
 export class NewsPublishersPageComponent implements OnInit, OnDestroy {
-  @ViewChild('tableScrollRef') tableScrollRef?: ElementRef<HTMLDivElement>;
-
   private readonly newsService = inject(AdminNewsService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
   private sourcesChangedSub: Subscription | null = null;
   private loadInFlight: Promise<void> | null = null;
+  private gridApi: GridApi<Publisher> | null = null;
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly getPublisherRowId = (params: { data: Publisher }): string => params.data.id;
+
+  readonly publisherColDefs: ColDef<Publisher>[] = [
+    {
+      colId: 'publisher',
+      headerName: 'Publisher',
+      minWidth: 320,
+      flex: 1.5,
+      pinned: typeof window !== 'undefined' && window.innerWidth >= 900 ? 'left' : undefined,
+      valueGetter: (params) => params.data?.name ?? '',
+      cellRenderer: (params: { data?: Publisher }) => {
+        const pub = params.data;
+        if (!pub) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '10px';
+        wrap.style.lineHeight = '1.35';
+        wrap.style.padding = '4px 0';
+
+        if (pub.logoUrl && /^https?:\/\//i.test(pub.logoUrl)) {
+          const img = document.createElement('img');
+          img.src = pub.logoUrl;
+          img.alt = pub.name;
+          img.style.width = '34px';
+          img.style.height = '34px';
+          img.style.borderRadius = '8px';
+          img.style.objectFit = 'cover';
+          img.style.flexShrink = '0';
+          wrap.appendChild(img);
+        } else {
+          const avatar = document.createElement('div');
+          avatar.textContent = pub.name.slice(0, 2).toUpperCase();
+          avatar.style.width = '34px';
+          avatar.style.height = '34px';
+          avatar.style.borderRadius = '8px';
+          avatar.style.background = '#dcfce7';
+          avatar.style.color = '#14532d';
+          avatar.style.display = 'grid';
+          avatar.style.placeItems = 'center';
+          avatar.style.fontWeight = '700';
+          avatar.style.fontSize = '12px';
+          avatar.style.flexShrink = '0';
+          wrap.appendChild(avatar);
+        }
+
+        const info = document.createElement('div');
+        info.style.minWidth = '0';
+        const title = document.createElement('strong');
+        title.textContent = pub.name;
+        title.style.display = 'block';
+        title.style.whiteSpace = 'nowrap';
+        title.style.overflow = 'hidden';
+        title.style.textOverflow = 'ellipsis';
+        info.appendChild(title);
+
+        const metaRow = document.createElement('div');
+        metaRow.style.display = 'flex';
+        metaRow.style.alignItems = 'center';
+        metaRow.style.gap = '4px';
+        metaRow.style.flexWrap = 'wrap';
+        metaRow.style.marginTop = '2px';
+        metaRow.appendChild(createGridPill(this.publisherTypeLabel(pub.type), 'neutral'));
+        if (this.hasYouTubeSource(pub.id)) {
+          metaRow.appendChild(createGridPill('YouTube', 'yt'));
+        }
+        const typesSpan = document.createElement('span');
+        typesSpan.textContent = (pub.supportedContentTypes ?? ['news']).join(', ');
+        typesSpan.style.fontSize = '11px';
+        typesSpan.style.color = '#64748b';
+        metaRow.appendChild(typesSpan);
+        info.appendChild(metaRow);
+
+        if (pub.websiteUrl && /^https?:\/\//i.test(pub.websiteUrl)) {
+          const link = document.createElement('a');
+          link.href = pub.websiteUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = pub.websiteUrl;
+          link.title = pub.websiteUrl;
+          link.style.display = 'inline-block';
+          link.style.maxWidth = '240px';
+          link.style.overflow = 'hidden';
+          link.style.textOverflow = 'ellipsis';
+          link.style.whiteSpace = 'nowrap';
+          link.style.fontSize = '11px';
+          link.style.color = '#16834a';
+          info.appendChild(link);
+        }
+
+        wrap.appendChild(info);
+        return wrap;
+      },
+    },
+    {
+      colId: 'verification',
+      headerName: 'Verification',
+      width: 140,
+      valueGetter: (params) => {
+        const p = params.data;
+        if (!p) return '';
+        return p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified');
+      },
+      cellRenderer: (params: { value?: string }) =>
+        createGridPill(params.value ?? 'unverified', params.value === 'verified' ? 'ok' : 'neutral'),
+    },
+    {
+      colId: 'trust',
+      headerName: 'Trust',
+      width: 165,
+      valueGetter: (params) => {
+        const p = params.data;
+        return p ? `${p.trustLevel ?? 'UNVERIFIED'} (${p.trustScore ?? 0})` : '';
+      },
+      cellRenderer: (params: { data?: Publisher; value?: string }) =>
+        createGridPill(
+          params.value ?? 'UNVERIFIED (0)',
+          params.data?.trustLevel === 'SUSPENDED' ? 'warn' : 'neutral'
+        ),
+    },
+    {
+      colId: 'publishingMode',
+      headerName: 'Publishing Mode',
+      minWidth: 215,
+      valueGetter: (params) => params.data?.publishingMode ?? 'REVIEW_REQUIRED',
+      cellRenderer: (params: { data?: Publisher }) => {
+        const p = params.data;
+        if (!p) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.flexDirection = 'column';
+        wrap.style.justifyContent = 'center';
+        wrap.style.gap = '3px';
+        wrap.style.lineHeight = '1.25';
+
+        const mode = p.publishingMode ?? 'REVIEW_REQUIRED';
+        const isAutoLive = mode === 'AUTO_PUBLISH' && p.autoPublishEnabled && !this.globalPaused;
+        wrap.appendChild(createGridPill(mode, isAutoLive ? 'ok' : 'neutral'));
+
+        const note = document.createElement('div');
+        note.style.fontSize = '11px';
+        note.style.fontWeight = '600';
+        if (mode === 'AUTO_PUBLISH') {
+          if (this.globalPaused) {
+            note.textContent = 'Blocked: Global Pause ON';
+            note.style.color = '#b25e00';
+          } else if (
+            (p.verificationStatus ?? (p.isVerified ? 'verified' : 'unverified')) !== 'verified' ||
+            (p.trustLevel !== 'VERIFIED' && p.trustLevel !== 'TRUSTED')
+          ) {
+            note.textContent = 'Blocked: Needs VERIFIED/TRUSTED';
+            note.style.color = '#b25e00';
+          } else if (!p.autoPublishEnabled) {
+            note.textContent = 'Blocked: Authorization OFF';
+            note.style.color = '#b25e00';
+          } else {
+            note.textContent = 'Auto-publish ON';
+            note.style.color = '#14532d';
+          }
+          wrap.appendChild(note);
+        } else if (p.autoPublishEnabled) {
+          note.textContent = 'Auto-publish ON';
+          note.style.color = '#14532d';
+          wrap.appendChild(note);
+        }
+        return wrap;
+      },
+    },
+    {
+      colId: 'sources',
+      headerName: 'Sources',
+      width: 135,
+      valueGetter: (params) => (params.data ? this.sourceCountFor(params.data.id) : 0),
+      cellRenderer: (params: { data?: Publisher }) => {
+        const p = params.data;
+        if (!p) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '6px';
+        const countSpan = document.createElement('span');
+        countSpan.textContent = String(this.sourceCountFor(p.id));
+        wrap.appendChild(countSpan);
+        const ytCount = this.youtubeSourceCountFor(p.id);
+        if (ytCount > 0) {
+          wrap.appendChild(createGridPill(`${ytCount} YT`, 'yt'));
+        }
+        return wrap;
+      },
+    },
+    {
+      colId: 'lastSync',
+      headerName: 'Last Sync',
+      width: 195,
+      valueGetter: (params) => params.data?.lastSuccessfulSyncAt ?? 0,
+      valueFormatter: (params) => this.formatTime(params.value ? Number(params.value) : null),
+    },
+    {
+      colId: 'counts',
+      headerName: 'Imported / Published',
+      width: 165,
+      valueGetter: (params) => {
+        const p = params.data;
+        if (!p) return 0;
+        return this.importedCountFor(p) * 100000 + this.publishedCountFor(p);
+      },
+      valueFormatter: (params) => {
+        const p = params.data;
+        return p ? `${this.importedCountFor(p)} / ${this.publishedCountFor(p)}` : '0 / 0';
+      },
+    },
+    {
+      colId: 'status',
+      headerName: 'Status',
+      width: 130,
+      valueGetter: (params) => {
+        const p = params.data;
+        if (!p) return '';
+        return p.isActive === false ? 'disconnected' : p.status;
+      },
+      cellRenderer: (params: { data?: Publisher; value?: string }) => {
+        const p = params.data;
+        const ok = p?.isActive !== false && p?.status === 'active';
+        const warn = p?.status === 'suspended';
+        return createGridPill(params.value ?? 'active', ok ? 'ok' : warn ? 'warn' : 'neutral');
+      },
+    },
+    {
+      colId: 'actions',
+      headerName: 'Actions',
+      width: 530,
+      minWidth: 530,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (pub: Publisher): AdminGridAction[] => [
+          {
+            label: 'Details / Trust',
+            onClick: () => void this.openInspector(pub),
+          },
+          {
+            label: 'Verify',
+            tone: 'primary',
+            onClick: () => void this.quickVerify(pub),
+          },
+          {
+            label: pub.isActive === false || pub.status === 'suspended' ? 'Activate' : 'Deactivate',
+            onClick: () => void this.toggleActiveState(pub),
+          },
+          {
+            label: 'Disconnect',
+            tone: 'warn',
+            onClick: () => void this.disconnect(pub),
+          },
+          {
+            label: this.deletingPublisherId === pub.id ? 'Deleting...' : 'Delete',
+            tone: 'warn',
+            disabled: this.deletingPublisherId === pub.id,
+            onClick: () => void this.deletePublisher(pub),
+          },
+        ],
+      },
+    },
+  ];
+
+  onGridReady(event: GridReadyEvent<Publisher>): void {
+    this.gridApi = event.api;
+  }
 
   scrollTableBy(deltaX: number): void {
-    const el = this.tableScrollRef?.nativeElement;
-    if (!el) return;
-    el.scrollBy({ left: deltaX, behavior: 'smooth' });
+    const viewport = document.querySelector<HTMLElement>(
+      '.pub-ag-grid .ag-center-cols-viewport'
+    );
+    if (!viewport) return;
+    viewport.scrollBy({ left: deltaX, behavior: 'smooth' });
   }
 
   publisherContentTypes: PublisherTypeOption[] = [];
@@ -1438,7 +1558,6 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   readonly articleFetchLimit = 500;
   private articleStatsByPublisher = new Map<string, { imported: number; published: number }>();
   filteredPublishers: Publisher[] = [];
-  pagedPublishers: Publisher[] = [];
 
   searchQuery = '';
   filterVerification = 'all';
@@ -1447,8 +1566,6 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   filterFormat = 'all';
   filterMode = 'all';
   filterTrust = 'all';
-  pageIndex = 0;
-  pageSize = 10;
 
   // Goa Directory state
   readonly goaDirectory = SUGGESTED_GOA_PUBLISHERS;
@@ -1627,8 +1744,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       }
       return true;
     });
-    this.pageIndex = 0;
-    this.slicePage();
+    queueMicrotask(() => this.gridApi?.refreshCells({ force: true }));
   }
 
   publisherTypeLabel(typeId: string): string {
@@ -1672,17 +1788,6 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       this.savingContentType = false;
       this.cdr.detectChanges();
     }
-  }
-
-  onPageChange(evt: PageEvent): void {
-    this.pageIndex = evt.pageIndex;
-    this.pageSize = evt.pageSize;
-    this.slicePage();
-  }
-
-  private slicePage(): void {
-    const start = this.pageIndex * this.pageSize;
-    this.pagedPublishers = this.filteredPublishers.slice(start, start + this.pageSize);
   }
 
   private rebuildArticleStats(): void {
@@ -2134,6 +2239,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     if (!confirmed) return;
 
     this.deletingPublisherId = pub.id;
+    this.gridApi?.refreshCells({ force: true });
     this.cdr.detectChanges();
     try {
       await this.newsService.deletePublisher(pub.id);
@@ -2150,6 +2256,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       });
     } finally {
       this.deletingPublisherId = null;
+      this.gridApi?.refreshCells({ force: true });
       this.cdr.detectChanges();
     }
   }
