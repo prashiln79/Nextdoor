@@ -151,7 +151,7 @@ export function BusinessCard({
               >
                 <CategoryIcon size={13} color={colors.primaryDark} />
                 <Text style={[typography.caption, { color: colors.primaryDark, fontWeight: '700' }]}>
-                  {brand.brandName ?? brand.categoryLabel}
+                  {brand.categoryLabel}
                 </Text>
               </View>
             </View>

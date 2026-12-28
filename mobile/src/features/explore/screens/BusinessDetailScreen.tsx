@@ -376,7 +376,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 >
                   <CategoryIcon size={14} color={colors.primaryDark} />
                   <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
-                    {brandTheme.brandName ?? brandTheme.categoryLabel}
+                    {brandTheme.categoryLabel}
                   </Text>
                 </View>
               </View>
