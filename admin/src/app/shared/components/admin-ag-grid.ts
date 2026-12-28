@@ -123,6 +123,33 @@ export function createGridPill(label: string, tone: AdminPillTone = 'neutral'): 
   return span;
 }
 
+/** Builds a compact inline YouTube SVG play logo for AG Grid DOM cell renderers. */
+export function createYouTubeSvgIcon(width = 16): SVGSVGElement {
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  const height = Math.max(9, Math.round(width * 0.75));
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
+  svg.setAttribute('viewBox', '0 0 24 18');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.flexShrink = '0';
+
+  const rect = document.createElementNS(svgNs, 'rect');
+  rect.setAttribute('width', '24');
+  rect.setAttribute('height', '18');
+  rect.setAttribute('rx', '4.5');
+  rect.setAttribute('fill', '#FF0000');
+
+  const polygon = document.createElementNS(svgNs, 'polygon');
+  polygon.setAttribute('points', '9.75,5.1 16.5,9 9.75,12.9');
+  polygon.setAttribute('fill', '#FFFFFF');
+
+  svg.appendChild(rect);
+  svg.appendChild(polygon);
+  return svg;
+}
+
 /** Builds a clean news headline + excerpt + thumbnail cell element for AG Grid tables. */
 export function createNewsHeadlineCell(art: {
   title: string;
