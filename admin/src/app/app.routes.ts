@@ -92,10 +92,8 @@ export const appRoutes: Routes = [
       },
       {
         path: 'reports',
-        loadComponent: () =>
-          import('./features/reports/citizen-reports.component').then(
-            (m) => m.CitizenReportsComponent
-          ),
+        redirectTo: 'moderation',
+        pathMatch: 'full',
       },
       {
         path: 'moderation',

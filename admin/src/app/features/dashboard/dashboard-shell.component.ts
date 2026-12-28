@@ -83,11 +83,7 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           <div class="nav-section-title">Community &amp; Civic</div>
           <a mat-list-item routerLink="moderation" routerLinkActive="active-link">
             <mat-icon matListItemIcon>gavel</mat-icon>
-            <span matListItemTitle>Moderation & Alerts</span>
-          </a>
-          <a mat-list-item routerLink="reports" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>report_problem</mat-icon>
-            <span matListItemTitle>Citizen Reports</span>
+            <span matListItemTitle>Moderation, Reports &amp; Alerts</span>
           </a>
           <a mat-list-item routerLink="users" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified_user</mat-icon>
