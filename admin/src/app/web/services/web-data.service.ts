@@ -484,6 +484,16 @@ export class WebDataService {
           if (item.isWithdrawn) return false;
           if (isExpiredTimestamp(item.expiresAt, now)) return false;
           if (item.status !== 'published' && item.status !== 'corrected') return false;
+          const lbl = String(item.categoryLabel ?? '').trim().toLowerCase().replace(/_/g, ' ');
+          if (
+            lbl === 'local guide' ||
+            lbl === 'guide' ||
+            lbl === 'editorial original' ||
+            lbl === 'community update' ||
+            lbl === 'event'
+          ) {
+            return false;
+          }
           if (params.category && params.category !== 'all') {
             if (params.category === 'local_news') {
               return (
