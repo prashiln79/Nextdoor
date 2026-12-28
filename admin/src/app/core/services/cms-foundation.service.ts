@@ -1279,4 +1279,245 @@ export class CmsFoundationService {
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
+
+  /**
+   * Bulk-imports Local Faves / Goa Places via chunked Firestore writeBatch commits (max 400 ops/batch).
+   */
+  async bulkSaveLocalFavBusinesses(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { activateNow: boolean; verifyNow: boolean }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      try {
+        const record = buildLocalFavBusinessProfileLocal({
+          id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+          ownerId: staff.uid,
+          name: payload['name'],
+          category: payload['category'],
+          description: payload['description'],
+          serviceAreaText: payload['serviceAreaText'],
+          address: payload['address'],
+          services: payload['services'],
+          localityId: payload['localityId'],
+          contactPhone: payload['contactPhone'],
+          websiteUrl: payload['websiteUrl'],
+          openingHours: payload['openingHours'],
+          logoUrl: payload['logoUrl'],
+          coverUrl: payload['coverUrl'],
+          isVerified: options.verifyNow,
+          status: options.activateNow ? 'active' : 'pending',
+          nowMs: now + idx,
+        });
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'businesses', record.id), record));
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['name'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_local_fav_bulk_imported',
+          targetCollection: 'businesses',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} Local Fave(s) (active=${options.activateNow}, verified=${options.verifyNow})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
+
+  /**
+   * Bulk-imports Marketplace listings via chunked Firestore writeBatch commits (max 400 ops/batch).
+   */
+  async bulkSaveMarketplaceListings(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { status: 'active' | 'reserved' }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      try {
+        const record = buildSeededMarketplaceListingLocal({
+          id: typeof payload['id'] === 'string' ? payload['id'] : undefined,
+          sellerId: staff.uid,
+          sellerName: typeof payload['sellerName'] === 'string' ? payload['sellerName'] : 'Goa Connect Local Seller',
+          title: payload['title'],
+          description: payload['description'],
+          category: payload['category'],
+          priceInr: payload['priceInr'],
+          originalPriceInr: payload['originalPriceInr'],
+          isFree: payload['isFree'],
+          condition: payload['condition'],
+          contactPreference: payload['contactPreference'],
+          localityId: payload['localityId'],
+          media: Array.isArray(payload['media']) ? (payload['media'] as MediaAttachment[]) : undefined,
+          imageUrl: payload['imageUrl'],
+          status: options.status,
+          nowMs: now + idx,
+        });
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'marketplaceListings', record.id), record));
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['title'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_marketplace_bulk_imported',
+          targetCollection: 'marketplaceListings',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} Marketplace listing(s) (status=${options.status})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
+
+  /**
+   * Bulk-imports Public Info & CMS Guide/Story items via chunked Firestore writeBatch commits.
+   */
+  async bulkSaveCmsContent(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { publishImmediately: boolean; verifyNow: boolean; label?: string }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const payload = items[idx]!;
+      const itemNow = now + idx;
+      try {
+        const draft = sanitizeCmsContentInputLocal({
+          input: payload as Partial<CmsContentDoc>,
+          existing: null,
+          uid: staff.uid,
+          nowMs: itemNow,
+        });
+        const needsVerification =
+          draft.requiresHumanVerification ||
+          draft.contentType === 'official_notice' ||
+          draft.contentType === 'public_alert' ||
+          draft.contentType === 'service_update';
+        const publish = options.publishImmediately && (!needsVerification || options.verifyNow);
+        const doc: CmsContentDoc = publish
+          ? {
+              ...draft,
+              workflowState: 'published',
+              verifiedBy: options.verifyNow ? staff.uid : null,
+              verifiedAt: options.verifyNow ? itemNow : null,
+              publishedAt: itemNow,
+            }
+          : draft;
+
+        const versionId = `${doc.id}_v${doc.currentVersion}`;
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'cmsContent', doc.id), doc));
+        ops.push((batch) =>
+          batch.set(adminDoc(this.fb.db, 'cmsContentVersions', versionId), {
+            id: versionId,
+            contentId: doc.id,
+            version: doc.currentVersion,
+            workflowState: doc.workflowState,
+            title: doc.title,
+            summary: doc.summary,
+            body: doc.body,
+            localityIds: doc.localityIds,
+            templateFields: doc.templateFields,
+            editedBy: staff.uid,
+            editedByRole: staff.cmsRole,
+            changeNote: 'Bulk imported via Unified Data Discovery & Import Engine',
+            createdAt: itemNow,
+          })
+        );
+        if (publish) {
+          if (doc.contentType === 'public_alert') {
+            const alertProj = buildMobileAlertProjectionLocal(doc, itemNow);
+            ops.push((batch) =>
+              batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj)
+            );
+          } else {
+            const newsProj = buildMobileNewsProjectionLocal(doc, itemNow);
+            ops.push((batch) =>
+              batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj)
+            );
+          }
+        }
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(payload['title'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    }
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'cms_content_bulk_imported',
+          targetCollection: 'cmsContent',
+          targetId: `bulk_${now}`,
+          summary: `Bulk imported ${createdCount} ${options.label ?? 'CMS'} item(s) (publish=${options.publishImmediately})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
 }
