@@ -32,6 +32,7 @@ import {
   interleaveNewsByPublisher,
   isNewsRelevantToLocality,
   matchesLocalNewsFilter,
+  prioritizeNewsByLocality,
   shouldShowNewsInPublicFeed,
 } from './newsHelpers';
 
@@ -200,7 +201,11 @@ export async function fetchNewsFeedPage(params: {
       }
     }
 
-    for (const item of interleaveNewsByPublisher(filteredBatch)) {
+    const orderedBatch = params.followedOnly
+      ? interleaveNewsByPublisher(filteredBatch)
+      : prioritizeNewsByLocality(filteredBatch, params.localityId, params.localityAncestors);
+
+    for (const item of orderedBatch) {
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
         combinedPool.push(item);

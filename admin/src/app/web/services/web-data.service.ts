@@ -28,6 +28,7 @@ import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
   isExpiredTimestamp,
+  resolveCanonicalLocalityId,
   sanitizeNewsDisplayText,
   sortEventsByClosestUpcoming,
   type LocalitySnapshot,
@@ -507,41 +508,80 @@ export class WebDataService {
         });
 
       let batchItems = baseItems;
+      let interleavedBatch: WebNewsItem[];
       if (localityId !== 'loc_in_ga') {
-        const localMatches: WebNewsItem[] = [];
+        const canonicalLocId = resolveCanonicalLocalityId(localityId);
+        const canonicalAncs = Array.from(activeAncestors).map((id) =>
+          resolveCanonicalLocalityId(id)
+        );
+        const districtId =
+          canonicalAncs.find(
+            (id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')
+          ) ?? null;
+        const talukaId =
+          canonicalAncs[3] && canonicalAncs[3] !== canonicalLocId
+            ? canonicalAncs[3]
+            : null;
+
+        const exactAndChild: WebNewsItem[] = [];
+        const sameTaluka: WebNewsItem[] = [];
+        const sameDistrict: WebNewsItem[] = [];
         const statewideInterest: WebNewsItem[] = [];
+
         for (const item of baseItems) {
-          const ancestors = item.localityAncestors ?? [];
-          const itemLocId = item.localityId ?? '';
-          const matchesId =
-            itemLocId === localityId ||
-            itemLocId === 'loc_in_ga' ||
-            ancestors.includes(localityId) ||
-            activeAncestors.has(itemLocId) ||
-            itemLocId.startsWith(`${localityId}_`);
+          const itemLocId = resolveCanonicalLocalityId(item.localityId ?? '');
+          const itemAncs = (item.localityAncestors ?? []).map((id) =>
+            resolveCanonicalLocalityId(id)
+          );
+          const isExact =
+            itemLocId === canonicalLocId ||
+            item.localityId === localityId ||
+            itemLocId.startsWith(`${canonicalLocId}_`) ||
+            itemAncs.includes(canonicalLocId);
           let matchesText = false;
-          if (!matchesId && localityNeedle && localityNeedle.length >= 3) {
+          if (!isExact && localityNeedle && localityNeedle.length >= 3) {
             const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
             matchesText = text.includes(localityNeedle);
           }
-          if (matchesId || matchesText) {
-            localMatches.push(item);
+
+          if (isExact || matchesText) {
+            exactAndChild.push(item);
           } else if (
-            params.category !== 'local_news' &&
-            (item.category === 'tourism' || item.category === 'goa_news')
+            talukaId &&
+            (itemLocId === talukaId || itemAncs.includes(talukaId))
+          ) {
+            sameTaluka.push(item);
+          } else if (
+            districtId &&
+            (itemLocId === districtId || itemAncs.includes(districtId))
+          ) {
+            sameDistrict.push(item);
+          } else if (
+            itemLocId === 'loc_in_ga' ||
+            params.category === 'local_news' ||
+            item.category === 'tourism' ||
+            item.category === 'goa_news'
           ) {
             statewideInterest.push(item);
           }
         }
-        if (localMatches.length > 0) {
-          batchItems =
-            statewideInterest.length > 0
-              ? [...localMatches, ...statewideInterest]
-              : localMatches;
+
+        const hasLocal =
+          exactAndChild.length > 0 || sameTaluka.length > 0 || sameDistrict.length > 0;
+        if (hasLocal) {
+          interleavedBatch = [
+            ...interleaveWebNewsByPublisher(exactAndChild),
+            ...interleaveWebNewsByPublisher(sameTaluka),
+            ...interleaveWebNewsByPublisher(sameDistrict),
+            ...interleaveWebNewsByPublisher(statewideInterest),
+          ];
+        } else {
+          interleavedBatch = interleaveWebNewsByPublisher(batchItems);
         }
+      } else {
+        interleavedBatch = interleaveWebNewsByPublisher(batchItems);
       }
 
-      const interleavedBatch = interleaveWebNewsByPublisher(batchItems);
       for (const item of interleavedBatch) {
         if (!seenIds.has(item.id)) {
           seenIds.add(item.id);

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   formatRelativeTime,
   type MarketplaceInquiry,
+  type MarketplaceInquiryMessage,
 } from '../../../shared';
 import {
   AppButton,
@@ -24,6 +24,7 @@ import {
   EmptyState,
   LoadingSkeleton,
   StatusPill,
+  useSafeComposerLayout,
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
@@ -39,6 +40,8 @@ import {
 export function MessagesCenterScreen(): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
+  const { composerPaddingBottom, keyboardBehavior, keyboardVerticalOffset } =
+    useSafeComposerLayout(spacing.md);
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'MessagesCenter'>>();
   const requestedInquiryId = route.params?.inquiryId;
@@ -111,17 +114,52 @@ export function MessagesCenterScreen(): React.JSX.Element {
   }
 
   const handleSendReply = async () => {
-    if (!selectedInquiry || !replyText.trim() || sending) return;
-    setSending(true);
+    const trimmed = replyText.trim();
+    if (!selectedInquiry || !trimmed || sending) return;
+
+    const inquiryId = selectedInquiry.id;
+    const msgKey = ['inquiryMessages', inquiryId] as const;
+    const inqKey = ['marketplaceInquiries', profile.id] as const;
+    const now = Date.now();
+    const optimisticId = `optimistic_${now}`;
+    const optimisticMsg: MarketplaceInquiryMessage = {
+      id: optimisticId,
+      inquiryId,
+      senderId: profile.id,
+      senderName: profile.displayName || 'You',
+      body: trimmed,
+      createdAt: now,
+    };
+
+    const previousMessages = queryClient.getQueryData<MarketplaceInquiryMessage[]>(msgKey);
+    const previousInquiries = queryClient.getQueryData<MarketplaceInquiry[]>(inqKey);
+
     setFeedback('');
+    setReplyText('');
+    queryClient.setQueryData<MarketplaceInquiryMessage[]>(msgKey, (prev) => [
+      ...(prev ?? []),
+      optimisticMsg,
+    ]);
+    queryClient.setQueryData<MarketplaceInquiry[]>(inqKey, (prev) =>
+      prev
+        ? prev.map((inq) =>
+            inq.id === inquiryId
+              ? { ...inq, lastMessage: trimmed, lastMessageAt: now }
+              : inq
+          )
+        : prev
+    );
+
+    setSending(true);
     try {
-      await replyToMarketplaceInquiryMobile(selectedInquiry.id, profile, replyText);
-      setReplyText('');
-      await Promise.all([
-        messagesQuery.refetch(),
-        queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries', profile.id] }),
-      ]);
+      const saved = await replyToMarketplaceInquiryMobile(inquiryId, profile, trimmed);
+      queryClient.setQueryData<MarketplaceInquiryMessage[]>(msgKey, (prev) =>
+        (prev ?? []).map((m) => (m.id === optimisticId ? saved : m))
+      );
     } catch (err) {
+      queryClient.setQueryData(msgKey, previousMessages);
+      queryClient.setQueryData(inqKey, previousInquiries);
+      setReplyText(trimmed);
       setFeedback(err instanceof Error ? err.message : 'Unable to send reply.');
     } finally {
       setSending(false);
@@ -148,8 +186,8 @@ export function MessagesCenterScreen(): React.JSX.Element {
     return (
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        behavior={keyboardBehavior}
+        keyboardVerticalOffset={keyboardVerticalOffset}
       >
         <View
           style={[
@@ -201,7 +239,7 @@ export function MessagesCenterScreen(): React.JSX.Element {
               borderTopColor: colors.border,
               paddingHorizontal: spacing.md,
               paddingTop: spacing.sm,
-              paddingBottom: Math.max(insets.bottom, spacing.md),
+              paddingBottom: composerPaddingBottom,
             },
           ]}
         >
@@ -235,8 +273,8 @@ export function MessagesCenterScreen(): React.JSX.Element {
     return (
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        behavior={keyboardBehavior}
+        keyboardVerticalOffset={keyboardVerticalOffset}
       >
         <View
           style={[
@@ -341,7 +379,7 @@ export function MessagesCenterScreen(): React.JSX.Element {
               borderTopColor: colors.border,
               paddingHorizontal: spacing.md,
               paddingTop: spacing.sm,
-              paddingBottom: Math.max(insets.bottom, spacing.md),
+              paddingBottom: composerPaddingBottom,
             },
           ]}
         >
