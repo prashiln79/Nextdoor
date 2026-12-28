@@ -17,6 +17,7 @@ import {
   BUSINESS_CATEGORIES,
   computeBusinessDiscoveryScore,
   getBusinessCategoryLabel,
+  matchesLocalityScope,
   type BusinessCategory,
 } from '../../../shared';
 import {
@@ -49,6 +50,7 @@ export function BusinessesScreen(): React.JSX.Element {
 
   const [searchText, setSearchText] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [scopeMode, setScopeMode] = useState<'local' | 'all_goa'>('local');
   const [addOpen, setAddOpen] = useState(false);
 
   const [bizName, setBizName] = useState('');
@@ -75,13 +77,24 @@ export function BusinessesScreen(): React.JSX.Element {
     queryFn: () => fetchAllActiveBusinesses(120),
   });
 
+  const localCount = useMemo(
+    () =>
+      (businessesQuery.data ?? []).filter((b) =>
+        matchesLocalityScope(b, activeLocality.id)
+      ).length,
+    [businessesQuery.data, activeLocality.id]
+  );
+
   const discoverySections = useMemo(
     () =>
       buildBusinessDiscoverySections(
         businessesQuery.data ?? [],
-        activeLocality.id
+        activeLocality.id,
+        Date.now(),
+        10,
+        { localityOnly: scopeMode === 'local' }
       ),
-    [businessesQuery.data, activeLocality.id]
+    [businessesQuery.data, activeLocality.id, scopeMode]
   );
 
   const hasFilter = searchText.trim().length > 0 || categoryFilter !== 'all';
@@ -90,6 +103,9 @@ export function BusinessesScreen(): React.JSX.Element {
     const q = searchText.trim().toLowerCase();
     return (businessesQuery.data ?? [])
       .filter((b) => {
+        if (scopeMode === 'local' && !matchesLocalityScope(b, activeLocality.id)) {
+          return false;
+        }
         if (categoryFilter !== 'all' && b.category !== categoryFilter) return false;
         if (!q) return true;
         const hay = `${b.name} ${b.description} ${b.serviceAreaText} ${b.address ?? ''} ${(b.services ?? []).join(' ')} ${b.category} ${b.localitySnapshot?.name ?? ''}`.toLowerCase();
@@ -100,7 +116,7 @@ export function BusinessesScreen(): React.JSX.Element {
           computeBusinessDiscoveryScore(b, activeLocality.id) -
           computeBusinessDiscoveryScore(a, activeLocality.id)
       );
-  }, [businessesQuery.data, searchText, categoryFilter, activeLocality.id]);
+  }, [businessesQuery.data, searchText, categoryFilter, activeLocality.id, scopeMode]);
 
   if (!flags.businessesEnabled) {
     return (
@@ -224,6 +240,19 @@ export function BusinessesScreen(): React.JSX.Element {
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <CategoryChip
+            label={`${activeLocality.name} (${localCount})`}
+            selected={scopeMode === 'local'}
+            onPress={() => setScopeMode('local')}
+          />
+          <CategoryChip
+            label={`All Goa (${businessesQuery.data?.length ?? 0})`}
+            selected={scopeMode === 'all_goa'}
+            onPress={() => setScopeMode('all_goa')}
+          />
+        </ScrollView>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <CategoryChip
             label="Discovery"
             selected={categoryFilter === 'all'}
             onPress={() => setCategoryFilter('all')}
@@ -262,11 +291,20 @@ export function BusinessesScreen(): React.JSX.Element {
             </View>
           )
         ) : discoverySections.length === 0 ? (
-          <EmptyState
-            title={`No businesses listed in ${activeLocality.name}`}
-            body="Add trusted local shops, tradespeople, or clinics for Admin verification."
-            icon={<Building2 size={24} color={colors.primary} />}
-          />
+          <View style={{ gap: spacing.sm }}>
+            <EmptyState
+              title={`No businesses listed in ${activeLocality.name}`}
+              body="Switch to All Goa to browse statewide places, or add a trusted local business here."
+              icon={<Building2 size={24} color={colors.primary} />}
+            />
+            {scopeMode === 'local' && (businessesQuery.data?.length ?? 0) > 0 ? (
+              <AppButton
+                title={`Browse All Goa (${businessesQuery.data?.length ?? 0})`}
+                variant="secondary"
+                onPress={() => setScopeMode('all_goa')}
+              />
+            ) : null}
+          </View>
         ) : (
           <View style={{ gap: spacing.lg }}>
             {discoverySections.map((section) => (
