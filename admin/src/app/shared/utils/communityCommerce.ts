@@ -303,15 +303,80 @@ export function computeBusinessDiscoveryScore(
     (isBusinessVerified(business) ? 1.5 : 0) +
     (isBusinessClaimed(business) ? 0.75 : 0);
 
+  const avgRating =
+    typeof business.ratingAverage === 'number' &&
+    business.ratingAverage >= 1 &&
+    business.ratingAverage <= 5
+      ? business.ratingAverage
+      : null;
+  const ratingCount = Math.max(0, Number(business.ratingCount ?? 0));
+  const ratingFactor =
+    avgRating !== null
+      ? ((avgRating - 2.5) / 2.5) * 1.4 * Math.min(1, Math.max(0.4, ratingCount / 5))
+      : 0;
+
   return Number(
     (
       recommendationFactor +
       localityFactor +
       recencyFactor +
       qualityFactor +
-      trustFactor
+      trustFactor +
+      ratingFactor
     ).toFixed(4)
   );
+}
+
+/**
+ * Validates an optional 1..5 integer star rating input.
+ */
+export function normalizeBusinessStarRating(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new Error('Rating must be a whole number from 1 to 5.');
+  }
+  const rounded = Math.round(n);
+  if (rounded < 1 || rounded > 5) {
+    throw new Error('Rating must be between 1 and 5 stars.');
+  }
+  return rounded;
+}
+
+/**
+ * Computes rounded aggregate ratingAverage (1 decimal place) and ratingCount across active recommendations.
+ */
+export function computeBusinessRatingAggregate(
+  items: ReadonlyArray<{ rating?: number | null; status?: string }>
+): { ratingAverage: number | null; ratingCount: number } {
+  const validRatings = items
+    .filter((item) => item.status === undefined || item.status === 'active')
+    .map((item) => item.rating)
+    .filter((r): r is number => typeof r === 'number' && Number.isFinite(r) && r >= 1 && r <= 5);
+  if (validRatings.length === 0) {
+    return { ratingAverage: null, ratingCount: 0 };
+  }
+  const sum = validRatings.reduce((acc, r) => acc + r, 0);
+  return {
+    ratingAverage: Math.round((sum / validRatings.length) * 10) / 10,
+    ratingCount: validRatings.length,
+  };
+}
+
+export function formatBusinessRatingText(
+  business: Pick<BusinessProfile, 'ratingAverage' | 'ratingCount'>
+): string | null {
+  if (
+    typeof business.ratingAverage !== 'number' ||
+    !Number.isFinite(business.ratingAverage) ||
+    business.ratingAverage < 1 ||
+    business.ratingAverage > 5
+  ) {
+    return null;
+  }
+  const avgText = business.ratingAverage.toFixed(1);
+  const count = Math.max(0, Math.round(Number(business.ratingCount ?? 0)));
+  return count > 0 ? `${avgText} (${count})` : avgText;
 }
 
 export type BusinessDiscoverySectionKey =

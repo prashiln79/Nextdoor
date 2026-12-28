@@ -19,6 +19,7 @@ import {
   Music2,
   Palette,
   Sparkles,
+  Star,
   Store,
   ThumbsUp,
   Trees,
@@ -31,6 +32,7 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import {
+  formatBusinessRatingText,
   formatIndianDateTime,
   getBusinessBrandTheme,
   getEventPlaceholderTheme,
@@ -194,18 +196,32 @@ export function BusinessCard({
         </Text>
 
         <View style={[styles.businessFooter, { marginTop: spacing.md }]}>
-          <View
-            style={[
-              styles.favePill,
-              {
-                backgroundColor: colors.primaryLight,
-              },
-            ]}
-          >
-            <Heart size={13} color={colors.primary} fill={colors.primary} />
-            <Text style={[typography.label, { color: colors.primaryDark, marginLeft: 5, fontWeight: '700' }]}>
-              {business.recommendationCount} Faves
-            </Text>
+          <View style={styles.businessBadgeRow}>
+            <View
+              style={[
+                styles.favePill,
+                {
+                  backgroundColor: colors.primaryLight,
+                },
+              ]}
+            >
+              <Heart size={13} color={colors.primary} fill={colors.primary} />
+              <Text style={[typography.label, { color: colors.primaryDark, marginLeft: 5, fontWeight: '700' }]}>
+                {business.recommendationCount} Faves
+              </Text>
+            </View>
+            {(() => {
+              const rText = formatBusinessRatingText(business);
+              if (!rText) return null;
+              return (
+                <View style={[styles.favePill, { backgroundColor: '#FEF3C7' }]}>
+                  <Star size={12} color="#D97706" fill="#D97706" />
+                  <Text style={[typography.label, { color: '#92400E', marginLeft: 4, fontWeight: '700' }]}>
+                    {rText}
+                  </Text>
+                </View>
+              );
+            })()}
           </View>
 
           {onPressRecommend ? (
@@ -518,5 +534,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 22,
     paddingHorizontal: 6,
+  },
+  businessBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    flexShrink: 1,
   },
 });

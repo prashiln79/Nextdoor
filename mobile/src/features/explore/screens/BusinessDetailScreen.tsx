@@ -3,6 +3,7 @@ import {
   Image,
   Linking,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,6 +28,7 @@ import {
   Palette,
   Phone,
   ShieldCheck,
+  Star,
   Store,
   ThumbsUp,
   Trees,
@@ -40,6 +42,7 @@ import {
   BUSINESS_CLAIM_RELATIONSHIPS,
   canUserManageBusiness,
   canUserRecommendBusiness,
+  formatBusinessRatingText,
   formatIndianDateTime,
   formatRelativeTime,
   getBusinessBrandTheme,
@@ -112,6 +115,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
   const [recOpen, setRecOpen] = useState(false);
   const [recNote, setRecNote] = useState('');
+  const [recRating, setRecRating] = useState<number | null>(null);
   const [savingRec, setSavingRec] = useState(false);
 
   const [claimOpen, setClaimOpen] = useState(false);
@@ -184,6 +188,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
   const openRecDrawer = () => {
     if (!guardAction('comment', 'BusinessDetail')) return;
     setRecNote(myRec?.note ?? '');
+    setRecRating(myRec?.rating ?? null);
     setRecOpen(true);
   };
 
@@ -192,9 +197,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
     setSavingRec(true);
     setFeedback('');
     try {
-      await submitBusinessRecommendationMobile(business, profile, activeLocality, recNote);
+      await submitBusinessRecommendationMobile(business, profile, activeLocality, recNote, recRating);
       setRecOpen(false);
-      setFeedback('Local Fave saved!');
+      setFeedback('Local Fave & rating saved!');
       await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
       void queryClient.invalidateQueries({ queryKey: ['businesses'] });
     } catch (err) {
@@ -209,6 +214,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
     await removeBusinessRecommendationMobile(business, profile.id);
     setRecOpen(false);
     setRecNote('');
+    setRecRating(null);
     setFeedback('Recommendation removed.');
     await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
     void queryClient.invalidateQueries({ queryKey: ['businesses'] });
@@ -425,11 +431,25 @@ export function BusinessDetailScreen(): React.JSX.Element {
             </View>
           </View>
 
-          <View style={[styles.faveRow, { backgroundColor: colors.primaryLight }]}>
-            <Heart size={16} color={colors.primary} fill={colors.primary} />
-            <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
-              {business.recommendationCount} Neighbour Faves
-            </Text>
+          <View style={styles.badgeRow}>
+            <View style={[styles.faveRow, { backgroundColor: colors.primaryLight }]}>
+              <Heart size={16} color={colors.primary} fill={colors.primary} />
+              <Text style={[typography.label, { color: colors.primaryDark, fontWeight: '700' }]}>
+                {business.recommendationCount} Neighbour Faves
+              </Text>
+            </View>
+            {(() => {
+              const rText = formatBusinessRatingText(business);
+              if (!rText) return null;
+              return (
+                <View style={[styles.faveRow, { backgroundColor: '#FEF3C7' }]}>
+                  <Star size={15} color="#D97706" fill="#D97706" />
+                  <Text style={[typography.label, { color: '#92400E', fontWeight: '700' }]}>
+                    {rText}
+                  </Text>
+                </View>
+              );
+            })()}
           </View>
 
           <View style={styles.actionWrap}>
@@ -613,10 +633,20 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 ]}
               >
                 <View style={styles.recHeader}>
-                  <Text style={[typography.label, { color: colors.textPrimary, flex: 1 }]}>
-                    {rec.userSnapshot.displayName} · {rec.localitySnapshot.name} ·{' '}
-                    {formatRelativeTime(rec.updatedAt)}
-                  </Text>
+                  <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <Text style={[typography.label, { color: colors.textPrimary }]}>
+                      {rec.userSnapshot.displayName} · {rec.localitySnapshot.name} ·{' '}
+                      {formatRelativeTime(rec.updatedAt)}
+                    </Text>
+                    {rec.rating ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF3C7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
+                        <Star size={11} color="#D97706" fill="#D97706" />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#92400E' }}>
+                          {rec.rating}/5
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <AppButton
                     title="Report"
                     size="sm"
@@ -641,6 +671,36 @@ export function BusinessDetailScreen(): React.JSX.Element {
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             Recommend {business.name}
           </Text>
+          <View style={{ gap: 6 }}>
+            <Text style={[typography.label, { color: colors.textSecondary }]}>
+              Your rating (optional)
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {[1, 2, 3, 4, 5].map((star) => {
+                const active = recRating !== null && star <= recRating;
+                return (
+                  <Pressable
+                    key={star}
+                    onPress={() => setRecRating(recRating === star ? null : star)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${star} star${star > 1 ? 's' : ''}`}
+                    hitSlop={6}
+                  >
+                    <Star
+                      size={28}
+                      color={active ? '#D97706' : colors.border}
+                      fill={active ? '#D97706' : 'transparent'}
+                    />
+                  </Pressable>
+                );
+              })}
+              {recRating !== null ? (
+                <Text style={[typography.label, { color: '#92400E', marginLeft: 4 }]}>
+                  {recRating}/5
+                </Text>
+              ) : null}
+            </View>
+          </View>
           <AppInput
             label="Why do you recommend this business? (optional)"
             value={recNote}

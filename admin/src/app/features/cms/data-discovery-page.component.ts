@@ -1,0 +1,1228 @@
+import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  OnInit,
+  inject,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatSelectModule } from '@angular/material/select';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { RouterLink } from '@angular/router';
+import { AgGridAngular } from 'ag-grid-angular';
+import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
+import {
+  AdminActionButtonsCellComponent,
+  AdminAutoGridHeightDirective,
+  GOA_AG_GRID_THEME,
+  GOA_DEFAULT_COL_DEF,
+  GOA_PAGINATION_PAGE_SIZE,
+  GOA_PAGINATION_SIZE_SELECTOR,
+  createGridPill,
+} from '../../shared/components/admin-ag-grid';
+import { CmsFoundationService } from '../../core/services/cms-foundation.service';
+import {
+  GOA_LOCALITIES_SEED,
+  resolveCanonicalLocalityId,
+  type BusinessProfile,
+  type MarketplaceListing,
+} from '../../shared';
+import {
+  buildCmsContentDedupeKeys,
+  buildCmsEventSeriesDedupeKeys,
+  buildLocalFavDedupeKeys,
+  buildMarketplaceDedupeKeys,
+  findDuplicateMatch,
+} from '../../core/services/admin-firestore-helpers';
+import {
+  DATA_COLLECTOR_CATALOG,
+  buildDiscoveryExistingIndex,
+  buildDiscoverySampleJson,
+  parseDataDiscoveryJson,
+  type DataCollectorId,
+  type DataCollectorMeta,
+  type DataCollectorMode,
+  type DiscoveryExistingIndex,
+  type DiscoveryParseSummary,
+  type DiscoveryPreviewRow,
+} from '../../core/services/data-discovery-engine';
+
+interface ImportExecutionSummary {
+  collector: DataCollectorId;
+  label: string;
+  imported: number;
+  skippedDuplicate: number;
+  failed: number;
+  notes: string[];
+}
+
+@Component({
+  selector: 'app-data-discovery-page',
+  standalone: true,
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    MatButtonModule,
+    MatCardModule,
+    MatCheckboxModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressBarModule,
+    MatSelectModule,
+    MatSnackBarModule,
+    AgGridAngular,
+    AdminAutoGridHeightDirective,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="page-stack">
+      <div class="page-header">
+        <div>
+          <h1>Goa Data Discovery &amp; Import Engine</h1>
+          <p class="subtitle">
+            One unified JSON ingestion hub with multi-collector routing across Local Faves, Goa Events,
+            Public Info / Civic Notices, Guides, and Marketplace — reusing Firestore duplicate guards across every collector.
+            (News RSS &amp; Publishers remain separate under News Management.)
+          </p>
+        </div>
+        <div class="header-actions">
+          <button mat-stroked-button type="button" (click)="reloadExistingIndex()" [disabled]="loadingIndex || importing">
+            <mat-icon>sync</mat-icon>
+            {{ loadingIndex ? 'Refreshing Index...' : 'Refresh Existing Index' }}
+          </button>
+          <a mat-stroked-button routerLink="/dashboard/cms/content">Content Management</a>
+          <a mat-stroked-button routerLink="/dashboard/cms/events">Events Calendar</a>
+        </div>
+      </div>
+
+      @if (loadingIndex) {
+        <mat-progress-bar mode="indeterminate" />
+      }
+
+      <!-- Collector Cards -->
+      <div class="collector-grid">
+        @for (c of collectors; track c.id) {
+          <mat-card
+            class="collector-card"
+            [class.selected]="collectorMode === c.id"
+            (click)="selectCollectorFilter(c.id)"
+          >
+            <div class="collector-head">
+              <strong>{{ c.label }}</strong>
+              <span class="pill" [class.ok]="c.accentTone === 'ok'" [class.warn]="c.accentTone === 'warn'">
+                {{ c.targetCollection }}
+              </span>
+            </div>
+            <p class="muted">{{ c.description }}</p>
+            <div class="collector-foot">
+              <span class="count-line">
+                Existing: <strong>{{ existingCounts[c.id] }}</strong>
+                @if (parseSummary.byCollector[c.id].total > 0) {
+                  · Parsed: <strong>{{ parseSummary.byCollector[c.id].ready }}</strong> ready
+                  ({{ parseSummary.byCollector[c.id].duplicate }} dup)
+                }
+              </span>
+              <button
+                mat-button
+                color="primary"
+                type="button"
+                (click)="$event.stopPropagation(); loadSample(c.id)"
+              >
+                Sample
+              </button>
+            </div>
+          </mat-card>
+        }
+      </div>
+
+      <!-- Discovery Composer -->
+      <mat-card class="composer-card">
+        <div class="composer-controls">
+          <mat-form-field appearance="outline">
+            <mat-label>Collector Mode</mat-label>
+            <mat-select [(ngModel)]="collectorMode" (selectionChange)="parseInputJson()">
+              <mat-option value="auto">Auto-Detect / Mixed Bundle (Recommended)</mat-option>
+              @for (c of collectors; track c.id) {
+                <mat-option [value]="c.id">{{ c.label }} ({{ c.targetCollection }})</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline">
+            <mat-label>Fallback Goa Locality</mat-label>
+            <mat-select [(ngModel)]="defaultLocalityId" (selectionChange)="parseInputJson()">
+              <mat-option value="all">Auto-Detect from Item Text / Locality Field</mat-option>
+              @for (loc of goaLocalities; track loc.id) {
+                <mat-option [value]="loc.id">{{ loc.name }} ({{ loc.level }})</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          <div class="toggle-col">
+            <mat-checkbox [(ngModel)]="publishImmediately">
+              Publish / Activate immediately (skip draft where allowed)
+            </mat-checkbox>
+            <mat-checkbox [(ngModel)]="verifyPublicInfo">
+              Mark Public Info notices &amp; Local Faves verified
+            </mat-checkbox>
+          </div>
+        </div>
+
+        <div class="toolbar-row">
+          <div class="btn-row">
+            <button mat-stroked-button color="primary" type="button" (click)="loadSample('auto')">
+              <mat-icon>auto_awesome</mat-icon>
+              Load Full Multi-Collector Goa Bundle
+            </button>
+            <label class="file-btn">
+              <input type="file" accept=".json,application/json" (change)="onJsonFileSelected($event)" hidden />
+              <span class="mat-mdc-outlined-button mdc-button mdc-button--outlined">
+                <mat-icon>upload_file</mat-icon>
+                Upload .json File
+              </span>
+            </label>
+            <button
+              mat-stroked-button
+              color="primary"
+              type="button"
+              (click)="previewItems()"
+              [disabled]="!rawJson.trim() || loadingIndex || importing"
+            >
+              <mat-icon>{{ loadingIndex ? 'hourglass_top' : 'preview' }}</mat-icon>
+              {{ loadingIndex ? 'Checking Firestore...' : 'Preview & Check Duplicates' }}
+            </button>
+            @if (rawJson.trim()) {
+              <button mat-button type="button" (click)="clearJson()">Clear</button>
+            }
+          </div>
+
+          <div class="import-cta">
+            @if (parseSummary.totalParsed > 0) {
+              <span class="summary-chip ok">{{ parseSummary.readyCount }} Ready</span>
+              @if (parseSummary.duplicateCount > 0) {
+                <span class="summary-chip warn">{{ parseSummary.duplicateCount }} Duplicate (Skipped)</span>
+              }
+              @if (parseSummary.errorCount > 0) {
+                <span class="summary-chip err">{{ parseSummary.errorCount }} Invalid</span>
+              }
+            }
+            @if (rawJson.trim() && !previewFresh && !loadingIndex) {
+              <span class="summary-chip warn">Click Preview before importing</span>
+            }
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              [disabled]="importing || loadingIndex || !previewFresh || parseSummary.readyCount === 0"
+              (click)="importReadyItems()"
+            >
+              <mat-icon>{{ importing ? 'hourglass_top' : 'publish' }}</mat-icon>
+              {{ importing ? importProgressLabel : 'Import All Ready Items (' + parseSummary.readyCount + ')' }}
+            </button>
+          </div>
+        </div>
+
+        <mat-form-field appearance="outline" class="json-field">
+          <mat-label>Paste JSON Array or Multi-Collector Goa Bundle (local_faves, events, public_info, cms_content, marketplace)</mat-label>
+          <textarea
+            matInput
+            rows="9"
+            [(ngModel)]="rawJson"
+            (ngModelChange)="onRawJsonChange()"
+            placeholder='{"local_faves": [...], "events": [...], "public_info": [...], "cms_content": [...], "marketplace": [...]}'
+          ></textarea>
+        </mat-form-field>
+
+        @if (parseError) {
+          <div class="error-box">{{ parseError }}</div>
+        }
+
+        @if (importResults.length > 0) {
+          <div class="results-banner">
+            <strong>Last Import Run Summary</strong>
+            <div class="results-chips">
+              @for (res of importResults; track res.collector) {
+                <span class="pill" [class.ok]="res.imported > 0" [class.err]="res.failed > 0">
+                  {{ res.label }}: {{ res.imported }} imported
+                  @if (res.skippedDuplicate > 0) { · {{ res.skippedDuplicate }} dup skipped }
+                  @if (res.failed > 0) { · {{ res.failed }} failed }
+                </span>
+              }
+            </div>
+            @for (res of importResults; track res.collector) {
+              @for (note of res.notes; track note) {
+                <div class="muted note-line">{{ res.label }}: {{ note }}</div>
+              }
+            }
+          </div>
+        }
+      </mat-card>
+
+      <!-- Unified AG Grid Preview -->
+      <mat-card class="grid-card" id="discovery-preview-grid">
+        <div class="table-toolbar">
+          <mat-form-field appearance="outline" class="quick-filter-field">
+            <mat-label>Search discovered items, collectors, localities, or duplicate status</mat-label>
+            <input
+              matInput
+              [(ngModel)]="quickFilterText"
+              (ngModelChange)="onQuickFilterChanged()"
+              placeholder="Filter rows..."
+            />
+          </mat-form-field>
+          <span class="muted">
+            Showing <strong>{{ previewRows.length }}</strong> discovered items
+          </span>
+          <button mat-stroked-button type="button" (click)="resetGridFilters()">
+            Reset Filters
+          </button>
+        </div>
+
+        <ag-grid-angular
+          class="ag-theme-quartz discovery-grid"
+          appAutoGridHeight
+          [theme]="gridTheme"
+          [rowData]="previewRows"
+          [columnDefs]="columnDefs"
+          [defaultColDef]="defaultColDef"
+          [pagination]="true"
+          [paginationPageSize]="pageSize"
+          [paginationPageSizeSelector]="pageSizeSelector"
+          [animateRows]="true"
+          [rowHeight]="54"
+          (gridReady)="onGridReady($event)"
+        />
+      </mat-card>
+    </div>
+
+    <!-- Centered Row Inspector Modal -->
+    @if (inspectedRow; as row) {
+      <div class="drawer-backdrop" (click)="inspectedRow = null">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>{{ row.title }}</h2>
+              <div class="muted">
+                Collector: <strong>{{ row.collectorLabel }}</strong> ({{ row.subTypeLabel }}) ·
+                Status: <strong>{{ row.status.toUpperCase() }}</strong>
+              </div>
+            </div>
+            <button mat-icon-button type="button" (click)="inspectedRow = null" aria-label="Close">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div class="drawer-body">
+            @if (row.error) {
+              <div class="error-box">{{ row.error }}</div>
+            }
+            @if (row.duplicateOf) {
+              <div class="warn-box">
+                Skipped as duplicate ({{ row.duplicateSource === 'existing' ? 'Already in Firestore' : 'Earlier in JSON batch' }}):
+                <strong>{{ row.duplicateOf }}</strong>
+              </div>
+            }
+
+            <div class="inspect-meta">
+              <div><strong>Target Localities:</strong> {{ row.localityDisplay }}</div>
+              <div><strong>Category / Tag:</strong> {{ row.categoryLabel }}</div>
+              @if (row.dedupeKeys.length > 0) {
+                <div><strong>Dedupe Keys:</strong> <code>{{ row.dedupeKeys.join(', ') }}</code></div>
+              }
+            </div>
+
+            <h3>Normalized Collector Payload</h3>
+            <pre class="json-pre">{{ formatPrettyJson(getNormalizedPayload(row)) }}</pre>
+
+            <h3>Raw JSON Input</h3>
+            <pre class="json-pre">{{ formatPrettyJson(row.rawEntry) }}</pre>
+          </div>
+
+          <div class="drawer-foot">
+            <button mat-flat-button color="primary" type="button" (click)="inspectedRow = null">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+  `,
+  styles: [
+    `
+      .page-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .page-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .page-header h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+      }
+      .subtitle {
+        margin: 4px 0 0;
+        color: #475569;
+        max-width: 820px;
+      }
+      .header-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .collector-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+      .collector-card {
+        padding: 14px;
+        cursor: pointer;
+        border: 1px solid #e2e8f0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 8px;
+        transition: border-color 140ms ease, box-shadow 140ms ease;
+      }
+      .collector-card.selected {
+        border-color: #16834a;
+        box-shadow: 0 0 0 2px rgba(22, 131, 74, 0.14);
+      }
+      .collector-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .collector-foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+      }
+      .count-line {
+        font-size: 13px;
+        color: #334155;
+      }
+      .composer-card,
+      .grid-card {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .composer-controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 12px;
+        align-items: center;
+      }
+      .toggle-col {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .toolbar-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .file-btn {
+        cursor: pointer;
+      }
+      .import-cta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .json-field {
+        width: 100%;
+      }
+      .json-field textarea {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .table-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      .quick-filter-field {
+        flex: 1 1 320px;
+      }
+      .discovery-grid {
+        width: 100%;
+        min-height: 360px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #eef2ee;
+        color: #1e293b;
+      }
+      .pill.ok,
+      .summary-chip.ok {
+        background: #dcfce7;
+        color: #14532d;
+      }
+      .pill.warn,
+      .summary-chip.warn {
+        background: #fff3e0;
+        color: #9a3412;
+      }
+      .pill.err,
+      .summary-chip.err {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .summary-chip {
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .results-banner {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .results-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .note-line {
+        font-size: 13px;
+      }
+      .error-box {
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        color: #991b1b;
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .warn-box {
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        color: #9a3412;
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .muted {
+        color: #64748b;
+        margin: 0;
+        font-size: 13px;
+      }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        z-index: 1200;
+      }
+      .drawer-modal {
+        background: #fff;
+        border-radius: 14px;
+        width: min(860px, 100%);
+        max-height: 88vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+      }
+      .drawer-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 16px 20px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .drawer-head h2 {
+        margin: 0 0 4px;
+        font-size: 19px;
+      }
+      .drawer-body {
+        padding: 16px 20px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .drawer-foot {
+        padding: 12px 20px;
+        border-top: 1px solid #e2e8f0;
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        background: #f8fafc;
+      }
+      .inspect-meta {
+        display: grid;
+        gap: 6px;
+        background: #f8fafc;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 14px;
+      }
+      .json-pre {
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 8px;
+        padding: 12px;
+        font-size: 12px;
+        overflow-x: auto;
+        margin: 0;
+      }
+    `,
+  ],
+})
+export class DataDiscoveryPageComponent implements OnInit {
+  private readonly cms = inject(CmsFoundationService);
+  private readonly snack = inject(MatSnackBar);
+  private readonly cdr = inject(ChangeDetectorRef);
+
+  readonly collectors: readonly DataCollectorMeta[] = DATA_COLLECTOR_CATALOG;
+  readonly goaLocalities = GOA_LOCALITIES_SEED;
+
+  readonly gridTheme = GOA_AG_GRID_THEME;
+  readonly defaultColDef = GOA_DEFAULT_COL_DEF;
+  readonly pageSize = GOA_PAGINATION_PAGE_SIZE;
+  readonly pageSizeSelector = GOA_PAGINATION_SIZE_SELECTOR;
+
+  private gridApi: GridApi<DiscoveryPreviewRow> | null = null;
+  private existingIndex: DiscoveryExistingIndex = buildDiscoveryExistingIndex({});
+
+  collectorMode: DataCollectorMode = 'auto';
+  defaultLocalityId = 'all';
+  publishImmediately = true;
+  verifyPublicInfo = true;
+  rawJson = '';
+  quickFilterText = '';
+  parseError: string | null = null;
+  loadingIndex = false;
+  importing = false;
+  previewFresh = false;
+  importProgressLabel = 'Importing...';
+  inspectedRow: DiscoveryPreviewRow | null = null;
+
+  existingCounts: Record<DataCollectorId, number> = {
+    local_faves: 0,
+    events: 0,
+    public_info: 0,
+    cms_content: 0,
+    marketplace: 0,
+  };
+
+  previewRows: DiscoveryPreviewRow[] = [];
+  parseSummary: DiscoveryParseSummary = {
+    totalParsed: 0,
+    readyCount: 0,
+    duplicateCount: 0,
+    errorCount: 0,
+    byCollector: {
+      local_faves: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      events: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      public_info: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      cms_content: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      marketplace: { total: 0, ready: 0, duplicate: 0, error: 0 },
+    },
+  };
+  importResults: ImportExecutionSummary[] = [];
+
+  readonly columnDefs: ColDef<DiscoveryPreviewRow>[] = [
+    {
+      headerName: '#',
+      field: 'index',
+      width: 76,
+      minWidth: 70,
+      filter: false,
+      valueFormatter: (p) => String((p.value ?? 0) + 1),
+    },
+    {
+      headerName: 'Collector',
+      field: 'collectorLabel',
+      width: 155,
+      minWidth: 140,
+      cellRenderer: (p: { data?: DiscoveryPreviewRow }) => {
+        const row = p.data;
+        if (!row) return '';
+        const tone =
+          row.collector === 'public_info'
+            ? 'warn'
+            : row.collector === 'local_faves' || row.collector === 'events'
+              ? 'ok'
+              : 'neutral';
+        return createGridPill(row.collectorLabel, tone);
+      },
+    },
+    {
+      headerName: 'Type / Format',
+      field: 'subTypeLabel',
+      width: 150,
+      minWidth: 130,
+    },
+    {
+      headerName: 'Item / Title',
+      field: 'title',
+      width: 320,
+      minWidth: 240,
+    },
+    {
+      headerName: 'Locality',
+      field: 'localityDisplay',
+      width: 190,
+      minWidth: 150,
+    },
+    {
+      headerName: 'Category',
+      field: 'categoryLabel',
+      width: 155,
+      minWidth: 130,
+    },
+    {
+      headerName: 'Discovery Status',
+      field: 'status',
+      width: 240,
+      minWidth: 200,
+      cellRenderer: (p: { data?: DiscoveryPreviewRow }) => {
+        const row = p.data;
+        if (!row) return '';
+        if (row.status === 'ready') return createGridPill('Ready to import', 'ok');
+        if (row.status === 'duplicate') {
+          return createGridPill(
+            row.duplicateSource === 'existing' ? 'Duplicate (Firestore)' : 'Duplicate (Batch)',
+            'warn'
+          );
+        }
+        return createGridPill(row.error || 'Invalid item', 'err');
+      },
+    },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 140,
+      minWidth: 130,
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (row: DiscoveryPreviewRow) => [
+          {
+            label: 'Inspect',
+            tone: 'primary',
+            onClick: () => {
+              this.inspectedRow = row;
+              this.cdr.detectChanges();
+            },
+          },
+        ],
+      },
+    },
+  ];
+
+  async ngOnInit(): Promise<void> {
+    await this.reloadExistingIndex();
+  }
+
+  onGridReady(event: GridReadyEvent<DiscoveryPreviewRow>): void {
+    this.gridApi = event.api;
+    if (this.quickFilterText) {
+      this.gridApi.setGridOption('quickFilterText', this.quickFilterText);
+    }
+  }
+
+  onQuickFilterChanged(): void {
+    this.gridApi?.setGridOption('quickFilterText', this.quickFilterText);
+  }
+
+  resetGridFilters(): void {
+    this.quickFilterText = '';
+    this.gridApi?.setGridOption('quickFilterText', '');
+    this.gridApi?.setFilterModel(null);
+  }
+
+  async reloadExistingIndex(): Promise<void> {
+    this.loadingIndex = true;
+    this.cdr.detectChanges();
+    try {
+      const [businesses, eventsRes, cmsItems, marketplaceListings] = await Promise.all([
+        this.cms.fetchBusinessesForCms(500).catch(() => [] as BusinessProfile[]),
+        this.cms.fetchEvents().catch(() => ({ series: [] as Record<string, unknown>[], occurrences: [] })),
+        this.cms.fetchContentList().catch(() => [] as Record<string, unknown>[]),
+        this.cms.fetchMarketplaceListingsForCms(500).catch(() => [] as MarketplaceListing[]),
+      ]);
+
+      const publicInfoCount = cmsItems.filter((item) => {
+        const ct = String(item['contentType'] ?? '');
+        return (
+          ct === 'official_notice' ||
+          ct === 'public_alert' ||
+          ct === 'service_update' ||
+          ct === 'community_update'
+        );
+      }).length;
+
+      this.existingCounts = {
+        local_faves: businesses.length,
+        events: eventsRes.series.length,
+        public_info: publicInfoCount,
+        cms_content: Math.max(0, cmsItems.length - publicInfoCount),
+        marketplace: marketplaceListings.length,
+      };
+
+      this.existingIndex = buildDiscoveryExistingIndex({
+        businesses,
+        events: eventsRes.series,
+        cmsContent: cmsItems,
+        marketplaceListings,
+      });
+
+      if (this.rawJson.trim()) {
+        this.parseInputJson();
+      }
+    } finally {
+      this.loadingIndex = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async previewItems(): Promise<void> {
+    if (!this.rawJson.trim() || this.loadingIndex || this.importing) return;
+    await this.reloadExistingIndex();
+    this.previewFresh = !this.parseError;
+    this.cdr.detectChanges();
+
+    if (!this.parseError) {
+      this.snack.open(
+        `Preview ready: ${this.parseSummary.readyCount} new, ${this.parseSummary.duplicateCount} duplicate(s) skipped, ${this.parseSummary.errorCount} invalid.`,
+        'OK',
+        { duration: 4000 }
+      );
+      if (typeof document !== 'undefined') {
+        document
+          .getElementById('discovery-preview-grid')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }
+
+  selectCollectorFilter(collectorId: DataCollectorId): void {
+    this.collectorMode = this.collectorMode === collectorId ? 'auto' : collectorId;
+    if (this.rawJson.trim()) {
+      this.previewFresh = false;
+      this.parseInputJson();
+    }
+    this.cdr.detectChanges();
+  }
+
+  loadSample(mode: DataCollectorMode): void {
+    this.collectorMode = mode;
+    this.rawJson = buildDiscoverySampleJson(mode);
+    void this.previewItems();
+  }
+
+  clearJson(): void {
+    this.rawJson = '';
+    this.parseError = null;
+    this.previewFresh = false;
+    this.previewRows = [];
+    this.importResults = [];
+    this.parseSummary = {
+      totalParsed: 0,
+      readyCount: 0,
+      duplicateCount: 0,
+      errorCount: 0,
+      byCollector: {
+        local_faves: { total: 0, ready: 0, duplicate: 0, error: 0 },
+        events: { total: 0, ready: 0, duplicate: 0, error: 0 },
+        public_info: { total: 0, ready: 0, duplicate: 0, error: 0 },
+        cms_content: { total: 0, ready: 0, duplicate: 0, error: 0 },
+        marketplace: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      },
+    };
+    this.cdr.detectChanges();
+  }
+
+  onJsonFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 512_000) {
+      this.snack.open('JSON file must be 500 KB or smaller.', 'OK', { duration: 4000 });
+      input.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      this.rawJson = typeof reader.result === 'string' ? reader.result : '';
+      this.previewFresh = false;
+      void this.previewItems();
+    };
+    reader.readAsText(file);
+    input.value = '';
+  }
+
+  onRawJsonChange(): void {
+    this.previewFresh = false;
+    if (!this.rawJson.trim()) {
+      this.clearJson();
+      return;
+    }
+    this.parseInputJson();
+  }
+
+  parseInputJson(): void {
+    const result = parseDataDiscoveryJson({
+      rawJson: this.rawJson,
+      mode: this.collectorMode,
+      defaultLocalityId: this.defaultLocalityId,
+      existingIndex: this.existingIndex,
+    });
+    this.parseError = result.error;
+    this.previewRows = result.rows;
+    this.parseSummary = result.summary;
+    this.cdr.detectChanges();
+  }
+
+  async importReadyItems(): Promise<void> {
+    if (this.importing || this.loadingIndex) return;
+
+    this.importing = true;
+    this.importResults = [];
+    this.importProgressLabel = 'Verifying duplicates...';
+    this.cdr.detectChanges();
+
+    try {
+      // Always re-fetch the latest Firestore index right before writing so duplicates cannot slip in
+      await this.reloadExistingIndex();
+      this.previewFresh = !this.parseError;
+      const readyRows = this.previewRows.filter((r) => r.status === 'ready');
+      if (readyRows.length === 0) {
+        this.snack.open(
+          'No new items to import — all valid entries already exist in Firestore.',
+          'OK',
+          { duration: 4500 }
+        );
+        return;
+      }
+
+      const byCollector: Record<DataCollectorId, DiscoveryPreviewRow[]> = {
+        local_faves: [],
+        events: [],
+        public_info: [],
+        cms_content: [],
+        marketplace: [],
+      };
+      for (const r of readyRows) {
+        byCollector[r.collector].push(r);
+      }
+
+      const runtimeImportedKeys: Record<DataCollectorId, Map<string, string>> = {
+        local_faves: new Map(),
+        events: new Map(),
+        public_info: new Map(),
+        cms_content: new Map(),
+        marketplace: new Map(),
+      };
+
+      const runs: ImportExecutionSummary[] = [];
+      let totalDone = 0;
+
+      // 1. Local Faves
+      if (byCollector.local_faves.length > 0) {
+        const res: ImportExecutionSummary = {
+          collector: 'local_faves',
+          label: 'Local Faves',
+          imported: 0,
+          skippedDuplicate: this.parseSummary.byCollector.local_faves.duplicate,
+          failed: 0,
+          notes: [],
+        };
+        for (const row of byCollector.local_faves) {
+          totalDone += 1;
+          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
+          this.cdr.detectChanges();
+          const profile = row.localFavProfile;
+          if (!profile) continue;
+          const keys = buildLocalFavDedupeKeys({
+            id: row.explicitId,
+            name: profile.name,
+            localityId: resolveCanonicalLocalityId(profile.localityId),
+            contactPhone: profile.contactPhone,
+          });
+          if (findDuplicateMatch(keys, this.existingIndex.localFavKeys, runtimeImportedKeys.local_faves)) {
+            res.skippedDuplicate += 1;
+            continue;
+          }
+          try {
+            await this.cms.saveLocalFavBusiness({
+              id: row.explicitId,
+              name: profile.name,
+              category: profile.category,
+              description: profile.description,
+              serviceAreaText: profile.serviceAreaText,
+              address: profile.address,
+              services: profile.services,
+              localityId: resolveCanonicalLocalityId(profile.localityId),
+              contactPhone: profile.contactPhone,
+              websiteUrl: profile.websiteUrl,
+              openingHours: profile.openingHours,
+              logoUrl: profile.logoUrl,
+              coverUrl: profile.coverUrl,
+              activateNow: this.publishImmediately,
+              verifyNow: this.verifyPublicInfo,
+            });
+            for (const k of keys) runtimeImportedKeys.local_faves.set(k, profile.name);
+            res.imported += 1;
+          } catch (err) {
+            res.failed += 1;
+            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+          }
+        }
+        runs.push(res);
+      }
+
+      // 2. Goa Events
+      if (byCollector.events.length > 0) {
+        const res: ImportExecutionSummary = {
+          collector: 'events',
+          label: 'Events',
+          imported: 0,
+          skippedDuplicate: this.parseSummary.byCollector.events.duplicate,
+          failed: 0,
+          notes: [],
+        };
+        this.importProgressLabel = `Importing ${byCollector.events.length} event(s)...`;
+        this.cdr.detectChanges();
+        try {
+          const batchPayloads: Record<string, unknown>[] = [];
+          for (const row of byCollector.events) {
+            if (!row.eventRaw) continue;
+            const keys = buildCmsEventSeriesDedupeKeys({
+              id: row.explicitId,
+              name: row.eventSummary?.name ?? row.title,
+              typicalMonth: row.eventSummary?.typicalMonth,
+              startDateIso: row.eventSummary?.startDateIso,
+            });
+            if (findDuplicateMatch(keys, this.existingIndex.eventKeys, runtimeImportedKeys.events)) {
+              res.skippedDuplicate += 1;
+              continue;
+            }
+            for (const k of keys) runtimeImportedKeys.events.set(k, row.title);
+            batchPayloads.push(row.eventRaw);
+          }
+          if (batchPayloads.length > 0) {
+            const evtOut = await this.cms.importEventsFromJson(batchPayloads);
+            res.imported = evtOut.createdCount;
+            res.skippedDuplicate += evtOut.skippedDuplicateCount;
+            if (evtOut.occurrencesCreatedCount > 0) {
+              res.notes.push(`${evtOut.occurrencesCreatedCount} calendar occurrence(s) created.`);
+            }
+          }
+        } catch (err) {
+          res.failed = byCollector.events.length;
+          res.notes.push(err instanceof Error ? err.message : 'Events import failed');
+        }
+        totalDone += byCollector.events.length;
+        runs.push(res);
+      }
+
+      // 3 & 4. Public Info & CMS Content Guides/Stories
+      for (const collectorId of ['public_info', 'cms_content'] as const) {
+        const rows = byCollector[collectorId];
+        if (rows.length === 0) continue;
+        const res: ImportExecutionSummary = {
+          collector: collectorId,
+          label: collectorId === 'public_info' ? 'Public Info' : 'Guides & Stories',
+          imported: 0,
+          skippedDuplicate: this.parseSummary.byCollector[collectorId].duplicate,
+          failed: 0,
+          notes: [],
+        };
+        for (const row of rows) {
+          totalDone += 1;
+          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
+          this.cdr.detectChanges();
+          const c = row.cmsPayload;
+          if (!c) continue;
+          const keys = buildCmsContentDedupeKeys({
+            id: c.id,
+            title: c.title,
+            contentType: c.contentType,
+            primaryLocalityId: c.primaryLocalityId,
+            localityIds: c.localityIds,
+            sourceUrl: c.sourceUrl,
+          });
+          if (findDuplicateMatch(keys, this.existingIndex.cmsKeys, runtimeImportedKeys[collectorId])) {
+            res.skippedDuplicate += 1;
+            continue;
+          }
+          try {
+            const draft = await this.cms.saveContentDraft({
+              ...(c.id ? { id: c.id } : {}),
+              contentType: c.contentType,
+              title: c.title,
+              summary: c.summary,
+              body: c.body,
+              mappedFeedCategory: c.mappedFeedCategory,
+              language: c.language,
+              primaryLocalityId: c.primaryLocalityId,
+              localityIds: c.localityIds,
+              sourceAttribution: c.sourceAttribution,
+              sourceUrl: c.sourceUrl,
+              verificationChecklist: c.verificationChecklist,
+              templateFields: {
+                ...(c.department ? { department: c.department } : {}),
+                ...(c.referenceNumber ? { referenceNumber: c.referenceNumber } : {}),
+                ...(c.helpline ? { helpline: c.helpline } : {}),
+                ...(c.severity ? { severity: c.severity } : {}),
+              },
+              changeNote: 'Imported via Unified Data Discovery & Import Engine',
+            });
+            const docId = String(draft['id'] ?? '');
+            if (this.publishImmediately && docId) {
+              await this.cms.transitionContent(docId, {
+                targetState: 'published',
+                verifyNow: this.verifyPublicInfo,
+                note: 'Published via Unified Data Discovery Engine',
+              });
+            }
+            for (const k of keys) runtimeImportedKeys[collectorId].set(k, c.title);
+            res.imported += 1;
+          } catch (err) {
+            res.failed += 1;
+            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+          }
+        }
+        runs.push(res);
+      }
+
+      // 5. Marketplace
+      if (byCollector.marketplace.length > 0) {
+        const res: ImportExecutionSummary = {
+          collector: 'marketplace',
+          label: 'Marketplace',
+          imported: 0,
+          skippedDuplicate: this.parseSummary.byCollector.marketplace.duplicate,
+          failed: 0,
+          notes: [],
+        };
+        for (const row of byCollector.marketplace) {
+          totalDone += 1;
+          this.importProgressLabel = `Importing ${totalDone}/${readyRows.length}...`;
+          this.cdr.detectChanges();
+          const listing = row.marketplaceListing;
+          if (!listing) continue;
+          const keys = buildMarketplaceDedupeKeys({
+            id: row.explicitId,
+            title: listing.title,
+            localityId: resolveCanonicalLocalityId(listing.localityId),
+            priceInr: listing.priceInr,
+            isFree: listing.isFree,
+            description: listing.description,
+          });
+          if (findDuplicateMatch(keys, this.existingIndex.marketplaceKeys, runtimeImportedKeys.marketplace)) {
+            res.skippedDuplicate += 1;
+            continue;
+          }
+          try {
+            await this.cms.saveSeededMarketplaceListing({
+              id: row.explicitId,
+              title: listing.title,
+              description: listing.description,
+              category: listing.category,
+              priceInr: listing.priceInr,
+              originalPriceInr: listing.originalPriceInr,
+              isFree: listing.isFree,
+              condition: listing.condition,
+              contactPreference: listing.contactPreference,
+              localityId: resolveCanonicalLocalityId(listing.localityId),
+              media: listing.media,
+              status: this.publishImmediately ? 'active' : 'reserved',
+            });
+            for (const k of keys) runtimeImportedKeys.marketplace.set(k, listing.title);
+            res.imported += 1;
+          } catch (err) {
+            res.failed += 1;
+            res.notes.push(`${row.title}: ${err instanceof Error ? err.message : 'failed'}`);
+          }
+        }
+        runs.push(res);
+      }
+
+      this.importResults = runs;
+      const importedSum = runs.reduce((acc, r) => acc + r.imported, 0);
+      const dupSum = runs.reduce((acc, r) => acc + r.skippedDuplicate, 0);
+      const failedSum = runs.reduce((acc, r) => acc + r.failed, 0);
+      this.snack.open(
+        `Discovery import finished: ${importedSum} imported${dupSum ? `, ${dupSum} duplicate(s) skipped` : ''}${failedSum ? `, ${failedSum} failed` : ''}.`,
+        'OK',
+        { duration: 5000 }
+      );
+      await this.reloadExistingIndex();
+    } finally {
+      this.importing = false;
+      this.importProgressLabel = 'Importing...';
+      this.cdr.detectChanges();
+    }
+  }
+
+  getNormalizedPayload(row: DiscoveryPreviewRow): unknown {
+    return (
+      row.localFavProfile ??
+      row.eventSummary ??
+      row.cmsPayload ??
+      row.marketplaceListing ??
+      row.rawEntry
+    );
+  }
+
+  formatPrettyJson(val: unknown): string {
+    try {
+      return JSON.stringify(val, null, 2);
+    } catch {
+      return String(val ?? '');
+    }
+  }
+}
