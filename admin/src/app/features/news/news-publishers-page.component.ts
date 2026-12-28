@@ -1387,6 +1387,20 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
         return wrap;
       },
     },
+     {
+      colId: 'counts',
+      headerName: 'Imported / Published',
+      width: 185,
+      valueGetter: (params) => {
+        const p = params.data;
+        if (!p) return 0;
+        return this.importedCountFor(p) * 100000 + this.publishedCountFor(p);
+      },
+      valueFormatter: (params) => {
+        const p = params.data;
+        return p ? `${this.importedCountFor(p)} / ${this.publishedCountFor(p)}` : '0 / 0';
+      },
+    },
     {
       colId: 'publisherType',
       headerName: 'Publisher Type',
@@ -1529,20 +1543,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
       valueGetter: (params) => params.data?.lastSuccessfulSyncAt ?? 0,
       valueFormatter: (params) => this.formatTime(params.value ? Number(params.value) : null),
     },
-    {
-      colId: 'counts',
-      headerName: 'Imported / Published',
-      width: 165,
-      valueGetter: (params) => {
-        const p = params.data;
-        if (!p) return 0;
-        return this.importedCountFor(p) * 100000 + this.publishedCountFor(p);
-      },
-      valueFormatter: (params) => {
-        const p = params.data;
-        return p ? `${this.importedCountFor(p)} / ${this.publishedCountFor(p)}` : '0 / 0';
-      },
-    },
+   
     {
       colId: 'status',
       headerName: 'Status',
