@@ -74,7 +74,7 @@ export function BusinessesScreen(): React.JSX.Element {
     queryKey: ['businesses', activeLocality.id],
     enabled: flags.businessesEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
-    queryFn: () => fetchAllActiveBusinesses(120),
+    queryFn: () => fetchAllActiveBusinesses(500),
   });
 
   const localCount = useMemo(

@@ -44,7 +44,7 @@ function resolveLocalityFields(locality: LocalitySnapshot) {
   return { ancestors, snapshot };
 }
 
-export async function fetchAllActiveBusinesses(maxItems = 120): Promise<BusinessProfile[]> {
+export async function fetchAllActiveBusinesses(maxItems = 500): Promise<BusinessProfile[]> {
   const db = getFirebaseDb();
   const snap = await getDocs(
     query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(maxItems))
