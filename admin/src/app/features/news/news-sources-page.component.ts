@@ -451,48 +451,188 @@ import {
             Showing <strong>{{ gridDisplayedCount }}</strong> of <strong>{{ sources.length }}</strong> source(s) · Use column filters below headers to filter
           </span>
           <div class="slide-controls">
+            <button
+              mat-stroked-button
+              type="button"
+              [class.active-mode-btn]="viewMode === 'grouped'"
+              (click)="viewMode = 'grouped'"
+            >
+              <mat-icon>workspaces</mat-icon>
+              Grouped ({{ groupedSources.length }})
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              [class.active-mode-btn]="viewMode === 'table'"
+              (click)="viewMode = 'table'"
+            >
+              <mat-icon>table_rows</mat-icon>
+              Flat Table
+            </button>
+            @if (viewMode === 'grouped') {
+              <button mat-stroked-button type="button" (click)="expandAllGroups()">
+                Expand All
+              </button>
+              <button mat-stroked-button type="button" (click)="collapseAllGroups()">
+                Collapse All
+              </button>
+            }
             @if (hasActiveFilters) {
               <button mat-stroked-button type="button" (click)="resetFilters()">
                 Reset Filters
               </button>
             }
-            <button
-              mat-stroked-button
-              type="button"
-              (click)="scrollTableBy(-420)"
-              aria-label="Slide table left"
-            >
-              <mat-icon>chevron_left</mat-icon>
-              Left
-            </button>
-            <button
-              mat-stroked-button
-              type="button"
-              (click)="scrollTableBy(420)"
-              aria-label="Slide table right"
-            >
-              Right
-              <mat-icon>chevron_right</mat-icon>
-            </button>
+            @if (viewMode === 'table') {
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="scrollTableBy(-420)"
+                aria-label="Slide table left"
+              >
+                <mat-icon>chevron_left</mat-icon>
+                Left
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="scrollTableBy(420)"
+                aria-label="Slide table right"
+              >
+                Right
+                <mat-icon>chevron_right</mat-icon>
+              </button>
+            }
           </div>
         </div>
-        <ag-grid-angular
-          class="sources-ag-grid"
-          appAutoGridHeight
-          [theme]="gridTheme"
-          [rowData]="sources"
-          [columnDefs]="sourceColDefs"
-          [defaultColDef]="defaultColDef"
-          [quickFilterText]="quickFilterText"
-          [rowHeight]="96"
-          [headerHeight]="48"
-          [pagination]="true"
-          [paginationPageSize]="paginationPageSize"
-          [paginationPageSizeSelector]="paginationSizeSelector"
-          [getRowId]="getSourceRowId"
-          (gridReady)="onGridReady($event)"
-          (modelUpdated)="onModelUpdated($event)"
-        ></ag-grid-angular>
+
+        @if (viewMode === 'grouped') {
+          <div class="pub-group-list">
+            @for (group of groupedSources; track group.publisherId) {
+              <div class="pub-group-card" [class.pub-group-has-error]="group.failingCount > 0">
+                <button
+                  type="button"
+                  class="pub-group-head"
+                  (click)="toggleGroup(group.publisherId)"
+                >
+                  <div class="pub-group-left">
+                    <mat-icon class="pub-group-chevron">
+                      {{ isGroupExpanded(group.publisherId) ? 'expand_more' : 'chevron_right' }}
+                    </mat-icon>
+                    <strong class="pub-group-name">{{ group.publisherName }}</strong>
+                    <span class="grp-pill">{{ group.sources.length }} source{{ group.sources.length === 1 ? '' : 's' }}</span>
+                    <span class="grp-pill ok">{{ group.activeCount }} active</span>
+                    @if (group.manualCount > 0) {
+                      <span class="grp-pill info">{{ group.manualCount }} manual</span>
+                    }
+                    @if (group.failingCount > 0) {
+                      <span class="grp-pill err">{{ group.failingCount }} failing</span>
+                    }
+                  </div>
+                  <span class="muted" style="margin-top: 0;">
+                    {{ isGroupExpanded(group.publisherId) ? 'Hide sources' : 'Show sources' }}
+                  </span>
+                </button>
+
+                @if (isGroupExpanded(group.publisherId)) {
+                  <div class="pub-group-rows">
+                    @for (src of group.sources; track src.id) {
+                      <div class="grp-source-row" [class.grp-source-paused]="!src.isActive">
+                        <div class="grp-source-main">
+                          <div class="grp-source-title-row">
+                            @if (isYouTubeSource(src)) {
+                              <app-youtube-icon [size]="16" />
+                            }
+                            <strong class="grp-source-title">{{ src.title }}</strong>
+                            <span class="grp-pill">{{ src.sourceType }}</span>
+                            <span class="grp-pill" [class.ok]="src.isActive" [class.warn]="!src.isActive">
+                              {{ src.isActive ? 'active' : 'paused' }}
+                            </span>
+                            <span class="grp-pill" [class.info]="!src.autoSyncEnabled">
+                              {{ src.autoSyncEnabled ? 'Auto Cron' : 'Manual Only' }}
+                            </span>
+                            @if (src.consecutiveFailures > 0) {
+                              <span class="grp-pill err">{{ src.consecutiveFailures }} fail{{ src.consecutiveFailures === 1 ? '' : 's' }}</span>
+                            }
+                          </div>
+                          <div class="grp-source-url">{{ src.feedUrl }}</div>
+                          <div class="muted" style="margin-top: 2px;">
+                            Discovery: {{ src.discoveryStatus }} · Last OK:
+                            {{ src.lastSuccessfulSyncAt ? formatTime(src.lastSuccessfulSyncAt) : 'Never' }}
+                          </div>
+                          @if (src.lastError) {
+                            <div class="grp-source-err">Last error: {{ src.lastError }}</div>
+                          }
+                        </div>
+                        <div class="grp-source-actions">
+                          <button
+                            mat-flat-button
+                            color="primary"
+                            type="button"
+                            [disabled]="
+                              !src.isActive ||
+                              syncingAll ||
+                              syncingSourceId === src.id ||
+                              retryingSourceId === src.id ||
+                              deletingSourceId === src.id
+                            "
+                            (click)="syncOne(src)"
+                          >
+                            {{ syncingSourceId === src.id ? 'Syncing…' : 'Sync Now' }}
+                          </button>
+                          <button mat-stroked-button type="button" (click)="populateEditor(src)">
+                            Edit
+                          </button>
+                          <button mat-stroked-button type="button" (click)="toggleSourceActive(src)">
+                            {{ src.isActive ? 'Pause' : 'Resume' }}
+                          </button>
+                          <button
+                            mat-stroked-button
+                            type="button"
+                            [disabled]="!isNewsOnlySource(src)"
+                            (click)="toggleAutoSync(src)"
+                          >
+                            {{ src.autoSyncEnabled ? 'Manual Only' : 'Enable Auto' }}
+                          </button>
+                          <button
+                            mat-stroked-button
+                            color="warn"
+                            type="button"
+                            [disabled]="deletingSourceId === src.id"
+                            (click)="deleteSelectedSource(src)"
+                          >
+                            {{ deletingSourceId === src.id ? 'Deleting…' : 'Delete' }}
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            } @empty {
+              <div class="muted" style="padding: 20px; text-align: center;">
+                No matching sources found.
+              </div>
+            }
+          </div>
+        } @else {
+          <ag-grid-angular
+            class="sources-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="sources"
+            [columnDefs]="sourceColDefs"
+            [defaultColDef]="defaultColDef"
+            [quickFilterText]="quickFilterText"
+            [rowHeight]="96"
+            [headerHeight]="48"
+            [pagination]="true"
+            [paginationPageSize]="paginationPageSize"
+            [paginationPageSizeSelector]="paginationSizeSelector"
+            [getRowId]="getSourceRowId"
+            (gridReady)="onGridReady($event)"
+            (modelUpdated)="onModelUpdated($event)"
+          ></ag-grid-angular>
+        }
       </mat-card>
     }
 
@@ -825,6 +965,141 @@ import {
       }
       .grid-quick-input:focus { border-color: #16834a; }
       .slide-controls { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .active-mode-btn {
+        background: #dcfce7 !important;
+        border-color: #16834a !important;
+        color: #14532d !important;
+      }
+      .pub-group-list {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .pub-group-card {
+        border: 1px solid #dbe4de;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      .pub-group-has-error {
+        border-color: #fca5a5;
+      }
+      .pub-group-head {
+        width: 100%;
+        border: none;
+        background: #f1f7f3;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        cursor: pointer;
+        text-align: left;
+      }
+      .pub-group-has-error .pub-group-head {
+        background: #fef2f2;
+      }
+      .pub-group-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        min-width: 0;
+      }
+      .pub-group-chevron {
+        color: #14532d;
+        flex-shrink: 0;
+      }
+      .pub-group-name {
+        font-size: 15px;
+        color: #0f172a;
+      }
+      .grp-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: #e2e8f0;
+        color: #334155;
+      }
+      .grp-pill.ok {
+        background: #dcfce7;
+        color: #166534;
+      }
+      .grp-pill.warn {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .grp-pill.info {
+        background: #dbeafe;
+        color: #1e40af;
+      }
+      .grp-pill.err {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .pub-group-rows {
+        display: flex;
+        flex-direction: column;
+        padding: 10px 16px 12px 16px;
+        gap: 8px;
+        background: #fafcfb;
+        border-top: 1px solid #e2ece6;
+      }
+      .grp-source-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-left: 28px;
+        padding: 12px 16px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-left: 3px solid #86efac;
+        border-radius: 10px;
+      }
+      .grp-source-paused {
+        background: #f8fafc;
+        border-left-color: #cbd5e1;
+        opacity: 0.85;
+      }
+      .grp-source-main {
+        flex: 1 1 360px;
+        min-width: 0;
+      }
+      .grp-source-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 4px;
+      }
+      .grp-source-title {
+        font-size: 14px;
+        color: #0f172a;
+      }
+      .grp-source-url {
+        font-size: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #475569;
+        word-break: break-all;
+      }
+      .grp-source-err {
+        font-size: 12px;
+        font-weight: 600;
+        color: #b91c1c;
+        margin-top: 4px;
+        word-break: break-word;
+      }
+      .grp-source-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
       .sources-ag-grid { width: 100%; height: 520px; display: block; }
       .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 8px; }
       .span-2 { grid-column: span 2; }
@@ -1300,6 +1575,61 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     );
   }
 
+  viewMode: 'grouped' | 'table' = 'grouped';
+  private collapsedGroupIds = new Set<string>();
+
+  get groupedSources(): Array<{
+    publisherId: string;
+    publisherName: string;
+    sources: PublisherSource[];
+    activeCount: number;
+    manualCount: number;
+    failingCount: number;
+  }> {
+    const q = this.quickFilterText.trim().toLowerCase();
+    const map = new Map<string, PublisherSource[]>();
+    for (const src of this.sources) {
+      if (q) {
+        const hay = `${src.publisherName || src.publisherId} ${src.title} ${src.feedUrl} ${src.sourceType} ${src.discoveryStatus} ${src.lastError || ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const list = map.get(src.publisherId) ?? [];
+      list.push(src);
+      map.set(src.publisherId, list);
+    }
+
+    return [...map.entries()]
+      .map(([publisherId, sources]) => ({
+        publisherId,
+        publisherName: sources[0]?.publisherName || publisherId,
+        sources: [...sources].sort((a, b) => a.title.localeCompare(b.title)),
+        activeCount: sources.filter((s) => s.isActive).length,
+        manualCount: sources.filter((s) => !s.autoSyncEnabled).length,
+        failingCount: sources.filter((s) => s.isActive && ((s.consecutiveFailures ?? 0) > 0 || Boolean(s.lastError))).length,
+      }))
+      .sort((a, b) => a.publisherName.localeCompare(b.publisherName));
+  }
+
+  isGroupExpanded(publisherId: string): boolean {
+    return !this.collapsedGroupIds.has(publisherId);
+  }
+
+  toggleGroup(publisherId: string): void {
+    if (this.collapsedGroupIds.has(publisherId)) {
+      this.collapsedGroupIds.delete(publisherId);
+    } else {
+      this.collapsedGroupIds.add(publisherId);
+    }
+  }
+
+  expandAllGroups(): void {
+    this.collapsedGroupIds.clear();
+  }
+
+  collapseAllGroups(): void {
+    this.collapsedGroupIds = new Set(this.groupedSources.map((g) => g.publisherId));
+  }
+
   hasPublisherOption(publisherId: string): boolean {
     return this.publishers.some((p) => p.id === publisherId);
   }
@@ -1410,7 +1740,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  private populateEditor(src: PublisherSource): void {
+  populateEditor(src: PublisherSource): void {
     this.selectedSource = src;
     this.editPublisherId = src.publisherId;
     this.editTitle = src.title;
