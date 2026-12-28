@@ -1126,21 +1126,100 @@ import {
             (click)="contentHistoryExpanded = !contentHistoryExpanded"
             [attr.aria-expanded]="contentHistoryExpanded"
           >
-            <h3 style="margin: 0;">Content History ({{ publisherContentHistory.length }})</h3>
+            <h3 style="margin: 0;">
+              Content History ({{ publisherContentHistory.length }}
+              @if (contentHistoryStats.nonPublished > 0) {
+                · {{ contentHistoryStats.nonPublished }} not published
+              })
+            </h3>
             <span class="collapse-hint">
               <span>{{ contentHistoryExpanded ? 'Hide' : 'Show' }}</span>
               <mat-icon>{{ contentHistoryExpanded ? 'expand_less' : 'expand_more' }}</mat-icon>
             </span>
           </button>
           @if (contentHistoryExpanded) {
-            @for (article of publisherContentHistory; track article.id) {
+            <div class="btn-row" style="margin: 4px 0 6px;">
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="contentHistoryFilter === 'all' ? 'primary' : undefined"
+                (click)="contentHistoryFilter = 'all'"
+              >
+                All ({{ contentHistoryStats.total }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="contentHistoryFilter === 'non_published' ? 'primary' : undefined"
+                (click)="contentHistoryFilter = 'non_published'"
+              >
+                Not Published ({{ contentHistoryStats.nonPublished }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="contentHistoryFilter === 'queued' ? 'primary' : undefined"
+                (click)="contentHistoryFilter = 'queued'"
+              >
+                Queued ({{ contentHistoryStats.queued }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="contentHistoryFilter === 'rejected' ? 'primary' : undefined"
+                (click)="contentHistoryFilter = 'rejected'"
+              >
+                Rejected ({{ contentHistoryStats.rejected }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="contentHistoryFilter === 'published' ? 'primary' : undefined"
+                (click)="contentHistoryFilter = 'published'"
+              >
+                Published ({{ contentHistoryStats.published }})
+              </button>
+            </div>
+            @for (article of filteredContentHistory; track article.id) {
               <div class="row-item">
-                <strong>{{ article.title }}</strong>
-                <span class="pill">{{ article.publishingStatus }}</span>
-                <div class="muted">{{ article.categoryLabel }} · {{ formatTime(article.importedAt) }}</div>
+                <div>
+                  <strong>{{ article.title }}</strong>
+                  <span
+                    class="pill"
+                    [class.ok]="article.publishingStatus === 'published' && !article.isWithdrawn"
+                    [class.warn]="article.publishingStatus === 'queued'"
+                    [class.err]="article.publishingStatus === 'rejected' || article.isWithdrawn"
+                  >
+                    {{ article.isWithdrawn ? 'withdrawn' : article.publishingStatus }}
+                  </span>
+                </div>
+                <div class="muted">
+                  {{ article.categoryLabel }} · {{ formatTime(article.importedAt) }}
+                  @if (article.originalUrl) {
+                    · <a [href]="article.originalUrl" target="_blank" rel="noopener noreferrer">Source link ↗</a>
+                  }
+                </div>
+                @if (article.rejectionReason) {
+                  <div class="err-text">Reason / Note: {{ article.rejectionReason }}</div>
+                }
+                @if (article.validationErrors && article.validationErrors.length > 0) {
+                  <div class="err-text">Validation: {{ article.validationErrors.join(' · ') }}</div>
+                }
+                @if (article.duplicateOfArticleId) {
+                  <div class="warn-text">Duplicate of article: {{ article.duplicateOfArticleId }}</div>
+                }
+                @if (
+                  article.publishingStatus === 'queued' &&
+                  !article.rejectionReason &&
+                  (!article.validationErrors || article.validationErrors.length === 0)
+                ) {
+                  <div class="warn-text">
+                    Waiting in Editorial Queue for manual review / approval.
+                  </div>
+                }
               </div>
             } @empty {
-              <p class="muted">No imported news history found for this publisher.</p>
+              <p class="muted">No matching articles in Content History for this filter.</p>
             }
           }
         </mat-card>
@@ -1214,6 +1293,8 @@ import {
       .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; vertical-align: middle; }
       .pill.ok { background: var(--gc-primary-light); color: var(--gc-primary-dark); }
       .pill.warn { background: #fff3e0; color: #a15500; }
+      .pill.err { background: #fee2e2; color: #991b1b; }
+      .err-text { color: #b91c1c; font-size: 12px; margin-top: 3px; font-weight: 500; }
       .pill.yt-pill { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
       .yt-inline { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
       .muted { font-size: 12px; color: var(--gc-text-secondary); }
@@ -1743,6 +1824,55 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
   verificationHistory: Record<string, unknown>[] = [];
   publisherContentHistory: NewsArticle[] = [];
   contentHistoryExpanded = false;
+  contentHistoryFilter: 'all' | 'non_published' | 'queued' | 'rejected' | 'published' = 'all';
+
+  get contentHistoryStats(): {
+    total: number;
+    published: number;
+    queued: number;
+    rejected: number;
+    nonPublished: number;
+  } {
+    let published = 0;
+    let queued = 0;
+    let rejected = 0;
+    for (const art of this.publisherContentHistory) {
+      if (art.publishingStatus === 'published' && !art.isWithdrawn) {
+        published += 1;
+      } else if (art.publishingStatus === 'queued') {
+        queued += 1;
+      } else if (art.publishingStatus === 'rejected') {
+        rejected += 1;
+      }
+    }
+    const total = this.publisherContentHistory.length;
+    return {
+      total,
+      published,
+      queued,
+      rejected,
+      nonPublished: total - published,
+    };
+  }
+
+  get filteredContentHistory(): NewsArticle[] {
+    switch (this.contentHistoryFilter) {
+      case 'published':
+        return this.publisherContentHistory.filter(
+          (a) => a.publishingStatus === 'published' && !a.isWithdrawn
+        );
+      case 'queued':
+        return this.publisherContentHistory.filter((a) => a.publishingStatus === 'queued');
+      case 'rejected':
+        return this.publisherContentHistory.filter((a) => a.publishingStatus === 'rejected');
+      case 'non_published':
+        return this.publisherContentHistory.filter(
+          (a) => a.publishingStatus !== 'published' || a.isWithdrawn
+        );
+      default:
+        return this.publisherContentHistory;
+    }
+  }
   savingVerificationRecord = false;
   editName = '';
   editWebsite = '';
@@ -2293,6 +2423,7 @@ export class NewsPublishersPageComponent implements OnInit, OnDestroy {
     this.verificationHistory = [];
     this.publisherContentHistory = [];
     this.contentHistoryExpanded = false;
+    this.contentHistoryFilter = 'all';
     this.cdr.detectChanges();
     const [verificationHistory, contentHistory] = await Promise.all([
       this.newsService.fetchPublisherVerifications(pub.id).catch(() => []),
