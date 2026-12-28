@@ -1,10 +1,21 @@
+import type { KVNamespaceBinding } from '../types/env';
 import {
+  FirestoreQuotaError,
   firestoreGetDoc,
   firestoreListCollection,
   firestorePatchDoc,
   firestoreQueryByField,
   firestoreSetDoc,
 } from './firebaseRestAdmin';
+import {
+  FirestoreRequestSession,
+  acquireSourceSyncLock,
+  cacheShortSyncStatus,
+  getCachedSharedReference,
+  invalidateSharedReferenceCache,
+  releaseSourceSyncLock,
+  type FirestoreSessionMetrics,
+} from './firestoreSession';
 import {
   testExternalNewsSource,
   type FeedTestResult,
@@ -207,8 +218,23 @@ export interface PublisherSourceRecord {
   backoffUntil: number | null;
   lastError: string | null;
   articleSampleCount: number;
+  /** Compact checkpoint of recent `articleId -> contentFingerprint` hashes to avoid re-reading unchanged items. */
+  recentArticleCheckpoints?: Record<string, string>;
+  lastCheckpointAt?: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export class SyncConflictError extends Error {
+  readonly status = 409;
+  readonly code = 'SYNC_IN_PROGRESS';
+  constructor(
+    message: string,
+    public readonly sourceId: string
+  ) {
+    super(message);
+    this.name = 'SyncConflictError';
+  }
 }
 
 /** Legacy sources without contentTypes are treated as news only when the parser classified them as articles. */
@@ -809,16 +835,22 @@ export async function recordPublisherAuditLog(
     targetId: string;
     publisherId: string | null;
     details: string;
-  }
+  },
+  session?: FirestoreRequestSession
 ): Promise<void> {
   const now = Date.now();
   const id = `paud_${now}_${Math.random().toString(36).slice(2, 7)}`;
-  await firestoreSetDoc(saJson, 'publisherAuditLogs', id, {
+  const payload = {
     id,
     ...entry,
     details: entry.details.slice(0, 500),
     createdAt: now,
-  });
+  };
+  if (session) {
+    await session.setDoc('publisherAuditLogs', id, payload);
+  } else {
+    await firestoreSetDoc(saJson, 'publisherAuditLogs', id, payload);
+  }
 }
 
 export async function createPublisherAdminAlert(
@@ -839,20 +871,67 @@ export async function createPublisherAdminAlert(
     sourceId: string | null;
     title: string;
     message: string;
-  }
+  },
+  session?: FirestoreRequestSession
 ): Promise<void> {
   const now = Date.now();
   const id = `palert_${now}_${Math.random().toString(36).slice(2, 7)}`;
-  await firestoreSetDoc(saJson, 'publisherNotifications', id, {
+  const payload = {
     id,
     ...alert,
     isRead: false,
     createdAt: now,
-  });
+  };
+  if (session) {
+    await session.setDoc('publisherNotifications', id, payload);
+  } else {
+    await firestoreSetDoc(saJson, 'publisherNotifications', id, payload);
+  }
 }
 
-export async function getPublishingSettings(saJson: string): Promise<PublishingSettingsRecord> {
-  const doc = await firestoreGetDoc<PublishingSettingsRecord>(saJson, 'newsPublishingSettings', 'global');
+const PUBLISHING_SETTINGS_CACHE_KEY = 'newsPublishingSettings:global';
+const LOCATION_ALIASES_CACHE_KEY = 'cmsLocationAliases:all';
+
+export async function invalidatePublishingSettingsCache(kv?: KVNamespaceBinding): Promise<void> {
+  await invalidateSharedReferenceCache(PUBLISHING_SETTINGS_CACHE_KEY, kv);
+}
+
+export async function invalidateLocationAliasesCache(kv?: KVNamespaceBinding): Promise<void> {
+  await invalidateSharedReferenceCache(LOCATION_ALIASES_CACHE_KEY, kv);
+}
+
+export async function getLocationAliasesCached(
+  saJson: string,
+  options: { kv?: KVNamespaceBinding; session?: FirestoreRequestSession } = {}
+): Promise<LocationAliasHint[]> {
+  return getCachedSharedReference<LocationAliasHint[]>({
+    cacheKey: LOCATION_ALIASES_CACHE_KEY,
+    ttlMs: 15 * 60_000,
+    kv: options.kv,
+    session: options.session,
+    loader: async () => {
+      const rows = options.session
+        ? await options.session.listCollection<LocationAliasHint>('cmsLocationAliases', 200)
+        : await firestoreListCollection<LocationAliasHint>(saJson, 'cmsLocationAliases', 200);
+      return rows;
+    },
+  }).catch(() => [] as LocationAliasHint[]);
+}
+
+export async function getPublishingSettings(
+  saJson: string,
+  options: { kv?: KVNamespaceBinding; session?: FirestoreRequestSession } = {}
+): Promise<PublishingSettingsRecord> {
+  const doc = await getCachedSharedReference<PublishingSettingsRecord | null>({
+    cacheKey: PUBLISHING_SETTINGS_CACHE_KEY,
+    ttlMs: 60_000,
+    kv: options.kv,
+    session: options.session,
+    loader: () =>
+      options.session
+        ? options.session.getDoc<PublishingSettingsRecord>('newsPublishingSettings', 'global')
+        : firestoreGetDoc<PublishingSettingsRecord>(saJson, 'newsPublishingSettings', 'global'),
+  });
   if (!doc || !doc.id) {
     return { ...DEFAULT_PUBLISHING_SETTINGS, updatedAt: Date.now() };
   }
@@ -867,8 +946,8 @@ export async function getPublishingSettings(saJson: string): Promise<PublishingS
 }
 
 /**
- * Runs a single source sync through fetch -> parse -> validation -> duplicate detection
- * -> publishing decision -> Firestore persistence & audit telemetry.
+ * Runs a single source sync through lock -> fetch -> parse -> checkpoint/batchGet dedup
+ * -> validation -> publishing decision -> batched Firestore persistence & telemetry.
  */
 export async function syncPublisherSource(params: {
   saJson: string;
@@ -880,8 +959,13 @@ export async function syncPublisherSource(params: {
   userAgent?: string;
   maxArticlesOverride?: number;
   locationAliases?: readonly LocationAliasHint[];
+  session?: FirestoreRequestSession;
+  kv?: KVNamespaceBinding;
+  skipLock?: boolean;
 }): Promise<{
   logId: string;
+  jobId: string;
+  requestId: string;
   discovered: number;
   imported: number;
   published: number;
@@ -889,10 +973,50 @@ export async function syncPublisherSource(params: {
   duplicates: number;
   errors: string[];
   queueReason?: string;
+  telemetry: FirestoreSessionMetrics & { durationMs: number };
 }> {
   const startedAt = Date.now();
   const jobId = `job_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
   const executionId = `exec_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
+  const session =
+    params.session ??
+    new FirestoreRequestSession(params.saJson, {
+      jobId,
+    });
+  if (!session.metrics.jobId) {
+    session.metrics.jobId = jobId;
+  }
+
+  // Seed session cache with caller-provided source & publisher so zero redundant reads happen.
+  session.primeDoc('publisherSources', params.source.id, params.source);
+  session.primeDoc('publishers', params.publisher.id, params.publisher);
+
+  const lockAcquired = params.skipLock
+    ? true
+    : await acquireSourceSyncLock({
+        sourceId: params.source.id,
+        jobId,
+        kv: params.kv,
+        ttlSeconds: 120,
+      });
+
+  if (!lockAcquired) {
+    session.recordConcurrentSyncAttempt();
+    console.warn(
+      JSON.stringify({
+        event: 'concurrent_sync_blocked',
+        requestId: session.metrics.requestId,
+        jobId,
+        sourceId: params.source.id,
+        publisherId: params.publisher.id,
+      })
+    );
+    throw new SyncConflictError(
+      'Sync is already in progress for this source. Please wait for the active sync to complete.',
+      params.source.id
+    );
+  }
+
   const maxPerSync = Math.min(
     100,
     Math.max(
@@ -915,6 +1039,9 @@ export async function syncPublisherSource(params: {
   let fetchSucceeded = false;
   let lastTestedResult: FeedTestResult | null = null;
   const errors: string[] = [];
+  const nextCheckpointEntries = new Map<string, string>(
+    Object.entries(params.source.recentArticleCheckpoints ?? {})
+  );
 
   try {
     const tested = await testExternalNewsSource({
@@ -935,25 +1062,20 @@ export async function syncPublisherSource(params: {
     }
 
     if (fetchSucceeded) {
-      const [existingArticles, locationAliases] = await Promise.all([
-        firestoreQueryByField<NewsArticleRecord>(
-          params.saJson,
-          'newsArticles',
-          'publisherId',
-          params.publisher.id,
-          150
-        ),
-        params.locationAliases
-          ? Promise.resolve(params.locationAliases)
-          : firestoreListCollection<LocationAliasHint>(
-              params.saJson,
-              'cmsLocationAliases',
-              200
-            ).catch(() => [] as LocationAliasHint[]),
-      ]);
-
       const batchSamples = tested.samples.slice(0, boundedMaxPerSync);
       discovered = batchSamples.length;
+
+      interface PreparedCandidate {
+        sample: ParsedFeedArticleSample;
+        canonicalUrl: string;
+        canonicalUrlHash: string;
+        articleId: string;
+        fingerprint: string;
+      }
+
+      const candidates: PreparedCandidate[] = [];
+      const seenBatchHashes = new Set<string>();
+      const seenBatchFingerprints = new Set<string>();
 
       for (const sample of batchSamples) {
         let canonicalUrl = sample.canonicalUrl;
@@ -966,423 +1088,625 @@ export async function syncPublisherSource(params: {
           }
         }
         const canonicalUrlHash = await sha256Hex(canonicalUrl || sample.originalUrl || sample.title);
+        const articleId = `art_${canonicalUrlHash.slice(0, 20)}`;
         const fingerprint = await computeArticleContentFingerprint({
           publisherId: params.publisher.id,
           title: sample.title || canonicalUrl,
         });
 
-        const existing = detectDuplicateArticle({
-          canonicalUrlHash,
-          canonicalUrl,
-          publisherId: params.publisher.id,
-          externalArticleId: sample.externalArticleId,
-          contentFingerprint: fingerprint,
-          existingArticles,
-        });
-
-        if (existing) {
+        // Intra-batch deduplication (0 Firestore reads)
+        if (seenBatchHashes.has(canonicalUrlHash) || seenBatchFingerprints.has(fingerprint)) {
           duplicates += 1;
-          if (!existing.isWithdrawn) {
-            const existingTitleCorrupt = /\[object Object\]/i.test(existing.title || '');
-            const existingDescCorrupt = /\[object Object\]/i.test(existing.description || '');
-            const cleanSampleTitle = sample.title.replace(/\[object Object\]/gi, '').trim();
-            const cleanSampleDesc = sample.description.replace(/\[object Object\]/gi, '').trim();
-            const cleanExistingTitle = (existing.title || '').replace(/\[object Object\]/gi, '').trim();
-            const cleanExistingDesc = (existing.description || '').replace(/\[object Object\]/gi, '').trim();
+          continue;
+        }
+        seenBatchHashes.add(canonicalUrlHash);
+        seenBatchFingerprints.add(fingerprint);
 
-            const titleChanged = Boolean(
-              existingTitleCorrupt || (cleanSampleTitle && cleanSampleTitle !== existing.title)
-            );
-            const descChanged = Boolean(
-              existingDescCorrupt || (cleanSampleDesc && cleanSampleDesc !== existing.description)
-            );
-            const nextTitle = cleanSampleTitle || cleanExistingTitle || existing.title;
-            const nextDesc = cleanSampleDesc || cleanExistingDesc;
-
-            const hasGenericLocality =
-              existing.localityIds.length === 0 ||
-              (existing.localityIds.length === 1 && existing.localityIds[0] === GOA_STATE_LOC.id);
-            const refinedLocs = hasGenericLocality
-              ? detectGoaLocalitiesForNews({
-                  title: nextTitle,
-                  description: nextDesc,
-                  url: canonicalUrl || sample.originalUrl,
-                  categoryRaw: sample.categoryRaw ?? null,
-                  keywordsRaw: sample.keywordsRaw,
-                  allowedLocalities: params.publisher.allowedLocalities,
-                  customAliases: locationAliases,
-                })
-              : null;
-            const localityRefined = Boolean(
-              refinedLocs &&
-                (existing.localityIds.length === 0 ||
-                  refinedLocs.localityIds.some((id) => id !== GOA_STATE_LOC.id))
-            );
-            const nextLocalityIds = localityRefined
-              ? refinedLocs!.localityIds
-              : existing.localityIds;
-
-            const hasGenericCategory = !existing.categoryId || existing.categoryId === 'goa_news';
-            const refinedCat = hasGenericCategory
-              ? detectNewsCategoryForNews({
-                  title: nextTitle,
-                  description: nextDesc,
-                  url: canonicalUrl || sample.originalUrl,
-                  categoryRaw: sample.categoryRaw ?? null,
-                  keywordsRaw: sample.keywordsRaw,
-                })
-              : null;
-            const categoryRefined = Boolean(refinedCat && refinedCat.categoryId !== 'goa_news');
-            const nextCategoryId = categoryRefined
-              ? refinedCat!.categoryId
-              : existing.categoryId;
-            const nextCategoryLabel = categoryRefined
-              ? refinedCat!.categoryLabel
-              : existing.categoryLabel;
-
-            if (titleChanged || descChanged || localityRefined || categoryRefined) {
-              const nowUpdate = Date.now();
-              const nextRev =
-                titleChanged || descChanged
-                  ? (existing.revisionCount ?? 0) + 1
-                  : existing.revisionCount ?? 0;
-              await firestorePatchDoc(params.saJson, 'newsArticles', existing.id, {
-                title: nextTitle,
-                description: nextDesc,
-                localityIds: nextLocalityIds,
-                categoryId: nextCategoryId,
-                categoryLabel: nextCategoryLabel,
-                updatedAt: nowUpdate,
-                revisionCount: nextRev,
-              });
-              if (existing.publishingStatus === 'published') {
-                const localityFields = buildNewsLocalityFields(
-                  nextLocalityIds[0] ?? GOA_STATE_LOC.id
-                );
-                await firestorePatchDoc(params.saJson, 'news', existing.id, {
-                  headline: nextTitle.slice(0, 160),
-                  excerpt: (nextDesc || nextTitle).slice(0, 500),
-                  category: nextCategoryId,
-                  categoryLabel: nextCategoryLabel,
-                  ...localityFields,
-                  updatedAt: nowUpdate,
-                }).catch(() => undefined);
-              }
-            }
-          }
+        // Sync checkpoint fast-path: skip unchanged items seen in recent syncs (0 Firestore reads & 0 writes)
+        const sampleHasCorruptPlaceholder =
+          /\[object Object\]/i.test(sample.title || '') ||
+          /\[object Object\]/i.test(sample.description || '');
+        if (
+          !sampleHasCorruptPlaceholder &&
+          nextCheckpointEntries.get(articleId) === fingerprint
+        ) {
+          duplicates += 1;
+          session.metrics.duplicateLookupsAvoided += 1;
           continue;
         }
 
-        const { categoryId, categoryLabel } = detectNewsCategoryForNews({
-          title: sample.title,
-          description: sample.description,
-          url: canonicalUrl || sample.originalUrl,
-          categoryRaw: sample.categoryRaw,
-          keywordsRaw: sample.keywordsRaw,
-        });
-        const decision = evaluateArticleValidationAndDecision({
-          sample: { ...sample, canonicalUrl },
-          publisher: params.publisher,
-          source: params.source,
-          categoryId,
-          categoryLabel,
-          settings: params.settings,
-        });
+        candidates.push({ sample, canonicalUrl, canonicalUrlHash, articleId, fingerprint });
+      }
 
-        if (decision.validationStatus === 'failed') {
-          invalidCount += 1;
-          if (decision.validationErrors.some((e) => e.toLowerCase().includes('url'))) {
-            brokenUrlCount += 1;
-          }
-          if (decision.validationErrors.some((e) => e.toLowerCase().includes('malformed') || e.toLowerCase().includes('title'))) {
-            malformedCount += 1;
+      if (candidates.length > 0) {
+        // Fetch ONLY candidate deterministic IDs via chunked batchGet + lazy-load cached aliases.
+        const [matchedDocs, locationAliases] = await Promise.all([
+          session.batchGetDocs<NewsArticleRecord>(
+            'newsArticles',
+            candidates.map((c) => c.articleId)
+          ),
+          params.locationAliases
+            ? Promise.resolve(params.locationAliases)
+            : getLocationAliasesCached(params.saJson, { kv: params.kv, session }),
+        ]);
+
+        const matchedById = new Map<string, NewsArticleRecord>();
+        for (let i = 0; i < candidates.length; i += 1) {
+          const doc = matchedDocs[i];
+          if (doc && doc.id) {
+            matchedById.set(candidates[i]!.articleId, doc);
           }
         }
 
-        const detectedLocs = detectGoaLocalitiesForNews({
-          title: sample.title,
-          description: sample.description,
-          url: canonicalUrl || sample.originalUrl,
-          categoryRaw: sample.categoryRaw,
-          keywordsRaw: sample.keywordsRaw,
-          allowedLocalities: params.publisher.allowedLocalities,
-          customAliases: locationAliases,
-        });
+        const pendingBatchWrites: Array<{
+          collectionPath: string;
+          docId: string;
+          data: object;
+        }> = [];
+        const createdArticlesInBatch: NewsArticleRecord[] = [];
 
-        const nowMs = Date.now();
-        const articleId = `art_${canonicalUrlHash.slice(0, 20)}`;
-        const articleDoc: NewsArticleRecord = {
-          id: articleId,
-          publisherId: params.publisher.id,
-          publisherName: params.publisher.name,
-          publisherLogoUrl: params.publisher.logoUrl ?? null,
-          publisherVerified:
-            (params.publisher.verificationStatus ?? (params.publisher.isVerified ? 'verified' : 'unverified')) === 'verified',
-          sourceId: params.source.id,
-          sourceType: params.source.sourceType,
-          externalArticleId: sample.externalArticleId || articleId,
-          canonicalUrl,
-          canonicalUrlHash,
-          originalUrl: sample.originalUrl,
-          title: sample.title.slice(0, 180) || 'Untitled article',
-          description: sample.description.slice(0, 500),
-          thumbnailUrl: sample.thumbnailUrl ?? null,
-          imageRightsStatus: 'source_link_only',
-          author: sample.author,
-          categoryId,
-          categoryLabel,
-          localityIds: detectedLocs.localityIds,
-          originalPublishedAt: sample.publishedAt ?? nowMs,
-          importedAt: nowMs,
-          publishedAt: decision.publishingStatus === 'published' ? nowMs : null,
-          updatedAt: nowMs,
-          contentFingerprint: fingerprint,
-          validationStatus: decision.validationStatus,
-          validationErrors: decision.validationErrors,
-          publishingStatus: decision.publishingStatus,
-          reviewRequired: decision.reviewRequired,
-          rejectionReason: decision.rejectionReason,
-          isWithdrawn: false,
-          revisionCount: 0,
-        };
+        for (const cand of candidates) {
+          const { sample, canonicalUrl, canonicalUrlHash, articleId, fingerprint } = cand;
+          let existing: NewsArticleRecord | null = matchedById.get(articleId) ?? null;
 
-        await firestoreSetDoc(params.saJson, 'newsArticles', articleId, articleDoc);
-        existingArticles.push(articleDoc);
-        imported += 1;
-
-        if (decision.publishingStatus === 'published') {
-          await firestoreSetDoc(
-            params.saJson,
-            'news',
-            articleId,
-            buildPublicNewsItemFromArticle(articleDoc, params.publisher.type)
-          );
-          if (isPublicAlertPublisherSource(params.source)) {
-            const alertDoc = buildLocalityAlertFromNewsArticle(articleDoc);
-            await firestoreSetDoc(
-              params.saJson,
-              'localityAlerts',
-              String(alertDoc['id']),
-              alertDoc
-            );
+          // Fallback same-publisher fingerprint check ONLY when deterministic URL ID missed
+          // and the publisher already has imported history (0 document reads for brand-new articles).
+          if (!existing && (params.publisher.importedArticleCount ?? 0) > 0) {
+            existing =
+              detectDuplicateArticle({
+                canonicalUrlHash,
+                canonicalUrl,
+                publisherId: params.publisher.id,
+                externalArticleId: sample.externalArticleId,
+                contentFingerprint: fingerprint,
+                existingArticles: createdArticlesInBatch,
+              }) ?? null;
+            if (!existing) {
+              const fpMatches = await session.queryByField<NewsArticleRecord>(
+                'newsArticles',
+                'contentFingerprint',
+                fingerprint,
+                3
+              );
+              existing =
+                fpMatches.find((row) => row.publisherId === params.publisher.id) ?? null;
+            }
           }
-          published += 1;
-        } else if (decision.publishingStatus === 'queued') {
-          queued += 1;
+
+          if (existing) {
+            duplicates += 1;
+            nextCheckpointEntries.set(articleId, fingerprint);
+            if (existing.id && existing.id !== articleId) {
+              nextCheckpointEntries.set(existing.id, fingerprint);
+            }
+            if (!existing.isWithdrawn) {
+              const existingTitleCorrupt = /\[object Object\]/i.test(existing.title || '');
+              const existingDescCorrupt = /\[object Object\]/i.test(existing.description || '');
+              const cleanSampleTitle = sample.title.replace(/\[object Object\]/gi, '').trim();
+              const cleanSampleDesc = sample.description.replace(/\[object Object\]/gi, '').trim();
+              const cleanExistingTitle = (existing.title || '').replace(/\[object Object\]/gi, '').trim();
+              const cleanExistingDesc = (existing.description || '').replace(/\[object Object\]/gi, '').trim();
+
+              const titleChanged = Boolean(
+                existingTitleCorrupt || (cleanSampleTitle && cleanSampleTitle !== existing.title)
+              );
+              const descChanged = Boolean(
+                existingDescCorrupt || (cleanSampleDesc && cleanSampleDesc !== existing.description)
+              );
+              const nextTitle = cleanSampleTitle || cleanExistingTitle || existing.title;
+              const nextDesc = cleanSampleDesc || cleanExistingDesc;
+
+              const hasGenericLocality =
+                existing.localityIds.length === 0 ||
+                (existing.localityIds.length === 1 && existing.localityIds[0] === GOA_STATE_LOC.id);
+              const refinedLocs = hasGenericLocality
+                ? detectGoaLocalitiesForNews({
+                    title: nextTitle,
+                    description: nextDesc,
+                    url: canonicalUrl || sample.originalUrl,
+                    categoryRaw: sample.categoryRaw ?? null,
+                    keywordsRaw: sample.keywordsRaw,
+                    allowedLocalities: params.publisher.allowedLocalities,
+                    customAliases: locationAliases,
+                  })
+                : null;
+              const localityRefined = Boolean(
+                refinedLocs &&
+                  (existing.localityIds.length === 0 ||
+                    refinedLocs.localityIds.some((id) => id !== GOA_STATE_LOC.id))
+              );
+              const nextLocalityIds = localityRefined
+                ? refinedLocs!.localityIds
+                : existing.localityIds;
+
+              const hasGenericCategory = !existing.categoryId || existing.categoryId === 'goa_news';
+              const refinedCat = hasGenericCategory
+                ? detectNewsCategoryForNews({
+                    title: nextTitle,
+                    description: nextDesc,
+                    url: canonicalUrl || sample.originalUrl,
+                    categoryRaw: sample.categoryRaw ?? null,
+                    keywordsRaw: sample.keywordsRaw,
+                  })
+                : null;
+              const categoryRefined = Boolean(refinedCat && refinedCat.categoryId !== 'goa_news');
+              const nextCategoryId = categoryRefined
+                ? refinedCat!.categoryId
+                : existing.categoryId;
+              const nextCategoryLabel = categoryRefined
+                ? refinedCat!.categoryLabel
+                : existing.categoryLabel;
+
+              if (titleChanged || descChanged || localityRefined || categoryRefined) {
+                const nowUpdate = Date.now();
+                const nextRev =
+                  titleChanged || descChanged
+                    ? (existing.revisionCount ?? 0) + 1
+                    : existing.revisionCount ?? 0;
+                await session.patchDoc('newsArticles', existing.id, {
+                  title: nextTitle,
+                  description: nextDesc,
+                  localityIds: nextLocalityIds,
+                  categoryId: nextCategoryId,
+                  categoryLabel: nextCategoryLabel,
+                  updatedAt: nowUpdate,
+                  revisionCount: nextRev,
+                });
+                if (existing.publishingStatus === 'published') {
+                  const localityFields = buildNewsLocalityFields(
+                    nextLocalityIds[0] ?? GOA_STATE_LOC.id
+                  );
+                  await session
+                    .patchDoc('news', existing.id, {
+                      headline: nextTitle.slice(0, 160),
+                      excerpt: (nextDesc || nextTitle).slice(0, 500),
+                      category: nextCategoryId,
+                      categoryLabel: nextCategoryLabel,
+                      ...localityFields,
+                      updatedAt: nowUpdate,
+                    })
+                    .catch(() => undefined);
+                }
+              }
+            }
+            continue;
+          }
+
+          const { categoryId, categoryLabel } = detectNewsCategoryForNews({
+            title: sample.title,
+            description: sample.description,
+            url: canonicalUrl || sample.originalUrl,
+            categoryRaw: sample.categoryRaw,
+            keywordsRaw: sample.keywordsRaw,
+          });
+          const decision = evaluateArticleValidationAndDecision({
+            sample: { ...sample, canonicalUrl },
+            publisher: params.publisher,
+            source: params.source,
+            categoryId,
+            categoryLabel,
+            settings: params.settings,
+          });
+
+          if (decision.validationStatus === 'failed') {
+            invalidCount += 1;
+            if (decision.validationErrors.some((e) => e.toLowerCase().includes('url'))) {
+              brokenUrlCount += 1;
+            }
+            if (
+              decision.validationErrors.some(
+                (e) => e.toLowerCase().includes('malformed') || e.toLowerCase().includes('title')
+              )
+            ) {
+              malformedCount += 1;
+            }
+          }
+
+          const detectedLocs = detectGoaLocalitiesForNews({
+            title: sample.title,
+            description: sample.description,
+            url: canonicalUrl || sample.originalUrl,
+            categoryRaw: sample.categoryRaw,
+            keywordsRaw: sample.keywordsRaw,
+            allowedLocalities: params.publisher.allowedLocalities,
+            customAliases: locationAliases,
+          });
+
+          const nowMs = Date.now();
+          const articleDoc: NewsArticleRecord = {
+            id: articleId,
+            publisherId: params.publisher.id,
+            publisherName: params.publisher.name,
+            publisherLogoUrl: params.publisher.logoUrl ?? null,
+            publisherVerified:
+              (params.publisher.verificationStatus ??
+                (params.publisher.isVerified ? 'verified' : 'unverified')) === 'verified',
+            sourceId: params.source.id,
+            sourceType: params.source.sourceType,
+            externalArticleId: sample.externalArticleId || articleId,
+            canonicalUrl,
+            canonicalUrlHash,
+            originalUrl: sample.originalUrl,
+            title: sample.title.slice(0, 180) || 'Untitled article',
+            description: sample.description.slice(0, 500),
+            thumbnailUrl: sample.thumbnailUrl ?? null,
+            imageRightsStatus: 'source_link_only',
+            author: sample.author,
+            categoryId,
+            categoryLabel,
+            localityIds: detectedLocs.localityIds,
+            originalPublishedAt: sample.publishedAt ?? nowMs,
+            importedAt: nowMs,
+            publishedAt: decision.publishingStatus === 'published' ? nowMs : null,
+            updatedAt: nowMs,
+            contentFingerprint: fingerprint,
+            validationStatus: decision.validationStatus,
+            validationErrors: decision.validationErrors,
+            publishingStatus: decision.publishingStatus,
+            reviewRequired: decision.reviewRequired,
+            rejectionReason: decision.rejectionReason,
+            isWithdrawn: false,
+            revisionCount: 0,
+          };
+
+          pendingBatchWrites.push({
+            collectionPath: 'newsArticles',
+            docId: articleId,
+            data: articleDoc,
+          });
+          createdArticlesInBatch.push(articleDoc);
+          nextCheckpointEntries.set(articleId, fingerprint);
+          imported += 1;
+
+          if (decision.publishingStatus === 'published') {
+            pendingBatchWrites.push({
+              collectionPath: 'news',
+              docId: articleId,
+              data: buildPublicNewsItemFromArticle(articleDoc, params.publisher.type),
+            });
+            if (isPublicAlertPublisherSource(params.source)) {
+              const alertDoc = buildLocalityAlertFromNewsArticle(articleDoc);
+              pendingBatchWrites.push({
+                collectionPath: 'localityAlerts',
+                docId: String(alertDoc['id']),
+                data: alertDoc,
+              });
+            }
+            published += 1;
+          } else if (decision.publishingStatus === 'queued') {
+            queued += 1;
+          }
+        }
+
+        // Flush new articles in atomic Firestore batches of up to 20 docs per commit call
+        for (let offset = 0; offset < pendingBatchWrites.length; offset += 20) {
+          await session.batchSetDocs(pendingBatchWrites.slice(offset, offset + 20));
         }
       }
     }
   } catch (err) {
+    if (err instanceof FirestoreQuotaError) {
+      throw err;
+    }
     errors.push(err instanceof Error ? err.message : 'Unexpected sync failure.');
   }
 
-  const nowEnd = Date.now();
-  const nextConsecutiveFailures = fetchSucceeded ? 0 : params.source.consecutiveFailures + 1;
-  const backoffMs = fetchSucceeded
-    ? 0
-    : Math.min(12 * 3600_000, 5 * 60_000 * 2 ** (nextConsecutiveFailures - 1));
-  const freqMs = Math.max(5, params.source.syncFrequencyMinutes) * 60_000;
+  try {
+    const nowEnd = Date.now();
+    const nextConsecutiveFailures = fetchSucceeded ? 0 : params.source.consecutiveFailures + 1;
+    const backoffMs = fetchSucceeded
+      ? 0
+      : Math.min(12 * 3600_000, 5 * 60_000 * 2 ** (nextConsecutiveFailures - 1));
+    const freqMs = Math.max(5, params.source.syncFrequencyMinutes) * 60_000;
 
-  const isTemporaryFailure =
-    !fetchSucceeded &&
-    (lastTestedResult?.failureCategory === 'temporary' ||
-      isTemporaryHttpStatus(lastTestedResult?.httpStatus));
+    const isTemporaryFailure =
+      !fetchSucceeded &&
+      (lastTestedResult?.failureCategory === 'temporary' ||
+        isTemporaryHttpStatus(lastTestedResult?.httpStatus));
 
-  const preservedTitle =
-    fetchSucceeded && lastTestedResult?.feedTitle
-      ? lastTestedResult.feedTitle.slice(0, 160)
-      : params.source.title;
-  const preservedDescription =
-    fetchSucceeded && lastTestedResult?.feedDescription
-      ? lastTestedResult.feedDescription.slice(0, 500)
-      : params.source.description;
-  const preservedSampleCount = fetchSucceeded
-    ? discovered || params.source.articleSampleCount
-    : params.source.articleSampleCount;
-  const preservedDiscoveryStatus: PublisherSourceRecord['discoveryStatus'] = fetchSucceeded
-    ? 'confirmed'
-    : isTemporaryFailure && params.source.discoveryStatus === 'confirmed'
+    const preservedTitle =
+      fetchSucceeded && lastTestedResult?.feedTitle
+        ? lastTestedResult.feedTitle.slice(0, 160)
+        : params.source.title;
+    const preservedDescription =
+      fetchSucceeded && lastTestedResult?.feedDescription
+        ? lastTestedResult.feedDescription.slice(0, 500)
+        : params.source.description;
+    const preservedSampleCount = fetchSucceeded
+      ? discovered || params.source.articleSampleCount
+      : params.source.articleSampleCount;
+    const preservedDiscoveryStatus: PublisherSourceRecord['discoveryStatus'] = fetchSucceeded
       ? 'confirmed'
-      : 'error';
+      : isTemporaryFailure && params.source.discoveryStatus === 'confirmed'
+        ? 'confirmed'
+        : 'error';
 
-  const errorPrefix =
-    !fetchSucceeded && lastTestedResult?.httpStatus
-      ? `[${isTemporaryFailure ? 'Temporary' : 'Permanent'} HTTP ${lastTestedResult.httpStatus}${lastTestedResult.retryAttempts ? `, retries=${lastTestedResult.retryAttempts}` : ''}${lastTestedResult.responseTimeMs ? `, ${lastTestedResult.responseTimeMs}ms` : ''}] `
-      : '';
+    const errorPrefix =
+      !fetchSucceeded && lastTestedResult?.httpStatus
+        ? `[${isTemporaryFailure ? 'Temporary' : 'Permanent'} HTTP ${lastTestedResult.httpStatus}${lastTestedResult.retryAttempts ? `, retries=${lastTestedResult.retryAttempts}` : ''}${lastTestedResult.responseTimeMs ? `, ${lastTestedResult.responseTimeMs}ms` : ''}] `
+        : '';
 
-  const updatedSource: PublisherSourceRecord = {
-    ...params.source,
-    contentClassification: params.source.contentClassification,
-    title: preservedTitle,
-    description: preservedDescription,
-    articleSampleCount: preservedSampleCount,
-    lastAttemptedSyncAt: nowEnd,
-    lastSuccessfulSyncAt: fetchSucceeded ? nowEnd : params.source.lastSuccessfulSyncAt,
-    nextSyncAt: nowEnd + freqMs,
-    consecutiveFailures: nextConsecutiveFailures,
-    backoffUntil: backoffMs > 0 ? nowEnd + backoffMs : null,
-    lastError: errors.length > 0 ? `${errorPrefix}${errors.join(' | ')}`.slice(0, 500) : null,
-    discoveryStatus: preservedDiscoveryStatus,
-    updatedAt: nowEnd,
-  };
+    // Trim checkpoint map to the most recent 40 keys so source documents remain compact.
+    const checkpointEntriesArr = Array.from(nextCheckpointEntries.entries());
+    const boundedCheckpoints = Object.fromEntries(
+      checkpointEntriesArr.slice(Math.max(0, checkpointEntriesArr.length - 40))
+    );
 
-  console.info(
-    `[sync-source] id=${params.source.id} ok=${fetchSucceeded} status=${lastTestedResult?.httpStatus ?? 'n/a'} category=${lastTestedResult?.failureCategory ?? 'none'} retries=${lastTestedResult?.retryAttempts ?? 0} durationMs=${lastTestedResult?.responseTimeMs ?? nowEnd - startedAt} url=${sanitizeUrlForLog(params.source.feedUrl)}`
-  );
+    const updatedSource: PublisherSourceRecord = {
+      ...params.source,
+      contentClassification: params.source.contentClassification,
+      title: preservedTitle,
+      description: preservedDescription,
+      articleSampleCount: preservedSampleCount,
+      lastAttemptedSyncAt: nowEnd,
+      lastSuccessfulSyncAt: fetchSucceeded ? nowEnd : params.source.lastSuccessfulSyncAt,
+      nextSyncAt: nowEnd + freqMs,
+      consecutiveFailures: nextConsecutiveFailures,
+      backoffUntil: backoffMs > 0 ? nowEnd + backoffMs : null,
+      lastError: errors.length > 0 ? `${errorPrefix}${errors.join(' | ')}`.slice(0, 500) : null,
+      discoveryStatus: preservedDiscoveryStatus,
+      recentArticleCheckpoints: boundedCheckpoints,
+      lastCheckpointAt: fetchSucceeded ? nowEnd : params.source.lastCheckpointAt ?? null,
+      updatedAt: nowEnd,
+    };
 
-  await firestorePatchDoc(params.saJson, 'publisherSources', params.source.id, {
-    title: updatedSource.title,
-    description: updatedSource.description,
-    articleSampleCount: updatedSource.articleSampleCount,
-    lastAttemptedSyncAt: updatedSource.lastAttemptedSyncAt,
-    lastSuccessfulSyncAt: updatedSource.lastSuccessfulSyncAt,
-    nextSyncAt: updatedSource.nextSyncAt,
-    consecutiveFailures: updatedSource.consecutiveFailures,
-    backoffUntil: updatedSource.backoffUntil,
-    lastError: updatedSource.lastError,
-    discoveryStatus: updatedSource.discoveryStatus,
-    updatedAt: nowEnd,
-  });
+    await session.patchDoc('publisherSources', params.source.id, {
+      title: updatedSource.title,
+      description: updatedSource.description,
+      articleSampleCount: updatedSource.articleSampleCount,
+      lastAttemptedSyncAt: updatedSource.lastAttemptedSyncAt,
+      lastSuccessfulSyncAt: updatedSource.lastSuccessfulSyncAt,
+      nextSyncAt: updatedSource.nextSyncAt,
+      consecutiveFailures: updatedSource.consecutiveFailures,
+      backoffUntil: updatedSource.backoffUntil,
+      lastError: updatedSource.lastError,
+      discoveryStatus: updatedSource.discoveryStatus,
+      recentArticleCheckpoints: updatedSource.recentArticleCheckpoints,
+      lastCheckpointAt: updatedSource.lastCheckpointAt,
+      updatedAt: nowEnd,
+    });
 
-  const reliability = evaluatePublisherReliability({
-    publisher: params.publisher,
-    source: updatedSource,
-    runStats: {
+    const reliability = evaluatePublisherReliability({
+      publisher: params.publisher,
+      source: updatedSource,
+      runStats: {
+        discovered,
+        invalid: invalidCount,
+        duplicates,
+        brokenUrls: brokenUrlCount,
+        malformed: malformedCount,
+        fetchSucceeded,
+      },
+      settings: params.settings,
+    });
+
+    const publisherPatch: Record<string, unknown> = {
+      trustScore: reliability.trustScore,
+      qualityMetrics: reliability.qualityMetrics,
+      lastAttemptedSyncAt: nowEnd,
+      importedArticleCount: (params.publisher.importedArticleCount ?? 0) + imported,
+      publishedArticleCount: (params.publisher.publishedArticleCount ?? 0) + published,
+      updatedAt: nowEnd,
+    };
+    if (fetchSucceeded) {
+      publisherPatch.lastSuccessfulSyncAt = nowEnd;
+    }
+    if (reliability.shouldPauseAutoPublish) {
+      publisherPatch.autoPublishEnabled = false;
+      publisherPatch.publishingMode = 'REVIEW_REQUIRED';
+    }
+    await session.patchDoc('publishers', params.publisher.id, publisherPatch);
+
+    const executionStatus =
+      !fetchSucceeded ? 'failed' : errors.length > 0 ? 'partial' : 'success';
+
+    const logId = `implog_${nowEnd}_${Math.random().toString(36).slice(2, 7)}`;
+    const preFinalizeSummary = session.summary(nowEnd);
+
+    await session.batchSetDocs([
+      {
+        collectionPath: 'newsImportJobs',
+        docId: jobId,
+        data: {
+          id: jobId,
+          requestId: session.metrics.requestId,
+          publisherId: params.publisher.id,
+          sourceId: params.source.id,
+          triggerType: params.triggerType,
+          triggeredBy: params.triggeredBy,
+          status: executionStatus,
+          startedAt,
+          completedAt: nowEnd,
+          articlesDiscovered: discovered,
+          articlesImported: imported,
+          articlesPublished: published,
+          articlesQueuedForReview: queued,
+          duplicatesSkipped: duplicates,
+          errorCount: errors.length,
+          firestoreReads: preFinalizeSummary.reads,
+          firestoreWrites: preFinalizeSummary.writes + 2,
+          cacheHits: preFinalizeSummary.cacheHits,
+          cacheMisses: preFinalizeSummary.cacheMisses,
+        },
+      },
+      {
+        collectionPath: 'newsImportLogs',
+        docId: logId,
+        data: {
+          id: logId,
+          jobId,
+          requestId: session.metrics.requestId,
+          executionId,
+          publisherId: params.publisher.id,
+          publisherName: params.publisher.name,
+          sourceId: params.source.id,
+          sourceUrl: sanitizeUrlForLog(params.source.feedUrl),
+          startedAt,
+          completedAt: nowEnd,
+          httpStatus: lastTestedResult?.httpStatus ?? null,
+          responseTimeMs: lastTestedResult?.responseTimeMs ?? nowEnd - startedAt,
+          retryAttempts: lastTestedResult?.retryAttempts ?? 0,
+          failureCategory: lastTestedResult?.failureCategory ?? (fetchSucceeded ? 'none' : 'temporary'),
+          articlesDiscovered: discovered,
+          articlesImported: imported,
+          articlesPublished: published,
+          articlesQueuedForReview: queued,
+          duplicatesSkipped: duplicates,
+          errors,
+          executionStatus,
+          firestoreReads: preFinalizeSummary.reads,
+          firestoreWrites: preFinalizeSummary.writes + 2,
+          cacheHits: preFinalizeSummary.cacheHits,
+          cacheMisses: preFinalizeSummary.cacheMisses,
+          errors429: preFinalizeSummary.errors429,
+        },
+      },
+    ]);
+
+    if (!fetchSucceeded) {
+      await createPublisherAdminAlert(
+        params.saJson,
+        {
+          type: nextConsecutiveFailures >= 3 ? 'repeated_failures' : 'connection_failure',
+          severity: nextConsecutiveFailures >= 3 ? 'critical' : 'warning',
+          publisherId: params.publisher.id,
+          publisherName: params.publisher.name,
+          sourceId: params.source.id,
+          title: `Source sync failed: ${params.publisher.name}`,
+          message: errors[0] || `Failed to fetch ${params.source.feedUrl}`,
+        },
+        session
+      );
+    }
+    if (reliability.shouldPauseAutoPublish && reliability.pauseReason) {
+      await createPublisherAdminAlert(
+        params.saJson,
+        {
+          type: 'trust_deterioration',
+          severity: 'critical',
+          publisherId: params.publisher.id,
+          publisherName: params.publisher.name,
+          sourceId: params.source.id,
+          title: `Auto-publish paused for ${params.publisher.name}`,
+          message: reliability.pauseReason,
+        },
+        session
+      );
+      await recordPublisherAuditLog(
+        params.saJson,
+        {
+          actorId: 'system_cron',
+          actorRole: 'system_cron',
+          action: 'auto_publish_paused_reliability',
+          targetType: 'publisher',
+          targetId: params.publisher.id,
+          publisherId: params.publisher.id,
+          details: reliability.pauseReason,
+        },
+        session
+      );
+    }
+
+    let queueReason: string | undefined;
+    if (queued > 0) {
+      const reasons: string[] = [];
+      if (params.settings.pauseAllAutoPublishing) reasons.push('PAUSE_ALL_AUTO_PUBLISHING is ON');
+      if (params.publisher.publishingMode !== 'AUTO_PUBLISH') {
+        reasons.push(`mode=${params.publisher.publishingMode ?? 'REVIEW_REQUIRED'}`);
+      }
+      if (params.publisher.autoPublishEnabled !== true) reasons.push('autoPublishEnabled=false');
+      const verStatus =
+        params.publisher.verificationStatus ?? (params.publisher.isVerified ? 'verified' : 'unverified');
+      if (verStatus !== 'verified') reasons.push(`verificationStatus=${verStatus}`);
+      const tl = params.publisher.trustLevel ?? 'UNVERIFIED';
+      if (tl !== 'VERIFIED' && tl !== 'TRUSTED') reasons.push(`trustLevel=${tl}`);
+      queueReason = reasons.length > 0 ? reasons.join(', ') : 'article validation review required';
+
+      await createPublisherAdminAlert(
+        params.saJson,
+        {
+          type: 'review_needed',
+          severity: 'info',
+          publisherId: params.publisher.id,
+          publisherName: params.publisher.name,
+          sourceId: params.source.id,
+          title: `${queued} imported article(s) queued for review`,
+          message: `${params.publisher.name} added ${queued} article(s) to the Import Queue (${queueReason}).`,
+        },
+        session
+      );
+    }
+
+    const finalTelemetry = session.summary();
+    console.info(
+      JSON.stringify({
+        event: 'sync_source_metrics',
+        requestId: finalTelemetry.requestId,
+        jobId,
+        sourceId: params.source.id,
+        publisherId: params.publisher.id,
+        ok: fetchSucceeded,
+        httpStatus: lastTestedResult?.httpStatus ?? null,
+        failureCategory: lastTestedResult?.failureCategory ?? 'none',
+        retries: lastTestedResult?.retryAttempts ?? 0,
+        discovered,
+        imported,
+        published,
+        queued,
+        duplicates,
+        reads: finalTelemetry.reads,
+        writes: finalTelemetry.writes,
+        queries: finalTelemetry.queries,
+        cacheHits: finalTelemetry.cacheHits,
+        cacheMisses: finalTelemetry.cacheMisses,
+        duplicateLookupsAvoided: finalTelemetry.duplicateLookupsAvoided,
+        errors429: finalTelemetry.errors429,
+        durationMs: finalTelemetry.durationMs,
+        url: sanitizeUrlForLog(params.source.feedUrl),
+      })
+    );
+
+    await cacheShortSyncStatus({
+      sourceId: params.source.id,
+      kv: params.kv,
+      status: {
+        sourceId: params.source.id,
+        jobId,
+        lastSyncAt: nowEnd,
+        ok: fetchSucceeded,
+        discovered,
+        imported,
+        published,
+        queued,
+        duplicates,
+        reads: finalTelemetry.reads,
+        writes: finalTelemetry.writes,
+        durationMs: finalTelemetry.durationMs,
+      },
+    });
+
+    return {
+      logId,
+      jobId,
+      requestId: finalTelemetry.requestId,
       discovered,
-      invalid: invalidCount,
+      imported,
+      published,
+      queued,
       duplicates,
-      brokenUrls: brokenUrlCount,
-      malformed: malformedCount,
-      fetchSucceeded,
-    },
-    settings: params.settings,
-  });
-
-  const publisherPatch: Record<string, unknown> = {
-    trustScore: reliability.trustScore,
-    qualityMetrics: reliability.qualityMetrics,
-    lastAttemptedSyncAt: nowEnd,
-    importedArticleCount: (params.publisher.importedArticleCount ?? 0) + imported,
-    publishedArticleCount: (params.publisher.publishedArticleCount ?? 0) + published,
-    updatedAt: nowEnd,
-  };
-  if (fetchSucceeded) {
-    publisherPatch.lastSuccessfulSyncAt = nowEnd;
+      errors,
+      ...(queueReason ? { queueReason } : {}),
+      telemetry: finalTelemetry,
+    };
+  } finally {
+    if (!params.skipLock) {
+      await releaseSourceSyncLock({
+        sourceId: params.source.id,
+        jobId,
+        kv: params.kv,
+      });
+    }
   }
-  if (reliability.shouldPauseAutoPublish) {
-    publisherPatch.autoPublishEnabled = false;
-    publisherPatch.publishingMode = 'REVIEW_REQUIRED';
-  }
-  await firestorePatchDoc(params.saJson, 'publishers', params.publisher.id, publisherPatch);
-
-  const executionStatus =
-    !fetchSucceeded ? 'failed' : errors.length > 0 ? 'partial' : 'success';
-
-  await firestoreSetDoc(params.saJson, 'newsImportJobs', jobId, {
-    id: jobId,
-    publisherId: params.publisher.id,
-    sourceId: params.source.id,
-    triggerType: params.triggerType,
-    triggeredBy: params.triggeredBy,
-    status: executionStatus,
-    startedAt,
-    completedAt: nowEnd,
-    articlesDiscovered: discovered,
-    articlesImported: imported,
-    articlesPublished: published,
-    articlesQueuedForReview: queued,
-    duplicatesSkipped: duplicates,
-    errorCount: errors.length,
-  });
-
-  const logId = `implog_${nowEnd}_${Math.random().toString(36).slice(2, 7)}`;
-  await firestoreSetDoc(params.saJson, 'newsImportLogs', logId, {
-    id: logId,
-    jobId,
-    executionId,
-    publisherId: params.publisher.id,
-    publisherName: params.publisher.name,
-    sourceId: params.source.id,
-    sourceUrl: sanitizeUrlForLog(params.source.feedUrl),
-    startedAt,
-    completedAt: nowEnd,
-    httpStatus: lastTestedResult?.httpStatus ?? null,
-    responseTimeMs: lastTestedResult?.responseTimeMs ?? nowEnd - startedAt,
-    retryAttempts: lastTestedResult?.retryAttempts ?? 0,
-    failureCategory: lastTestedResult?.failureCategory ?? (fetchSucceeded ? 'none' : 'temporary'),
-    articlesDiscovered: discovered,
-    articlesImported: imported,
-    articlesPublished: published,
-    articlesQueuedForReview: queued,
-    duplicatesSkipped: duplicates,
-    errors,
-    executionStatus,
-  });
-
-  if (!fetchSucceeded) {
-    await createPublisherAdminAlert(params.saJson, {
-      type: nextConsecutiveFailures >= 3 ? 'repeated_failures' : 'connection_failure',
-      severity: nextConsecutiveFailures >= 3 ? 'critical' : 'warning',
-      publisherId: params.publisher.id,
-      publisherName: params.publisher.name,
-      sourceId: params.source.id,
-      title: `Source sync failed: ${params.publisher.name}`,
-      message: errors[0] || `Failed to fetch ${params.source.feedUrl}`,
-    });
-  }
-  if (reliability.shouldPauseAutoPublish && reliability.pauseReason) {
-    await createPublisherAdminAlert(params.saJson, {
-      type: 'trust_deterioration',
-      severity: 'critical',
-      publisherId: params.publisher.id,
-      publisherName: params.publisher.name,
-      sourceId: params.source.id,
-      title: `Auto-publish paused for ${params.publisher.name}`,
-      message: reliability.pauseReason,
-    });
-    await recordPublisherAuditLog(params.saJson, {
-      actorId: 'system_cron',
-      actorRole: 'system_cron',
-      action: 'auto_publish_paused_reliability',
-      targetType: 'publisher',
-      targetId: params.publisher.id,
-      publisherId: params.publisher.id,
-      details: reliability.pauseReason,
-    });
-  }
-  let queueReason: string | undefined;
-  if (queued > 0) {
-    const reasons: string[] = [];
-    if (params.settings.pauseAllAutoPublishing) reasons.push('PAUSE_ALL_AUTO_PUBLISHING is ON');
-    if (params.publisher.publishingMode !== 'AUTO_PUBLISH') reasons.push(`mode=${params.publisher.publishingMode ?? 'REVIEW_REQUIRED'}`);
-    if (params.publisher.autoPublishEnabled !== true) reasons.push('autoPublishEnabled=false');
-    const verStatus = params.publisher.verificationStatus ?? (params.publisher.isVerified ? 'verified' : 'unverified');
-    if (verStatus !== 'verified') reasons.push(`verificationStatus=${verStatus}`);
-    const tl = params.publisher.trustLevel ?? 'UNVERIFIED';
-    if (tl !== 'VERIFIED' && tl !== 'TRUSTED') reasons.push(`trustLevel=${tl}`);
-    queueReason = reasons.length > 0 ? reasons.join(', ') : 'article validation review required';
-
-    await createPublisherAdminAlert(params.saJson, {
-      type: 'review_needed',
-      severity: 'info',
-      publisherId: params.publisher.id,
-      publisherName: params.publisher.name,
-      sourceId: params.source.id,
-      title: `${queued} imported article(s) queued for review`,
-      message: `${params.publisher.name} added ${queued} article(s) to the Import Queue (${queueReason}).`,
-    });
-  }
-
-  return {
-    logId,
-    discovered,
-    imported,
-    published,
-    queued,
-    duplicates,
-    errors,
-    ...(queueReason ? { queueReason } : {}),
-  };
 }
 
 export async function runScheduledNewsSyncCycle(params: {
@@ -1392,14 +1716,20 @@ export async function runScheduledNewsSyncCycle(params: {
   userAgent?: string;
   maxSources?: number;
   maxArticlesPerSource?: number;
+  kv?: KVNamespaceBinding;
+  requestId?: string;
 }): Promise<{
   skippedReason?: string;
   sourcesChecked: number;
   sourcesSynced: number;
   totalPublished: number;
   totalQueued: number;
+  telemetry: FirestoreSessionMetrics & { durationMs: number };
 }> {
-  const settings = await getPublishingSettings(params.saJson);
+  const session = new FirestoreRequestSession(params.saJson, {
+    requestId: params.requestId,
+  });
+  const settings = await getPublishingSettings(params.saJson, { kv: params.kv, session });
   if (params.triggerType === 'cron' && !settings.scheduledSyncEnabled) {
     return {
       skippedReason: 'scheduledSyncEnabled is false',
@@ -1407,42 +1737,67 @@ export async function runScheduledNewsSyncCycle(params: {
       sourcesSynced: 0,
       totalPublished: 0,
       totalQueued: 0,
+      telemetry: session.summary(),
     };
   }
 
-  const [publishers, sources, locationAliases] = await Promise.all([
-    firestoreListCollection<PublisherRecord>(params.saJson, 'publishers', 200),
-    firestoreListCollection<PublisherSourceRecord>(params.saJson, 'publisherSources', 300),
-    firestoreListCollection<LocationAliasHint>(params.saJson, 'cmsLocationAliases', 200).catch(
-      () => [] as LocationAliasHint[]
-    ),
-  ]);
-
-  const pubById = new Map(publishers.map((p) => [p.id, p]));
+  // Only list publisherSources first — avoid loading all 200 publishers or 200 aliases if 0 sources are due!
+  const sources = await session.listCollection<PublisherSourceRecord>('publisherSources', 300);
   const now = Date.now();
-  let sourcesSynced = 0;
   const cronWork = clampCronWork(params.maxSources ?? 3, params.maxArticlesPerSource ?? 10);
   const maxSources = cronWork.maxSources;
-  let totalPublished = 0;
-  let totalQueued = 0;
 
-  // Fair rotation: sync never-synced or oldest-attempted due sources first so
-  // bounded Free-tier Cron runs never starve sources #3, #4, etc.
   const orderedSources = [...sources].sort(
     (a, b) => (a.lastAttemptedSyncAt ?? 0) - (b.lastAttemptedSyncAt ?? 0)
   );
-
+  const candidateSources: PublisherSourceRecord[] = [];
   for (const source of orderedSources) {
-    if (sourcesSynced >= maxSources) break;
+    if (candidateSources.length >= maxSources) break;
     if (!source.isActive || !source.autoSyncEnabled) continue;
     if (!isSyncableNewsOrAlertSource(source)) continue;
     if (params.triggerType === 'cron') {
       if (source.backoffUntil && now < source.backoffUntil) continue;
       if (source.nextSyncAt && now < source.nextSyncAt) continue;
     }
+    candidateSources.push(source);
+  }
 
+  if (candidateSources.length === 0) {
+    return {
+      sourcesChecked: sources.length,
+      sourcesSynced: 0,
+      totalPublished: 0,
+      totalQueued: 0,
+      telemetry: session.summary(),
+    };
+  }
+
+  const uniquePublisherIds = Array.from(new Set(candidateSources.map((s) => s.publisherId)));
+  const [fetchedPublishers, locationAliases] = await Promise.all([
+    session.batchGetDocs<PublisherRecord>('publishers', uniquePublisherIds),
+    getLocationAliasesCached(params.saJson, { kv: params.kv, session }),
+  ]);
+
+  const pubById = new Map<string, PublisherRecord>();
+  for (let i = 0; i < uniquePublisherIds.length; i += 1) {
+    const pub = fetchedPublishers[i];
+    if (pub && pub.id) {
+      pubById.set(uniquePublisherIds[i]!, pub);
+    }
+  }
+
+  let sourcesSynced = 0;
+  let totalPublished = 0;
+  let totalQueued = 0;
+
+  for (const source of candidateSources) {
     const publisher = pubById.get(source.publisherId);
-    if (!publisher || publisher.isActive === false || publisher.status === 'suspended' || publisher.trustLevel === 'SUSPENDED') {
+    if (
+      !publisher ||
+      publisher.isActive === false ||
+      publisher.status === 'suspended' ||
+      publisher.trustLevel === 'SUSPENDED'
+    ) {
       continue;
     }
 
@@ -1455,17 +1810,36 @@ export async function runScheduledNewsSyncCycle(params: {
         triggerType: params.triggerType,
         triggeredBy: params.triggeredBy,
         userAgent: params.userAgent,
-        maxArticlesOverride: params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
+        maxArticlesOverride:
+          params.triggerType === 'cron' ? cronWork.maxArticlesPerSource : undefined,
         locationAliases,
+        session,
+        kv: params.kv,
       });
       sourcesSynced += 1;
       totalPublished += res.published;
       totalQueued += res.queued;
     } catch (err) {
+      if (err instanceof SyncConflictError) {
+        continue;
+      }
+      if (err instanceof FirestoreQuotaError) {
+        console.error(
+          JSON.stringify({
+            event: 'scheduled_sync_aborted_quota_429',
+            requestId: session.metrics.requestId,
+            sourceId: source.id,
+            publisherId: publisher.id,
+            error: err.message,
+          })
+        );
+        break;
+      }
       sourcesSynced += 1;
       console.error(
         JSON.stringify({
           event: 'news_source_sync_error',
+          requestId: session.metrics.requestId,
           sourceId: source.id,
           publisherId: publisher.id,
           error: err instanceof Error ? err.message : String(err),
@@ -1479,24 +1853,33 @@ export async function runScheduledNewsSyncCycle(params: {
     sourcesSynced,
     totalPublished,
     totalQueued,
+    telemetry: session.summary(),
   };
 }
 
 export async function expireStaleAlertsAndNews(
   saJson: string,
-  now = Date.now()
+  now = Date.now(),
+  session?: FirestoreRequestSession
 ): Promise<{ expiredAlerts: number; expiredNews: number }> {
+  const activeSession = session ?? new FirestoreRequestSession(saJson);
   const [alerts, newsItems] = await Promise.all([
-    firestoreListCollection<{ id?: string; active?: boolean; expiresAt?: number | null }>(
-      saJson,
-      'localityAlerts',
-      60
-    ).catch(() => []),
-    firestoreListCollection<{
-      id?: string;
-      status?: string;
-      expiresAt?: number | null;
-    }>(saJson, 'news', 80).catch(() => []),
+    activeSession
+      .queryFieldOp<{ id?: string; active?: boolean; expiresAt?: number | null }>(
+        'localityAlerts',
+        'expiresAt',
+        'LESS_THAN_OR_EQUAL',
+        now,
+        40
+      )
+      .catch(() => []),
+    activeSession
+      .queryFieldOp<{
+        id?: string;
+        status?: string;
+        expiresAt?: number | null;
+      }>('news', 'expiresAt', 'LESS_THAN_OR_EQUAL', now, 40)
+      .catch(() => []),
   ]);
 
   let expiredAlerts = 0;
@@ -1508,7 +1891,7 @@ export async function expireStaleAlertsAndNews(
       alert.expiresAt > 0 &&
       alert.expiresAt <= now
     ) {
-      await firestorePatchDoc(saJson, 'localityAlerts', alert.id, { active: false }).catch(
+      await activeSession.patchDoc('localityAlerts', alert.id, { active: false }).catch(
         () => undefined
       );
       expiredAlerts += 1;
@@ -1524,14 +1907,18 @@ export async function expireStaleAlertsAndNews(
       item.expiresAt > 0 &&
       item.expiresAt <= now
     ) {
-      await firestorePatchDoc(saJson, 'news', item.id, {
-        status: 'removed',
-        updatedAt: now,
-      }).catch(() => undefined);
-      await firestorePatchDoc(saJson, 'newsArticles', item.id, {
-        publishingStatus: 'archived',
-        updatedAt: now,
-      }).catch(() => undefined);
+      await activeSession
+        .patchDoc('news', item.id, {
+          status: 'removed',
+          updatedAt: now,
+        })
+        .catch(() => undefined);
+      await activeSession
+        .patchDoc('newsArticles', item.id, {
+          publishingStatus: 'archived',
+          updatedAt: now,
+        })
+        .catch(() => undefined);
       expiredNews += 1;
     }
   }
