@@ -45,13 +45,13 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
           </a>
 
           <div class="nav-section-title">Content &amp; CMS</div>
+          <a mat-list-item routerLink="cms/discovery" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>hub</mat-icon>
+            <span matListItemTitle>Data Discovery &amp; Import</span>
+          </a>
           <a mat-list-item routerLink="cms/content" routerLinkActive="active-link">
             <mat-icon matListItemIcon>inventory_2</mat-icon>
             <span matListItemTitle>Content Management</span>
-          </a>
-          <a mat-list-item routerLink="cms/seeding" routerLinkActive="active-link">
-            <mat-icon matListItemIcon>rocket_launch</mat-icon>
-            <span matListItemTitle>Initial Content Seeding</span>
           </a>
           <a mat-list-item routerLink="cms/studio" routerLinkActive="active-link">
             <mat-icon matListItemIcon>edit_square</mat-icon>

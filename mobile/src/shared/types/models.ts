@@ -654,6 +654,8 @@ export interface BusinessProfile {
   verifiedAt?: TimestampMillis | null;
   isVerified: boolean;
   recommendationCount: number;
+  ratingAverage?: number | null;
+  ratingCount?: number;
   status: 'pending' | 'active' | 'suspended';
   createdAt: TimestampMillis;
   updatedAt: TimestampMillis;
@@ -675,6 +677,7 @@ export interface BusinessRecommendation {
   localityId: string;
   localitySnapshot: LocalitySnapshot;
   note: string;
+  rating?: number | null;
   status: BusinessRecommendationStatus;
   moderationNote?: string | null;
   createdAt: TimestampMillis;

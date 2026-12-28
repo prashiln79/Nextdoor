@@ -30,6 +30,8 @@ export interface CommunityBusinessDoc {
   verifiedAt?: number | null;
   isVerified: boolean;
   recommendationCount: number;
+  ratingAverage?: number | null;
+  ratingCount?: number;
   status: 'pending' | 'active' | 'suspended';
   createdAt: number;
   updatedAt: number;
@@ -56,6 +58,7 @@ export interface CommunityRecommendationDoc {
     level: string;
   };
   note: string;
+  rating?: number | null;
   status: 'active' | 'hidden' | 'removed';
   moderationNote?: string | null;
   createdAt: number;
@@ -184,14 +187,42 @@ async function recountActiveRecommendations(
   store: CommunityCommerceStore,
   businessId: string,
   nowMs: number
-): Promise<number> {
+): Promise<{
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
   const recs = await store.listRecommendations(businessId);
-  const activeCount = recs.filter((r) => r.status === 'active').length;
+  const active = recs.filter((r) => r.status === 'active');
+  const activeCount = active.length;
+  const ratings = active
+    .map((r) => r.rating)
+    .filter((r): r is number => typeof r === 'number' && Number.isFinite(r) && r >= 1 && r <= 5);
+  const ratingCount = ratings.length;
+  const ratingAverage =
+    ratingCount > 0
+      ? Math.round((ratings.reduce((sum, r) => sum + r, 0) / ratingCount) * 10) / 10
+      : null;
   await store.patchBusiness(businessId, {
     recommendationCount: activeCount,
+    ratingAverage,
+    ratingCount,
     updatedAt: nowMs,
   });
-  return activeCount;
+  return { recommendationCount: activeCount, ratingAverage, ratingCount };
+}
+
+function normalizeRecommendationRating(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new PolicyError(400, 'Rating must be a whole number from 1 to 5.');
+  }
+  const rounded = Math.round(n);
+  if (rounded < 1 || rounded > 5) {
+    throw new PolicyError(400, 'Rating must be between 1 and 5 stars.');
+  }
+  return rounded;
 }
 
 export async function recommendBusinessAction(
@@ -200,13 +231,19 @@ export async function recommendBusinessAction(
   businessId: string,
   input: {
     note?: string;
+    rating?: number | null;
     localityId?: string;
     localityName?: string;
     userName?: string;
     userAvatarUrl?: string | null;
   },
   nowMs: number = Date.now()
-): Promise<{ recommendation: CommunityRecommendationDoc; recommendationCount: number }> {
+): Promise<{
+  recommendation: CommunityRecommendationDoc;
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
   assertRegisteredActiveUser(user);
 
   const settings = await store.getAppSettings();
@@ -234,6 +271,7 @@ export async function recommendBusinessAction(
   }
 
   const note = String(input.note ?? '').trim().slice(0, 500);
+  const rating = normalizeRecommendationRating(input.rating);
   const localityId = String(input.localityId ?? business.localityId).trim() || business.localityId;
   const localityName =
     String(input.localityName ?? business.localitySnapshot?.name ?? 'Goa').trim() || 'Goa';
@@ -259,6 +297,7 @@ export async function recommendBusinessAction(
       level: business.localitySnapshot?.level ?? 'city_village',
     },
     note,
+    rating,
     status: 'active',
     moderationNote: existing?.moderationNote ?? null,
     createdAt: existing?.createdAt ?? nowMs,
@@ -266,8 +305,13 @@ export async function recommendBusinessAction(
   };
 
   await store.setRecommendation(businessId, user.uid, rec);
-  const recommendationCount = await recountActiveRecommendations(store, businessId, nowMs);
-  return { recommendation: rec, recommendationCount };
+  const stats = await recountActiveRecommendations(store, businessId, nowMs);
+  return {
+    recommendation: rec,
+    recommendationCount: stats.recommendationCount,
+    ratingAverage: stats.ratingAverage,
+    ratingCount: stats.ratingCount,
+  };
 }
 
 export async function removeRecommendationAction(
@@ -275,15 +319,25 @@ export async function removeRecommendationAction(
   user: VerifiedFirebaseUser,
   businessId: string,
   nowMs: number = Date.now()
-): Promise<{ removed: boolean; recommendationCount: number }> {
+): Promise<{
+  removed: boolean;
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
   assertRegisteredActiveUser(user);
   const business = await store.getBusiness(businessId);
   if (!business) {
     throw new PolicyError(404, 'Business not found.');
   }
   await store.deleteRecommendation(businessId, user.uid);
-  const recommendationCount = await recountActiveRecommendations(store, businessId, nowMs);
-  return { removed: true, recommendationCount };
+  const stats = await recountActiveRecommendations(store, businessId, nowMs);
+  return {
+    removed: true,
+    recommendationCount: stats.recommendationCount,
+    ratingAverage: stats.ratingAverage,
+    ratingCount: stats.ratingCount,
+  };
 }
 
 export async function submitBusinessClaimAction(
@@ -498,7 +552,12 @@ export async function moderateBusinessRecommendationAction(
     note?: string;
   },
   nowMs: number = Date.now()
-): Promise<{ recommendationCount: number; status: 'active' | 'hidden' | 'removed' }> {
+): Promise<{
+  recommendationCount: number;
+  ratingAverage: number | null;
+  ratingCount: number;
+  status: 'active' | 'hidden' | 'removed';
+}> {
   assertModeratorOrAdmin(staff);
 
   const rec = await store.getRecommendation(businessId, recUserId);
@@ -513,7 +572,7 @@ export async function moderateBusinessRecommendationAction(
     updatedAt: nowMs,
   });
 
-  const recommendationCount = await recountActiveRecommendations(store, businessId, nowMs);
+  const stats = await recountActiveRecommendations(store, businessId, nowMs);
   const logId = `mod_rec_${businessId}_${recUserId}_${nowMs}`.slice(0, 118);
   await store.writeModerationLog(logId, {
     id: logId,
@@ -526,7 +585,12 @@ export async function moderateBusinessRecommendationAction(
     createdAt: nowMs,
   });
 
-  return { recommendationCount, status: input.status };
+  return {
+    recommendationCount: stats.recommendationCount,
+    ratingAverage: stats.ratingAverage,
+    ratingCount: stats.ratingCount,
+    status: input.status,
+  };
 }
 
 function getFirestoreAuth(request: Request, env: WorkerEnv): string {
@@ -556,6 +620,7 @@ export async function handleCommunityCommerceRoutes(params: {
     if (request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         note?: string;
+        rating?: number | null;
         localityId?: string;
         localityName?: string;
         userName?: string;
