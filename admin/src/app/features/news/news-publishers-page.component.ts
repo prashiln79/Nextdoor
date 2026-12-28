@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { Subscription } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
@@ -889,25 +889,50 @@ import {
       <div class="center-pad"><mat-spinner diameter="32"></mat-spinner></div>
     } @else {
       <mat-card class="panel table-card">
-        <div class="table-scroll">
+        <div class="table-toolbar">
+          <div class="muted">
+            Showing {{ pagedPublishers.length }} of {{ filteredPublishers.length }} publisher(s) · Slide horizontally or use arrows to view all columns
+          </div>
+          <div class="slide-controls">
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="scrollTableBy(-420)"
+              aria-label="Slide table left"
+            >
+              <mat-icon>chevron_left</mat-icon>
+              Left
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="scrollTableBy(420)"
+              aria-label="Slide table right"
+            >
+              Right
+              <mat-icon>chevron_right</mat-icon>
+            </button>
+          </div>
+        </div>
+        <div #tableScrollRef class="table-scroll">
           <table class="pub-table">
             <thead>
               <tr>
-                <th>Publisher</th>
-                <th>Verification</th>
-                <th>Trust</th>
-                <th>Publishing Mode</th>
-                <th>Sources</th>
-                <th>Last Sync</th>
-                <th>Imported / Published</th>
-                <th>Status</th>
-                <th>Actions</th>
+                <th class="col-publisher sticky-col">Publisher</th>
+                <th class="col-verification">Verification</th>
+                <th class="col-trust">Trust</th>
+                <th class="col-mode">Publishing Mode</th>
+                <th class="col-sources">Sources</th>
+                <th class="col-sync">Last Sync</th>
+                <th class="col-counts">Imported / Published</th>
+                <th class="col-status">Status</th>
+                <th class="col-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
               @for (pub of pagedPublishers; track pub.id) {
                 <tr>
-                  <td>
+                  <td class="col-publisher sticky-col">
                     <div class="pub-cell">
                       @if (pub.logoUrl) {
                         <img [src]="pub.logoUrl" alt="logo" class="pub-logo" />
@@ -926,22 +951,22 @@ import {
                           {{ (pub.supportedContentTypes ?? ['news']).join(', ') }}
                         </div>
                         <div class="muted">
-                          <a [href]="pub.websiteUrl" target="_blank" rel="noopener">{{ pub.websiteUrl }}</a>
+                          <a class="pub-url" [href]="pub.websiteUrl" target="_blank" rel="noopener" [title]="pub.websiteUrl">{{ pub.websiteUrl }}</a>
                         </div>
                       </div>
                     </div>
                   </td>
-                  <td>
+                  <td class="col-verification">
                     <span class="pill" [class.ok]="(pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified')) === 'verified'">
                       {{ pub.verificationStatus ?? (pub.isVerified ? 'verified' : 'unverified') }}
                     </span>
                   </td>
-                  <td>
+                  <td class="col-trust">
                     <span class="pill" [class.warn]="pub.trustLevel === 'SUSPENDED'">
                       {{ pub.trustLevel ?? 'UNVERIFIED' }} ({{ pub.trustScore ?? 0 }})
                     </span>
                   </td>
-                  <td>
+                  <td class="col-mode">
                     <span class="pill" [class.ok]="pub.publishingMode === 'AUTO_PUBLISH' && pub.autoPublishEnabled && !globalPaused">
                       {{ pub.publishingMode ?? 'REVIEW_REQUIRED' }}
                     </span>
@@ -959,7 +984,7 @@ import {
                       <div class="ok-text">Auto-publish ON</div>
                     }
                   </td>
-                  <td>
+                  <td class="col-sources">
                     <span>{{ sourceCountFor(pub.id) }}</span>
                     @if (hasYouTubeSource(pub.id)) {
                       <span class="pill yt-pill" style="margin-left: 6px;" title="YouTube channel source connected">
@@ -967,15 +992,15 @@ import {
                       </span>
                     }
                   </td>
-                  <td class="muted">{{ formatTime(pub.lastSuccessfulSyncAt) }}</td>
-                  <td>{{ importedCountFor(pub) }} / {{ publishedCountFor(pub) }}</td>
-                  <td>
+                  <td class="col-sync muted">{{ formatTime(pub.lastSuccessfulSyncAt) }}</td>
+                  <td class="col-counts">{{ importedCountFor(pub) }} / {{ publishedCountFor(pub) }}</td>
+                  <td class="col-status">
                     <span class="pill" [class.ok]="pub.isActive !== false && pub.status === 'active'" [class.warn]="pub.status === 'suspended'">
                       {{ pub.isActive === false ? 'disconnected' : pub.status }}
                     </span>
                   </td>
-                  <td>
-                    <div class="btn-row">
+                  <td class="col-actions">
+                    <div class="btn-row actions-row">
                       <button mat-stroked-button type="button" (click)="openInspector(pub)">
                         Details / Trust
                       </button>
@@ -1301,12 +1326,45 @@ import {
       .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
       .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
       .step-actions { display: flex; gap: 10px; margin-top: 16px; }
-      .table-card { padding: 0; overflow: hidden; }
-      .table-scroll { overflow-x: auto; }
-      .pub-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-      .pub-table th, .pub-table td { padding: 12px 14px; border-bottom: 1px solid var(--gc-border); text-align: left; vertical-align: middle; }
+      .table-card { width: 100%; padding: 0; overflow: hidden; }
+      .table-toolbar {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+        padding: 10px 14px; border-bottom: 1px solid var(--gc-border); background: #fafcfa;
+      }
+      .slide-controls { display: inline-flex; align-items: center; gap: 6px; }
+      .table-scroll {
+        width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+        scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #cbd5e1 #f1f5f9;
+      }
+      .table-scroll::-webkit-scrollbar { height: 10px; }
+      .table-scroll::-webkit-scrollbar-track { background: #f1f5f9; }
+      .table-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+      .table-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+      .pub-table { width: 100%; min-width: 1660px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+      .pub-table th, .pub-table td { padding: 12px 14px; border-bottom: 1px solid var(--gc-border); text-align: left; vertical-align: middle; background: #ffffff; }
       .pub-table th { font-weight: 600; background: #f8faf8; white-space: nowrap; }
+      .col-publisher { min-width: 320px; max-width: 380px; }
+      .col-verification { min-width: 120px; white-space: nowrap; }
+      .col-trust { min-width: 155px; white-space: nowrap; }
+      .col-mode { min-width: 215px; white-space: nowrap; }
+      .col-sources { min-width: 130px; white-space: nowrap; }
+      .col-sync { min-width: 170px; white-space: nowrap; }
+      .col-counts { min-width: 150px; white-space: nowrap; }
+      .col-status { min-width: 120px; white-space: nowrap; }
+      .col-actions { min-width: 460px; white-space: nowrap; }
+      .actions-row { flex-wrap: nowrap; white-space: nowrap; }
+      @media (min-width: 900px) {
+        .pub-table th.sticky-col,
+        .pub-table td.sticky-col {
+          position: sticky;
+          left: 0;
+          z-index: 2;
+          box-shadow: 4px 0 10px -4px rgba(15, 23, 42, 0.08);
+        }
+        .pub-table th.sticky-col { z-index: 3; background: #f8faf8; }
+      }
       .pub-cell { display: flex; align-items: center; gap: 10px; }
+      .pub-url { display: inline-block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
       .pub-logo { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
       .pub-avatar { width: 34px; height: 34px; border-radius: 8px; background: var(--gc-primary-light); color: var(--gc-primary-dark); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
       .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eef2ee; margin-right: 4px; vertical-align: middle; }
@@ -1327,11 +1385,19 @@ import {
   ],
 })
 export class NewsPublishersPageComponent implements OnInit, OnDestroy {
+  @ViewChild('tableScrollRef') tableScrollRef?: ElementRef<HTMLDivElement>;
+
   private readonly newsService = inject(AdminNewsService);
   private readonly snack = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
   private sourcesChangedSub: Subscription | null = null;
   private loadInFlight: Promise<void> | null = null;
+
+  scrollTableBy(deltaX: number): void {
+    const el = this.tableScrollRef?.nativeElement;
+    if (!el) return;
+    el.scrollBy({ left: deltaX, behavior: 'smooth' });
+  }
 
   publisherContentTypes: PublisherTypeOption[] = [];
   readonly publisherContentFormats = [

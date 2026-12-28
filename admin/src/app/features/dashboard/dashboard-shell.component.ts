@@ -230,8 +230,10 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
       }
       .main-body {
         padding: 24px;
-        max-width: 1320px;
+        width: 100%;
+        max-width: 1840px;
         margin: 0 auto;
+        box-sizing: border-box;
       }
       @media (max-width: 768px) {
         .staff-email {
