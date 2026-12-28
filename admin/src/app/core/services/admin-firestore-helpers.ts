@@ -1102,6 +1102,28 @@ const BUSINESS_CATEGORY_ALIASES: Record<string, BusinessCategory> = {
   consultant: 'local_professionals',
   it_services: 'local_professionals',
   web_design: 'local_professionals',
+  public_services: 'local_professionals',
+  public_service: 'local_professionals',
+  government: 'local_professionals',
+  govt: 'local_professionals',
+  government_office: 'local_professionals',
+  civic: 'local_professionals',
+  utilities: 'local_professionals',
+  utility: 'local_professionals',
+  municipality: 'local_professionals',
+  panchayat: 'local_professionals',
+  post_office: 'local_professionals',
+  bank: 'local_professionals',
+  atm: 'local_professionals',
+  emergency: 'local_professionals',
+  police: 'local_professionals',
+  fire_station: 'local_professionals',
+  library: 'museums_culture',
+  // Catch-all general services
+  services: 'home_services',
+  local_services: 'home_services',
+  repair: 'home_services',
+  repairs: 'home_services',
 };
 
 function normalizeBusinessCategoryValue(rawCategory: unknown): BusinessCategory {
