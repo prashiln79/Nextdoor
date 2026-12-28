@@ -516,7 +516,7 @@ export class CmsFoundationService {
         targetState === 'scheduled'
           ? payload.scheduledAt ?? existing.scheduledAt ?? now + 3600_000
           : existing.scheduledAt,
-      publishedAt: targetState === 'published' ? existing.publishedAt ?? now : existing.publishedAt,
+      publishedAt: targetState === 'published' ? now : existing.publishedAt,
       currentVersion: nextVersion,
       updatedBy: staff.uid,
       updatedAt: now,
@@ -563,11 +563,20 @@ export class CmsFoundationService {
         const alertProj = buildMobileAlertProjectionLocal(updated, now);
         batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj);
       } else {
-        const newsProj = buildMobileNewsProjectionLocal(updated, now);
-        batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+        if (
+          updated.contentType === 'news' ||
+          updated.contentType === 'publisher_news' ||
+          updated.contentType === 'official_notice' ||
+          updated.contentType === 'service_update' ||
+          updated.contentType === 'sponsored_content'
+        ) {
+          const newsProj = buildMobileNewsProjectionLocal(updated, now);
+          batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+        }
         if (
           updated.contentType === 'community_update' ||
           updated.contentType === 'local_guide' ||
+          updated.contentType === 'guide' ||
           updated.contentType === 'editorial_original' ||
           updated.contentType === 'official_notice' ||
           updated.contentType === 'service_update' ||
@@ -589,6 +598,7 @@ export class CmsFoundationService {
     });
 
     await batch.commit();
+    let syncWarning: string | undefined;
     if (postProjToSync) {
       try {
         const postRef = adminDoc(this.fb.db, 'posts', String(postProjToSync['id']));
@@ -596,17 +606,111 @@ export class CmsFoundationService {
         if (existingPost.exists()) {
           await updateDoc(postRef, {
             moderationStatus: targetState === 'published' ? 'active' : 'hidden',
+            ...(targetState === 'published' ? { createdAt: now } : {}),
             updatedAt: now,
           });
         } else if (targetState === 'published') {
           await setDoc(postRef, postProjToSync);
         }
-      } catch {
-        // Non-blocking: posts collection enforces stricter client create schema on some deployments
+      } catch (err) {
+        syncWarning = `Posts projection skipped: ${err instanceof Error ? err.message : 'schema/permission restriction'}`;
+        console.warn('[cms] posts projection failed', id, err);
       }
     }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
-    return updated as unknown as Record<string, unknown>;
+    return {
+      ...(updated as unknown as Record<string, unknown>),
+      ...(syncWarning ? { syncWarning } : {}),
+    };
+  }
+
+  /**
+   * Re-projects an already-published CMS item into `news` / `localityAlerts` / `posts`
+   * with a fresh `publishedAt` / `sourcePublishedAt` timestamp so it surfaces immediately on feeds.
+   */
+  async republishContentToFeed(id: string): Promise<{ ok: boolean; syncWarning?: string }> {
+    const snap = await getDoc(adminDoc(this.fb.db, 'cmsContent', id));
+    if (!snap.exists()) {
+      throw new Error(`Content "${id}" not found.`);
+    }
+    const existing = snap.data() as CmsContentDoc;
+    const requiredPerm = requiredPermissionForTransitionLocal(
+      existing.contentType as CmsContentType,
+      'published'
+    );
+    const staff = await requireStaffContext(this.fb, { permission: requiredPerm });
+    const now = Date.now();
+    const updated: CmsContentDoc = {
+      ...existing,
+      workflowState: 'published',
+      publishedAt: now,
+      verifiedBy: existing.verifiedBy ?? staff.uid,
+      verifiedAt: existing.verifiedAt ?? now,
+      updatedBy: staff.uid,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'cmsContent', id), updated);
+    let postProjToSync: Record<string, unknown> | null = null;
+    if (updated.contentType === 'public_alert') {
+      const alertProj = buildMobileAlertProjectionLocal(updated, now);
+      batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj);
+    } else {
+      if (
+        updated.contentType === 'news' ||
+        updated.contentType === 'publisher_news' ||
+        updated.contentType === 'official_notice' ||
+        updated.contentType === 'service_update' ||
+        updated.contentType === 'sponsored_content'
+      ) {
+        const newsProj = buildMobileNewsProjectionLocal(updated, now);
+        batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj);
+      }
+      if (
+        updated.contentType === 'community_update' ||
+        updated.contentType === 'local_guide' ||
+        updated.contentType === 'guide' ||
+        updated.contentType === 'editorial_original' ||
+        updated.contentType === 'official_notice' ||
+        updated.contentType === 'service_update' ||
+        updated.contentType === 'event'
+      ) {
+        postProjToSync = buildMobilePostProjectionLocal(updated, now);
+      }
+    }
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_content_republished_to_feed',
+      targetCollection: 'cmsContent',
+      targetId: id,
+      summary: `Republished to live feeds: ${updated.title}`,
+      nowMs: now,
+    });
+    await batch.commit();
+
+    let syncWarning: string | undefined;
+    if (postProjToSync) {
+      try {
+        const postRef = adminDoc(this.fb.db, 'posts', String(postProjToSync['id']));
+        const existingPost = await getDoc(postRef);
+        if (existingPost.exists()) {
+          await updateDoc(postRef, {
+            moderationStatus: 'active',
+            createdAt: now,
+            updatedAt: now,
+          });
+        } else {
+          await setDoc(postRef, postProjToSync);
+        }
+      } catch (err) {
+        syncWarning = `Posts projection skipped: ${err instanceof Error ? err.message : 'schema/permission restriction'}`;
+        console.warn('[cms] republish posts projection failed', id, err);
+      }
+    }
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return { ok: true, ...(syncWarning ? { syncWarning } : {}) };
   }
 
   async fetchContentVersions(id: string): Promise<Record<string, unknown>[]> {
@@ -1484,10 +1588,32 @@ export class CmsFoundationService {
               batch.set(adminDoc(this.fb.db, 'localityAlerts', String(alertProj['id'])), alertProj)
             );
           } else {
-            const newsProj = buildMobileNewsProjectionLocal(doc, itemNow);
-            ops.push((batch) =>
-              batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj)
-            );
+            if (
+              doc.contentType === 'news' ||
+              doc.contentType === 'publisher_news' ||
+              doc.contentType === 'official_notice' ||
+              doc.contentType === 'service_update' ||
+              doc.contentType === 'sponsored_content'
+            ) {
+              const newsProj = buildMobileNewsProjectionLocal(doc, itemNow);
+              ops.push((batch) =>
+                batch.set(adminDoc(this.fb.db, 'news', String(newsProj['id'])), newsProj)
+              );
+            }
+            if (
+              doc.contentType === 'community_update' ||
+              doc.contentType === 'local_guide' ||
+              doc.contentType === 'guide' ||
+              doc.contentType === 'editorial_original' ||
+              doc.contentType === 'official_notice' ||
+              doc.contentType === 'service_update' ||
+              doc.contentType === 'event'
+            ) {
+              const postProj = buildMobilePostProjectionLocal(doc, itemNow);
+              ops.push((batch) =>
+                batch.set(adminDoc(this.fb.db, 'posts', String(postProj['id'])), postProj)
+              );
+            }
           }
         }
         createdCount += 1;

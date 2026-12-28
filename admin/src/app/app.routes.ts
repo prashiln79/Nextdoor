@@ -160,10 +160,8 @@ export const appRoutes: Routes = [
       },
       {
         path: 'cms/operations',
-        loadComponent: () =>
-          import('./features/cms/cms-operations-page.component').then(
-            (m) => m.CmsOperationsPageComponent
-          ),
+        redirectTo: 'cms/content',
+        pathMatch: 'full',
       },
       { path: '', redirectTo: 'overview', pathMatch: 'full' },
     ],

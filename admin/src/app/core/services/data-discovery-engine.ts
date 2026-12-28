@@ -880,7 +880,9 @@ function normalizeDiscoveryEntry(params: {
         ? inferPublicInfoContentType(obj)
         : inferCmsGuideContentType(obj);
     const summaryText = String(obj['summary'] ?? obj['advisory'] ?? '').trim();
-    const bodyText = String(obj['body'] ?? obj['description'] ?? summaryText).trim();
+    const bodyText = String(
+      obj['body'] ?? obj['description'] ?? obj['content'] ?? obj['text'] ?? summaryText
+    ).trim();
     if (bodyText.length < 10) {
       throw new Error('Description/body must be at least 10 characters.');
     }
