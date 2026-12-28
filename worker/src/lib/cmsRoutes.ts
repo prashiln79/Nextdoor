@@ -768,6 +768,34 @@ export async function handleCmsFoundationRoutes(params: {
       } else {
         const newsProj = buildMobileNewsProjection(updated, now);
         await firestoreSetDoc(saJson, 'news', String(newsProj.id), newsProj);
+        if (body.targetState === 'published') {
+          const postLocalities = Array.isArray(updated.localityIds) && updated.localityIds.length > 0
+            ? updated.localityIds
+            : ['loc_in_ga'];
+          const recipients = await findActiveLocalityRecipients(saJson, postLocalities).catch(
+            () => [] as string[]
+          );
+          if (recipients.length > 0) {
+            await dispatchNotificationToRecipients({
+              env,
+              type: 'locality_post',
+              actorId: user.uid,
+              actorName: 'Goa Connect',
+              targetType: 'post',
+              targetId: String(newsProj.id),
+              categoryTag: String(updated.mappedFeedCategory || 'local_updates'),
+              title: sanitizePushText(String(updated.title ?? 'New local update'), 100),
+              body: sanitizePushText(
+                String(updated.summary ?? ''),
+                140,
+                'Tap to read more on Goa Connect.'
+              ),
+              dedupeKey: `cms_pub_${String(newsProj.id)}`,
+              recipientUserIds: recipients,
+              preferQueue: true,
+            }).catch(() => undefined);
+          }
+        }
       }
     }
 

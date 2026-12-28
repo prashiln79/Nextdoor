@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Building2, Plus } from 'lucide-react-native';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { useFeatureFlags } from '../../../config/useFeatureFlags';
@@ -42,6 +43,7 @@ import {
 
 export function BusinessesScreen(): React.JSX.Element {
   const { colors, spacing, typography } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const flags = useFeatureFlags();
@@ -74,7 +76,7 @@ export function BusinessesScreen(): React.JSX.Element {
     queryKey: ['businesses', activeLocality.id],
     enabled: flags.businessesEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
-    queryFn: () => fetchAllActiveBusinesses(120),
+    queryFn: () => fetchAllActiveBusinesses(500),
   });
 
   const localCount = useMemo(
@@ -84,6 +86,20 @@ export function BusinessesScreen(): React.JSX.Element {
       ).length,
     [businessesQuery.data, activeLocality.id]
   );
+
+  const availableCategories = useMemo(() => {
+    const counts = new Map<BusinessCategory, number>();
+    for (const b of businessesQuery.data ?? []) {
+      if (scopeMode === 'local' && !matchesLocalityScope(b, activeLocality.id)) {
+        continue;
+      }
+      counts.set(b.category, (counts.get(b.category) ?? 0) + 1);
+    }
+    return BUSINESS_CATEGORIES.filter((cat) => (counts.get(cat) ?? 0) > 0).map((cat) => ({
+      category: cat,
+      count: counts.get(cat) ?? 0,
+    }));
+  }, [businessesQuery.data, activeLocality.id, scopeMode]);
 
   const discoverySections = useMemo(
     () =>
@@ -242,12 +258,18 @@ export function BusinessesScreen(): React.JSX.Element {
           <CategoryChip
             label={`${activeLocality.name} (${localCount})`}
             selected={scopeMode === 'local'}
-            onPress={() => setScopeMode('local')}
+            onPress={() => {
+              setScopeMode('local');
+              setCategoryFilter('all');
+            }}
           />
           <CategoryChip
             label={`All Goa (${businessesQuery.data?.length ?? 0})`}
             selected={scopeMode === 'all_goa'}
-            onPress={() => setScopeMode('all_goa')}
+            onPress={() => {
+              setScopeMode('all_goa');
+              setCategoryFilter('all');
+            }}
           />
         </ScrollView>
 
@@ -257,12 +279,12 @@ export function BusinessesScreen(): React.JSX.Element {
             selected={categoryFilter === 'all'}
             onPress={() => setCategoryFilter('all')}
           />
-          {BUSINESS_CATEGORIES.map((cat) => (
+          {availableCategories.map(({ category, count }) => (
             <CategoryChip
-              key={cat}
-              label={getBusinessCategoryLabel(cat)}
-              selected={categoryFilter === cat}
-              onPress={() => setCategoryFilter(cat)}
+              key={category}
+              label={`${getBusinessCategoryLabel(category)} (${count})`}
+              selected={categoryFilter === category}
+              onPress={() => setCategoryFilter(category)}
             />
           ))}
         </ScrollView>
@@ -334,7 +356,13 @@ export function BusinessesScreen(): React.JSX.Element {
       <Modal visible={addOpen} animationType="slide" onRequestClose={() => setAddOpen(false)}>
         <ScrollView
           style={[styles.container, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.lg,
+            paddingTop: Math.max(insets.top, spacing.lg),
+            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
+            gap: spacing.md,
+          }}
         >
           <View style={styles.headerRow}>
             <Text style={[typography.h2, { color: colors.textPrimary }]}>Add a Goa Business</Text>
