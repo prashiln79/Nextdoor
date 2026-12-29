@@ -13,31 +13,28 @@ import {
   formatRelativeTime,
   type NewsItem,
   type NewsLabel,
-} from "../../shared";
+} from '../../shared';
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import { CachedVideoPoster } from './CachedImage';
 import { CategoryImage } from './CategoryImage';
-import { NewsGraphicCard } from './NewsGraphicCard';
 import { StatusPill, type StatusTone } from './CategoryChip';
-import { UserAvatar } from './UserAvatar';
 import { VerificationBadge } from './VerificationBadge';
 import { YouTubeIcon } from './YouTubeIcon';
-import { getCategoryFallbackIcon } from '../categoryImageFallback';
 import { formatNewsCategoryLabel } from '../../features/news/services/newsHelpers';
 
 const LABEL_CONFIG: Record<NewsLabel, { text: string; tone: StatusTone }> = {
-  verified_news: { text: 'Verified News', tone: 'success' },
-  official_update: { text: 'Official Update', tone: 'brand' },
-  global_advisory: { text: 'Global Advisory', tone: 'error' },
-  citizen_report: { text: 'Citizen Report', tone: 'warning' },
-  under_review: { text: 'Under Review', tone: 'warning' },
-  sponsored: { text: 'Sponsored Content', tone: 'neutral' },
+  verified_news: { text: 'Verified news', tone: 'success' },
+  official_update: { text: 'Official update', tone: 'brand' },
+  global_advisory: { text: 'Advisory', tone: 'error' },
+  citizen_report: { text: 'Citizen report', tone: 'warning' },
+  under_review: { text: 'Under review', tone: 'warning' },
+  sponsored: { text: 'Sponsored', tone: 'neutral' },
 };
 
 export interface NewsCardProps {
   article: NewsItem;
-  variant?: 'list' | 'carousel';
+  variant?: 'list' | 'carousel' | 'featured' | 'compact';
   liked?: boolean;
   bookmarked?: boolean;
   onPressCard?: () => void;
@@ -63,6 +60,8 @@ export function NewsCard({
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const labelMeta = LABEL_CONFIG[article.label];
   const isCarousel = variant === 'carousel';
+  const isCompact = variant === 'compact';
+  const isFeatured = variant === 'featured';
   const ytVideoId = extractYouTubeVideoId(article.sourceUrl);
   const isYouTube = Boolean(ytVideoId);
   const imageUri =
@@ -70,206 +69,224 @@ export function NewsCard({
     (ytVideoId ? buildYouTubeThumbnailUrl(ytVideoId) : null);
   const imageKey = `${article.id}:${imageUri ?? ''}`;
   const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
-  const hasImage = Boolean(imageUri) && failedImageKey !== imageKey;
-  const CategoryIcon = getCategoryFallbackIcon(article.category);
+  const hasImage = !isCompact && Boolean(imageUri) && failedImageKey !== imageKey;
+  const categoryLabel = isYouTube
+    ? 'Video'
+    : formatNewsCategoryLabel(article.category, article.categoryLabel);
 
   return (
     <Pressable
       onPress={onPressCard}
-      style={[
+      accessibilityRole="button"
+      accessibilityLabel={article.headline}
+      style={({ pressed }) => [
         styles.card,
         shadows.subtle,
         {
           backgroundColor: colors.surface,
           borderColor: colors.border,
-          borderRadius: radii.lg,
-          width: isCarousel ? 304 : '100%',
+          borderRadius: radii.card,
+          padding: spacing.lg,
+          width: isCarousel ? 312 : '100%',
+          opacity: pressed ? 0.96 : 1,
         },
       ]}
     >
-      {/* Publisher & Timestamp Row */}
-      <View style={{ padding: spacing.md, paddingBottom: spacing.sm }}>
-        <View style={styles.publisherRow}>
-          <UserAvatar
-            name={article.publisherSnapshot.name}
-            uri={article.publisherSnapshot.logoUrl}
-            size="sm"
-          />
-          <View style={{ flex: 1, marginLeft: spacing.sm }}>
-            <View style={styles.nameRow}>
-              <Text
-                style={[typography.label, { color: colors.textPrimary, fontWeight: '600', flexShrink: 1 }]}
-                numberOfLines={1}
-              >
-                {article.publisherSnapshot.name}
-              </Text>
-              {article.publisherSnapshot.isVerified ? (
-                <VerificationBadge kind="publisher" compact />
-              ) : null}
-            </View>
-            <View style={styles.metadataRow}>
-              {isYouTube ? (
-                <YouTubeIcon size={14} />
-              ) : !hasImage ? (
-                <CategoryIcon size={12} color={colors.primary} strokeWidth={1.8} />
-              ) : null}
-              <Text
-                style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
-                numberOfLines={1}
-              >
-                {isYouTube ? 'YouTube Video' : formatNewsCategoryLabel(article.category, article.categoryLabel)} · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
-              </Text>
-            </View>
-          </View>
-          <StatusPill label={labelMeta.text} tone={labelMeta.tone} />
+      {/* 1. Category label */}
+      <View style={styles.categoryRow}>
+        <View style={styles.categoryLeft}>
+          {isYouTube ? <YouTubeIcon size={14} /> : null}
+          <Text
+            style={[
+              typography.label,
+              {
+                color: isYouTube ? '#B91C1C' : colors.primaryDark,
+                fontWeight: '600',
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {categoryLabel}
+          </Text>
         </View>
+        {article.label === 'global_advisory' || article.label === 'official_update' || article.label === 'sponsored' ? (
+          <StatusPill label={labelMeta.text} tone={labelMeta.tone} />
+        ) : null}
+      </View>
 
+      {/* 2. Prominent headline (19px semibold) */}
+      <Text
+        style={[
+          isFeatured ? typography.h1 : typography.h2,
+          { color: colors.textPrimary, marginTop: spacing.xs },
+        ]}
+        numberOfLines={isFeatured ? 3 : 3}
+      >
+        {article.headline}
+      </Text>
+
+      {/* 3. Short summary (16px regular, 2-3 lines) */}
+      {!isCarousel && !isCompact && article.excerpt ? (
         <Text
           style={[
-            typography.h3,
-            { color: colors.textPrimary, marginTop: spacing.sm },
+            typography.body,
+            { color: colors.textSecondary, marginTop: spacing.sm },
           ]}
-          numberOfLines={2}
+          numberOfLines={3}
         >
-          {article.headline}
+          {article.excerpt}
+        </Text>
+      ) : null}
+
+      {/* 4. Relevant 16:9 image (never empty or broken) */}
+      {isYouTube ? (
+        <View style={[styles.mediaWrap, { borderRadius: radii.md, marginTop: spacing.md }]}>
+          <CachedVideoPoster
+            thumbnailUri={imageUri}
+            category={article.category}
+            aspectRatio={16 / 9}
+            recyclingKey={article.id}
+            isYouTube
+            onPressPlay={() => (onPressReadOriginal ?? onPressCard)?.()}
+          />
+        </View>
+      ) : hasImage ? (
+        <View style={[styles.mediaWrap, { borderRadius: radii.md, marginTop: spacing.md }]}>
+          <CategoryImage
+            uri={imageUri}
+            category={article.category}
+            accessibilityLabel={article.headline}
+            recyclingKey={article.id}
+            style={styles.thumbnail}
+            onError={() => setFailedImageKey(imageKey)}
+          />
+        </View>
+      ) : null}
+
+      {/* 5. Source, locality & published date (13px) */}
+      <View style={[styles.metaRow, { marginTop: spacing.md }]}>
+        <Text
+          style={[
+            typography.caption,
+            { color: colors.textPrimary, fontWeight: '600', flexShrink: 1 },
+          ]}
+          numberOfLines={1}
+        >
+          {article.publisherSnapshot.name || article.sourceName}
+        </Text>
+        {article.publisherSnapshot.isVerified ? (
+          <VerificationBadge kind="publisher" compact />
+        ) : null}
+        <Text
+          style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
+          numberOfLines={1}
+        >
+          · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
         </Text>
       </View>
 
-      {/* Edge-to-edge Video Poster, Thumbnail, or Generated Broadcast Graphic */}
-      {isYouTube ? (
-        <CachedVideoPoster
-          thumbnailUri={imageUri}
-          category={article.category}
-          aspectRatio={16 / 9}
-          recyclingKey={article.id}
-          isYouTube
-          onPressPlay={() => (onPressReadOriginal ?? onPressCard)?.()}
-        />
-      ) : hasImage ? (
-        <CategoryImage
-          uri={imageUri}
-          category={article.category}
-          accessibilityLabel={article.headline}
-          recyclingKey={article.id}
-          style={styles.thumbnail}
-          onError={() => setFailedImageKey(imageKey)}
-        />
-      ) : (
-        <NewsGraphicCard article={article} style={styles.thumbnail} />
-      )}
-
-      {/* Excerpt & Attribution Footer */}
-      <View style={{ padding: spacing.md }}>
-        {!isCarousel || !hasImage ? (
-          <Text
-            style={[typography.bodySmall, { color: colors.textSecondary, marginBottom: spacing.sm }]}
-            numberOfLines={3}
-          >
-            {article.excerpt}
-          </Text>
-        ) : null}
-
-        {onPressReadOriginal ? (
-          <Pressable
-            onPress={onPressReadOriginal}
-            style={[
-              styles.sourceLinkBtn,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.border,
-                borderRadius: radii.md,
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.sm,
-                marginBottom: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.sourceLeft}>
-              {isYouTube ? <YouTubeIcon size={14} /> : null}
-              <Text
-                style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
-                numberOfLines={1}
-              >
-                Source: {article.sourceName}
-              </Text>
-            </View>
-            <View style={styles.readOriginalRight}>
-              <Text style={[typography.label, { color: colors.primary, marginRight: 4 }]}>
-                {isYouTube ? 'Watch video' : 'Read article'}
-              </Text>
-              <ExternalLink size={13} color={colors.primary} />
-            </View>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.footer}>
-          <View style={[styles.leftFooter, { gap: spacing.sm }]}>
-            <Pressable
-              onPress={onPressLike}
-              hitSlop={hitSlop}
-              style={[
-                styles.pillAction,
-                {
-                  backgroundColor: liked ? colors.primaryLight : colors.surfaceMuted,
-                  borderRadius: radii.pill,
-                },
-              ]}
-            >
-              <Heart
-                size={15}
-                color={liked ? colors.primary : colors.textPrimary}
-                fill={liked ? colors.primary : 'transparent'}
-              />
-              <Text
+      {/* 6. Compact accessible actions */}
+      {!isCompact ? (
+        <View
+          style={[
+            styles.footer,
+            { borderTopColor: colors.border, marginTop: spacing.md, paddingTop: spacing.sm },
+          ]}
+        >
+          <View style={styles.leftFooter}>
+            {onPressLike ? (
+              <Pressable
+                onPress={onPressLike}
+                hitSlop={hitSlop}
+                accessibilityRole="button"
+                accessibilityLabel={liked ? 'Unlike article' : 'Like article'}
                 style={[
-                  typography.label,
-                  { color: liked ? colors.primaryDark : colors.textPrimary, marginLeft: 5 },
+                  styles.iconAction,
+                  { backgroundColor: liked ? colors.primaryLight : 'transparent', borderRadius: radii.pill },
                 ]}
               >
-                {article.engagement.likeCount}
-              </Text>
-            </Pressable>
+                <Heart
+                  size={16}
+                  color={liked ? colors.primary : colors.textSecondary}
+                  fill={liked ? colors.primary : 'transparent'}
+                />
+                {article.engagement.likeCount > 0 ? (
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: liked ? colors.primaryDark : colors.textSecondary, marginLeft: 5 },
+                    ]}
+                  >
+                    {article.engagement.likeCount}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ) : null}
 
-            <Pressable
-              onPress={onPressComment}
-              hitSlop={hitSlop}
-              style={[
-                styles.pillAction,
-                { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
-              ]}
-            >
-              <MessageCircle size={15} color={colors.textPrimary} />
-              <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
-                {article.engagement.commentCount}
-              </Text>
-            </Pressable>
+            {onPressComment ? (
+              <Pressable
+                onPress={onPressComment}
+                hitSlop={hitSlop}
+                accessibilityRole="button"
+                accessibilityLabel="Comments"
+                style={styles.iconAction}
+              >
+                <MessageCircle size={16} color={colors.textSecondary} />
+                {article.engagement.commentCount > 0 ? (
+                  <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: 5 }]}>
+                    {article.engagement.commentCount}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ) : null}
           </View>
 
-          <View style={[styles.rightFooter, { gap: spacing.xs }]}>
-            <Pressable
-              onPress={onPressBookmark}
-              hitSlop={hitSlop}
-              style={[
-                styles.circleAction,
-                { backgroundColor: bookmarked ? colors.primaryLight : colors.surfaceMuted },
-              ]}
-            >
-              <Bookmark
-                size={15}
-                color={bookmarked ? colors.primary : colors.textPrimary}
-                fill={bookmarked ? colors.primary : 'transparent'}
-              />
-            </Pressable>
-            <Pressable
-              onPress={onPressShare}
-              hitSlop={hitSlop}
-              style={[styles.circleAction, { backgroundColor: colors.surfaceMuted }]}
-            >
-              <Share2 size={15} color={colors.textPrimary} />
-            </Pressable>
+          <View style={styles.rightFooter}>
+            {onPressReadOriginal ? (
+              <Pressable
+                onPress={onPressReadOriginal}
+                hitSlop={hitSlop}
+                accessibilityRole="link"
+                accessibilityLabel={isYouTube ? 'Watch video' : 'Read original article'}
+                style={styles.readLink}
+              >
+                <Text style={[typography.caption, { color: colors.primary, fontWeight: '600' }]}>
+                  {isYouTube ? 'Watch' : 'Original'}
+                </Text>
+                <ExternalLink size={13} color={colors.primary} style={{ marginLeft: 4 }} />
+              </Pressable>
+            ) : null}
+
+            {onPressBookmark ? (
+              <Pressable
+                onPress={onPressBookmark}
+                hitSlop={hitSlop}
+                accessibilityRole="button"
+                accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Bookmark article'}
+                style={styles.circleAction}
+              >
+                <Bookmark
+                  size={16}
+                  color={bookmarked ? colors.primary : colors.textSecondary}
+                  fill={bookmarked ? colors.primary : 'transparent'}
+                />
+              </Pressable>
+            ) : null}
+
+            {onPressShare ? (
+              <Pressable
+                onPress={onPressShare}
+                hitSlop={hitSlop}
+                accessibilityRole="button"
+                accessibilityLabel="Share article"
+                style={styles.circleAction}
+              >
+                <Share2 size={16} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
           </View>
         </View>
-      </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -288,64 +305,66 @@ function getHttpImageUri(uri?: string | null): string | null {
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
+    gap: 0,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  categoryLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  mediaWrap: {
+    width: '100%',
     overflow: 'hidden',
-  },
-  publisherRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  metadataRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
   },
   thumbnail: {
     width: '100%',
     aspectRatio: 16 / 9,
   },
-  sourceLinkBtn: {
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-  },
-  sourceLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginRight: 8,
-  },
-  readOriginalRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
   },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   leftFooter: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   rightFooter: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
   },
-  pillAction: {
+  iconAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minHeight: 40,
+    paddingHorizontal: 10,
+  },
+  readLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 40,
+    paddingHorizontal: 8,
   },
   circleAction: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

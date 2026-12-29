@@ -376,7 +376,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
       .star-btn.active { color: #d97706; }
       .biz-card { background: #fff; border: 1px solid var(--gc-border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: border-color 0.15s ease; }
       .biz-card:hover { border-color: var(--gc-primary); }
-      .biz-cover { position: relative; width: 100%; height: 124px; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
+      .biz-cover { position: relative; width: 100%; aspect-ratio: 4 / 3; padding: 10px 12px; box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; border-bottom: 1px solid var(--gc-border); }
       .biz-cover:has(img) { padding: 0; }
       .biz-cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center center; display: block; }
       .cover-cat-pill { position: relative; z-index: 1; margin: 10px 12px; display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.94); border: 1px solid #d5e5da; color: #0d6538; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }

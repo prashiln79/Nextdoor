@@ -22,6 +22,23 @@ html {
   --gc-text: #1b241d;
   --gc-text-secondary: #5c6860;
   --gc-border: #e5e8e5;
+
+  /* Editorial card & spacing tokens */
+  --gc-card-radius: 16px;
+  --gc-image-radius: 12px;
+  --gc-card-pad: 16px;
+  --gc-card-gap: 16px;
+  --gc-section-gap: 24px;
+  --gc-fs-title: 19px;
+  --gc-lh-title: 27px;
+  --gc-fs-body: 16px;
+  --gc-lh-body: 26px;
+  --gc-fs-secondary: 14px;
+  --gc-lh-secondary: 21px;
+  --gc-fs-meta: 13px;
+  --gc-lh-meta: 19px;
+  --gc-fs-btn: 15px;
+  --gc-lh-btn: 22px;
 }
 
 html,

@@ -507,12 +507,12 @@ function getMarketplacePlaceholderMeta(
       .pill-select, .pill-toggle { height: 34px; border: 1px solid #d5dad6; background: #ffffff; color: #111827; border-radius: 999px; padding: 0 12px; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
       .pill-toggle.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
 
-      .listing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 14px; }
-      @media (min-width: 1280px) { .listing-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-      @media (max-width: 560px) { .listing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .mk-search-input { width: 100%; } }
+      .listing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
+      @media (min-width: 1280px) { .listing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+      @media (max-width: 560px) { .listing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .mk-search-input { width: 100%; } }
 
-      .listing-card { display: flex; flex-direction: column; gap: 6px; }
-      .img-box { position: relative; aspect-ratio: 1 / 1; border-radius: 14px; overflow: hidden; background: #f3f5f4; display: block; border: 1px solid #eef0ee; }
+      .listing-card { display: flex; flex-direction: column; gap: 8px; }
+      .img-box { position: relative; aspect-ratio: 1 / 1; border-radius: var(--gc-image-radius, 12px); overflow: hidden; background: #f3f5f4; display: block; border: 1px solid #eef0ee; }
       .prod-img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
       .img-box:hover .prod-img { transform: scale(1.03); }
       .prod-placeholder {
@@ -542,13 +542,13 @@ function getMarketplacePlaceholderMeta(
       .discount-badge { position: absolute; left: 8px; bottom: 8px; background: #b45309; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .free-badge { position: absolute; left: 8px; top: 8px; background: #16834a; color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
       .status-overlay { position: absolute; right: 8px; top: 8px; background: rgba(17, 24, 39, 0.85); color: #fff; border-radius: 6px; padding: 2px 7px; font-size: 11px; text-transform: uppercase; font-weight: 700; }
-      .card-meta { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
-      .price { font-size: 15px; font-weight: 700; color: #111827; }
-      .orig-price { font-size: 12px; color: #6b7280; text-decoration: line-through; }
-      .heart-btn { background: transparent; border: none; padding: 2px; color: #4b5563; cursor: pointer; display: inline-flex; }
-      .heart-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
-      .prod-title { font-size: 14px; font-weight: 500; color: #111827; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .prod-sub { font-size: 12px; color: #5c6860; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card-meta { display: flex; flex-direction: column; gap: 4px; padding: 0 2px; }
+      .price { font-size: 20px; line-height: 26px; font-weight: 700; color: var(--gc-text); }
+      .orig-price { font-size: 13px; color: #6b7280; text-decoration: line-through; }
+      .heart-btn { background: transparent; border: none; padding: 4px; color: #4b5563; cursor: pointer; display: inline-flex; }
+      .heart-btn mat-icon { font-size: 20px; width: 20px; height: 20px; }
+      .prod-title { font-size: 17px; line-height: 23px; font-weight: 600; color: var(--gc-text); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .prod-sub { font-size: 14px; line-height: 20px; color: var(--gc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mini-btn { border: 1px solid var(--gc-border); background: #fff; border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
       .skeleton-card { aspect-ratio: 1 / 1.15; border-radius: 14px; background: #eef2ee; }
     `,

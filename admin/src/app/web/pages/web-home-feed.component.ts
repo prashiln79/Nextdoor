@@ -226,7 +226,13 @@ const CMS_FEED_ONLY_LABELS = new Set([
             </div>
 
             <a [routerLink]="post.type === 'cms_feed' ? ['/news', post.id] : ['/post', post.id]" class="post-body-link">
-              <p class="post-body">{{ post.body }}</p>
+              @let parts = splitHeadingAndBody(post);
+              @if (parts.heading) {
+                <h3 class="post-title">{{ parts.heading }}</h3>
+              }
+              @if (parts.summary) {
+                <p class="post-body">{{ parts.summary }}</p>
+              }
             </a>
 
             @if (isPlayingVideo(post.id) && getInlineEmbedUrl(post.id); as embedUrl) {
@@ -278,6 +284,16 @@ const CMS_FEED_ONLY_LABELS = new Set([
                   }
                 </div>
               }
+            }
+
+            @let readParts = splitHeadingAndBody(post);
+            @if (readParts.hasMore) {
+              <a
+                [routerLink]="post.type === 'cms_feed' ? ['/news', post.id] : ['/post', post.id]"
+                class="read-more-link"
+              >
+                Read full article →
+              </a>
             }
 
             <div class="post-actions">
@@ -437,16 +453,20 @@ const CMS_FEED_ONLY_LABELS = new Set([
       .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
       .yt-meta-row { display: inline-flex; align-items: center; gap: 5px; }
       .meta { font-size: 12px; color: var(--gc-text-secondary); }
-      .post-card { display: flex; flex-direction: column; gap: 10px; }
+      .post-card { display: flex; flex-direction: column; gap: 12px; border-radius: var(--gc-card-radius, 16px); }
       .post-head { display: flex; align-items: center; gap: 10px; }
-      .avatar { width: 38px; height: 38px; border-radius: 999px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .avatar { width: 40px; height: 40px; border-radius: 999px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
       .post-author { flex: 1; min-width: 0; }
-      .author-name { font-weight: 600; font-size: 14px; color: inherit; text-decoration: none; }
-      .post-body-link { color: inherit; text-decoration: none; }
-      .post-body { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-      .post-img { width: 100%; max-height: 420px; object-fit: cover; border-radius: 10px; display: block; }
-      .post-actions { display: flex; gap: 10px; border-top: 1px solid #f1f4f1; padding-top: 8px; }
-      .action-btn { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: none; color: var(--gc-text-secondary); font-size: 13px; cursor: pointer; text-decoration: none; padding: 4px 8px; border-radius: 8px; }
+      .author-name { font-weight: 600; font-size: 14px; color: var(--gc-text); text-decoration: none; }
+      .post-body-link { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 6px; }
+      .post-body-link:hover .post-title { color: var(--gc-primary-dark); }
+      .post-title { margin: 0; font-size: 19px; line-height: 27px; font-weight: 600; color: var(--gc-text); }
+      .post-body { margin: 0; font-size: 16px; line-height: 25px; font-weight: 400; color: #3f4b43; word-break: break-word; }
+      .post-img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--gc-image-radius, 12px); display: block; background: #f1f5f1; }
+      .read-more-link { align-self: flex-start; font-size: 14px; font-weight: 600; color: var(--gc-primary); text-decoration: none; padding: 2px 0; }
+      .read-more-link:hover { color: var(--gc-primary-dark); text-decoration: underline; }
+      .post-actions { display: flex; gap: 10px; justify-content: space-between; border-top: 1px solid #f1f4f1; padding-top: 10px; }
+      .action-btn { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: none; color: var(--gc-text-secondary); font-size: 13px; font-weight: 500; cursor: pointer; text-decoration: none; padding: 8px 10px; border-radius: 8px; min-height: 40px; }
       .action-btn:hover { background: #f3f6f3; color: var(--gc-text); }
       .action-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
       .skeleton { height: 120px; background: linear-gradient(90deg, #eef2ee 25%, #f6f8f6 50%, #eef2ee 75%); }
@@ -458,6 +478,47 @@ const CMS_FEED_ONLY_LABELS = new Set([
 export class WebHomeFeedComponent implements OnInit {
   readonly data = inject(WebDataService);
   readonly auth = inject(WebAuthService);
+
+  splitHeadingAndBody(post: { type?: string; body: string }): {
+    heading: string | null;
+    summary: string | null;
+    hasMore: boolean;
+  } {
+    const raw = (post.body ?? '').trim();
+    if (!raw) return { heading: null, summary: null, hasMore: false };
+
+    let heading: string | null = null;
+    let bodyText = raw;
+
+    const sepIdx = raw.indexOf('\n\n');
+    const singleIdx = sepIdx === -1 ? raw.indexOf('\n') : -1;
+    const splitAt = sepIdx !== -1 ? sepIdx : singleIdx;
+    if (splitAt > 0) {
+      const firstLine = raw.slice(0, splitAt).trim();
+      const rest = raw.slice(splitAt + (sepIdx !== -1 ? 2 : 1)).trim();
+      if (firstLine && rest && firstLine.length <= 160 && (post.type === 'cms_feed' || sepIdx !== -1)) {
+        heading = firstLine;
+        bodyText = rest;
+      }
+    }
+
+    // Deterministic word-safe excerpt (~200 chars, max 220) — never cuts mid-word
+    const normalized = bodyText.replace(/\s+/g, ' ').trim();
+    const maxLen = 210;
+    const isLong = normalized.length > maxLen || bodyText.includes('\n\n');
+    let summary = normalized;
+    if (normalized.length > maxLen) {
+      const slice = normalized.slice(0, maxLen);
+      const lastSpace = slice.lastIndexOf(' ');
+      summary = `${(lastSpace > 140 ? slice.slice(0, lastSpace) : slice).replace(/[,:;.\s]+$/, '')}…`;
+    }
+
+    return {
+      heading,
+      summary: summary || null,
+      hasMore: isLong || post.type === 'cms_feed',
+    };
+  }
   readonly appSettings = inject(WebAppSettingsService);
   private readonly community = inject(WebCommunityService);
   private readonly route = inject(ActivatedRoute);

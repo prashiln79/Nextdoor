@@ -58,9 +58,28 @@ export function SocialPostCard({
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
-  const isLongBody = post.body.length > 180;
+  const isLongBody = post.body.length > 210 || post.body.includes('\n\n');
+  const buildWordSafeExcerpt = (raw: string, maxLen = 210): string => {
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    if (cleaned.length <= maxLen) return cleaned;
+    const slice = cleaned.slice(0, maxLen);
+    const lastSpace = slice.lastIndexOf(' ');
+    return `${(lastSpace > 140 ? slice.slice(0, lastSpace) : slice).replace(/[,:;.\s]+$/, '')}…`;
+  };
+  const { heading: postHeading, summaryText } = (() => {
+    const raw = post.body.trim();
+    const sepIdx = raw.indexOf('\n\n');
+    if (sepIdx > 0) {
+      const firstLine = raw.slice(0, sepIdx).trim();
+      const rest = raw.slice(sepIdx + 2).trim();
+      if (firstLine && rest && firstLine.length <= 140) {
+        return { heading: firstLine, summaryText: rest };
+      }
+    }
+    return { heading: null as string | null, summaryText: raw };
+  })();
   const displayedBody =
-    !expanded && isLongBody ? `${post.body.slice(0, 178).trimEnd()}...` : post.body;
+    !expanded && isLongBody ? buildWordSafeExcerpt(summaryText, 210) : summaryText;
 
   const isOfficialOrAnnouncement = post.type === 'announcement';
   const showVerifiedResident = post.authorSnapshot.badges.verifiedResident;
@@ -99,7 +118,7 @@ export function SocialPostCard({
           <View style={{ flex: 1, marginLeft: spacing.sm }}>
             <View style={styles.nameRow}>
               <Text
-                style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}
+                style={[typography.h3, { color: colors.textPrimary, fontWeight: '600', flexShrink: 1 }]}
                 numberOfLines={1}
               >
                 {post.authorSnapshot.displayName}
@@ -188,23 +207,47 @@ export function SocialPostCard({
         </View>
       ) : null}
 
-      {/* Body */}
+      {/* Heading (when article/editorial has headline + body) */}
+      {postHeading ? (
+        <Text
+          style={[
+            typography.h2,
+            { color: colors.textPrimary, marginTop: spacing.sm },
+          ]}
+          numberOfLines={3}
+        >
+          {postHeading}
+        </Text>
+      ) : null}
+
+      {/* Summary / Body */}
       <Text
         style={[
-          typography.body,
-          { color: colors.textPrimary, marginTop: spacing.sm },
+          {
+            fontSize: 16,
+            lineHeight: 25,
+            fontWeight: '400',
+            color: colors.textPrimary,
+            marginTop: postHeading ? spacing.xs : spacing.sm,
+          },
         ]}
       >
         {displayedBody}
-        {!expanded && isLongBody ? (
-          <Text
-            onPress={() => setExpanded(true)}
-            style={{ color: colors.textSecondary, fontWeight: '500' }}
-          >
-            {' '}see more
-          </Text>
-        ) : null}
       </Text>
+
+      {!expanded && isLongBody ? (
+        <Pressable
+          onPress={() => (onPressCard ? onPressCard() : setExpanded(true))}
+          hitSlop={hitSlop}
+          accessibilityRole="button"
+          accessibilityLabel="Read full article"
+          style={{ alignSelf: 'flex-start', marginTop: spacing.xs, paddingVertical: 4 }}
+        >
+          <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.primary }}>
+            Read full article →
+          </Text>
+        </Pressable>
+      ) : null}
 
       {post.externalLinks?.map((link) => (
         <Pressable
@@ -296,7 +339,12 @@ export function SocialPostCard({
       ) : null}
 
       {/* Compact Interaction Footer */}
-      <View style={[styles.footer, { marginTop: spacing.md }]}>
+      <View
+        style={[
+          styles.footer,
+          { borderTopColor: colors.border, marginTop: spacing.md, paddingTop: spacing.sm },
+        ]}
+      >
         <View style={[styles.leftFooter, { gap: spacing.sm }]}>
           <Pressable
             onPress={onPressLike}
@@ -444,6 +492,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   leftFooter: {
     flexDirection: 'row',
@@ -457,13 +506,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    minHeight: 34,
+    paddingVertical: 8,
+    minHeight: 40,
   },
   circleAction: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

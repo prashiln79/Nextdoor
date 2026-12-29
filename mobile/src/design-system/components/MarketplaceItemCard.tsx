@@ -177,10 +177,20 @@ export function MarketplaceItemCard({
             </Pressable>
           ) : null}
         </View>
-        <Text style={[typography.h3, { color: colors.textPrimary, marginTop: 2 }]} numberOfLines={1}>
+        <Text
+          style={{
+            fontSize: 17,
+            lineHeight: 23,
+            fontWeight: '600',
+            color: colors.textPrimary,
+            marginTop: 4,
+          }}
+          numberOfLines={2}
+        >
           {item.title}
         </Text>
-        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 4 }]} numberOfLines={1}>
+        <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 4 }]} numberOfLines={1}>
+          {item.condition ? `${item.condition.replace(/_/g, ' ')} · ` : ''}
           {item.localitySnapshot?.name ?? 'Goa'}
           {distanceLabel ? ` · ${distanceLabel}` : ` · ${formatRelativeTime(item.createdAt)}`}
         </Text>
@@ -197,7 +207,7 @@ const styles = StyleSheet.create({
   },
   imageWrap: {
     width: '100%',
-    aspectRatio: 4 / 3,
+    aspectRatio: 1,
     position: 'relative',
   },
   image: {

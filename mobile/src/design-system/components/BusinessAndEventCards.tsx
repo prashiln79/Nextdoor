@@ -181,37 +181,41 @@ export function BusinessCard({
 
       <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.xs }}>
         <View style={styles.nameRow}>
-          <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
+          <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={2}>
             {business.name}
           </Text>
           {isBusinessVerified(business) ? <VerificationBadge kind="business" compact /> : null}
         </View>
-        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
-          {business.category.replace(/_/g, ' ')} · {business.serviceAreaText}
+        <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1}>
+          {brand.categoryLabel} · {business.localitySnapshot?.name || business.serviceAreaText}
         </Text>
 
-        <Text
-          style={[typography.bodySmall, { color: colors.textSecondary, marginTop: spacing.sm }]}
-          numberOfLines={2}
-        >
-          {business.description}
-        </Text>
+        {business.description ? (
+          <Text
+            style={[typography.bodySmall, { color: colors.textPrimary, marginTop: spacing.sm }]}
+            numberOfLines={2}
+          >
+            {business.description}
+          </Text>
+        ) : null}
 
         <View style={[styles.businessFooter, { marginTop: spacing.md }]}>
           <View style={styles.businessBadgeRow}>
-            <View
-              style={[
-                styles.favePill,
-                {
-                  backgroundColor: colors.primaryLight,
-                },
-              ]}
-            >
-              <Heart size={13} color={colors.primary} fill={colors.primary} />
-              <Text style={[typography.label, { color: colors.primaryDark, marginLeft: 5, fontWeight: '700' }]}>
-                {business.recommendationCount} Faves
-              </Text>
-            </View>
+            {business.recommendationCount > 0 ? (
+              <View
+                style={[
+                  styles.favePill,
+                  {
+                    backgroundColor: colors.primaryLight,
+                  },
+                ]}
+              >
+                <Heart size={13} color={colors.primary} fill={colors.primary} />
+                <Text style={[typography.caption, { color: colors.primaryDark, marginLeft: 5, fontWeight: '600' }]}>
+                  {business.recommendationCount} {business.recommendationCount === 1 ? 'Fave' : 'Faves'}
+                </Text>
+              </View>
+            ) : null}
             {(() => {
               const rText = formatBusinessRatingText(business);
               if (!rText) return null;
@@ -351,21 +355,30 @@ export function EventCard({
       <View style={{ padding: spacing.lg }}>
         <View style={styles.row}>
           <Calendar size={14} color={colors.primary} />
-          <Text style={[typography.label, { color: colors.primaryDark, marginLeft: 6 }]}>
+          <Text style={[typography.bodySmall, { color: colors.primaryDark, fontWeight: '600', marginLeft: 6 }]}>
             {formatIndianDateTime(event.startAt)}
           </Text>
         </View>
 
-        <Text style={[typography.h3, { color: colors.textPrimary, marginTop: spacing.xs }]}>
+        <Text style={[typography.h2, { color: colors.textPrimary, marginTop: spacing.xs }]}>
           {event.title}
         </Text>
 
-        <View style={[styles.row, { marginTop: 4 }]}>
+        <View style={[styles.row, { marginTop: 6 }]}>
           <MapPin size={14} color={colors.textSecondary} />
-          <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: 4 }]}>
+          <Text style={[typography.bodySmall, { color: colors.textSecondary, marginLeft: 4, flexShrink: 1 }]} numberOfLines={1}>
             {event.venue} · {event.localitySnapshot.name}
           </Text>
         </View>
+
+        {event.description ? (
+          <Text
+            style={[typography.bodySmall, { color: colors.textSecondary, marginTop: spacing.sm }]}
+            numberOfLines={2}
+          >
+            {event.description}
+          </Text>
+        ) : null}
 
         {onPressRsvp ? (
           <View style={{ marginTop: spacing.md }}>
@@ -410,12 +423,12 @@ const styles = StyleSheet.create({
   },
   eventCover: {
     width: '100%',
-    aspectRatio: 16 / 9,
+    aspectRatio: 4 / 3,
   },
   businessCover: {
     position: 'relative',
     width: '100%',
-    height: 92,
+    aspectRatio: 4 / 3,
     borderBottomWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     alignItems: 'flex-end',
