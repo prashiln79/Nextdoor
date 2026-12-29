@@ -1912,6 +1912,41 @@ export async function handleNewsAdminRoutes(params: {
       });
     }
 
+    if (action === 'approve_publish') {
+      const toNotify = updated.filter((a) => a.publishingStatus === 'published').slice(0, 3);
+      for (const art of toNotify) {
+        const newsLocalities =
+          Array.isArray(art.localityIds) && art.localityIds.length > 0
+            ? art.localityIds
+            : ['loc_in_ga'];
+        const recipients = await findActiveLocalityRecipients(saJson, newsLocalities).catch(
+          () => [] as string[]
+        );
+        if (recipients.length > 0) {
+          await dispatchNotificationToRecipients({
+            env,
+            type: 'locality_post',
+            actorId: user.uid,
+            actorName: sanitizePushText(String(art.publisherName || 'Goa Connect News'), 60),
+            targetType: 'post',
+            targetId: String(art.id),
+            categoryTag: String(art.categoryId || 'local_updates'),
+            title: sanitizePushText(String(art.title || 'New local update'), 100),
+            body: sanitizePushText(
+              String(art.description || ''),
+              140,
+              'Tap to read the latest update on Goa Connect.'
+            ),
+            dedupeKey: `news_pub_${String(art.id)}`,
+            recipientUserIds: recipients,
+            preferQueue: true,
+          }).catch((err) => {
+            console.warn('[push] bulk-decision dispatch failed:', err instanceof Error ? err.message : err);
+          });
+        }
+      }
+    }
+
     await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(200, { count: updated.length, articles: updated });
   }
@@ -2198,6 +2233,30 @@ export async function handleNewsAdminRoutes(params: {
       kv: env.RATE_LIMIT_KV,
       requestId: session.metrics.requestId,
     });
+    if (result.totalPublished > 0) {
+      const recipients = await findActiveLocalityRecipients(saJson, ['loc_in_ga']).catch(
+        () => [] as string[]
+      );
+      if (recipients.length > 0) {
+        const count = result.totalPublished;
+        await dispatchNotificationToRecipients({
+          env,
+          type: 'locality_post',
+          actorId: 'system:news-sync',
+          actorName: 'Goa Connect News',
+          targetType: 'news',
+          targetId: 'latest',
+          categoryTag: 'local_news',
+          title: count === 1 ? '1 new Goa news story' : `${count} new Goa news stories`,
+          body: 'Tap to read the latest verified updates from your locality and Goa.',
+          dedupeKey: `news_sync_${Math.floor(Date.now() / 300_000)}`,
+          recipientUserIds: recipients,
+          preferQueue: true,
+        }).catch((err) => {
+          console.warn('[push] sync-due dispatch failed:', err instanceof Error ? err.message : err);
+        });
+      }
+    }
     await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(200, result);
   }

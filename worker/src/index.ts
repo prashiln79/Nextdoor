@@ -25,6 +25,8 @@ import {
 import { handleNewsAdminRoutes } from './lib/newsRoutes';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
+  dispatchNotificationToRecipients,
+  findActiveLocalityRecipients,
   handleNotificationRoutes,
   processNotificationQueueBatch,
   processPendingExpoReceipts,
@@ -751,6 +753,31 @@ export default {
       kv: env.RATE_LIMIT_KV,
       requestId: cronSession.metrics.requestId,
     }).then(async (res) => {
+      if (res.totalPublished > 0 && env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+        const recipients = await findActiveLocalityRecipients(
+          env.FIREBASE_SERVICE_ACCOUNT_JSON,
+          ['loc_in_ga']
+        ).catch(() => [] as string[]);
+        if (recipients.length > 0) {
+          const count = res.totalPublished;
+          await dispatchNotificationToRecipients({
+            env,
+            type: 'locality_post',
+            actorId: 'system:news-cron',
+            actorName: 'Goa Connect News',
+            targetType: 'news',
+            targetId: 'latest',
+            categoryTag: 'local_news',
+            title: count === 1 ? '1 new Goa news story' : `${count} new Goa news stories`,
+            body: 'Tap to read the latest verified updates from your locality and Goa.',
+            dedupeKey: `news_cron_${controller.scheduledTime}`,
+            recipientUserIds: recipients,
+            preferQueue: true,
+          }).catch((err) => {
+            console.warn('[push] cron news dispatch failed:', err instanceof Error ? err.message : err);
+          });
+        }
+      }
       await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
       console.log(JSON.stringify({
         event: 'news_cron_completed',
