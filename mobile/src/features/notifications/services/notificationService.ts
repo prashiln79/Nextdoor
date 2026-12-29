@@ -196,7 +196,8 @@ export async function obtainExpoPushTokenSafe(): Promise<string | null> {
   try {
     const tokenRes = await ExpoNotifications.getExpoPushTokenAsync({ projectId });
     return typeof tokenRes.data === 'string' && tokenRes.data.trim() ? tokenRes.data.trim() : null;
-  } catch {
+  } catch (err) {
+    console.warn('[push] getExpoPushTokenAsync failed:', err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -248,7 +249,12 @@ async function registerTokenWithBackend(
       appVersion,
       localityIds: localityIds.length > 0 ? localityIds : ['loc_in_ga'],
     },
-  }).catch(() => undefined);
+  }).catch((err) => {
+    console.warn(
+      '[push] device registration with Worker failed:',
+      err instanceof Error ? err.message : err
+    );
+  });
 
   await persistFallbackFirestoreDevice(userId, expoPushToken);
   await writeStoredPushDeviceState({
