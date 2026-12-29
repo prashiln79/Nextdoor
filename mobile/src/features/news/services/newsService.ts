@@ -13,6 +13,7 @@ import {
   type QueryDocumentSnapshot,
 } from '../../../config/firestoreClient';
 import { getFirebaseDb } from '../../../config/firebase';
+import { R2_WORKER_URL } from '../../../config/env';
 import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
   CONTENT_LIMITS,
@@ -75,6 +76,35 @@ export async function fetchLikedNewsIds(
   return Object.fromEntries(entries);
 }
 
+let publishedSnapshotMemCache: { items: NewsItem[]; fetchedAt: number } | null = null;
+
+async function tryFetchPublishedNewsSnapshotMobile(): Promise<NewsItem[] | null> {
+  if (
+    publishedSnapshotMemCache &&
+    Date.now() - publishedSnapshotMemCache.fetchedAt < 120_000
+  ) {
+    return publishedSnapshotMemCache.items;
+  }
+  if (!R2_WORKER_URL) return null;
+  try {
+    const res = await fetch(`${R2_WORKER_URL}/v1/news/published-snapshot`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { items?: NewsItem[] };
+    if (!Array.isArray(body?.items)) return null;
+    const sanitized = body.items.map((raw) => ({
+      ...raw,
+      headline: sanitizeNewsDisplayText(raw.headline),
+      excerpt: sanitizeNewsDisplayText(raw.excerpt),
+    }));
+    publishedSnapshotMemCache = { items: sanitized, fetchedAt: Date.now() };
+    return sanitized;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchNewsFeedPage(params: {
   category: NewsCategory | 'all';
   localityId: string;
@@ -116,6 +146,71 @@ export async function fetchNewsFeedPage(params: {
   }
 
   const isLocalNewsTab = params.category === 'local_news';
+
+  // Fast path: read public CDN-cached R2 snapshot (0 Firestore reads!)
+  if (!cursorObj) {
+    const snapItems = await tryFetchPublishedNewsSnapshotMobile();
+    if (snapItems && snapItems.length > 0) {
+      let filtered = snapItems
+        .filter((item) => shouldShowNewsInPublicFeed(item))
+        .filter((item) => {
+          const lbl = String(item.categoryLabel ?? '').trim().toLowerCase().replace(/_/g, ' ');
+          return (
+            lbl !== 'local guide' &&
+            lbl !== 'guide' &&
+            lbl !== 'editorial original' &&
+            lbl !== 'community update' &&
+            lbl !== 'event'
+          );
+        })
+        .filter((item) => {
+          if (params.category === 'all') return true;
+          if (isLocalNewsTab) {
+            return (
+              item.category === 'local_news' ||
+              (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+            );
+          }
+          return item.category === params.category;
+        });
+
+      if (params.followedOnly) {
+        filtered = filtered.filter((item) =>
+          Boolean(item.publisherId && followedSet.has(item.publisherId))
+        );
+      } else if (isLocalNewsTab) {
+        const localMatches = filtered.filter((item) =>
+          matchesLocalNewsFilter(item, params.localityId, params.localityAncestors)
+        );
+        if (localMatches.length > 0) filtered = localMatches;
+      } else {
+        const localMatches = filtered.filter((item) =>
+          isNewsRelevantToLocality(item, params.localityId, params.localityAncestors)
+        );
+        if (localMatches.length > 0) filtered = localMatches;
+      }
+
+      const ordered = params.followedOnly
+        ? interleaveNewsByPublisher(filtered)
+        : prioritizeNewsByLocality(filtered, params.localityId, params.localityAncestors);
+      const items = ordered.slice(0, pageSize);
+      const remaining = ordered.slice(pageSize);
+      const likedByNewsId = await fetchLikedNewsIds(
+        params.userId,
+        items.map((item) => item.id)
+      );
+      return {
+        items,
+        lastDoc:
+          remaining.length > 0
+            ? { firestoreCursor: null, queuedItems: remaining }
+            : null,
+        hasMore: remaining.length > 0,
+        likedByNewsId,
+      };
+    }
+  }
+
   const fetchLimit = Math.max(pageSize * 6, 120);
   let combinedPool = [...(cursorObj?.queuedItems ?? [])];
   const seenIds = new Set(combinedPool.map((item) => item.id));

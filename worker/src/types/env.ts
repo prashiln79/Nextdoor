@@ -10,10 +10,26 @@ export interface R2ListedObjects {
   cursor?: string;
 }
 
+export interface R2ObjectBody {
+  text(): Promise<string>;
+  json<T = unknown>(): Promise<T>;
+  etag?: string;
+  size?: number;
+}
+
 export interface R2BucketBinding {
   delete(keys: string | string[]): Promise<void>;
   list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<R2ListedObjects>;
   head(key: string): Promise<R2ObjectSummary | null>;
+  get?(key: string): Promise<R2ObjectBody | null>;
+  put?(
+    key: string,
+    value: string | ArrayBuffer | ArrayBufferView | ReadableStream | Blob | null,
+    options?: {
+      httpMetadata?: { contentType?: string; cacheControl?: string };
+      customMetadata?: Record<string, string>;
+    }
+  ): Promise<R2ObjectSummary | null>;
 }
 
 export interface KVNamespaceBinding {

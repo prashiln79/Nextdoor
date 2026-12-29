@@ -31,6 +31,12 @@ import {
   sanitizePushText,
 } from './notifications';
 import {
+  getQueueNewsSnapshot,
+  rebuildPublishedNewsSnapshot,
+  rebuildQueueNewsSnapshot,
+  refreshNewsSnapshotsBestEffort,
+} from './newsSnapshotCache';
+import {
   buildLocalityAlertFromNewsArticle,
   buildPublicNewsItemFromArticle,
   computeArticleContentFingerprint,
@@ -1767,14 +1773,45 @@ export async function handleNewsAdminRoutes(params: {
       details: `Submitted manual URL -> ${articleDoc.publishingStatus}: ${articleDoc.title}`,
     });
 
+    await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(201, { article: articleDoc });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/queue-snapshot') {
+    requireStaff(user);
+    const cached = await getQueueNewsSnapshot(env);
+    if (cached) {
+      return respond(200, cached, { 'X-Cache': 'R2-HIT' });
+    }
+    const built = await rebuildQueueNewsSnapshot(env, saJson);
+    return respond(200, built, { 'X-Cache': 'R2-MISS-BUILT' });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/snapshots/rebuild') {
+    requireStaff(user);
+    const [published, queue] = await Promise.all([
+      rebuildPublishedNewsSnapshot(env, saJson),
+      rebuildQueueNewsSnapshot(env, saJson),
+    ]);
+    return respond(200, {
+      ok: true,
+      published: { count: published.count, generatedAt: published.generatedAt },
+      queue: { count: queue.count, generatedAt: queue.generatedAt },
+    });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/articles') {
     requireStaff(user);
-    const articles = await firestoreListCollection<NewsArticleRecord>(saJson, 'newsArticles', 250);
-    articles.sort((a, b) => (b.importedAt || b.updatedAt) - (a.importedAt || a.updatedAt));
-    return respond(200, { articles });
+    const url = new URL(request.url);
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    if (!forceRefresh) {
+      const cached = await getQueueNewsSnapshot(env);
+      if (cached) {
+        return respond(200, { articles: cached.items, generatedAt: cached.generatedAt }, { 'X-Cache': 'R2-HIT' });
+      }
+    }
+    const built = await rebuildQueueNewsSnapshot(env, saJson);
+    return respond(200, { articles: built.items, generatedAt: built.generatedAt }, { 'X-Cache': 'R2-MISS-BUILT' });
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/articles/bulk-decision') {
@@ -1875,6 +1912,7 @@ export async function handleNewsAdminRoutes(params: {
       });
     }
 
+    await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(200, { count: updated.length, articles: updated });
   }
 
@@ -1978,6 +2016,7 @@ export async function handleNewsAdminRoutes(params: {
         }).catch(() => undefined);
       }
     }
+    await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(200, { article: updated });
   }
 
@@ -2159,6 +2198,7 @@ export async function handleNewsAdminRoutes(params: {
       kv: env.RATE_LIMIT_KV,
       requestId: session.metrics.requestId,
     });
+    await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
     return respond(200, result);
   }
 
