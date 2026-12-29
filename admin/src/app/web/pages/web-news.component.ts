@@ -116,6 +116,9 @@ import {
                   }
                   <span>{{ item.publisherSnapshot?.name || item.sourceName || 'Goa Connect' }}</span>
                 </span>
+                @if (item.localitySnapshot?.name) {
+                  <span class="muted small">· {{ item.localitySnapshot?.name }}</span>
+                }
                 <span class="muted small">· {{ data.formatRelativeTime(item.sourcePublishedAt) }}</span>
               </div>
               <a
