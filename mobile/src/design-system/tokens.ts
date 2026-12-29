@@ -64,22 +64,22 @@ export const spacing = {
 export const radii = {
   sm: 8,
   md: 12,
-  card: 14,
+  card: 16,
   lg: 16,
   sheet: 20,
   pill: 999,
 } as const;
 
 export const typography = {
-  display: { fontSize: 26, lineHeight: 32, fontWeight: '600' as const },
-  h1: { fontSize: 22, lineHeight: 28, fontWeight: '600' as const },
-  h2: { fontSize: 18, lineHeight: 24, fontWeight: '600' as const },
-  h3: { fontSize: 16, lineHeight: 22, fontWeight: '600' as const },
-  body: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
-  bodySmall: { fontSize: 14, lineHeight: 20, fontWeight: '400' as const },
-  caption: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const },
-  button: { fontSize: 15, lineHeight: 20, fontWeight: '600' as const },
-  label: { fontSize: 12, lineHeight: 16, fontWeight: '500' as const },
+  display: { fontSize: 26, lineHeight: 34, fontWeight: '700' as const },
+  h1: { fontSize: 22, lineHeight: 30, fontWeight: '600' as const },
+  h2: { fontSize: 19, lineHeight: 27, fontWeight: '600' as const },
+  h3: { fontSize: 16, lineHeight: 24, fontWeight: '500' as const },
+  body: { fontSize: 16, lineHeight: 26, fontWeight: '400' as const },
+  bodySmall: { fontSize: 14, lineHeight: 21, fontWeight: '400' as const },
+  caption: { fontSize: 13, lineHeight: 19, fontWeight: '500' as const },
+  button: { fontSize: 15, lineHeight: 22, fontWeight: '600' as const },
+  label: { fontSize: 13, lineHeight: 19, fontWeight: '500' as const },
 };
 
 export const shadows: Record<'subtle' | 'floating', ViewStyle> = {

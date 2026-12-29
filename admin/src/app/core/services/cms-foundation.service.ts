@@ -1251,6 +1251,83 @@ export class CmsFoundationService {
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
+  /**
+   * Deletes multiple Local Fave business records in chunked batches (admin only).
+   */
+  async bulkDeleteBusinesses(businessIds: readonly string[]): Promise<number> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    if (staff.cmsRole !== 'admin' && staff.cmsRole !== 'super_admin') {
+      throw new Error('Only administrators can bulk delete Local Fave businesses.');
+    }
+    const unique = Array.from(new Set(businessIds.map((id) => id.trim()).filter(Boolean)));
+    if (unique.length === 0) return 0;
+
+    const now = Date.now();
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const batch = writeBatch(this.fb.db);
+      for (const id of chunk) {
+        batch.delete(adminDoc(this.fb.db, 'businesses', id));
+      }
+      await batch.commit();
+    }
+
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_local_fav_bulk_deleted',
+      targetCollection: 'businesses',
+      targetId: unique[0]!,
+      summary: `Bulk deleted ${unique.length} Local Fave business(es)`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return unique.length;
+  }
+
+  /**
+   * Bulk suspends or activates Local Fave businesses in chunked batches.
+   */
+  async bulkUpdateBusinessStatus(
+    businessIds: readonly string[],
+    status: 'suspended' | 'active'
+  ): Promise<number> {
+    const staff = await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    const unique = Array.from(new Set(businessIds.map((id) => id.trim()).filter(Boolean)));
+    if (unique.length === 0) return 0;
+
+    const now = Date.now();
+    const chunkSize = 200;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const batch = writeBatch(this.fb.db);
+      for (const id of chunk) {
+        batch.update(adminDoc(this.fb.db, 'businesses', id), {
+          status,
+          updatedAt: now,
+        });
+      }
+      await batch.commit();
+    }
+
+    const auditBatch = writeBatch(this.fb.db);
+    addCmsAuditLogToBatch(auditBatch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: status === 'suspended' ? 'cms_local_fav_bulk_suspended' : 'cms_local_fav_bulk_activated',
+      targetCollection: 'businesses',
+      targetId: unique[0]!,
+      summary: `Bulk set status=${status} on ${unique.length} Local Fave business(es)`,
+      nowMs: now,
+    });
+    await auditBatch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return unique.length;
+  }
+
   async updateBusinessDetails(
     businessId: string,
     patch: {
