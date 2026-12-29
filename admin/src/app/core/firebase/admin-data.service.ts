@@ -111,8 +111,7 @@ export function buildAdminPostReplyDocLocal(params: {
     throw new Error('Enter a reply before posting.');
   }
   const rawLabel = (params.authorLabel ?? '').trim();
-  const baseLabel = rawLabel.length >= 2 ? rawLabel : 'Goa Connect Admin';
-  const displayName = (/admin/i.test(baseLabel) ? baseLabel : `${baseLabel} (Admin)`).slice(0, 60);
+  const displayName = (rawLabel.length >= 2 ? rawLabel : 'Goa Connect').slice(0, 60);
   const now = params.nowMs ?? Date.now();
   return {
     id: params.commentId,
@@ -1645,7 +1644,7 @@ export class AdminDataService {
     }
     const latestPost = postSnap.data() as Post;
     const commentId = `cmt_admin_${randomShortId()}`;
-    const fallbackLabel = this.fb.auth.currentUser?.displayName || 'Goa Connect Admin';
+    const fallbackLabel = 'Goa Connect';
     const commentDoc = buildAdminPostReplyDocLocal({
       commentId,
       actorUid: staff.uid,
