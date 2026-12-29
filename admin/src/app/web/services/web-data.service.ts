@@ -34,6 +34,7 @@ import {
   type LocalitySnapshot,
   type NewsCategory,
 } from '../../shared';
+import { environment } from '../../../environments/environment';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 import { WebAuthService } from './web-auth.service';
@@ -365,6 +366,37 @@ export class WebDataService {
     };
   }
 
+  private publishedSnapshotCache: { items: WebNewsItem[]; fetchedAt: number } | null = null;
+
+  private async tryFetchPublishedNewsSnapshot(forceRefresh = false): Promise<WebNewsItem[] | null> {
+    if (
+      !forceRefresh &&
+      this.publishedSnapshotCache &&
+      Date.now() - this.publishedSnapshotCache.fetchedAt < 120_000
+    ) {
+      return this.publishedSnapshotCache.items;
+    }
+    const baseUrl = (environment.r2WorkerUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) return null;
+    try {
+      const res = await fetch(`${baseUrl}/v1/news/published-snapshot`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { items?: WebNewsItem[] };
+      if (!Array.isArray(body?.items)) return null;
+      const sanitized = body.items.map((raw) => ({
+        ...raw,
+        headline: sanitizeNewsDisplayText(raw.headline),
+        excerpt: sanitizeNewsDisplayText(raw.excerpt),
+      }));
+      this.publishedSnapshotCache = { items: sanitized, fetchedAt: Date.now() };
+      return sanitized;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchNewsPage(params: {
     category?: string;
     localityId?: string;
@@ -402,8 +434,37 @@ export class WebDataService {
       }
     }
 
-    await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
+    if (!cursorObj) {
+      const snapItems = await this.tryFetchPublishedNewsSnapshot(Boolean(params.forceRefresh));
+      if (snapItems && snapItems.length > 0) {
+        const now = Date.now();
+        const cat = params.category ?? 'all';
+        const filtered = snapItems.filter((item) => {
+          if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
+          if (cat === 'all') return true;
+          if (cat === 'local_news') {
+            return (
+              item.category === 'local_news' ||
+              (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+            );
+          }
+          return item.category === cat;
+        });
+        const items = filtered.slice(0, pageSize);
+        const remaining = filtered.slice(pageSize);
+        this.store.dispatch(
+          WebCacheActions.cacheNewsFeed({ scopeKey, items, fetchedAt: Date.now() })
+        );
+        return {
+          items,
+          cursor: remaining.length > 0 ? { firestoreCursor: null, queuedItems: remaining } : null,
+          hasMore: remaining.length > 0,
+        };
+      }
+    }
+
+    await this.auth.ensureSignedInOrGuest();
     if (cursorObj && cursorObj.queuedItems.length >= pageSize) {
       const items = cursorObj.queuedItems.slice(0, pageSize);
       const remaining = cursorObj.queuedItems.slice(pageSize);

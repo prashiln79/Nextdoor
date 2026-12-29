@@ -38,6 +38,11 @@ import {
   expireStaleAlertsAndNews,
   runScheduledNewsSyncCycle,
 } from './lib/newsEngine';
+import {
+  getPublishedNewsSnapshot,
+  rebuildPublishedNewsSnapshot,
+  refreshNewsSnapshotsBestEffort,
+} from './lib/newsSnapshotCache';
 import { createR2PresignedUrl } from './lib/r2SigV4';
 import type {
   QueueMessageBatch,
@@ -499,6 +504,44 @@ export async function handleWorkerRequest(
     );
   }
 
+  // Public CDN-cached snapshot of published news articles (0 Firestore reads on cache hit)
+  if (request.method === 'GET' && normalizedPathname === '/v1/news/published-snapshot') {
+    const cached = await getPublishedNewsSnapshot(env);
+    if (cached) {
+      return jsonResponse(200, cached, corsHeaders, {
+        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        'X-Cache': 'R2-HIT',
+      });
+    }
+    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      return jsonResponse(
+        503,
+        { error: 'News snapshot cache is empty and Firestore admin credentials are not configured.' },
+        corsHeaders
+      );
+    }
+    try {
+      const built = await rebuildPublishedNewsSnapshot(env, env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      return jsonResponse(200, built, corsHeaders, {
+        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        'X-Cache': 'R2-MISS-BUILT',
+      });
+    } catch (err) {
+      if (err instanceof FirestoreQuotaError) {
+        return jsonResponse(
+          429,
+          { error: err.message, code: 'FIRESTORE_DAILY_QUOTA_EXCEEDED', retryAfterSeconds: 3600 },
+          corsHeaders
+        );
+      }
+      return jsonResponse(
+        502,
+        { error: err instanceof Error ? err.message : 'Unable to build news snapshot.' },
+        corsHeaders
+      );
+    }
+  }
+
   const supportedMethod =
     request.method === 'POST' ||
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
@@ -707,7 +750,8 @@ export default {
       maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 15),
       kv: env.RATE_LIMIT_KV,
       requestId: cronSession.metrics.requestId,
-    }).then((res) => {
+    }).then(async (res) => {
+      await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
       console.log(JSON.stringify({
         event: 'news_cron_completed',
         cron: controller.cron,
