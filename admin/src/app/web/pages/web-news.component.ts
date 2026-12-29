@@ -183,37 +183,38 @@ import {
   styles: [
     `
       .stack { display: flex; flex-direction: column; gap: 14px; }
-      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
+      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: var(--gc-card-radius, 16px); padding: var(--gc-card-pad, 16px); }
       .head-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-      .title { margin: 0; font-size: 22px; }
-      .muted { margin: 4px 0 0; font-size: 13px; color: var(--gc-text-secondary); }
-      .small { font-size: 12px; margin: 0; }
+      .title { margin: 0; font-size: 26px; line-height: 34px; font-weight: 700; color: var(--gc-text); }
+      .muted { margin: 4px 0 0; font-size: var(--gc-fs-secondary, 14px); line-height: var(--gc-lh-secondary, 21px); color: var(--gc-text-secondary); }
+      .small { font-size: var(--gc-fs-meta, 13px); line-height: var(--gc-lh-meta, 19px); margin: 0; }
       .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-      .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+      .chip { border: 1px solid var(--gc-border); background: #f8faf8; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 500; cursor: pointer; }
       .chip.active { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
-      .news-row { display: flex; gap: 14px; align-items: flex-start; }
+      .news-row { display: flex; gap: 16px; align-items: flex-start; transition: border-color 0.15s ease; }
+      .news-row:hover { border-color: #cbd5cb; }
       .news-row.playing-video-row { flex-direction: column; }
-      .thumb-wrap { position: relative; width: 160px; height: 112px; border-radius: 10px; overflow: hidden; flex-shrink: 0; display: block; }
+      .thumb-wrap { position: relative; width: 220px; aspect-ratio: 16 / 9; border-radius: var(--gc-image-radius, 12px); overflow: hidden; flex-shrink: 0; display: block; background: #f1f5f1; }
       .thumb-btn { padding: 0; border: none; background: #0f172a; cursor: pointer; text-align: left; }
-      .yt-inline-wrap { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #0f172a; }
+      .yt-inline-wrap { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--gc-image-radius, 12px); overflow: hidden; background: #0f172a; }
       .yt-inline-iframe { width: 100%; height: 100%; border: 0; display: block; }
       .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
       .yt-play-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; border-radius: 999px; background: rgba(75, 85, 99, 0.52); backdrop-filter: blur(4px); color: #fff; border: 2px solid rgba(255, 255, 255, 0.88); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24); display: flex; align-items: center; justify-content: center; transition: transform 0.16s ease, background-color 0.16s ease; pointer-events: none; }
       .yt-play-overlay mat-icon { font-size: 26px; width: 26px; height: 26px; }
       .thumb-btn:hover .yt-play-overlay { transform: translate(-50%, -50%) scale(1.08); background: rgba(55, 65, 81, 0.72); }
-      .yt-pill { position: absolute; bottom: 6px; left: 6px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 8px; font-size: 10px; font-weight: 700; }
+      .yt-pill { position: absolute; bottom: 6px; left: 6px; display: inline-flex; align-items: center; gap: 4px; background: rgba(17, 24, 39, 0.88); color: #fff; border-radius: 999px; padding: 3px 8px; font-size: 11px; font-weight: 600; }
       .news-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
       .badge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-      .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; }
+      .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
       .badge.yt-badge { display: inline-flex; align-items: center; gap: 5px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
       .badge.trust-badge { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
       .badge.advisory-badge { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
       .yt-inline { display: inline-flex; align-items: center; gap: 5px; }
-      .headline { font-size: 17px; font-weight: 700; color: inherit; text-decoration: none; line-height: 1.3; }
+      .headline { font-size: var(--gc-fs-title, 19px); font-weight: 600; color: var(--gc-text); text-decoration: none; line-height: var(--gc-lh-title, 27px); }
       .headline:hover { color: var(--gc-primary-dark); }
-      .excerpt { margin: 0; font-size: 13px; color: #3f4b43; line-height: 1.5; }
-      .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
-      .btn-primary, .btn-outline { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
+      .excerpt { margin: 0; font-size: var(--gc-fs-body, 16px); color: #3f4b43; line-height: var(--gc-lh-body, 26px); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+      .btn-primary, .btn-outline { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 8px 16px; font-size: var(--gc-fs-btn, 15px); line-height: var(--gc-lh-btn, 22px); font-weight: 600; text-decoration: none; cursor: pointer; }
       .btn-primary { background: var(--gc-primary); color: #fff; border: none; }
       .btn-outline { background: #fff; color: var(--gc-text); border: 1px solid var(--gc-border); }
       .skeleton { height: 120px; background: #eef2ee; }

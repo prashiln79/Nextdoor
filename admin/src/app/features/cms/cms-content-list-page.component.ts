@@ -3,7 +3,14 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AgGridAngular } from 'ag-grid-angular';
-import type { ColDef, GridApi, GridReadyEvent } from 'ag-grid-community';
+import type {
+  ColDef,
+  GetRowIdParams,
+  GridApi,
+  GridReadyEvent,
+  RowSelectionOptions,
+  SelectionChangedEvent,
+} from 'ag-grid-community';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -133,6 +140,34 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
               <button mat-stroked-button type="button" (click)="resetFilter('businesses')">
                 Reset Filters
               </button>
+              @if (selectedBusinessIds.length > 0) {
+                <button
+                  mat-stroked-button
+                  color="accent"
+                  type="button"
+                  [disabled]="busy"
+                  (click)="bulkSuspendSelectedBusinesses()"
+                >
+                  {{ busy ? 'Working…' : 'Bulk Suspend (' + selectedBusinessIds.length + ')' }}
+                </button>
+                <button
+                  mat-flat-button
+                  color="warn"
+                  type="button"
+                  [disabled]="busy"
+                  (click)="bulkDeleteSelectedBusinesses()"
+                >
+                  {{ busy ? 'Working…' : 'Bulk Delete (' + selectedBusinessIds.length + ')' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="busy"
+                  (click)="clearBusinessSelection()"
+                >
+                  Clear
+                </button>
+              }
             </div>
             <ag-grid-angular
               class="cms-ag-grid"
@@ -141,12 +176,15 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
               [rowData]="businesses"
               [columnDefs]="businessColDefs"
               [defaultColDef]="defaultColDef"
+              [rowSelection]="bizRowSelectionConfig"
+              [getRowId]="getBusinessRowId"
               [pagination]="true"
               [paginationPageSize]="pageSize"
               [paginationPageSizeSelector]="pageSizeSelector"
               [rowHeight]="56"
               [headerHeight]="44"
               (gridReady)="onGridReady('businesses', $event)"
+              (selectionChanged)="onBusinessSelectionChanged($event)"
             />
           </div>
         </mat-tab>
@@ -638,6 +676,14 @@ export class CmsContentListPageComponent implements OnInit {
 
   contentItems: Record<string, unknown>[] = [];
   businesses: BusinessProfile[] = [];
+  selectedBusinessIds: string[] = [];
+  readonly bizRowSelectionConfig: RowSelectionOptions = {
+    mode: 'multiRow',
+    checkboxes: true,
+    headerCheckbox: true,
+    enableClickSelection: false,
+  };
+  readonly getBusinessRowId = (params: GetRowIdParams<BusinessProfile>) => params.data.id;
   eventSeries: Record<string, unknown>[] = [];
   marketplaceListings: MarketplaceListing[] = [];
 
@@ -986,6 +1032,87 @@ export class CmsContentListPageComponent implements OnInit {
     this.quickFilters[key] = '';
     this.gridApis[key]?.setGridOption('quickFilterText', '');
     this.gridApis[key]?.setFilterModel(null);
+  }
+
+  onBusinessSelectionChanged(event: SelectionChangedEvent<BusinessProfile>): void {
+    this.selectedBusinessIds = event.api
+      .getSelectedRows()
+      .map((row) => row.id)
+      .filter(Boolean);
+    this.cdr.detectChanges();
+  }
+
+  clearBusinessSelection(): void {
+    this.gridApis.businesses?.deselectAll();
+    this.selectedBusinessIds = [];
+    this.cdr.detectChanges();
+  }
+
+  async bulkSuspendSelectedBusinesses(): Promise<void> {
+    const ids = [...this.selectedBusinessIds];
+    if (ids.length === 0 || this.busy) return;
+    const confirmed = window.confirm(
+      `Suspend ${ids.length} selected Local Fave business${ids.length === 1 ? '' : 'es'}? They will be hidden from users.`
+    );
+    if (!confirmed) return;
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const count = await this.cms.bulkUpdateBusinessStatus(ids, 'suspended');
+      const updatedSet = new Set(ids);
+      const now = Date.now();
+      this.businesses = this.businesses.map((b) =>
+        updatedSet.has(b.id) ? { ...b, status: 'suspended', updatedAt: now } : b
+      );
+      this.selectedBusinessIds = [];
+      this.gridApis.businesses?.deselectAll();
+      this.snack.open(
+        `Suspended ${count} Local Fave business${count === 1 ? '' : 'es'}.`,
+        'Close',
+        { duration: 3000 }
+      );
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Bulk suspend failed.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async bulkDeleteSelectedBusinesses(): Promise<void> {
+    const ids = [...this.selectedBusinessIds];
+    if (ids.length === 0 || this.busy) return;
+    const confirmed = window.confirm(
+      `Permanently delete ${ids.length} selected Local Fave business${ids.length === 1 ? '' : 'es'}? This cannot be undone.`
+    );
+    if (!confirmed) return;
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      const deletedCount = await this.cms.bulkDeleteBusinesses(ids);
+      const deletedSet = new Set(ids);
+      this.businesses = this.businesses.filter((b) => !deletedSet.has(b.id));
+      this.selectedBusinessIds = [];
+      this.gridApis.businesses?.deselectAll();
+      this.snack.open(
+        `Deleted ${deletedCount} Local Fave business${deletedCount === 1 ? '' : 'es'}.`,
+        'Close',
+        { duration: 3000 }
+      );
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Bulk delete failed.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async loadAll(silent = false): Promise<void> {

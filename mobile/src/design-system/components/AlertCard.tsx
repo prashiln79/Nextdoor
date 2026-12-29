@@ -125,18 +125,30 @@ export function AlertCard({
       <View style={{ padding: spacing.lg }}>
         <View style={styles.titleRow}>
           <Text
-            style={[typography.h3, { color: colors.textPrimary, flex: 1 }]}
-            numberOfLines={2}
+            style={[typography.caption, { color: pinColor, fontWeight: '600', flex: 1 }]}
+            numberOfLines={1}
           >
-            {title}
+            {categoryLabel}
           </Text>
-          <View style={{ marginLeft: spacing.sm }}>
-            <StatusPill label={statusMeta.label} tone={statusMeta.tone} />
-          </View>
+          <StatusPill label={statusMeta.label} tone={statusMeta.tone} />
         </View>
 
-        <View style={[styles.sourceRow, { marginTop: spacing.xs }]}>
-          <Text style={[typography.label, { color: colors.textPrimary }]}>
+        <Text
+          style={[typography.h2, { color: colors.textPrimary, marginTop: spacing.xs }]}
+          numberOfLines={2}
+        >
+          {title}
+        </Text>
+
+        <Text
+          style={[typography.body, { color: colors.textPrimary, marginTop: spacing.sm }]}
+          numberOfLines={4}
+        >
+          {description}
+        </Text>
+
+        <View style={[styles.sourceRow, { marginTop: spacing.md }]}>
+          <Text style={[typography.caption, { color: colors.textPrimary, fontWeight: '600' }]}>
             {sourceLabel}
           </Text>
           {isOfficial ? (
@@ -145,16 +157,9 @@ export function AlertCard({
             <VerificationBadge kind="resident" compact />
           ) : null}
           <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: spacing.xs }]}>
-            · {categoryLabel} · {localityName} · {formatRelativeTime(timestampMs)}
+            · {localityName} · {formatRelativeTime(timestampMs)}
           </Text>
         </View>
-
-        <Text
-          style={[typography.bodySmall, { color: colors.textPrimary, marginTop: spacing.sm }]}
-          numberOfLines={3}
-        >
-          {description}
-        </Text>
 
         {!isOfficial ? (
           <View
@@ -290,13 +295,14 @@ const styles = StyleSheet.create({
   pillAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 40,
   },
   circleAction: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

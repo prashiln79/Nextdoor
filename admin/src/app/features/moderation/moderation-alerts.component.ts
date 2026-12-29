@@ -135,6 +135,32 @@ import { CitizenReportsComponent } from '../reports/citizen-reports.component';
         </div>
       </mat-tab>
 
+      <mat-tab label="Questions ({{ questionPosts.length }})">
+        <div class="tab-body stack">
+          <div class="table-toolbar">
+            <mat-form-field appearance="outline" class="quick-filter">
+              <mat-label>Search question, author, or locality</mat-label>
+              <input matInput [(ngModel)]="quickFilters.questions" (ngModelChange)="applyQuickFilter('questions')" placeholder="Quick filter..." />
+            </mat-form-field>
+            <button mat-stroked-button type="button" (click)="resetFilter('questions')">Reset Filters</button>
+          </div>
+          <ag-grid-angular
+            class="mod-ag-grid"
+            appAutoGridHeight
+            [theme]="gridTheme"
+            [rowData]="questionPosts"
+            [columnDefs]="questionColDefs"
+            [defaultColDef]="defaultColDef"
+            [pagination]="true"
+            [paginationPageSize]="pageSize"
+            [paginationPageSizeSelector]="pageSizeSelector"
+            [rowHeight]="64"
+            [headerHeight]="44"
+            (gridReady)="onGridReady('questions', $event)"
+          />
+        </div>
+      </mat-tab>
+
       <mat-tab label="Community Posts ({{ posts.length }})">
         <div class="tab-body stack">
           <div class="row-between">
@@ -972,8 +998,8 @@ export class ModerationAlertsComponent implements OnInit {
   readonly defaultColDef = GOA_DEFAULT_COL_DEF;
   readonly pageSize = GOA_PAGINATION_PAGE_SIZE;
   readonly pageSizeSelector = GOA_PAGINATION_SIZE_SELECTOR;
-  private readonly gridApis: Partial<Record<'reports' | 'posts' | 'alerts' | 'logs', GridApi>> = {};
-  quickFilters = { reports: '', posts: '', alerts: '', logs: '' };
+  private readonly gridApis: Partial<Record<'reports' | 'questions' | 'posts' | 'alerts' | 'logs', GridApi>> = {};
+  quickFilters = { reports: '', questions: '', posts: '', alerts: '', logs: '' };
   reportStatusFilter: 'all' | 'open' | 'action_taken' | 'dismissed' = 'all';
   loadingQueue = false;
   resolvingReportId: string | null = null;
@@ -1081,18 +1107,18 @@ export class ModerationAlertsComponent implements OnInit {
     return this.reporterNameById[reporterId] || reporterId;
   }
 
-  onGridReady(key: 'reports' | 'posts' | 'alerts' | 'logs', event: GridReadyEvent): void {
+  onGridReady(key: 'reports' | 'questions' | 'posts' | 'alerts' | 'logs', event: GridReadyEvent): void {
     this.gridApis[key] = event.api;
     if (this.quickFilters[key]) {
       event.api.setGridOption('quickFilterText', this.quickFilters[key]);
     }
   }
 
-  applyQuickFilter(key: 'reports' | 'posts' | 'alerts' | 'logs'): void {
+  applyQuickFilter(key: 'reports' | 'questions' | 'posts' | 'alerts' | 'logs'): void {
     this.gridApis[key]?.setGridOption('quickFilterText', this.quickFilters[key]);
   }
 
-  resetFilter(key: 'reports' | 'posts' | 'alerts' | 'logs'): void {
+  resetFilter(key: 'reports' | 'questions' | 'posts' | 'alerts' | 'logs'): void {
     this.quickFilters[key] = '';
     this.gridApis[key]?.setGridOption('quickFilterText', '');
     this.gridApis[key]?.setFilterModel(null);
@@ -1271,6 +1297,111 @@ export class ModerationAlertsComponent implements OnInit {
             tone: 'primary',
             flat: rep.status === 'pending',
             onClick: () => this.openReportModal(rep),
+          },
+        ],
+      },
+    },
+  ];
+
+  private rebuildQuestionPosts(): void {
+    const byId = new Map<string, Post>();
+    for (const p of [...this.dedicatedQuestions, ...this.posts]) {
+      if (!p?.id || p.moderationStatus !== 'active') continue;
+      const isQuestion =
+        p.type === 'question' ||
+        (p.body ?? '').trim().endsWith('?') ||
+        String(p.categoryTag ?? '').toLowerCase().includes('question');
+      if (isQuestion) {
+        byId.set(p.id, p);
+      }
+    }
+    this.questionPosts = [...byId.values()].sort((a, b) => {
+      const aUnanswered = (a.engagement?.commentCount ?? 0) === 0 ? 0 : 1;
+      const bUnanswered = (b.engagement?.commentCount ?? 0) === 0 ? 0 : 1;
+      if (aUnanswered !== bUnanswered) return aUnanswered - bUnanswered;
+      return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+    });
+  }
+
+  get unansweredQuestionsCount(): number {
+    return this.questionPosts.filter((p) => (p.engagement?.commentCount ?? 0) === 0).length;
+  }
+
+  readonly questionColDefs: ColDef<Post>[] = [
+    {
+      headerName: 'Status',
+      width: 145,
+      minWidth: 125,
+      valueGetter: (p) => {
+        const c = p.data?.engagement?.commentCount ?? 0;
+        return c === 0 ? 'UNANSWERED' : `${c} ${c === 1 ? 'REPLY' : 'REPLIES'}`;
+      },
+      cellRenderer: (p: { value?: string }) => {
+        const v = p.value ?? 'UNANSWERED';
+        return createGridPill(v, v === 'UNANSWERED' ? 'warn' : 'ok');
+      },
+    },
+    {
+      headerName: 'Question',
+      width: 460,
+      minWidth: 300,
+      valueGetter: (p) => (p.data ? `${p.data.body} ${p.data.authorSnapshot?.displayName ?? ''}` : ''),
+      cellRenderer: (p: { data?: Post }) => {
+        const post = p.data;
+        if (!post) return '';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        wrap.style.flexDirection = 'column';
+        wrap.style.gap = '2px';
+        wrap.style.padding = '6px 0';
+        const body = document.createElement('strong');
+        body.textContent = post.body || '';
+        body.style.fontSize = '13.5px';
+        body.style.color = '#0f172a';
+        body.style.whiteSpace = 'nowrap';
+        body.style.overflow = 'hidden';
+        body.style.textOverflow = 'ellipsis';
+        const meta = document.createElement('span');
+        meta.textContent = `Asked by ${post.authorSnapshot?.displayName || 'Neighbour'}`;
+        meta.style.fontSize = '12px';
+        meta.style.color = '#64748b';
+        wrap.append(body, meta);
+        return wrap;
+      },
+    },
+    {
+      headerName: 'Locality',
+      width: 165,
+      minWidth: 135,
+      valueGetter: (p) => p.data?.localitySnapshot?.name || 'Goa',
+    },
+    {
+      headerName: 'Asked',
+      width: 165,
+      minWidth: 145,
+      filter: 'agDateColumnFilter',
+      filterParams: GOA_DATE_FILTER_PARAMS,
+      valueGetter: (p) => p.data?.createdAt ?? 0,
+      valueFormatter: (p) => (p.value ? formatIndianDateTime(Number(p.value)) : '—'),
+    },
+    {
+      headerName: 'Actions',
+      width: 210,
+      minWidth: 195,
+      sortable: false,
+      filter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (post: Post): AdminGridAction[] => [
+          {
+            label: (post.engagement?.commentCount ?? 0) === 0 ? 'Reply' : 'View / Reply',
+            tone: 'primary',
+            flat: (post.engagement?.commentCount ?? 0) === 0,
+            onClick: () => this.openRepliesModal(post),
+          },
+          {
+            label: 'Open',
+            href: `#/post/${post.id}`,
           },
         ],
       },
@@ -1482,6 +1613,8 @@ export class ModerationAlertsComponent implements OnInit {
 
   contentReports: ContentReport[] = [];
   posts: Post[] = [];
+  dedicatedQuestions: Post[] = [];
+  questionPosts: Post[] = [];
   alerts: LocalityAlert[] = [];
   logs: ModerationLog[] = [];
   resolutionNotes: Record<string, string> = {};
@@ -1543,27 +1676,31 @@ export class ModerationAlertsComponent implements OnInit {
   async ngOnInit(): Promise<void> {
     const tabParam = this.route.snapshot.queryParamMap.get('tab');
     if (tabParam === 'reports' || tabParam === 'citizen_reports') {
-      this.activeTabIndex = 3;
+      this.activeTabIndex = 4;
     } else if (tabParam === 'alerts') {
-      this.activeTabIndex = 2;
+      this.activeTabIndex = 3;
     } else if (tabParam === 'posts') {
+      this.activeTabIndex = 2;
+    } else if (tabParam === 'questions') {
       this.activeTabIndex = 1;
     } else if (tabParam === 'logs') {
-      this.activeTabIndex = 4;
+      this.activeTabIndex = 5;
     }
     await this.load();
   }
 
   async load(): Promise<void> {
     try {
-      const [cr, rp, al, overview, staff, users] = await Promise.all([
+      const [cr, rp, qs, al, overview, staff, users] = await Promise.all([
         this.adminData.fetchContentReports(),
         this.adminData.fetchRecentPosts(),
+        this.adminData.fetchQuestionPosts().catch(() => [] as Post[]),
         this.adminData.fetchLocalityAlerts(),
         this.adminData.fetchOverviewStats(),
         this.adminData.fetchCurrentStaffContext(),
         this.adminData.fetchUsers(200).catch(() => []),
       ]);
+      this.dedicatedQuestions = qs;
       const nameMap: Record<string, string> = {};
       for (const u of users) {
         if (u.id && u.displayName) {
@@ -1573,6 +1710,7 @@ export class ModerationAlertsComponent implements OnInit {
       this.reporterNameById = nameMap;
       this.contentReports = cr;
       this.posts = rp;
+      this.rebuildQuestionPosts();
       this.alerts = al;
       this.logs = overview.recentLogs;
       this.isAdminUser = Boolean(staff?.isAdmin);
@@ -1887,6 +2025,18 @@ export class ModerationAlertsComponent implements OnInit {
             }
           : item
       );
+      this.dedicatedQuestions = this.dedicatedQuestions.map((item) =>
+        item.id === post.id
+          ? {
+              ...item,
+              engagement: {
+                ...item.engagement,
+                commentCount: (item.engagement?.commentCount ?? 0) + 1,
+              },
+            }
+          : item
+      );
+      this.rebuildQuestionPosts();
       this.adminReplyDrafts = { ...this.adminReplyDrafts, [post.id]: '' };
       this.snack.open('Admin reply posted.', 'OK', { duration: 2500 });
     } catch (err) {

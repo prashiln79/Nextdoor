@@ -10,9 +10,11 @@ import Svg, {
 } from 'react-native-svg';
 import type { BusinessBrandTheme } from '../../shared';
 
+const R2_PUBLIC_BASE_URL = 'https://pub-fd4611c5a7d24acca9e5f592884828b6.r2.dev';
+
 const BRAND_PNG_ASSETS: Record<string, ImageSource> = {
-  'brands/kfc.png': require('../../../assets/brands/kfc.png'),
-  'brands/dominos.png': require('../../../assets/brands/dominos.png'),
+  'brands/kfc.png': { uri: `${R2_PUBLIC_BASE_URL}/brands/kfc.png` },
+  'brands/dominos.png': { uri: `${R2_PUBLIC_BASE_URL}/brands/dominos.png` },
 };
 
 export interface BusinessBrandLogoProps {
