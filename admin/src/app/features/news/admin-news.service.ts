@@ -121,6 +121,7 @@ export interface SourceTestResponse {
 export type { PublisherTypeOption };
 
 export const DEFAULT_ADMIN_NEWS_SETTINGS: NewsPublishingSettings = DEFAULT_PUBLISHING_SETTINGS;
+export const DEFAULT_NEWS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 @Injectable({ providedIn: 'root' })
 export class AdminNewsService {
@@ -1521,6 +1522,46 @@ export class AdminNewsService {
     return res.article;
   }
 
+  /**
+   * Updates news retention (`expiresAt = null` pins indefinitely; timestamp sets auto-archive date).
+   * Re-activates expired/archived articles when pinned or extended into the future.
+   */
+  async updateNewsRetention(
+    article: NewsArticle,
+    expiresAt: number | null
+  ): Promise<void> {
+    await requireStaffContext(this.fb);
+    const now = Date.now();
+    const shouldBeLive = expiresAt === null || expiresAt > now;
+
+    const newsRef = adminDoc(this.fb.db, 'news', article.id);
+    const newsSnap = await getDoc(newsRef).catch(() => null);
+    if (newsSnap?.exists()) {
+      await updateDoc(newsRef, {
+        expiresAt,
+        ...(shouldBeLive ? { status: 'published', isWithdrawn: false } : {}),
+        updatedAt: now,
+      });
+    }
+
+    await updateDoc(adminDoc(this.fb.db, 'newsArticles', article.id), {
+      expiresAt,
+      ...(shouldBeLive ? { publishingStatus: 'published', isWithdrawn: false } : {}),
+      updatedAt: now,
+    });
+
+    await this.adminData
+      .writeAuditLog(
+        expiresAt === null ? 'news_pinned' : 'news_retention_updated',
+        'news',
+        article.id,
+        expiresAt === null
+          ? `Pinned "${article.title}" (no auto-expiry)`
+          : `Set retention expiry for "${article.title}" to ${new Date(expiresAt).toISOString()}`
+      )
+      .catch(() => undefined);
+  }
+
   async fetchArticles(maxItems = 600): Promise<NewsArticle[]> {
     await requireStaffContext(this.fb);
     const snap = await getDocs(
@@ -1529,6 +1570,29 @@ export class AdminNewsService {
     return snap.docs
       .map((d) => d.data() as NewsArticle)
       .sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+  }
+
+  /**
+   * Fetches all non-published queue articles directly by `publishingStatus` so older
+   * queued/draft items are never hidden behind newer published articles (and saves reads).
+   */
+  async fetchQueueArticles(maxPerStatus = 250): Promise<NewsArticle[]> {
+    await requireStaffContext(this.fb);
+    const col = adminCollection(this.fb.db, 'newsArticles');
+    const statuses = ['queued', 'imported_draft', 'rejected', 'duplicate', 'archived'] as const;
+    const snaps = await Promise.all(
+      statuses.map((status) =>
+        getDocs(query(col, where('publishingStatus', '==', status), limit(maxPerStatus)))
+      )
+    );
+    const byId = new Map<string, NewsArticle>();
+    for (const snap of snaps) {
+      for (const d of snap.docs) {
+        const item = d.data() as NewsArticle;
+        if (item?.id) byId.set(item.id, item);
+      }
+    }
+    return [...byId.values()].sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
   }
 
   private async adjustPublisherArticleCounts(

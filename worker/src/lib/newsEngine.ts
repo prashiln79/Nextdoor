@@ -1,3 +1,5 @@
+export const DEFAULT_NEWS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
 import type { KVNamespaceBinding } from '../types/env';
 import {
   FirestoreQuotaError,
@@ -728,7 +730,12 @@ export function buildPublicNewsItemFromArticle(
     ...localityFields,
     sourcePublishedAt: article.originalPublishedAt,
     ingestedAt: article.importedAt,
-    ...(article.expiresAt !== undefined ? { expiresAt: article.expiresAt } : {}),
+    // Default 30-day retention window unless explicitly pinned (null) or overridden
+    expiresAt:
+      article.expiresAt !== undefined
+        ? article.expiresAt
+        : (article.originalPublishedAt || article.publishedAt || article.importedAt) +
+          DEFAULT_NEWS_RETENTION_MS,
     status: 'published',
     isWithdrawn: article.isWithdrawn,
     engagement: {

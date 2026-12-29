@@ -81,6 +81,7 @@ export interface AdminGridAction {
 
 export interface AdminActionCellParams<T = any> extends ICellRendererParams<T> {
   getActions?: (row: T) => AdminGridAction[];
+  wrap?: boolean;
 }
 
 export interface AdminSelectOption {
@@ -255,13 +256,18 @@ export function createNewsHeadlineCell(art: {
     const pubRow = document.createElement('div');
     pubRow.style.display = 'inline-flex';
     pubRow.style.alignItems = 'center';
+    pubRow.style.alignSelf = 'flex-start';
     pubRow.style.gap = '6px';
-    pubRow.style.marginTop = '2px';
+    pubRow.style.marginTop = '4px';
+    pubRow.style.padding = '3px 8px';
+    pubRow.style.border = '1px solid #cbd5e1';
+    pubRow.style.borderRadius = '6px';
+    pubRow.style.background = '#f8fafc';
     const pub = document.createElement('span');
     pub.textContent = art.publisherName;
-    pub.style.fontSize = '12.5px';
+    pub.style.fontSize = '12px';
     pub.style.fontWeight = '600';
-    pub.style.color = '#334155';
+    pub.style.color = '#1e293b';
     pubRow.appendChild(pub);
     if (art.sourceBadgeLabel) {
       pubRow.appendChild(createGridPill(art.sourceBadgeLabel, art.sourceBadgeTone ?? 'neutral'));
@@ -278,7 +284,7 @@ export function createNewsHeadlineCell(art: {
   imports: [CommonModule, MatButtonModule, MatProgressSpinnerModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="ag-actions-wrap" (click)="$event.stopPropagation()">
+    <div class="ag-actions-wrap" [class.ag-actions-wrapped]="wrap" (click)="$event.stopPropagation()">
       @for (act of actions; track $index) {
         @if (act.routerLink) {
           <a
@@ -345,6 +351,15 @@ export function createNewsHeadlineCell(art: {
         flex-wrap: nowrap;
         height: 100%;
       }
+      .ag-actions-wrap.ag-actions-wrapped {
+        display: flex;
+        flex-wrap: wrap;
+        align-content: center;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 0;
+        width: 100%;
+      }
       .ag-compact-btn {
         height: 34px !important;
         min-height: 34px !important;
@@ -368,6 +383,7 @@ export function createNewsHeadlineCell(art: {
 export class AdminActionButtonsCellComponent implements ICellRendererAngularComp {
   private readonly cdr = inject(ChangeDetectorRef);
   actions: AdminGridAction[] = [];
+  wrap = false;
 
   agInit(params: AdminActionCellParams): void {
     this.syncActions(params);
@@ -379,6 +395,7 @@ export class AdminActionButtonsCellComponent implements ICellRendererAngularComp
   }
 
   private syncActions(params: AdminActionCellParams): void {
+    this.wrap = Boolean(params.wrap);
     this.actions =
       params.data && params.getActions ? params.getActions(params.data) : [];
     this.cdr.markForCheck();

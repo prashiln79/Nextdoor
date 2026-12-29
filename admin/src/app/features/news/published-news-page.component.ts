@@ -57,7 +57,10 @@ import {
   type NewsSourceType,
   type Publisher,
 } from '../../shared';
-import { AdminNewsService } from './admin-news.service';
+import {
+  AdminNewsService,
+  DEFAULT_NEWS_RETENTION_MS,
+} from './admin-news.service';
 import {
   EVENT_CATEGORY_OPTIONS,
   GOA_ASSIGNABLE_LOCALITIES,
@@ -1297,10 +1300,20 @@ export class PublishedNewsPageComponent implements OnInit {
         return art.publishingStatus.toUpperCase();
       },
       cellRenderer: (p: { data?: NewsArticle; value?: string }) => {
+        const art = p.data;
         const v = p.value ?? '';
         const tone =
-          v === 'LIVE' ? 'ok' : v === 'EXPIRED' || p.data?.isWithdrawn ? 'err' : 'warn';
-        return createGridPill(v, tone);
+          v === 'LIVE' ? 'ok' : v === 'EXPIRED' || art?.isWithdrawn ? 'err' : 'warn';
+        const wrap = document.createElement('div');
+        wrap.style.display = 'inline-flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.gap = '4px';
+        wrap.style.flexWrap = 'wrap';
+        wrap.appendChild(createGridPill(v, tone));
+        if (art?.expiresAt === null) {
+          wrap.appendChild(createGridPill('PINNED', 'ok'));
+        }
+        return wrap;
       },
     },
     {
@@ -1377,11 +1390,24 @@ export class PublishedNewsPageComponent implements OnInit {
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
+        wrap: true,
         getActions: (art: NewsArticle): AdminGridAction[] => {
+          const isPinned = art.expiresAt === null;
           const actions: AdminGridAction[] = [
             {
               label: this.editingId === art.id ? 'Close Edit' : 'Edit',
               onClick: () => this.toggleEdit(art),
+            },
+            {
+              label: isPinned ? 'Unpin' : 'Pin',
+              tone: isPinned ? 'default' : 'primary',
+              disabled: this.busy,
+              onClick: () => void this.togglePin(art),
+            },
+            {
+              label: '+30d',
+              disabled: this.busy,
+              onClick: () => void this.extendRetention(art, 30),
             },
             {
               label: this.getAlertForArticle(art.id)?.active ? 'Edit Alert' : 'Alert',
@@ -1567,6 +1593,76 @@ export class PublishedNewsPageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.loadAll();
+  }
+
+  async togglePin(art: NewsArticle): Promise<void> {
+    const nextExpiresAt =
+      art.expiresAt === null ? Date.now() + DEFAULT_NEWS_RETENTION_MS : null;
+    this.busy = true;
+    try {
+      await this.newsService.updateNewsRetention(art, nextExpiresAt);
+      this.articles = this.articles.map((item) =>
+        item.id === art.id
+          ? {
+              ...item,
+              expiresAt: nextExpiresAt,
+              publishingStatus: 'published',
+              isWithdrawn: false,
+              updatedAt: Date.now(),
+            }
+          : item
+      );
+      this.newsGridApi?.refreshCells({ force: true });
+      this.snack.open(
+        nextExpiresAt === null
+          ? 'Pinned — stays visible without auto-expiry.'
+          : 'Unpinned — expires in 30 days.',
+        'Close',
+        { duration: 3000 }
+      );
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not update pin status.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async extendRetention(art: NewsArticle, days: number): Promise<void> {
+    const now = Date.now();
+    const base =
+      typeof art.expiresAt === 'number' && art.expiresAt > now ? art.expiresAt : now;
+    const nextExpiresAt = base + days * 24 * 60 * 60 * 1000;
+    this.busy = true;
+    try {
+      await this.newsService.updateNewsRetention(art, nextExpiresAt);
+      this.articles = this.articles.map((item) =>
+        item.id === art.id
+          ? {
+              ...item,
+              expiresAt: nextExpiresAt,
+              publishingStatus: 'published',
+              isWithdrawn: false,
+              updatedAt: now,
+            }
+          : item
+      );
+      this.newsGridApi?.refreshCells({ force: true });
+      this.snack.open(`Extended visibility by ${days} days.`, 'Close', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not extend visibility.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
   }
 
   async loadAll(): Promise<void> {
