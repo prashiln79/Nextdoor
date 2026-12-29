@@ -1047,6 +1047,19 @@ export class AdminDataService {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
+  async fetchQuestionPosts(maxCount = 100): Promise<Post[]> {
+    const snap = await getDocs(
+      query(
+        adminCollection(this.fb.db, 'posts'),
+        where('type', '==', 'question'),
+        limit(maxCount)
+      )
+    ).catch(() => ({ docs: [] as never[] }));
+    return snap.docs
+      .map((d) => d.data() as Post)
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  }
+
   async fetchCommunityPostIdentities(): Promise<{
     identities: CommunityIdentityOption[];
     communityPostSchedulingEnabled: boolean;
