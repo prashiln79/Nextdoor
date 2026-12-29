@@ -135,7 +135,7 @@ import { CitizenReportsComponent } from '../reports/citizen-reports.component';
         </div>
       </mat-tab>
 
-      <mat-tab label="Questions ({{ unansweredQuestionsCount }} unanswered)">
+      <mat-tab label="Questions ({{ questionPosts.length }})">
         <div class="tab-body stack">
           <div class="table-toolbar">
             <mat-form-field appearance="outline" class="quick-filter">
@@ -1303,7 +1303,7 @@ export class ModerationAlertsComponent implements OnInit {
     },
   ];
 
-  get questionPosts(): Post[] {
+  private rebuildQuestionPosts(): void {
     const byId = new Map<string, Post>();
     for (const p of [...this.dedicatedQuestions, ...this.posts]) {
       if (!p?.id || p.moderationStatus !== 'active') continue;
@@ -1315,7 +1315,7 @@ export class ModerationAlertsComponent implements OnInit {
         byId.set(p.id, p);
       }
     }
-    return [...byId.values()].sort((a, b) => {
+    this.questionPosts = [...byId.values()].sort((a, b) => {
       const aUnanswered = (a.engagement?.commentCount ?? 0) === 0 ? 0 : 1;
       const bUnanswered = (b.engagement?.commentCount ?? 0) === 0 ? 0 : 1;
       if (aUnanswered !== bUnanswered) return aUnanswered - bUnanswered;
@@ -1614,6 +1614,7 @@ export class ModerationAlertsComponent implements OnInit {
   contentReports: ContentReport[] = [];
   posts: Post[] = [];
   dedicatedQuestions: Post[] = [];
+  questionPosts: Post[] = [];
   alerts: LocalityAlert[] = [];
   logs: ModerationLog[] = [];
   resolutionNotes: Record<string, string> = {};
@@ -1709,6 +1710,7 @@ export class ModerationAlertsComponent implements OnInit {
       this.reporterNameById = nameMap;
       this.contentReports = cr;
       this.posts = rp;
+      this.rebuildQuestionPosts();
       this.alerts = al;
       this.logs = overview.recentLogs;
       this.isAdminUser = Boolean(staff?.isAdmin);
@@ -2023,6 +2025,18 @@ export class ModerationAlertsComponent implements OnInit {
             }
           : item
       );
+      this.dedicatedQuestions = this.dedicatedQuestions.map((item) =>
+        item.id === post.id
+          ? {
+              ...item,
+              engagement: {
+                ...item.engagement,
+                commentCount: (item.engagement?.commentCount ?? 0) + 1,
+              },
+            }
+          : item
+      );
+      this.rebuildQuestionPosts();
       this.adminReplyDrafts = { ...this.adminReplyDrafts, [post.id]: '' };
       this.snack.open('Admin reply posted.', 'OK', { duration: 2500 });
     } catch (err) {
