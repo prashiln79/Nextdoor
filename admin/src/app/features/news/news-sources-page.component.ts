@@ -543,6 +543,9 @@ import {
                               <app-youtube-icon [size]="16" />
                             }
                             <strong class="grp-source-title">{{ src.title }}</strong>
+                            @if (group.publisherId === '__manual_fetch__' && src.publisherName) {
+                              <span class="grp-pill">{{ src.publisherName }}</span>
+                            }
                             <span class="grp-pill">{{ src.sourceType }}</span>
                             <span class="grp-pill" [class.ok]="src.isActive" [class.warn]="!src.isActive">
                               {{ src.isActive ? 'active' : 'paused' }}
@@ -1588,26 +1591,50 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
   }> {
     const q = this.quickFilterText.trim().toLowerCase();
     const map = new Map<string, PublisherSource[]>();
+    const manualSources: PublisherSource[] = [];
     for (const src of this.sources) {
       if (q) {
         const hay = `${src.publisherName || src.publisherId} ${src.title} ${src.feedUrl} ${src.sourceType} ${src.discoveryStatus} ${src.lastError || ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
+      }
+      if (!src.autoSyncEnabled) {
+        manualSources.push(src);
+        continue;
       }
       const list = map.get(src.publisherId) ?? [];
       list.push(src);
       map.set(src.publisherId, list);
     }
 
-    return [...map.entries()]
+    const groups = [...map.entries()]
       .map(([publisherId, sources]) => ({
         publisherId,
         publisherName: sources[0]?.publisherName || publisherId,
         sources: [...sources].sort((a, b) => a.title.localeCompare(b.title)),
         activeCount: sources.filter((s) => s.isActive).length,
-        manualCount: sources.filter((s) => !s.autoSyncEnabled).length,
+        manualCount: 0,
         failingCount: sources.filter((s) => s.isActive && ((s.consecutiveFailures ?? 0) > 0 || Boolean(s.lastError))).length,
       }))
       .sort((a, b) => a.publisherName.localeCompare(b.publisherName));
+
+    if (manualSources.length > 0) {
+      groups.push({
+        publisherId: '__manual_fetch__',
+        publisherName: 'Manual Fetch Sources',
+        sources: [...manualSources].sort((a, b) =>
+          `${a.publisherName || ''} ${a.title}`.localeCompare(
+            `${b.publisherName || ''} ${b.title}`
+          )
+        ),
+        activeCount: manualSources.filter((s) => s.isActive).length,
+        manualCount: manualSources.length,
+        failingCount: manualSources.filter(
+          (s) => s.isActive && ((s.consecutiveFailures ?? 0) > 0 || Boolean(s.lastError))
+        ).length,
+      });
+    }
+
+    return groups;
   }
 
   isGroupExpanded(publisherId: string): boolean {
