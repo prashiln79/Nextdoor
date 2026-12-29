@@ -24,6 +24,8 @@ interface AttentionItem {
   actionLabel: string;
 }
 
+const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
+
 @Component({
   selector: 'app-overview',
   standalone: true,
@@ -77,7 +79,9 @@ interface AttentionItem {
         <div class="health-copy">
           @if (attentionItems.length === 0) {
             <strong>All systems healthy</strong>
-            <span>No failing feeds, pending reports, expired active alerts, or blocked queues.</span>
+            <span>
+              No failing feeds, stale news sync, pending reports, expired alerts, or waiting editorial queue.
+            </span>
           } @else {
             <strong>
               {{ attentionItems.length }} area{{ attentionItems.length === 1 ? '' : 's' }} need{{ attentionItems.length === 1 ? 's' : '' }} attention
@@ -90,11 +94,19 @@ interface AttentionItem {
             </span>
           }
         </div>
-        @if (activeSourcesCount > 0) {
-          <div class="health-pill">
-            Feeds: {{ healthySourcesCount }}/{{ activeSourcesCount }} OK
+        <div class="health-pills">
+          @if (activeSourcesCount > 0) {
+            <div class="health-pill" [class.pill-warn]="failingSources.length > 0">
+              Feeds: {{ healthySourcesCount }}/{{ activeSourcesCount }} OK
+            </div>
+          }
+          <div class="health-pill" [class.pill-warn]="queueTotal > 0">
+            Queue: {{ queueTotal }}
           </div>
-        }
+          <div class="health-pill" [class.pill-warn]="isNewsSyncStale">
+            Last sync: {{ lastNewsSyncLabel }}
+          </div>
+        </div>
       </div>
 
       <!-- Needs Attention Grid -->
@@ -289,6 +301,13 @@ interface AttentionItem {
         font-size: 13px;
         opacity: 0.9;
       }
+      .health-pills {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: flex-end;
+      }
       .health-pill {
         font-size: 12px;
         font-weight: 700;
@@ -297,6 +316,11 @@ interface AttentionItem {
         background: rgba(255, 255, 255, 0.78);
         border: 1px solid rgba(15, 23, 42, 0.12);
         white-space: nowrap;
+      }
+      .health-pill.pill-warn {
+        background: #fef3c7;
+        border-color: #f59e0b;
+        color: #92400e;
       }
       .section-head {
         display: flex;
@@ -532,6 +556,10 @@ export class OverviewComponent implements OnInit {
     return this.sources.filter((s) => s.isActive).length;
   }
 
+  get activeAutoSources(): PublisherSource[] {
+    return this.sources.filter((s) => s.isActive && s.autoSyncEnabled);
+  }
+
   get failingSources(): PublisherSource[] {
     return this.sources
       .filter((s) => s.isActive && ((s.consecutiveFailures ?? 0) > 0 || Boolean(s.lastError)))
@@ -540,6 +568,32 @@ export class OverviewComponent implements OnInit {
 
   get healthySourcesCount(): number {
     return Math.max(0, this.activeSourcesCount - this.failingSources.length);
+  }
+
+  get queueTotal(): number {
+    const s = this.stats;
+    return s ? s.queuedNewsCount + s.draftNewsCount : 0;
+  }
+
+  get lastNewsSyncAt(): number | null {
+    let latest = 0;
+    for (const src of this.sources) {
+      if (!src.isActive) continue;
+      const ts = src.lastSuccessfulSyncAt ?? 0;
+      if (ts > latest) latest = ts;
+    }
+    return latest > 0 ? latest : null;
+  }
+
+  get isNewsSyncStale(): boolean {
+    if (this.activeAutoSources.length === 0) return false;
+    const latest = this.lastNewsSyncAt;
+    if (!latest) return true;
+    return Date.now() - latest > STALE_NEWS_SYNC_MS;
+  }
+
+  get lastNewsSyncLabel(): string {
+    return this.lastNewsSyncAt ? this.formatTime(this.lastNewsSyncAt) : 'Never';
   }
 
   get attentionItems(): AttentionItem[] {
@@ -606,7 +660,23 @@ export class OverviewComponent implements OnInit {
       });
     }
 
-    const queueTotal = s.queuedNewsCount + s.draftNewsCount;
+    if (this.isNewsSyncStale) {
+      const latestLabel = this.lastNewsSyncAt
+        ? `Last successful sync: ${this.formatTime(this.lastNewsSyncAt)}`
+        : 'No active feed has completed a successful sync yet';
+      items.push({
+        id: 'stale_news_sync',
+        severity: 'warning',
+        icon: 'sync_problem',
+        title: 'News Sync Overdue',
+        count: 1,
+        summary: `${latestLabel} (expected within 24 hours).`,
+        route: '../news/sources',
+        actionLabel: 'Check & sync feeds',
+      });
+    }
+
+    const queueTotal = this.queueTotal;
     if (queueTotal > 0) {
       items.push({
         id: 'news_queue',
