@@ -1227,12 +1227,14 @@ export class NewsImportQueuePageComponent implements OnInit {
     {
       colId: 'actions',
       headerName: 'Actions',
-      width: 820,
-      minWidth: 820,
+      width: 315,
+      minWidth: 290,
+      autoHeight: true,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
       cellRendererParams: {
+        wrap: true,
         getActions: (art: NewsArticle): AdminGridAction[] => {
           const isRowBusy = this.busyArticleId === art.id;
           const isAction = (name: string) => isRowBusy && this.busyAction === name;
@@ -1351,7 +1353,7 @@ export class NewsImportQueuePageComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const [articles, publishers, alerts, events] = await Promise.all([
-        this.newsService.fetchArticles(),
+        this.newsService.fetchQueueArticles(),
         this.newsService.fetchPublishers(),
         this.newsService.fetchPublisherLinkedAlerts().catch(() => ({} as Record<string, LocalityAlert>)),
         this.newsService.fetchPublisherLinkedEvents().catch(() => ({} as Record<string, EventItem>)),
