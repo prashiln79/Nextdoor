@@ -28,11 +28,13 @@ import {
   GOA_LOCALITIES_SEED,
   buildLocalitySnapshot,
   isExpiredTimestamp,
+  resolveCanonicalLocalityId,
   sanitizeNewsDisplayText,
   sortEventsByClosestUpcoming,
   type LocalitySnapshot,
   type NewsCategory,
 } from '../../shared';
+import { environment } from '../../../environments/environment';
 import { FirebaseService } from '../../core/firebase/firebase.service';
 import { adminCollection, adminDoc } from '../../core/firebase/firestore-paths';
 import { WebAuthService } from './web-auth.service';
@@ -364,6 +366,37 @@ export class WebDataService {
     };
   }
 
+  private publishedSnapshotCache: { items: WebNewsItem[]; fetchedAt: number } | null = null;
+
+  private async tryFetchPublishedNewsSnapshot(forceRefresh = false): Promise<WebNewsItem[] | null> {
+    if (
+      !forceRefresh &&
+      this.publishedSnapshotCache &&
+      Date.now() - this.publishedSnapshotCache.fetchedAt < 120_000
+    ) {
+      return this.publishedSnapshotCache.items;
+    }
+    const baseUrl = (environment.r2WorkerUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) return null;
+    try {
+      const res = await fetch(`${baseUrl}/v1/news/published-snapshot`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { items?: WebNewsItem[] };
+      if (!Array.isArray(body?.items)) return null;
+      const sanitized = body.items.map((raw) => ({
+        ...raw,
+        headline: sanitizeNewsDisplayText(raw.headline),
+        excerpt: sanitizeNewsDisplayText(raw.excerpt),
+      }));
+      this.publishedSnapshotCache = { items: sanitized, fetchedAt: Date.now() };
+      return sanitized;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchNewsPage(params: {
     category?: string;
     localityId?: string;
@@ -401,8 +434,37 @@ export class WebDataService {
       }
     }
 
-    await this.auth.ensureSignedInOrGuest();
     const pageSize = params.pageSize ?? 15;
+    if (!cursorObj) {
+      const snapItems = await this.tryFetchPublishedNewsSnapshot(Boolean(params.forceRefresh));
+      if (snapItems && snapItems.length > 0) {
+        const now = Date.now();
+        const cat = params.category ?? 'all';
+        const filtered = snapItems.filter((item) => {
+          if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
+          if (cat === 'all') return true;
+          if (cat === 'local_news') {
+            return (
+              item.category === 'local_news' ||
+              (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
+            );
+          }
+          return item.category === cat;
+        });
+        const items = filtered.slice(0, pageSize);
+        const remaining = filtered.slice(pageSize);
+        this.store.dispatch(
+          WebCacheActions.cacheNewsFeed({ scopeKey, items, fetchedAt: Date.now() })
+        );
+        return {
+          items,
+          cursor: remaining.length > 0 ? { firestoreCursor: null, queuedItems: remaining } : null,
+          hasMore: remaining.length > 0,
+        };
+      }
+    }
+
+    await this.auth.ensureSignedInOrGuest();
     if (cursorObj && cursorObj.queuedItems.length >= pageSize) {
       const items = cursorObj.queuedItems.slice(0, pageSize);
       const remaining = cursorObj.queuedItems.slice(pageSize);
@@ -507,41 +569,80 @@ export class WebDataService {
         });
 
       let batchItems = baseItems;
+      let interleavedBatch: WebNewsItem[];
       if (localityId !== 'loc_in_ga') {
-        const localMatches: WebNewsItem[] = [];
+        const canonicalLocId = resolveCanonicalLocalityId(localityId);
+        const canonicalAncs = Array.from(activeAncestors).map((id) =>
+          resolveCanonicalLocalityId(id)
+        );
+        const districtId =
+          canonicalAncs.find(
+            (id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')
+          ) ?? null;
+        const talukaId =
+          canonicalAncs[3] && canonicalAncs[3] !== canonicalLocId
+            ? canonicalAncs[3]
+            : null;
+
+        const exactAndChild: WebNewsItem[] = [];
+        const sameTaluka: WebNewsItem[] = [];
+        const sameDistrict: WebNewsItem[] = [];
         const statewideInterest: WebNewsItem[] = [];
+
         for (const item of baseItems) {
-          const ancestors = item.localityAncestors ?? [];
-          const itemLocId = item.localityId ?? '';
-          const matchesId =
-            itemLocId === localityId ||
-            itemLocId === 'loc_in_ga' ||
-            ancestors.includes(localityId) ||
-            activeAncestors.has(itemLocId) ||
-            itemLocId.startsWith(`${localityId}_`);
+          const itemLocId = resolveCanonicalLocalityId(item.localityId ?? '');
+          const itemAncs = (item.localityAncestors ?? []).map((id) =>
+            resolveCanonicalLocalityId(id)
+          );
+          const isExact =
+            itemLocId === canonicalLocId ||
+            item.localityId === localityId ||
+            itemLocId.startsWith(`${canonicalLocId}_`) ||
+            itemAncs.includes(canonicalLocId);
           let matchesText = false;
-          if (!matchesId && localityNeedle && localityNeedle.length >= 3) {
+          if (!isExact && localityNeedle && localityNeedle.length >= 3) {
             const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
             matchesText = text.includes(localityNeedle);
           }
-          if (matchesId || matchesText) {
-            localMatches.push(item);
+
+          if (isExact || matchesText) {
+            exactAndChild.push(item);
           } else if (
-            params.category !== 'local_news' &&
-            (item.category === 'tourism' || item.category === 'goa_news')
+            talukaId &&
+            (itemLocId === talukaId || itemAncs.includes(talukaId))
+          ) {
+            sameTaluka.push(item);
+          } else if (
+            districtId &&
+            (itemLocId === districtId || itemAncs.includes(districtId))
+          ) {
+            sameDistrict.push(item);
+          } else if (
+            itemLocId === 'loc_in_ga' ||
+            params.category === 'local_news' ||
+            item.category === 'tourism' ||
+            item.category === 'goa_news'
           ) {
             statewideInterest.push(item);
           }
         }
-        if (localMatches.length > 0) {
-          batchItems =
-            statewideInterest.length > 0
-              ? [...localMatches, ...statewideInterest]
-              : localMatches;
+
+        const hasLocal =
+          exactAndChild.length > 0 || sameTaluka.length > 0 || sameDistrict.length > 0;
+        if (hasLocal) {
+          interleavedBatch = [
+            ...interleaveWebNewsByPublisher(exactAndChild),
+            ...interleaveWebNewsByPublisher(sameTaluka),
+            ...interleaveWebNewsByPublisher(sameDistrict),
+            ...interleaveWebNewsByPublisher(statewideInterest),
+          ];
+        } else {
+          interleavedBatch = interleaveWebNewsByPublisher(batchItems);
         }
+      } else {
+        interleavedBatch = interleaveWebNewsByPublisher(batchItems);
       }
 
-      const interleavedBatch = interleaveWebNewsByPublisher(batchItems);
       for (const item of interleavedBatch) {
         if (!seenIds.has(item.id)) {
           seenIds.add(item.id);

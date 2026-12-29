@@ -2,7 +2,10 @@ import {
   MARKETPLACE_LISTING_EXPIRY_DAYS,
   type BusinessCategory,
 } from '../constants/enums';
-import { GOA_LOCALITIES_SEED } from '../constants/goaLocalitiesSeed';
+import {
+  GOA_LOCALITIES_SEED,
+  resolveCanonicalLocalityId,
+} from '../constants/goaLocalitiesSeed';
 import type {
   BusinessProfile,
   MarketplaceListing,
@@ -43,7 +46,11 @@ for (const node of GOA_LOCALITIES_SEED) {
 }
 
 function canonicalizeLocalityId(id: string): string {
-  return canonicalLocalityIdByAnyId.get(id) ?? id;
+  if (!id) return id;
+  const direct = canonicalLocalityIdByAnyId.get(id);
+  if (direct) return direct;
+  const prefixResolved = resolveCanonicalLocalityId(id);
+  return canonicalLocalityIdByAnyId.get(prefixResolved) ?? prefixResolved;
 }
 
 function resolveLocalityCoords(localityId: string): [number, number] | null {
@@ -268,9 +275,66 @@ export function computeBusinessProfileQualityScore(
 }
 
 /**
+ * Returns a numeric proximity tier relative to `activeLocalityId`:
+ *   0 = exact locality (canonical ID match)
+ *   1 = child locality inside active locality
+ *   2 = same taluka
+ *   3 = same district
+ *   4 = rest of Goa
+ */
+export function getBusinessLocalityProximityTier(
+  business: Pick<BusinessProfile, 'localityId' | 'localityAncestors'>,
+  activeLocalityId: string
+): number {
+  const canonicalActive = canonicalizeLocalityId(activeLocalityId);
+  if (!canonicalActive || canonicalActive === 'loc_in_ga') return 0;
+
+  const canonicalBiz = canonicalizeLocalityId(business.localityId);
+  const bizAncestors = (business.localityAncestors ?? []).map((id) =>
+    canonicalizeLocalityId(id)
+  );
+
+  if (canonicalBiz === canonicalActive || business.localityId === activeLocalityId) {
+    return 0;
+  }
+  if (
+    canonicalBiz.startsWith(`${canonicalActive}_`) ||
+    bizAncestors.includes(canonicalActive)
+  ) {
+    return 1;
+  }
+
+  const activeNode = localityById.get(canonicalActive) ?? localityById.get(activeLocalityId);
+  const activeAncestors = activeNode
+    ? activeNode.ancestors.map((id) => canonicalizeLocalityId(id))
+    : [];
+
+  const activeTaluka = activeAncestors.find((id) => {
+    const node = localityById.get(id);
+    return node?.level === 'taluka';
+  });
+  if (activeTaluka && (canonicalBiz === activeTaluka || bizAncestors.includes(activeTaluka))) {
+    return 2;
+  }
+
+  const activeDistrict = activeAncestors.find((id) => {
+    const node = localityById.get(id);
+    return node?.level === 'district';
+  });
+  if (
+    activeDistrict &&
+    (canonicalBiz === activeDistrict || bizAncestors.includes(activeDistrict))
+  ) {
+    return 3;
+  }
+
+  return 4;
+}
+
+/**
  * Multi-factor organic ranking considering:
+ *  - locality proximity (exact -> child -> taluka -> district -> Goa)
  *  - genuine recommendations (logarithmic scale to avoid raw-count dominance)
- *  - locality relevance
  *  - recency
  *  - profile completeness/quality
  *  - verification trust
@@ -286,25 +350,9 @@ export function computeBusinessDiscoveryScore(
   const faveCount = Math.max(0, business.recommendationCount || 0);
   const recommendationFactor = Math.log10(faveCount + 1) * 4.5;
 
-  let localityFactor = 0;
-  if (business.localityId === activeLocalityId) {
-    localityFactor = 4;
-  } else if (
-    activeLocalityId !== 'loc_in_ga' &&
-    (business.localityAncestors ?? []).includes(activeLocalityId)
-  ) {
-    localityFactor = 2.5;
-  } else {
-    const activeNode = localityById.get(activeLocalityId);
-    if (
-      activeNode &&
-      activeNode.ancestors.some((anc) =>
-        (business.localityAncestors ?? []).includes(anc)
-      )
-    ) {
-      localityFactor = 1.25;
-    }
-  }
+  const tier = getBusinessLocalityProximityTier(business, activeLocalityId);
+  const localityFactor =
+    tier === 0 ? 40 : tier === 1 ? 30 : tier === 2 ? 20 : tier === 3 ? 10 : 0;
 
   const ageDays = Math.max(0, (nowMs - (business.createdAt || nowMs)) / 86_400_000);
   const recencyFactor = Math.exp(-ageDays / 35) * 2.5;
@@ -1356,6 +1404,11 @@ const BUSINESS_BRAND_PALETTES: Record<
     materialIcon: 'museum',
     categoryLabel: 'Museums & Culture',
   },
+  public_services: {
+    ...BUSINESS_GREEN_SURFACE,
+    materialIcon: 'local_police',
+    categoryLabel: 'Public Services',
+  },
 };
 
 export function getBusinessCategoryLabel(category: BusinessCategory | string): string {
@@ -1396,6 +1449,7 @@ const BUSINESS_PLACEHOLDER_ASSET_BY_CATEGORY: Readonly<Record<string, string>> =
   parks_zoos: 'placeholders/fave-parks-zoos.jpg',
   heritage_landmarks: 'placeholders/fave-heritage.jpg',
   museums_culture: 'placeholders/fave-museums.jpg',
+  public_services: 'placeholders/fave-public-services.jpg',
 };
 
 export function resolveBusinessPlaceholderAssetPath(

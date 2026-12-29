@@ -1,9 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { formatIndianDateTime } from '../../shared';
 import { WebAppSettingsService } from '../services/web-app-settings.service';
 import { WebAuthService } from '../services/web-auth.service';
+import { WebBadgesService } from '../services/web-badges.service';
 import { WebDataService, type WebNewsItem } from '../services/web-data.service';
 
 @Component({
@@ -21,7 +23,12 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
       } @else {
         @for (n of items(); track n['id']) {
           <div class="card">
-            <strong>{{ n['title'] || 'Notification' }}</strong>
+            <div class="notif-head">
+              <strong>{{ n['title'] || 'Notification' }}</strong>
+              @if (formatNotifTime(n['createdAt']); as dt) {
+                <span class="notif-time">{{ dt }}</span>
+              }
+            </div>
             <p class="muted">{{ n['body'] || '' }}</p>
           </div>
         } @empty {
@@ -35,6 +42,8 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
       .stack { display: flex; flex-direction: column; gap: 12px; }
       .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 16px; }
       .title { margin: 0; font-size: 22px; }
+      .notif-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .notif-time { font-size: 12px; color: var(--gc-text-secondary); white-space: nowrap; }
       .muted { margin: 4px 0 8px; font-size: 13px; color: var(--gc-text-secondary); }
       .btn-primary { display: inline-flex; background: var(--gc-primary); color: #fff; border-radius: 999px; padding: 8px 16px; text-decoration: none; font-size: 13px; font-weight: 600; }
     `,
@@ -43,14 +52,48 @@ import { WebDataService, type WebNewsItem } from '../services/web-data.service';
 export class WebNotificationsComponent implements OnInit {
   readonly auth = inject(WebAuthService);
   private readonly data = inject(WebDataService);
+  private readonly badges = inject(WebBadgesService);
   readonly items = signal<Record<string, unknown>[]>([]);
+  private loadedUid: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const uid = this.auth.user()?.uid;
+      if (uid && !this.auth.isGuest() && this.loadedUid !== uid) {
+        this.loadedUid = uid;
+        void this.load(uid);
+      }
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     this.data.updatePageMeta('Notifications', 'Your Goa Connect activity and locality alerts.');
     const uid = this.auth.user()?.uid;
-    if (uid && !this.auth.isGuest()) {
-      this.items.set(await this.data.fetchNotifications(uid));
+    if (uid && !this.auth.isGuest() && this.loadedUid !== uid) {
+      this.loadedUid = uid;
+      await this.load(uid);
     }
+  }
+
+  private async load(uid: string): Promise<void> {
+    const list = await this.data.fetchNotifications(uid);
+    this.items.set(list);
+    this.badges.markNotificationsSeen(uid, Date.now());
+  }
+
+  formatNotifTime(value: unknown): string {
+    if (typeof value === 'number' && value > 0) {
+      return formatIndianDateTime(value);
+    }
+    if (
+      value &&
+      typeof value === 'object' &&
+      'toMillis' in value &&
+      typeof (value as { toMillis: () => number }).toMillis === 'function'
+    ) {
+      return formatIndianDateTime((value as { toMillis: () => number }).toMillis());
+    }
+    return '';
   }
 }
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Compass, MapPin, ShieldCheck } from 'lucide-react-native';
@@ -133,25 +133,31 @@ export function WelcomeScreen(): React.JSX.Element {
             disabled={busyMode !== null}
             onPress={() => navigation.navigate('Login')}
           />
-          <AppButton
-            title="Create new Email account"
-            variant="outline"
-            size="md"
-            fullWidth
-            disabled={busyMode !== null}
-            onPress={() => navigation.navigate('Register')}
-          />
 
           {guestConfig.guestAccessEnabled ? (
-            <AppButton
-              title="Continue as Guest"
-              variant="ghost"
-              size="lg"
-              fullWidth
-              loading={busyMode === 'guest'}
-              disabled={busyMode !== null && busyMode !== 'guest'}
+            <Pressable
               onPress={() => void handleContinueAsGuest()}
-            />
+              disabled={busyMode !== null}
+              accessibilityRole="button"
+              accessibilityLabel="Browse as Guest"
+              style={({ pressed }) => [
+                styles.guestLink,
+                { opacity: busyMode !== null && busyMode !== 'guest' ? 0.5 : pressed ? 0.65 : 1 },
+              ]}
+            >
+              {busyMode === 'guest' ? (
+                <ActivityIndicator size="small" color={colors.textSecondary} />
+              ) : (
+                <Text
+                  style={[
+                    typography.label,
+                    { color: colors.textSecondary, textAlign: 'center', textDecorationLine: 'underline' },
+                  ]}
+                >
+                  Browse as Guest
+                </Text>
+              )}
+            </Pressable>
           ) : null}
         </View>
       </ScrollView>
@@ -188,4 +194,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   footer: {},
+  guestLink: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
 });

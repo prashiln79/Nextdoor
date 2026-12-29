@@ -437,8 +437,7 @@ export function MarketplaceScreen({
                 <Pressable
                   key={inq.id}
                   onPress={() =>
-                    navigation.navigate('MarketplaceListingDetail', {
-                      listingId: inq.listingId,
+                    navigation.navigate('MessagesCenter', {
                       inquiryId: inq.id,
                     })
                   }

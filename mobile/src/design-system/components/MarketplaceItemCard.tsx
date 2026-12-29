@@ -1,16 +1,87 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Heart } from 'lucide-react-native';
+import {
+  Armchair,
+  Car,
+  Dumbbell,
+  Gift,
+  Heart,
+  Home,
+  Laptop,
+  ShoppingBag,
+  Sprout,
+  WashingMachine,
+  type LucideIcon,
+} from 'lucide-react-native';
 import {
   formatINR,
   formatRelativeTime,
   getMarketplaceDiscountPercent,
   isMarketplaceListingExpired,
+  type MarketplaceCategory,
   type MarketplaceListing,
 } from '../../shared';
 import { useTheme } from '../ThemeContext';
 import { CachedImage } from './CachedImage';
 import { StatusPill } from './CategoryChip';
+
+const CATEGORY_PLACEHOLDER_META: Record<
+  MarketplaceCategory,
+  { bg: string; fg: string; label: string; Icon: LucideIcon }
+> = {
+  furniture: { bg: '#FEF3C7', fg: '#B45309', label: 'Furniture', Icon: Armchair },
+  electronics: { bg: '#DBEAFE', fg: '#1D4ED8', label: 'Electronics', Icon: Laptop },
+  vehicles: { bg: '#E0E7FF', fg: '#4338CA', label: 'Vehicles', Icon: Car },
+  home_appliances: { bg: '#E0F2FE', fg: '#0369A1', label: 'Appliances', Icon: WashingMachine },
+  household: { bg: '#FFE4E6', fg: '#BE123C', label: 'Household', Icon: Home },
+  gardening: { bg: '#DCFCE7', fg: '#15803D', label: 'Gardening', Icon: Sprout },
+  sports_equipment: { bg: '#FFEDD5', fg: '#C2410C', label: 'Sports', Icon: Dumbbell },
+  free_items: { bg: '#D1FAE5', fg: '#047857', label: 'Free Item', Icon: Gift },
+};
+
+export function MarketplaceListingPlaceholder({
+  category,
+  isFree,
+  size = 'card',
+}: {
+  category: MarketplaceCategory | string;
+  isFree?: boolean;
+  size?: 'card' | 'hero';
+}): React.JSX.Element {
+  const meta =
+    (isFree ? CATEGORY_PLACEHOLDER_META.free_items : undefined) ??
+    CATEGORY_PLACEHOLDER_META[category as MarketplaceCategory] ?? {
+      bg: '#F1F5F9',
+      fg: '#475569',
+      label: String(category || 'Listing').replace(/_/g, ' '),
+      Icon: ShoppingBag,
+    };
+  const Icon = meta.Icon;
+  const iconSize = size === 'hero' ? 42 : 30;
+  const bubbleSize = size === 'hero' ? 78 : 54;
+
+  return (
+    <View style={[styles.placeholderWrap, { backgroundColor: meta.bg }]}>
+      <View
+        style={[
+          styles.placeholderBubble,
+          { width: bubbleSize, height: bubbleSize, borderRadius: bubbleSize / 2 },
+        ]}
+      >
+        <Icon size={iconSize} color={meta.fg} />
+      </View>
+      <Text
+        style={[
+          styles.placeholderLabel,
+          { color: meta.fg, fontSize: size === 'hero' ? 14 : 11 },
+        ]}
+        numberOfLines={1}
+      >
+        {meta.label}
+      </Text>
+    </View>
+  );
+}
 
 export interface MarketplaceItemCardProps {
   item: MarketplaceListing;
@@ -52,7 +123,9 @@ export function MarketplaceItemCard({
       <View style={[styles.imageWrap, { backgroundColor: colors.surfaceMuted }]}>
         {coverUrl ? (
           <CachedImage uri={coverUrl} recyclingKey={item.id} style={styles.image} />
-        ) : null}
+        ) : (
+          <MarketplaceListingPlaceholder category={item.category} isFree={item.isFree} size="card" />
+        )}
         {item.isFree ? (
           <View style={styles.freeBadge}>
             <StatusPill label="Free" tone="success" />
@@ -151,5 +224,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     flexShrink: 1,
+  },
+  placeholderWrap: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  placeholderBubble: {
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  placeholderLabel: {
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
 });

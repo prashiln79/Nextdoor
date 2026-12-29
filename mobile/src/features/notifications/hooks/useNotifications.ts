@@ -59,16 +59,22 @@ export function useNotificationActions() {
       await markNotificationRead(firebaseUser.uid, notificationId);
     },
     onMutate: async (notificationId) => {
+      const key = ['notifications', firebaseUser?.uid] as const;
+      const previous = queryClient.getQueryData<NotificationItem[]>(key);
       const now = Date.now();
-      queryClient.setQueryData<NotificationItem[]>(
-        ['notifications', firebaseUser?.uid],
-        (prev) =>
-          prev
-            ? prev.map((item) =>
-                item.id === notificationId ? { ...item, readAt: item.readAt ?? now } : item
-              )
-            : prev
+      queryClient.setQueryData<NotificationItem[]>(key, (prev) =>
+        prev
+          ? prev.map((item) =>
+              item.id === notificationId ? { ...item, readAt: item.readAt ?? now } : item
+            )
+          : prev
       );
+      return { previous, key };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous !== undefined) {
+        queryClient.setQueryData(ctx.key, ctx.previous);
+      }
     },
   });
 
@@ -77,12 +83,19 @@ export function useNotificationActions() {
       if (!firebaseUser) return;
       await markAllNotificationsRead(firebaseUser.uid, items);
     },
-    onSuccess: () => {
+    onMutate: async () => {
+      const key = ['notifications', firebaseUser?.uid] as const;
+      const previous = queryClient.getQueryData<NotificationItem[]>(key);
       const now = Date.now();
-      queryClient.setQueryData<NotificationItem[]>(
-        ['notifications', firebaseUser?.uid],
-        (prev) => (prev ? prev.map((item) => ({ ...item, readAt: item.readAt ?? now })) : prev)
+      queryClient.setQueryData<NotificationItem[]>(key, (prev) =>
+        prev ? prev.map((item) => ({ ...item, readAt: item.readAt ?? now })) : prev
       );
+      return { previous, key };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous !== undefined) {
+        queryClient.setQueryData(ctx.key, ctx.previous);
+      }
     },
   });
 

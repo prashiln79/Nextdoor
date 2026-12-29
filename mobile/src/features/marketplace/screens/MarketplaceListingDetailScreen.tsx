@@ -24,6 +24,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingSkeleton,
+  MarketplaceListingPlaceholder,
   StatusPill,
   useTheme,
 } from '../../../design-system';
@@ -169,11 +170,11 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
     setSending(true);
     setStatusMessage('');
     try {
-      await sendMarketplaceInquiryMobile(listing, profile, inquiryText);
+      const result = await sendMarketplaceInquiryMobile(listing, profile, inquiryText);
       setInquiryText('');
-      setStatusMessage('Message sent to seller.');
-      await messagesQuery.refetch();
+      setInquiryOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
+      navigation.navigate('MessagesCenter', { inquiryId: result.id });
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
@@ -256,7 +257,11 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
         {activePhoto ? (
           <CachedImage uri={activePhoto} recyclingKey={listing.id} style={styles.heroImg} />
         ) : (
-          <Text style={[typography.body, { color: colors.textSecondary }]}>No photos attached</Text>
+          <MarketplaceListingPlaceholder
+            category={listing.category}
+            isFree={listing.isFree}
+            size="hero"
+          />
         )}
       </View>
 
@@ -329,8 +334,12 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
             title="Contact Seller"
             leftIcon={<MessageCircle size={15} color={colors.onPrimary} />}
             onPress={() => {
-              if (!guardAction('marketplace', 'MarketplaceListingDetail')) return;
-              setInquiryOpen((prev) => !prev);
+              if (!guardAction('marketplace', 'MarketplaceListingDetail') || !profile?.id) return;
+              const existingId = `inq_${listing.id}_${profile.id}`.slice(0, 128);
+              navigation.navigate('MessagesCenter', {
+                listingId: listing.id,
+                inquiryId: existingId,
+              });
             }}
           />
         ) : (

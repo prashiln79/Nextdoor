@@ -192,6 +192,13 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'messages',
+        loadComponent: () =>
+          import('./web/pages/web-messages.component').then(
+            (m) => m.WebMessagesComponent
+          ),
+      },
+      {
         path: 'local-faves',
         loadComponent: () =>
           import('./web/pages/web-local-faves.component').then(

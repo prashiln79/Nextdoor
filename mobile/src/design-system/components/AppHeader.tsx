@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Bell, ChevronDown, Search } from 'lucide-react-native';
+import { Bell, ChevronDown, MessageSquare, Search } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
@@ -11,8 +11,10 @@ export interface AppHeaderProps {
   onPressLocality: () => void;
   onPressSearch: () => void;
   onPressNotifications: () => void;
+  onPressMessages?: () => void;
   onPressAvatar: () => void;
   unreadNotificationsCount?: number;
+  unreadMessagesCount?: number;
   userName?: string;
   userAvatarUrl?: string | null;
 }
@@ -22,8 +24,10 @@ export function AppHeader({
   onPressLocality,
   onPressSearch,
   onPressNotifications,
+  onPressMessages,
   onPressAvatar,
   unreadNotificationsCount = 0,
+  unreadMessagesCount = 0,
   userName = 'Neighbour',
   userAvatarUrl = null,
 }: AppHeaderProps): React.JSX.Element {
@@ -81,6 +85,25 @@ export function AppHeader({
         >
           <Search size={21} color={colors.textPrimary} strokeWidth={1.75} />
         </Pressable>
+
+        {onPressMessages ? (
+          <Pressable
+            onPress={onPressMessages}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel="Messages Center"
+            style={styles.iconBtn}
+          >
+            <MessageSquare size={20} color={colors.textPrimary} strokeWidth={1.75} />
+            {unreadMessagesCount > 0 ? (
+              <View style={[styles.badgeDot, { backgroundColor: colors.primary }]}>
+                <Text style={styles.badgeText}>
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
 
         <Pressable
           onPress={onPressNotifications}

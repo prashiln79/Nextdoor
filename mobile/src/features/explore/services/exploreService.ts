@@ -1,11 +1,22 @@
-import { getDocs, limit, orderBy, query, where } from '../../../config/firestoreClient';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  where,
+} from '../../../config/firestoreClient';
 import { getFirebaseDb } from '../../../config/firebase';
-import { appCollection } from '../../../config/firestorePaths';
+import { appCollection, appDoc } from '../../../config/firestorePaths';
 import {
   sortEventsByClosestUpcoming,
   type BusinessProfile,
   type EventItem,
   type Group,
+  type LocalitySnapshot,
   type MarketplaceListing,
   type UserPublic,
 } from '../../../shared';
@@ -67,6 +78,84 @@ export async function fetchGroupsForLocality(
   return (local.length > 0 ? local : all).sort(
     (a, b) => (b.memberCount ?? 0) - (a.memberCount ?? 0)
   );
+}
+
+export async function isGroupMemberMobile(
+  groupId: string,
+  userId: string
+): Promise<boolean> {
+  if (!userId) return false;
+  const db = getFirebaseDb();
+  const snap = await getDoc(appDoc(db, 'groups', groupId, 'members', userId)).catch(() => null);
+  return Boolean(snap?.exists());
+}
+
+export async function joinGroupMobile(groupId: string, userId: string): Promise<void> {
+  const db = getFirebaseDb();
+  await setDoc(appDoc(db, 'groups', groupId, 'members', userId), {
+    userId,
+    role: 'member',
+    status: 'active',
+    joinedAt: Date.now(),
+  });
+}
+
+export async function leaveGroupMobile(groupId: string, userId: string): Promise<void> {
+  const db = getFirebaseDb();
+  await deleteDoc(appDoc(db, 'groups', groupId, 'members', userId));
+}
+
+export async function createGroupMobile(input: {
+  name: string;
+  description: string;
+  category: string;
+  visibility: 'public' | 'private';
+  locality: LocalitySnapshot;
+  ancestors: readonly string[];
+  createdBy: string;
+}): Promise<Group> {
+  const db = getFirebaseDb();
+  const groupRef = doc(appCollection(db, 'groups'));
+  const now = Date.now();
+  const cleanAncestors = Array.from(
+    new Set([...input.ancestors.filter(Boolean), input.locality.id])
+  ).slice(0, 6);
+
+  const localitySnapshot: LocalitySnapshot = {
+    id: input.locality.id,
+    name: input.locality.name,
+    level: input.locality.level,
+    ...(input.locality.talukaName ? { talukaName: input.locality.talukaName } : {}),
+    ...(input.locality.districtName ? { districtName: input.locality.districtName } : {}),
+    ...(input.locality.stateName ? { stateName: input.locality.stateName } : {}),
+  };
+
+  const payload: Group = {
+    id: groupRef.id,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    coverUrl: null,
+    localityId: localitySnapshot.id,
+    localityAncestors: cleanAncestors,
+    localitySnapshot,
+    visibility: input.visibility,
+    category: input.category.trim() || 'community',
+    memberCount: 1,
+    status: 'active',
+    createdBy: input.createdBy,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await setDoc(groupRef, payload);
+  await setDoc(appDoc(db, 'groups', groupRef.id, 'members', input.createdBy), {
+    userId: input.createdBy,
+    role: 'group_admin',
+    status: 'active',
+    joinedAt: now,
+  });
+
+  return payload;
 }
 
 export async function fetchEventsForLocality(

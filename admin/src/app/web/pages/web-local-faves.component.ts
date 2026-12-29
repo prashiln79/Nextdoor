@@ -25,6 +25,7 @@ import {
   getLocalBusinessDirectionsUrl,
   isBusinessClaimed,
   isBusinessVerified,
+  matchesLocalityScope,
   resolveBusinessCoverImage,
   resolveBusinessLogoUrl,
   type BusinessBrandTheme,
@@ -134,7 +135,27 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
         </div>
       }
 
-      <!-- Search + Category Chips -->
+      <!-- Locality Scope Chips -->
+      <div class="flex flex-wrap gap-2 items-center">
+        <button
+          type="button"
+          class="cat-chip"
+          [class.active]="scopeMode() === 'local'"
+          (click)="setScopeMode('local')"
+        >
+          {{ data.activeLocality().name }} ({{ localBusinessesCount() }})
+        </button>
+        <button
+          type="button"
+          class="cat-chip"
+          [class.active]="scopeMode() === 'all_goa'"
+          (click)="setScopeMode('all_goa')"
+        >
+          All Goa ({{ businesses().length }})
+        </button>
+      </div>
+
+      <!-- Search + Category Chips (only non-empty categories) -->
       <div class="flex flex-wrap gap-2 items-center">
         <input
           class="search-input"
@@ -145,9 +166,9 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
         <button type="button" class="cat-chip" [class.active]="categoryFilter() === 'all'" (click)="categoryFilter.set('all')">
           Discovery sections
         </button>
-        @for (cat of categories; track cat) {
-          <button type="button" class="cat-chip" [class.active]="categoryFilter() === cat" (click)="categoryFilter.set(cat)">
-            {{ formatLabel(cat) }}
+        @for (cat of availableCategories(); track cat.category) {
+          <button type="button" class="cat-chip" [class.active]="categoryFilter() === cat.category" (click)="categoryFilter.set(cat.category)">
+            {{ formatLabel(cat.category) }} ({{ cat.count }})
           </button>
         }
       </div>
@@ -322,9 +343,21 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
               </div>
             </section>
           } @empty {
-            <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)]">
-              <h3 class="m-0 text-base font-bold">No active businesses yet</h3>
-              <p class="text-sm text-[var(--gc-text-secondary)] mt-1">Be the first to submit a Goa business above.</p>
+            <div class="p-8 text-center rounded-2xl border border-[var(--gc-border)] bg-white">
+              @if (scopeMode() === 'local' && businesses().length > 0) {
+                <h3 class="m-0 text-base font-bold">
+                  No businesses listed in {{ data.activeLocality().name }} yet
+                </h3>
+                <p class="text-sm text-[var(--gc-text-secondary)] mt-1 mb-3">
+                  Browse listings across all of Goa or submit a local business above.
+                </p>
+                <button type="button" class="gc-pill-primary" (click)="setScopeMode('all_goa')">
+                  Browse All Goa ({{ businesses().length }})
+                </button>
+              } @else {
+                <h3 class="m-0 text-base font-bold">No active businesses yet</h3>
+                <p class="text-sm text-[var(--gc-text-secondary)] mt-1">Be the first to submit a Goa business above.</p>
+              }
             </div>
           }
         </div>
@@ -378,6 +411,27 @@ export class WebLocalFavesComponent implements OnInit {
   readonly submitMsg = signal('');
   readonly searchText = signal('');
   readonly categoryFilter = signal<string>('all');
+  readonly scopeMode = signal<'local' | 'all_goa'>('local');
+
+  readonly localBusinessesCount = computed(
+    () =>
+      this.businesses().filter((b) =>
+        matchesLocalityScope(b, this.data.activeLocalityId())
+      ).length
+  );
+
+  readonly availableCategories = computed(() => {
+    const scope = this.scopeMode();
+    const activeLoc = this.data.activeLocalityId();
+    const counts = new Map<string, number>();
+    for (const b of this.businesses()) {
+      if (scope === 'local' && !matchesLocalityScope(b, activeLoc)) continue;
+      counts.set(b.category, (counts.get(b.category) ?? 0) + 1);
+    }
+    return this.categories
+      .filter((cat) => (counts.get(cat) ?? 0) > 0)
+      .map((category) => ({ category, count: counts.get(category) ?? 0 }));
+  });
   readonly businesses = signal<WebBusinessProfile[]>([]);
 
   readonly savedBusinessIds = this.store.selectSignal(selectSavedBusinessIds);
@@ -406,7 +460,10 @@ export class WebLocalFavesComponent implements OnInit {
   readonly discoverySections = computed(() =>
     buildBusinessDiscoverySections(
       this.businesses(),
-      this.data.activeLocalityId()
+      this.data.activeLocalityId(),
+      Date.now(),
+      10,
+      { localityOnly: this.scopeMode() === 'local' }
     )
   );
 
@@ -414,8 +471,10 @@ export class WebLocalFavesComponent implements OnInit {
     const q = this.searchText().trim().toLowerCase();
     const cat = this.categoryFilter();
     const activeLoc = this.data.activeLocalityId();
+    const scope = this.scopeMode();
     return this.businesses()
       .filter((b) => {
+        if (scope === 'local' && !matchesLocalityScope(b, activeLoc)) return false;
         if (cat !== 'all' && b.category !== cat) return false;
         if (!q) return true;
         const servicesHay = (b.services ?? []).join(' ');
@@ -429,6 +488,11 @@ export class WebLocalFavesComponent implements OnInit {
       );
   });
 
+  setScopeMode(mode: 'local' | 'all_goa'): void {
+    this.scopeMode.set(mode);
+    this.categoryFilter.set('all');
+  }
+
   async ngOnInit(): Promise<void> {
     this.data.updatePageMeta(
       'Local Faves & Businesses',
@@ -439,7 +503,7 @@ export class WebLocalFavesComponent implements OnInit {
       this.loading.set(false);
       return;
     }
-    this.businesses.set(await this.community.fetchBusinesses(120).catch(() => []));
+    this.businesses.set(await this.community.fetchBusinesses(500).catch(() => []));
     this.loading.set(false);
   }
 

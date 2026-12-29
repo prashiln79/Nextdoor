@@ -34,6 +34,7 @@ import { EventsScreen } from '../features/explore/screens/EventsScreen';
 import { GroupsScreen } from '../features/explore/screens/GroupsScreen';
 import { PublicAgenciesScreen } from '../features/explore/screens/PublicAgenciesScreen';
 import { MarketplaceListingDetailScreen } from '../features/marketplace/screens/MarketplaceListingDetailScreen';
+import { MessagesCenterScreen } from '../features/marketplace/screens/MessagesCenterScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { AccountUpgradeScreen } from '../features/profile/screens/AccountUpgradeScreen';
 import { EditProfileScreen } from '../features/profile/screens/EditProfileScreen';
@@ -227,6 +228,11 @@ export function RootNavigator(): React.JSX.Element {
             name="Notifications"
             component={NotificationsScreen}
             options={{ title: 'Notifications' }}
+          />
+          <RootStack.Screen
+            name="MessagesCenter"
+            component={MessagesCenterScreen}
+            options={{ title: 'Messages Center' }}
           />
           <RootStack.Screen
             name="CreatePost"

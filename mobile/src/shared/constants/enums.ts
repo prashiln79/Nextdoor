@@ -484,6 +484,7 @@ export const BUSINESS_CATEGORIES = [
   'parks_zoos',
   'heritage_landmarks',
   'museums_culture',
+  'public_services',
 ] as const;
 export type BusinessCategory = (typeof BUSINESS_CATEGORIES)[number];
 

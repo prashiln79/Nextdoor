@@ -287,7 +287,6 @@ export function useLocalNewsCarouselQuery() {
     queryFn: () => fetchLocalNewsCarousel(activeLocality.id, 12),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
-    refetchOnMount: 'always',
     retry: 2,
     placeholderData: (prev) => prev,
   });
@@ -299,7 +298,6 @@ export function useHomeCmsFeedQuery() {
     queryFn: () => fetchHomeCmsFeedNews(80),
     staleTime: CACHE_POLICIES.news.staleTime,
     gcTime: CACHE_POLICIES.news.gcTime,
-    refetchOnMount: 'always',
     retry: 2,
     placeholderData: (prev) => prev,
   });
