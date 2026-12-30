@@ -3,14 +3,17 @@ import {
   GOA_LOCALITIES_SEED,
   MARKETPLACE_CATEGORIES,
   NEWS_CATEGORIES,
+  buildYouTubeThumbnailUrl,
   detectGoaLocalities,
   detectNewsCategory,
+  extractYouTubeVideoId,
   resolveCanonicalLocalityId,
   type BusinessCategory,
   type BusinessProfile,
   type CmsContentType,
   type MarketplaceListing,
   type NewsCategory,
+  type NewsLabel,
   type SupportedLanguage,
 } from '../../shared';
 import {
@@ -30,7 +33,8 @@ export type DataCollectorId =
   | 'events'
   | 'public_info'
   | 'cms_content'
-  | 'marketplace';
+  | 'marketplace'
+  | 'news';
 
 export type DataCollectorMode = 'auto' | DataCollectorId;
 
@@ -88,6 +92,15 @@ export const DATA_COLLECTOR_CATALOG: readonly DataCollectorMeta[] = [
     description: 'Pre-launch Goa For Sale & Free listings across localities.',
     accentTone: 'neutral',
   },
+  {
+    id: 'news',
+    label: 'News & YouTube Videos',
+    shortLabel: 'News & Video',
+    targetCollection: 'news',
+    description:
+      'Individual Goa news articles or YouTube videos with optional breaking status and locality targeting.',
+    accentTone: 'ok',
+  },
 ];
 
 const COLLECTOR_META_MAP = new Map<DataCollectorId, DataCollectorMeta>(
@@ -133,6 +146,29 @@ export interface DiscoveryCmsNormalizedPayload {
   };
 }
 
+export interface DiscoveryNewsNormalizedPayload {
+  id?: string;
+  headline: string;
+  excerpt: string;
+  category: NewsCategory;
+  label: NewsLabel;
+  sourceName: string;
+  sourceUrl: string;
+  canonicalUrl: string;
+  thumbnailUrl: string | null;
+  localityId: string;
+  localityIds: string[];
+  localityAncestors: string[];
+  localitySnapshot: {
+    id: string;
+    name: string;
+    level: string;
+  };
+  sourcePublishedAt: number;
+  isBreaking?: boolean;
+  importance?: string;
+}
+
 export interface DiscoveryPreviewRow {
   rowKey: string;
   index: number;
@@ -162,6 +198,7 @@ export interface DiscoveryPreviewRow {
   };
   cmsPayload?: DiscoveryCmsNormalizedPayload;
   marketplaceListing?: MarketplaceListing;
+  newsPayload?: DiscoveryNewsNormalizedPayload;
 }
 
 export interface DiscoveryExistingIndex {
@@ -169,6 +206,7 @@ export interface DiscoveryExistingIndex {
   eventKeys: ReadonlyMap<string, string>;
   cmsKeys: ReadonlyMap<string, string>;
   marketplaceKeys: ReadonlyMap<string, string>;
+  newsKeys?: ReadonlyMap<string, string>;
 }
 
 export interface DiscoveryParseSummary {
@@ -202,6 +240,10 @@ const BUNDLE_KEY_MAP: ReadonlyArray<{
   },
   { keys: ['cms_content', 'cmsContent', 'guides', 'stories'], collector: 'cms_content' },
   { keys: ['marketplace', 'marketplaceListings', 'listings'], collector: 'marketplace' },
+  {
+    keys: ['news', 'news_articles', 'newsArticles', 'articles', 'youtube', 'videos'],
+    collector: 'news',
+  },
 ];
 
 export function formatLocalityIdsLabel(localityIds: readonly string[]): string {
@@ -258,6 +300,17 @@ function normalizeCollectorAlias(raw: unknown): DataCollectorId | null {
   }
   if (value === 'marketplace' || value === 'listing' || value === 'for_sale' || value === 'free_item') {
     return 'marketplace';
+  }
+  if (
+    value === 'news' ||
+    value === 'news_article' ||
+    value === 'article' ||
+    value === 'youtube' ||
+    value === 'youtube_video' ||
+    value === 'video' ||
+    value === 'videos'
+  ) {
+    return 'news';
   }
   return null;
 }
@@ -334,6 +387,16 @@ export function classifyJsonRecordToCollector(entry: Record<string, unknown>): D
   const mktCatSet = new Set<string>(MARKETPLACE_CATEGORIES);
   if (mktCatSet.has(rawCategory) && typeof entry['title'] === 'string') {
     return 'marketplace';
+  }
+
+  if (
+    entry['headline'] !== undefined ||
+    (typeof entry['sourceUrl'] === 'string' &&
+      (Boolean(extractYouTubeVideoId(entry['sourceUrl'])) ||
+        entry['publisherName'] !== undefined ||
+        entry['sourceName'] !== undefined))
+  ) {
+    return 'news';
   }
 
   return 'cms_content';
@@ -447,11 +510,47 @@ function mapPublicInfoFeedCategory(
   return 'local_news';
 }
 
+export function buildDiscoveryNewsDedupeKeys(input: {
+  id?: unknown;
+  sourceUrl?: unknown;
+  canonicalUrl?: unknown;
+  headline?: unknown;
+  sourceName?: unknown;
+}): string[] {
+  const keys: string[] = [];
+  const id = String(input.id ?? '').trim();
+  if (id) keys.push(`news_id:${id}`);
+
+  const rawUrl = String(input.canonicalUrl || input.sourceUrl || '').trim();
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      for (const p of ['utm_source', 'utm_medium', 'utm_campaign', 'fbclid', 'gclid']) {
+        u.searchParams.delete(p);
+      }
+      u.hash = '';
+      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+      const path = u.pathname.replace(/\/+$/, '') || '/';
+      keys.push(`news_url:${host}${path}${u.search}`);
+    } catch {
+      keys.push(`news_url:${rawUrl.toLowerCase()}`);
+    }
+  }
+
+  const headline = normalizeSeedingText(String(input.headline ?? ''));
+  const source = normalizeSeedingText(String(input.sourceName ?? ''));
+  if (headline && source) {
+    keys.push(`news_pub_title:${source}:${headline}`);
+  }
+  return keys;
+}
+
 export function buildDiscoveryExistingIndex(params: {
   businesses?: readonly BusinessProfile[];
   events?: readonly Record<string, unknown>[];
   cmsContent?: readonly Record<string, unknown>[];
   marketplaceListings?: readonly MarketplaceListing[];
+  newsItems?: readonly Record<string, unknown>[];
 }): DiscoveryExistingIndex {
   const localFavKeys = new Map<string, string>();
   for (const biz of params.businesses ?? []) {
@@ -512,7 +611,21 @@ export function buildDiscoveryExistingIndex(params: {
     }
   }
 
-  return { localFavKeys, eventKeys, cmsKeys, marketplaceKeys };
+  const newsKeys = new Map<string, string>();
+  for (const item of params.newsItems ?? []) {
+    const label = String(item['headline'] ?? item['title'] ?? item['id'] ?? 'Existing News');
+    for (const k of buildDiscoveryNewsDedupeKeys({
+      id: item['id'],
+      sourceUrl: item['sourceUrl'],
+      canonicalUrl: item['canonicalUrl'],
+      headline: item['headline'] ?? item['title'],
+      sourceName: item['sourceName'],
+    })) {
+      if (!newsKeys.has(k)) newsKeys.set(k, label);
+    }
+  }
+
+  return { localFavKeys, eventKeys, cmsKeys, marketplaceKeys, newsKeys };
 }
 
 function emptySummary(): DiscoveryParseSummary {
@@ -527,6 +640,7 @@ function emptySummary(): DiscoveryParseSummary {
       public_info: { total: 0, ready: 0, duplicate: 0, error: 0 },
       cms_content: { total: 0, ready: 0, duplicate: 0, error: 0 },
       marketplace: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      news: { total: 0, ready: 0, duplicate: 0, error: 0 },
     },
   };
 }
@@ -629,6 +743,7 @@ export function parseDataDiscoveryJson(params: {
     public_info: new Map(),
     cms_content: new Map(),
     marketplace: new Map(),
+    news: new Map(),
   };
 
   const rows: DiscoveryPreviewRow[] = queuedEntries.map((item, idx) =>
@@ -870,6 +985,145 @@ function normalizeDiscoveryEntry(params: {
       };
     }
 
+    if (collector === 'news') {
+      const headline = String(obj['headline'] ?? obj['title'] ?? '').trim();
+      const sourceUrl = String(obj['sourceUrl'] ?? obj['url'] ?? '').trim();
+      const excerpt = String(obj['excerpt'] ?? obj['summary'] ?? obj['description'] ?? headline).trim();
+      const sourceName = String(obj['sourceName'] ?? obj['publisherName'] ?? 'Goa Connect News').trim();
+
+      if (!headline || headline.length < 4) {
+        return {
+          rowKey: `${collector}_${index}`,
+          index,
+          collector,
+          collectorLabel: meta.shortLabel,
+          subTypeLabel: 'News / Video',
+          title: headline || `Row #${index + 1}`,
+          localityIds: [params.defaultLocalityId],
+          localityDisplay: formatLocalityIdsLabel([params.defaultLocalityId]),
+          categoryLabel: 'news',
+          status: 'error',
+          valid: false,
+          error: 'headline (or title) is required (min 4 chars).',
+          explicitId,
+          dedupeKeys: [],
+          rawEntry: obj,
+        };
+      }
+      if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) {
+        return {
+          rowKey: `${collector}_${index}`,
+          index,
+          collector,
+          collectorLabel: meta.shortLabel,
+          subTypeLabel: 'News / Video',
+          title: headline,
+          localityIds: [params.defaultLocalityId],
+          localityDisplay: formatLocalityIdsLabel([params.defaultLocalityId]),
+          categoryLabel: 'news',
+          status: 'error',
+          valid: false,
+          error: 'A valid http(s) sourceUrl (or url) is required.',
+          explicitId,
+          dedupeKeys: [],
+          rawEntry: obj,
+        };
+      }
+
+      const localityIds = resolveItemLocalities(
+        obj,
+        params.defaultLocalityId,
+        `${headline} ${excerpt}`
+      );
+      const primaryLocalityId = localityIds[0] || params.defaultLocalityId || 'loc_in_ga';
+      const locMeta = GOA_LOCALITIES_SEED.find((l) => l.id === primaryLocalityId);
+      const localityAncestors = locMeta?.ancestors?.length
+        ? [...locMeta.ancestors]
+        : ['loc_in', 'loc_in_ga', primaryLocalityId];
+      const ytId = extractYouTubeVideoId(sourceUrl);
+      const rawThumb = String(obj['thumbnailUrl'] ?? obj['imageUrl'] ?? '').trim();
+      const thumbnailUrl =
+        rawThumb && /^https?:\/\//i.test(rawThumb)
+          ? rawThumb
+          : ytId
+            ? buildYouTubeThumbnailUrl(ytId)
+            : null;
+      const rawCategory = String(obj['category'] ?? '').trim().toLowerCase();
+      const validNewsCategories = new Set<string>(NEWS_CATEGORIES);
+      const detected = detectNewsCategory({
+        title: headline,
+        description: excerpt,
+        url: sourceUrl,
+      });
+      const category: NewsCategory = validNewsCategories.has(rawCategory)
+        ? (rawCategory as NewsCategory)
+        : (detected?.categoryId as NewsCategory) || 'goa_news';
+
+      const publishedRaw = obj['sourcePublishedAt'] ?? obj['publishedAt'];
+      const parsedDate =
+        typeof publishedRaw === 'number' && Number.isFinite(publishedRaw)
+          ? publishedRaw
+          : typeof publishedRaw === 'string' && !Number.isNaN(Date.parse(publishedRaw))
+            ? Date.parse(publishedRaw)
+            : Date.now();
+
+      const dedupeKeys = buildDiscoveryNewsDedupeKeys({
+        id: explicitId,
+        sourceUrl,
+        headline,
+        sourceName,
+      });
+      const existingMap = existingIndex.newsKeys ?? new Map<string, string>();
+      const dup = findDuplicateMatch(dedupeKeys, existingMap, batchKeysByCollector.news);
+      if (!dup) {
+        const label = `row #${index + 1} (${headline})`;
+        for (const k of dedupeKeys) batchKeysByCollector.news.set(k, label);
+      }
+
+      const newsPayload: DiscoveryNewsNormalizedPayload = {
+        ...(explicitId ? { id: explicitId } : {}),
+        headline,
+        excerpt: excerpt.slice(0, 420),
+        category,
+        label: obj['label'] === 'official_update' ? 'official_update' : 'verified_news',
+        sourceName,
+        sourceUrl,
+        canonicalUrl: sourceUrl,
+        thumbnailUrl,
+        localityId: primaryLocalityId,
+        localityIds,
+        localityAncestors,
+        localitySnapshot: {
+          id: primaryLocalityId,
+          name: locMeta?.name ?? formatLocalityIdsLabel([primaryLocalityId]),
+          level: locMeta?.level ?? 'state',
+        },
+        sourcePublishedAt: parsedDate,
+        ...(obj['isBreaking'] === true ? { isBreaking: true } : {}),
+        ...(typeof obj['importance'] === 'string' ? { importance: obj['importance'] } : {}),
+      };
+
+      return {
+        rowKey: `${collector}_${index}`,
+        index,
+        collector,
+        collectorLabel: meta.shortLabel,
+        subTypeLabel: ytId ? 'YouTube Video' : 'News Article',
+        title: headline,
+        localityIds,
+        localityDisplay: formatLocalityIdsLabel(localityIds),
+        categoryLabel: category,
+        status: dup ? 'duplicate' : 'ready',
+        valid: true,
+        duplicateOf: dup?.matchedLabel,
+        duplicateSource: dup?.source,
+        explicitId,
+        dedupeKeys,
+        rawEntry: obj,
+        newsPayload,
+      };
+    }
+
     // public_info OR cms_content -> unified cmsContent record
     const rawTitle = String(obj['title'] ?? obj['name'] ?? '').trim();
     if (rawTitle.length < 3) {
@@ -1098,11 +1352,34 @@ export function buildDiscoverySampleJson(mode: DataCollectorMode): string {
     },
   ];
 
+  const newsSample: Array<Record<string, unknown>> = [
+    {
+      collector: 'news',
+      headline: 'New Panaji–Ponda Electric Shuttle Service Launched',
+      excerpt: 'KTCL introduces 12 daily low-floor electric shuttle trips linking Panaji KTC stand with Ponda bus stand.',
+      sourceUrl: 'https://example.com/goa/ktcl-electric-shuttle-panaji-ponda',
+      sourceName: 'Goa Connect News',
+      category: 'roads',
+      localityId: 'loc_in_ga_sg_ponda',
+      isBreaking: false,
+    },
+    {
+      collector: 'news',
+      headline: 'Goa Coastal Sunset Walk & Monsoon Safety Briefing',
+      excerpt: 'Video report on beach safety advisories across North Goa.',
+      sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      sourceName: 'Prudent Media',
+      category: 'local_news',
+      localityId: 'loc_in_ga_ng_panaji',
+    },
+  ];
+
   if (mode === 'local_faves') return JSON.stringify(localFavesSample, null, 2);
   if (mode === 'events') return JSON.stringify(eventsSample, null, 2);
   if (mode === 'public_info') return JSON.stringify(publicInfoSample, null, 2);
   if (mode === 'cms_content') return JSON.stringify(cmsContentSample, null, 2);
   if (mode === 'marketplace') return JSON.stringify(marketplaceSample, null, 2);
+  if (mode === 'news') return JSON.stringify(newsSample, null, 2);
 
   return JSON.stringify(
     {
@@ -1111,6 +1388,7 @@ export function buildDiscoverySampleJson(mode: DataCollectorMode): string {
       public_info: publicInfoSample,
       cms_content: cmsContentSample,
       marketplace: marketplaceSample,
+      news: newsSample,
     },
     null,
     2

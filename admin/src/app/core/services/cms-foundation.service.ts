@@ -1579,6 +1579,48 @@ export class CmsFoundationService {
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
+  async deleteCmsContent(contentId: string): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const now = Date.now();
+    const batch = writeBatch(this.fb.db);
+    batch.delete(adminDoc(this.fb.db, 'cmsContent', contentId));
+    batch.delete(adminDoc(this.fb.db, 'posts', `cms_${contentId}`));
+    batch.delete(adminDoc(this.fb.db, 'news', `cms_${contentId}`));
+    batch.delete(adminDoc(this.fb.db, 'localityAlerts', `alert_cms_${contentId}`));
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_content_deleted',
+      targetCollection: 'cmsContent',
+      targetId: contentId,
+      summary: `Deleted CMS content ${contentId} and feed projections`,
+      nowMs: now,
+    });
+    await batch.commit();
+    void this.fb
+      .callWorker('/v1/admin/news/snapshots/rebuild', { scope: 'published' }, 'POST')
+      .catch(() => undefined);
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async deleteCmsEventSeries(eventId: string): Promise<void> {
+    const staff = await requireStaffContext(this.fb, { requireAdmin: true });
+    const now = Date.now();
+    const batch = writeBatch(this.fb.db);
+    batch.delete(adminDoc(this.fb.db, 'cmsEventSeries', eventId));
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_event_deleted',
+      targetCollection: 'cmsEventSeries',
+      targetId: eventId,
+      summary: `Deleted event series ${eventId}`,
+      nowMs: now,
+    });
+    await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
   /**
    * Bulk-imports Local Faves / Goa Places via chunked Firestore writeBatch commits (max 400 ops/batch).
    */
@@ -1836,6 +1878,181 @@ export class CmsFoundationService {
         for (const op of ops.slice(i, i + 400)) op(batch);
         await batch.commit();
       }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    }
+
+    return { createdCount, failedCount: errors.length, errors };
+  }
+
+  async fetchExistingNewsForDedupe(maxItems = 300): Promise<Record<string, unknown>[]> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'news'), limit(maxItems))
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+  }
+
+  async bulkSaveNewsItems(
+    items: ReadonlyArray<Record<string, unknown>>,
+    options: { publishImmediately: boolean }
+  ): Promise<{ createdCount: number; failedCount: number; errors: string[] }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    if (items.length === 0) return { createdCount: 0, failedCount: 0, errors: [] };
+
+    const now = Date.now();
+    const defaultRetentionMs = 30 * 24 * 60 * 60 * 1000;
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const errors: string[] = [];
+    let createdCount = 0;
+
+    items.forEach((raw, idx) => {
+      try {
+        const headline = String(raw['headline'] ?? '').trim();
+        const sourceUrl = String(raw['sourceUrl'] ?? '').trim();
+        if (!headline || !sourceUrl) {
+          throw new Error('headline and sourceUrl are required.');
+        }
+        const id =
+          typeof raw['id'] === 'string' && raw['id'].trim()
+            ? raw['id'].trim()
+            : `news_disc_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+        const publishedAt =
+          typeof raw['sourcePublishedAt'] === 'number' && Number.isFinite(raw['sourcePublishedAt'])
+            ? raw['sourcePublishedAt']
+            : now;
+        const sourceName = String(raw['sourceName'] ?? 'Goa Connect News').trim();
+        const localityId = String(raw['localityId'] ?? 'loc_in_ga');
+        const localityAncestors = Array.isArray(raw['localityAncestors'])
+          ? (raw['localityAncestors'] as string[])
+          : ['loc_in', 'loc_in_ga', localityId];
+        const localitySnapshot = (raw['localitySnapshot'] as Record<string, unknown>) ?? {
+          id: localityId,
+          name: 'Goa',
+          level: 'state',
+        };
+
+        const categoryId = String(raw['category'] ?? 'goa_news');
+        const categoryLabel = categoryId
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+        const canonicalUrl = String(raw['canonicalUrl'] ?? sourceUrl);
+        const thumbnailUrl =
+          typeof raw['thumbnailUrl'] === 'string' && raw['thumbnailUrl'].trim()
+            ? raw['thumbnailUrl'].trim()
+            : null;
+        const localityIds = Array.isArray(raw['localityIds'])
+          ? (raw['localityIds'] as string[])
+          : [localityId];
+        const excerpt = String(raw['excerpt'] ?? headline).trim().slice(0, 420);
+        const expiresAt = options.publishImmediately ? now + defaultRetentionMs : null;
+
+        const newsDoc: Record<string, unknown> = {
+          id,
+          headline,
+          excerpt,
+          category: categoryId,
+          label: raw['label'] === 'official_update' ? 'official_update' : 'verified_news',
+          sourceType: 'publisher',
+          publisherId: null,
+          publisherSnapshot: {
+            name: sourceName,
+            logoUrl: null,
+            isVerified: true,
+          },
+          authorId: staff.uid,
+          sourceName,
+          sourceUrl,
+          canonicalUrl,
+          thumbnailUrl,
+          localityId,
+          localityIds,
+          localityAncestors,
+          localitySnapshot,
+          sourcePublishedAt: publishedAt,
+          ingestedAt: now,
+          expiresAt,
+          status: options.publishImmediately ? 'published' : 'draft',
+          isWithdrawn: false,
+          ...(raw['isBreaking'] === true ? { isBreaking: true } : {}),
+          ...(typeof raw['importance'] === 'string' ? { importance: raw['importance'] } : {}),
+          engagement: {
+            likeCount: 0,
+            commentCount: 0,
+            shareCount: 0,
+            bookmarkCount: 0,
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const newsArticleDoc: Record<string, unknown> = {
+          id,
+          publisherId: 'pub_manual_discovery',
+          publisherName: sourceName,
+          publisherLogoUrl: null,
+          publisherVerified: true,
+          sourceId: null,
+          sourceType: 'manual',
+          externalArticleId: id,
+          canonicalUrl,
+          canonicalUrlHash: id,
+          originalUrl: sourceUrl,
+          title: headline,
+          description: excerpt,
+          thumbnailUrl,
+          imageRightsStatus: thumbnailUrl ? 'publisher_rss_hotlink' : 'none',
+          author: sourceName,
+          categoryId,
+          categoryLabel,
+          localityIds,
+          localitySnapshots: [localitySnapshot],
+          originalPublishedAt: publishedAt,
+          importedAt: now,
+          publishedAt: options.publishImmediately ? now : null,
+          expiresAt,
+          updatedAt: now,
+          contentFingerprint: `${sourceName.toLowerCase()}:${headline.toLowerCase().slice(0, 80)}`,
+          validationStatus: 'passed',
+          validationErrors: [],
+          duplicateOfArticleId: null,
+          reviewRequired: !options.publishImmediately,
+          publishingStatus: options.publishImmediately ? 'published' : 'queued',
+          isWithdrawn: false,
+          moderationNotes: 'Imported via Goa Data Discovery & Import Engine',
+          reviewedBy: options.publishImmediately ? staff.uid : null,
+          reviewedAt: options.publishImmediately ? now : null,
+          ...(raw['isBreaking'] === true ? { isBreaking: true } : {}),
+        };
+
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'news', id), newsDoc));
+        ops.push((batch) => batch.set(adminDoc(this.fb.db, 'newsArticles', id), newsArticleDoc));
+        createdCount += 1;
+      } catch (err) {
+        errors.push(
+          `${String(raw['headline'] ?? `row #${idx + 1}`)}: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    });
+
+    if (createdCount > 0) {
+      ops.push((batch) =>
+        addCmsAuditLogToBatch(batch, this.fb.db, {
+          actorUid: staff.uid,
+          actorCmsRole: staff.cmsRole,
+          action: 'news_bulk_imported',
+          targetCollection: 'news',
+          targetId: `bulk_news_${now}`,
+          summary: `Bulk imported ${createdCount} news/video item(s) (publish=${options.publishImmediately})`,
+          nowMs: now,
+        })
+      );
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(this.fb.db);
+        for (const op of ops.slice(i, i + 400)) op(batch);
+        await batch.commit();
+      }
+      void this.fb
+        .callWorker('/v1/admin/news/snapshots/rebuild', { scope: 'both' }, 'POST')
+        .catch(() => undefined);
       this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     }
 
