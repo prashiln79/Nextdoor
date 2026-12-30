@@ -41,6 +41,15 @@ bucket_name = "goa-connect-media-private"
 binding = "RATE_LIMIT_KV"
 id = "4c150dfe877240809313618485c6b25d"
 
+# Optional Cloudflare D1 database for News & Sync (5M reads/day, 100K writes/day free):
+# 1. Run: npx wrangler d1 create goa-connect-news
+# 2. Paste the returned database_id below and uncomment:
+# [[d1_databases]]
+# binding = "NEWS_DB"
+# database_name = "goa-connect-news"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+# 3. Apply schema: npx wrangler d1 execute goa-connect-news --remote --file=migrations/0001_news_d1.sql
+
 # Required Cloudflare Secrets (NEVER commit values to git):
 # npx wrangler secret put R2_ACCOUNT_ID
 # npx wrangler secret put R2_ACCESS_KEY_ID
