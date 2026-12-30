@@ -77,7 +77,8 @@ Common canonical Goa localityIds:
 - South Goa: "loc_in_ga_sg", Margao: "loc_in_ga_sg_margao", Ponda: "loc_in_ga_sg_ponda", Vasco: "loc_in_ga_sg_vasco", Canacona: "loc_in_ga_sg_canacona", Agonda: "loc_in_ga_sg_canacona_agonda"
 
 Rules:
-- NEVER invent fake URLs, fake phone numbers, or fake official reference numbers. Omit optional fields if unknown.
+- NEVER invent fake URLs, fake image URLs, fake phone numbers, or fake official reference numbers. Omit optional fields if unknown.
+- Include "thumbnailUrl" (or "coverUrl" for local_faves) ONLY if a real verified http(s) image URL is present.
 - Keep descriptions accurate, concise, and useful for Goa residents.
 - Default "isBreaking" to false unless explicitly verified urgent breaking news.
 - Return at most 15 items total per request.`;
@@ -124,6 +125,28 @@ function isPublicHttpUrl(raw: string): boolean {
   }
 }
 
+function extractOgImageUrl(html: string, baseUrl: string): string | null {
+  const patterns = [
+    /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i,
+    /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(html);
+    if (match && match[1]) {
+      const raw = match[1].trim().replace(/&amp;/g, '&');
+      try {
+        const resolved = new URL(raw, baseUrl).toString();
+        if (isPublicHttpUrl(resolved)) return resolved;
+      } catch {
+        // skip invalid image URL
+      }
+    }
+  }
+  return null;
+}
+
 async function verifyCandidateSource(
   item: Record<string, unknown>,
   collector: string,
@@ -163,7 +186,20 @@ async function verifyCandidateSource(
       if (res.ok) {
         sourceScore = 30;
         const snippet = await res.text().catch(() => '');
-        pageText = snippet.slice(0, 60_000).toLowerCase();
+        const rawHtml = snippet.slice(0, 60_000);
+        pageText = rawHtml.toLowerCase();
+        // Auto-extract real og:image / twitter:image from the fetched source page (0 extra requests)
+        const existingImg = String(item.thumbnailUrl ?? item.coverUrl ?? item.imageUrl ?? '').trim();
+        if (!existingImg || !isPublicHttpUrl(existingImg)) {
+          const foundImg = extractOgImageUrl(rawHtml, validUrl);
+          if (foundImg) {
+            if (collector === 'local_faves') {
+              item.coverUrl = foundImg;
+            } else {
+              item.thumbnailUrl = foundImg;
+            }
+          }
+        }
       } else {
         sourceScore = 8;
         reasons.push(`Source returned HTTP ${res.status}`);
