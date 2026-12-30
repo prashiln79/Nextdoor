@@ -1913,8 +1913,9 @@ export async function handleNewsAdminRoutes(params: {
     }
 
     if (action === 'approve_publish') {
-      const toNotify = updated.filter((a) => a.publishingStatus === 'published').slice(0, 3);
-      for (const art of toNotify) {
+      const publishedBatch = updated.filter((a) => a.publishingStatus === 'published');
+      if (publishedBatch.length === 1) {
+        const art = publishedBatch[0]!;
         const newsLocalities =
           Array.isArray(art.localityIds) && art.localityIds.length > 0
             ? art.localityIds
@@ -1928,7 +1929,7 @@ export async function handleNewsAdminRoutes(params: {
             type: 'local_news',
             actorId: user.uid,
             actorName: sanitizePushText(String(art.publisherName || 'Goa Connect News'), 60),
-            targetType: 'post',
+            targetType: 'news',
             targetId: String(art.id),
             categoryTag: String(art.categoryId || 'local_updates'),
             title: sanitizePushText(String(art.title || 'New local update'), 100),
@@ -1942,6 +1943,41 @@ export async function handleNewsAdminRoutes(params: {
             preferQueue: true,
           }).catch((err) => {
             console.warn('[push] bulk-decision dispatch failed:', err instanceof Error ? err.message : err);
+          });
+        }
+      } else if (publishedBatch.length > 1) {
+        // Send a single digest push instead of flooding users with back-to-back alerts
+        const allLocalities = Array.from(
+          new Set(
+            publishedBatch.flatMap((a) =>
+              Array.isArray(a.localityIds) && a.localityIds.length > 0 ? a.localityIds : ['loc_in_ga']
+            )
+          )
+        );
+        const recipients = await findActiveLocalityRecipients(saJson, allLocalities).catch(
+          () => [] as string[]
+        );
+        if (recipients.length > 0) {
+          const lead = publishedBatch[0]!;
+          await dispatchNotificationToRecipients({
+            env,
+            type: 'local_news',
+            actorId: user.uid,
+            actorName: 'Goa Connect News',
+            targetType: 'news',
+            targetId: 'latest',
+            categoryTag: 'local_news',
+            title: `${publishedBatch.length} new Goa news stories`,
+            body: sanitizePushText(
+              String(lead.title || 'Tap to read the latest verified updates.'),
+              140,
+              'Tap to read the latest verified updates on Goa Connect.'
+            ),
+            dedupeKey: `news_bulk_${Math.floor(Date.now() / 60_000)}`,
+            recipientUserIds: recipients,
+            preferQueue: true,
+          }).catch((err) => {
+            console.warn('[push] bulk-decision digest dispatch failed:', err instanceof Error ? err.message : err);
           });
         }
       }
