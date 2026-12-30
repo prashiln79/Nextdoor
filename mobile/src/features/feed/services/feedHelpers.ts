@@ -125,6 +125,184 @@ export function resolveForYouLocalityTargets(
   return ordered;
 }
 
+export const HOME_FEED_RANKING_WEIGHTS = {
+  exactLocality: 40,
+  childLocality: 30,
+  sameTaluka: 20,
+  sameDistrict: 10,
+  followedAuthor: 25,
+  followedGroup: 20,
+  followedLocality: 15,
+  verifiedPublicInfo: 25,
+  emergencySafety: 45,
+  maxRecency: 20,
+  maxEngagement: 5,
+} as const;
+
+export interface HomeFeedRankingContext {
+  activeLocalityId: string;
+  activeAncestors: readonly string[];
+  followedLocalityIds?: readonly string[];
+  followedAuthorIds?: ReadonlySet<string>;
+  followedGroupIds?: ReadonlySet<string>;
+  nowMs?: number;
+}
+
+export function computeHomePostRecencyScore(createdAt: number | undefined, nowMs = Date.now()): number {
+  if (typeof createdAt !== 'number' || !Number.isFinite(createdAt) || createdAt <= 0) {
+    return 0;
+  }
+  const ageMs = Math.max(0, nowMs - Math.min(createdAt, nowMs));
+  const ageHours = ageMs / 3_600_000;
+  if (ageHours <= 2) return HOME_FEED_RANKING_WEIGHTS.maxRecency;
+  if (ageHours <= 6) return 17;
+  if (ageHours <= 12) return 14;
+  if (ageHours <= 24) return 11;
+  if (ageHours <= 48) return 7;
+  if (ageHours <= 120) return 3;
+  return 0;
+}
+
+function getHomePostCategoryKey(post: Post): string {
+  return String(post.categoryTag || post.type || 'general').trim().toLowerCase();
+}
+
+export function scoreHomeFeedPost(post: Post, ctx: HomeFeedRankingContext): number {
+  const nowMs = ctx.nowMs ?? Date.now();
+  const canonicalActive = resolveCanonicalLocalityId(ctx.activeLocalityId);
+  const canonicalAncestors = ctx.activeAncestors.map((id) => resolveCanonicalLocalityId(id));
+  const districtId =
+    canonicalAncestors.find((id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')) ??
+    null;
+  const talukaId =
+    canonicalAncestors[3] && canonicalAncestors[3] !== canonicalActive
+      ? canonicalAncestors[3]
+      : null;
+
+  const postLoc = resolveCanonicalLocalityId(post.localityId || 'loc_in_ga');
+  const postAncs = (post.localityAncestors ?? []).map((id) => resolveCanonicalLocalityId(id));
+
+  let score = 0;
+
+  // 1. Locality relevance (heaviest signal)
+  if (canonicalActive !== 'loc_in_ga') {
+    if (postLoc === canonicalActive) {
+      score += HOME_FEED_RANKING_WEIGHTS.exactLocality;
+    } else if (postLoc.startsWith(`${canonicalActive}_`) || postAncs.includes(canonicalActive)) {
+      score += HOME_FEED_RANKING_WEIGHTS.childLocality;
+    } else if (talukaId && (postLoc === talukaId || postAncs.includes(talukaId))) {
+      score += HOME_FEED_RANKING_WEIGHTS.sameTaluka;
+    } else if (districtId && (postLoc === districtId || postAncs.includes(districtId))) {
+      score += HOME_FEED_RANKING_WEIGHTS.sameDistrict;
+    }
+  }
+
+  // 2. Social / follow relevance
+  if (ctx.followedAuthorIds?.has(post.authorId)) {
+    score += HOME_FEED_RANKING_WEIGHTS.followedAuthor;
+  }
+  if (post.groupId && ctx.followedGroupIds?.has(post.groupId)) {
+    score += HOME_FEED_RANKING_WEIGHTS.followedGroup;
+  }
+  if (
+    ctx.followedLocalityIds?.some((rawLoc) => {
+      const fLoc = resolveCanonicalLocalityId(rawLoc);
+      return fLoc !== canonicalActive && (postLoc === fLoc || postAncs.includes(fLoc));
+    })
+  ) {
+    score += HOME_FEED_RANKING_WEIGHTS.followedLocality;
+  }
+
+  // 3. Safety & verified public information boost
+  const catLower = getHomePostCategoryKey(post);
+  if (
+    catLower.includes('emergency') ||
+    catLower.includes('safety') ||
+    catLower.includes('alert') ||
+    catLower.includes('water_electricity')
+  ) {
+    score += HOME_FEED_RANKING_WEIGHTS.emergencySafety;
+  } else if (
+    post.type === 'announcement' ||
+    catLower.includes('official') ||
+    catLower.includes('public_information') ||
+    catLower.includes('government') ||
+    post.authorSnapshot?.badges?.verifiedPublisher
+  ) {
+    score += HOME_FEED_RANKING_WEIGHTS.verifiedPublicInfo;
+  }
+
+  // 4. Recency decay (bounded so old posts cannot dominate via engagement)
+  score += computeHomePostRecencyScore(post.createdAt, nowMs);
+
+  // 5. Capped useful engagement (0..5)
+  const likes = Math.max(0, post.engagement?.likeCount ?? 0);
+  const comments = Math.max(0, post.engagement?.commentCount ?? 0);
+  const engagementScore = Math.min(
+    HOME_FEED_RANKING_WEIGHTS.maxEngagement,
+    Math.round(Math.log1p(likes + comments * 1.5))
+  );
+  score += engagementScore;
+
+  return score;
+}
+
+/**
+ * Deterministically ranks Home "For You" posts using locality relevance, follows,
+ * verified safety/public info, recency decay, and capped engagement, then applies
+ * soft diversity so the same author or category does not dominate consecutive slots.
+ */
+export function rankHomeForYouPosts(
+  posts: readonly Post[],
+  ctx: HomeFeedRankingContext
+): Post[] {
+  const deduped = mergeAndSortFeedPosts(posts);
+  if (deduped.length <= 1) return deduped;
+
+  const scored = deduped
+    .map((post) => ({
+      post,
+      score: scoreHomeFeedPost(post, ctx),
+      categoryKey: getHomePostCategoryKey(post),
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.post.createdAt !== a.post.createdAt) return b.post.createdAt - a.post.createdAt;
+      return a.post.id.localeCompare(b.post.id);
+    });
+
+  // Soft diversity pass: avoid consecutive same-author posts when an alternative exists
+  // within the next few high-scoring candidates.
+  const remaining = [...scored];
+  const ordered: Post[] = [];
+  while (remaining.length > 0) {
+    const prev = ordered[ordered.length - 1];
+    const prevPrev = ordered[ordered.length - 2];
+    const prevCat = prev ? getHomePostCategoryKey(prev) : null;
+    const prevPrevCat = prevPrev ? getHomePostCategoryKey(prevPrev) : null;
+
+    let pickIdx = 0;
+    if (prev) {
+      const candidateLimit = Math.min(remaining.length, 6);
+      for (let i = 0; i < candidateLimit; i += 1) {
+        const cand = remaining[i]!;
+        const sameAuthor = cand.post.authorId === prev.authorId;
+        const tripleCategory =
+          prevCat !== null &&
+          prevPrevCat !== null &&
+          prevCat === prevPrevCat &&
+          cand.categoryKey === prevCat;
+        if (!sameAuthor && !tripleCategory) {
+          pickIdx = i;
+          break;
+        }
+      }
+    }
+    ordered.push(remaining.splice(pickIdx, 1)[0]!.post);
+  }
+  return ordered;
+}
+
 export function mergeAndSortFeedPosts(
   posts: readonly Post[],
   maxItems?: number

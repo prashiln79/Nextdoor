@@ -30,9 +30,12 @@ import {
 } from '../../../shared';
 import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 import {
+  dedupeNewsArticles,
   interleaveNewsByPublisher,
   isNewsRelevantToLocality,
   matchesLocalNewsFilter,
+  rankNewsArticles,
+  type NewsSortMode,
   prioritizeNewsByLocality,
   shouldShowNewsInPublicFeed,
 } from './newsHelpers';
@@ -107,6 +110,7 @@ async function tryFetchPublishedNewsSnapshotMobile(): Promise<NewsItem[] | null>
 
 export async function fetchNewsFeedPage(params: {
   category: NewsCategory | 'all';
+  sortMode?: NewsSortMode;
   localityId: string;
   localityAncestors: readonly string[];
   followedOnly?: boolean;
@@ -190,9 +194,15 @@ export async function fetchNewsFeedPage(params: {
         if (localMatches.length > 0) filtered = localMatches;
       }
 
-      const ordered = params.followedOnly
-        ? interleaveNewsByPublisher(filtered)
-        : prioritizeNewsByLocality(filtered, params.localityId, params.localityAncestors);
+      const ignoreLocalityWeight =
+        params.followedOnly ||
+        (params.category !== 'all' && params.category !== 'local_news');
+      const ordered = rankNewsArticles(filtered, {
+        sortMode: params.sortMode ?? 'for_you',
+        activeLocalityId: params.localityId,
+        activeAncestors: params.localityAncestors,
+        ignoreLocalityWeight,
+      });
       const items = ordered.slice(0, pageSize);
       const remaining = ordered.slice(pageSize);
       const likedByNewsId = await fetchLikedNewsIds(
@@ -296,9 +306,15 @@ export async function fetchNewsFeedPage(params: {
       }
     }
 
-    const orderedBatch = params.followedOnly
-      ? interleaveNewsByPublisher(filteredBatch)
-      : prioritizeNewsByLocality(filteredBatch, params.localityId, params.localityAncestors);
+    const ignoreLocalityWeight =
+      params.followedOnly ||
+      (params.category !== 'all' && params.category !== 'local_news');
+    const orderedBatch = rankNewsArticles(dedupeNewsArticles(filteredBatch), {
+      sortMode: params.sortMode ?? 'for_you',
+      activeLocalityId: params.localityId,
+      activeAncestors: params.localityAncestors,
+      ignoreLocalityWeight,
+    });
 
     for (const item of orderedBatch) {
       if (!seenIds.has(item.id)) {
