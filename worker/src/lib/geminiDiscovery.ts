@@ -147,6 +147,41 @@ function extractOgImageUrl(html: string, baseUrl: string): string | null {
   return null;
 }
 
+async function fetchWikipediaImageUrl(placeName: string): Promise<string | null> {
+  const clean = placeName.trim();
+  if (clean.length < 3) return null;
+  const queryTitle = clean.replace(/\s+/g, '_');
+  const tryUrl = async (title: string): Promise<string | null> => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
+        {
+          headers: { 'User-Agent': 'GoaConnectDiscovery/1.0' },
+          signal: controller.signal,
+        }
+      ).finally(() => clearTimeout(timer));
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        type?: string;
+        description?: string;
+        extract?: string;
+        thumbnail?: { source?: string };
+        originalimage?: { source?: string };
+      };
+      if (data.type === 'disambiguation') return null;
+      const text = `${data.description ?? ''} ${data.extract ?? ''}`.toLowerCase();
+      if (!text.includes('goa')) return null;
+      const img = data.thumbnail?.source || data.originalimage?.source || '';
+      return img && isPublicHttpUrl(img) ? img : null;
+    } catch {
+      return null;
+    }
+  };
+  return (await tryUrl(queryTitle)) || (await tryUrl(`${queryTitle}_Goa`));
+}
+
 async function verifyCandidateSource(
   item: Record<string, unknown>,
   collector: string,
@@ -208,6 +243,24 @@ async function verifyCandidateSource(
       sourceReachable = false;
       sourceScore = 10;
       reasons.push('Source page could not be fetched (needs review)');
+    }
+  }
+
+  // Fallback: fetch a real Wikimedia Commons image for Goa landmarks/places when og:image is missing
+  const currentImg = String(item.thumbnailUrl ?? item.coverUrl ?? item.imageUrl ?? '').trim();
+  if (
+    (!currentImg || !isPublicHttpUrl(currentImg)) &&
+    (collector === 'local_faves' || collector === 'cms_content' || collector === 'events') &&
+    title &&
+    title !== 'Untitled'
+  ) {
+    const wikiImg = await fetchWikipediaImageUrl(title);
+    if (wikiImg) {
+      if (collector === 'local_faves') {
+        item.coverUrl = wikiImg;
+      } else {
+        item.thumbnailUrl = wikiImg;
+      }
     }
   }
 
