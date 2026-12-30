@@ -417,17 +417,43 @@ interface ImportExecutionSummary {
                 <div class="ai-section">
                   <div class="ai-section-label">Quick Presets</div>
                   <div class="ai-chip-row">
-                    @for (chip of aiQuickPrompts; track chip.label) {
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      class="ai-preset-btn"
+                      [class.ai-preset-tab-active]="aiActivePresetGroup === 'Featured'"
+                      [disabled]="aiLoading"
+                      (click)="aiActivePresetGroup = 'Featured'"
+                    >
+                      Featured
+                    </button>
+                    @for (group of aiPresetGroups; track group.name) {
                       <button
                         mat-stroked-button
                         type="button"
                         class="ai-preset-btn"
+                        [class.ai-preset-tab-active]="aiActivePresetGroup === group.name"
                         [disabled]="aiLoading"
-                        (click)="applyAiQuickPrompt(chip)"
+                        (click)="aiActivePresetGroup = group.name"
                       >
-                        {{ chip.label }}
+                        {{ group.name }}
                       </button>
                     }
+                  </div>
+                  <div class="ai-preset-panel">
+                    <div class="ai-chip-row">
+                      @for (chip of activePresetList; track chip.label) {
+                        <button
+                          mat-stroked-button
+                          type="button"
+                          class="ai-preset-btn"
+                          [disabled]="aiLoading"
+                          (click)="applyAiQuickPrompt(chip)"
+                        >
+                          {{ chip.label }}
+                        </button>
+                      }
+                    </div>
                   </div>
                 </div>
 
@@ -694,7 +720,20 @@ interface ImportExecutionSummary {
       .ai-chip-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 6px;
+      }
+      .ai-preset-tab-active {
+        background: #e6f4eb !important;
+        color: #0d6538 !important;
+        border-color: #16834a !important;
+        font-weight: 600;
+      }
+      .ai-preset-panel {
+        margin-top: 6px;
+        padding: 10px 12px;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        background: #ffffff;
       }
       .ai-preset-btn {
         font-size: 12px;
@@ -1074,83 +1113,152 @@ export class DataDiscoveryPageComponent implements OnInit {
   private aiCustomFocus = '';
   aiUseGrounding = true;
   aiSkipExisting = true;
-  readonly aiQuickPrompts: ReadonlyArray<{
+  aiActivePresetGroup = 'Featured';
+
+  get activePresetList() {
+    if (this.aiActivePresetGroup === 'Featured') return this.aiFeaturedPresets;
+    return this.aiPresetGroups.find((g) => g.name === this.aiActivePresetGroup)?.presets ?? this.aiFeaturedPresets;
+  }
+  readonly aiFeaturedPresets: ReadonlyArray<{
     label: string;
     collector: DataCollectorMode;
     localityId: string;
+    localityMode?: 'strict' | 'nearby' | 'district';
+    recency?: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any';
+    evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
     prompt: string;
   }> = [
     {
-      label: 'Panaji Cafes',
-      collector: 'local_faves',
-      localityId: 'loc_in_ga_ng_panaji',
-      prompt: 'Find well-known cafes and heritage bakeries in Fontainhas and Panaji, Goa with exact addresses, services, and short descriptions.',
-    },
-    {
-      label: 'Goa YouTube Guides',
-      collector: 'cms_content',
-      localityId: 'loc_in_ga_sg',
-      prompt: 'Find recent Goa travel guide YouTube videos covering South Goa beaches, backwaters, and local food. Include creator sourceAttribution and sourceUrl.',
-    },
-    {
-      label: 'Ponda Civic Updates',
-      collector: 'public_info',
-      localityId: 'loc_in_ga_sg_ponda',
-      prompt: 'Find recent official Goa public service or electricity/water maintenance notices relevant to Ponda with department name and helpline.',
-    },
-    {
-      label: 'Latest Goa News',
+      label: 'Goa News – Last 7 Days',
       collector: 'news',
       localityId: 'loc_in_ga',
+      recency: 'last_7d',
+      evidenceMode: 'original_required',
       prompt: 'Find recent verified Goa news stories covering roads, infrastructure, tourism, and government updates with real sourceUrl and sourceName.',
     },
     {
-      label: 'Public Services & Govt',
-      collector: 'local_faves',
-      localityId: 'loc_in_ga',
-      prompt: 'Find key Goa government offices and public services (electricity, water, RTO, panchayat, municipal councils) using category "public_services" with real addresses and descriptions.',
+      label: 'Ponda Civic Notices',
+      collector: 'public_info',
+      localityId: 'loc_in_ga_sg_ponda',
+      localityMode: 'strict',
+      recency: 'last_30d',
+      evidenceMode: 'official_preferred',
+      prompt: 'Find official Goa government, electricity, or water maintenance notices relevant to Ponda with issuing department and helpline.',
     },
     {
-      label: 'South Goa Clinics',
+      label: 'Cafes & Restaurants – Panaji',
+      collector: 'local_faves',
+      localityId: 'loc_in_ga_ng_panaji',
+      localityMode: 'strict',
+      recency: 'any',
+      prompt: 'Find well-known cafes, restaurants, and heritage bakeries in Fontainhas and Panaji with exact addresses, services, and descriptions.',
+    },
+    {
+      label: 'Healthcare – South Goa',
       collector: 'local_faves',
       localityId: 'loc_in_ga_sg_margao',
-      prompt: 'Find well-known clinics, hospitals, and pharmacies in Margao and South Goa using category "healthcare" with real addresses, hours, and services.',
+      localityMode: 'district',
+      recency: 'any',
+      prompt: 'Find clinics, hospitals, and pharmacies in Margao and South Goa using category "healthcare" with addresses and opening hours.',
     },
     {
-      label: 'Home Services',
-      collector: 'local_faves',
-      localityId: 'loc_in_ga_ng_mapusa',
-      prompt: 'Find reliable electricians, plumbers, or vehicle mechanics in Mapusa and North Goa with exact locality, services, and descriptions.',
-    },
-    {
-      label: 'Goa Heritage & Forts',
-      collector: 'local_faves',
-      localityId: 'loc_in_ga',
-      prompt: 'Find notable heritage sites, forts, and museums across Goa using categories "heritage" or "museums" with visitor info and opening hours.',
-    },
-    {
-      label: 'Upcoming Events',
+      label: 'Upcoming Events & Festivals',
       collector: 'events',
       localityId: 'loc_in_ga',
-      prompt: 'Find upcoming Goa cultural festivals, music gigs, food fairs, and community workshops with real start dates, venues, and descriptions. Exclude past events.',
+      recency: 'upcoming',
+      prompt: 'Find upcoming Goa cultural festivals, music gigs, food fairs, and community workshops with start dates, venues, and descriptions. Exclude past events.',
+    },
+    {
+      label: 'Goa News Videos – YouTube',
+      collector: 'news',
+      localityId: 'loc_in_ga',
+      recency: 'last_30d',
+      evidenceMode: 'original_required',
+      prompt: 'Find recent YouTube news videos from Goan channels covering local news, tourism, or civic issues with real YouTube watch URLs and sourceName.',
     },
     {
       label: 'North Goa Alerts',
       collector: 'public_info',
       localityId: 'loc_in_ga_ng_calangute',
+      localityMode: 'district',
+      recency: 'last_7d',
+      evidenceMode: 'official_preferred',
       prompt: 'Find recent traffic diversions, beach safety advisories, or planned power/water shutdowns affecting North Goa with official department attribution.',
     },
     {
-      label: 'Goa News Videos',
-      collector: 'news',
+      label: 'Goa Heritage & Places',
+      collector: 'local_faves',
       localityId: 'loc_in_ga',
-      prompt: 'Find recent YouTube news videos from Goan channels covering local news, tourism, or civic issues with real YouTube watch URLs and sourceName.',
+      recency: 'any',
+      prompt: 'Find notable heritage sites, forts, and museums across Goa using categories "heritage" or "museums" with visitor info and opening hours.',
+    },
+  ];
+
+  readonly aiPresetGroups: ReadonlyArray<{
+    name: string;
+    presets: ReadonlyArray<{
+      label: string;
+      collector: DataCollectorMode;
+      localityId: string;
+      localityMode?: 'strict' | 'nearby' | 'district';
+      recency?: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any';
+      evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
+      prompt: string;
+    }>;
+  }> = [
+    {
+      name: 'Local Faves & Places',
+      presets: [
+        { label: 'Restaurants & Cafes', collector: 'local_faves', localityId: 'loc_in_ga', recency: 'any', prompt: 'Find popular restaurants and cafes with real Goa addresses and services.' },
+        { label: 'Local Shops', collector: 'local_faves', localityId: 'loc_in_ga', recency: 'any', prompt: 'Find local retail shops and markets with real Goa locations and descriptions.' },
+        { label: 'Local Home Services', collector: 'local_faves', localityId: 'loc_in_ga_ng_mapusa', recency: 'any', prompt: 'Find reliable electricians, plumbers, and mechanics with exact locality and services.' },
+        { label: 'Healthcare & Clinics', collector: 'local_faves', localityId: 'loc_in_ga_sg_margao', recency: 'any', prompt: 'Find hospitals, clinics, and diagnostic centres with real addresses.' },
+        { label: 'Hotels & Stays', collector: 'local_faves', localityId: 'loc_in_ga', recency: 'any', prompt: 'Find homestays, guesthouses, and hotels across Goa using category "hotels".' },
+        { label: 'Tourist Attractions', collector: 'local_faves', localityId: 'loc_in_ga', recency: 'any', prompt: 'Find notable beaches, viewpoints, waterfalls, and attractions in Goa.' },
+        { label: 'Government Services', collector: 'local_faves', localityId: 'loc_in_ga', recency: 'any', prompt: 'Find key Goa government offices and public services using category "public_services".' },
+      ],
     },
     {
-      label: 'Food & Bakery Guides',
-      collector: 'cms_content',
-      localityId: 'loc_in_ga_ng_panaji',
-      prompt: 'Create concise local guides on traditional Goan fish thalis, bakeries, and coastal walks in North Goa with authentic details and no fabricated URLs.',
+      name: 'News & YouTube',
+      presets: [
+        { label: 'Ponda Local News', collector: 'news', localityId: 'loc_in_ga_sg_ponda', localityMode: 'strict', recency: 'last_7d', prompt: 'Find recent verified news articles directly concerning Ponda, Goa.' },
+        { label: 'North Goa News', collector: 'news', localityId: 'loc_in_ga_ng', localityMode: 'district', recency: 'last_7d', prompt: 'Find recent verified news articles from North Goa.' },
+        { label: 'South Goa News', collector: 'news', localityId: 'loc_in_ga_sg', localityMode: 'district', recency: 'last_7d', prompt: 'Find recent verified news articles from South Goa.' },
+        { label: 'Government News', collector: 'news', localityId: 'loc_in_ga', recency: 'last_7d', prompt: 'Find recent Goa government, policy, and assembly news with original source URLs.' },
+        { label: 'Goa YouTube Channels', collector: 'cms_content', localityId: 'loc_in_ga', recency: 'last_30d', prompt: 'Find recent Goa travel guide and culture YouTube videos with creator sourceAttribution and sourceUrl.' },
+        { label: 'Dodamarg News', collector: 'news', localityId: 'loc_in_ga_ng_pernem', localityMode: 'nearby', recency: 'last_30d', prompt: 'Find recent verified news relevant to Dodamarg and Pernem border areas.' },
+      ],
+    },
+    {
+      name: 'Public Information',
+      presets: [
+        { label: 'Electricity Notices', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_7d', evidenceMode: 'official_preferred', prompt: 'Find official Goa Electricity Department maintenance or outage notices.' },
+        { label: 'Water Supply Updates', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_7d', evidenceMode: 'official_preferred', prompt: 'Find official PWD water supply disruption or restoration notices in Goa.' },
+        { label: 'Road Closures', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_7d', evidenceMode: 'official_preferred', prompt: 'Find recent Goa traffic police diversions and road closure advisories.' },
+        { label: 'Government Circulars', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_30d', evidenceMode: 'official_preferred', prompt: 'Find official Goa government circulars and citizen deadlines.' },
+        { label: 'Panchayat Notices', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_30d', evidenceMode: 'official_preferred', prompt: 'Find local village panchayat or municipal council public notices in Goa.' },
+        { label: 'Transport Updates', collector: 'public_info', localityId: 'loc_in_ga', recency: 'last_30d', evidenceMode: 'official_preferred', prompt: 'Find KTCL bus, ferry, or Konkan Railway schedule and service advisories for Goa.' },
+      ],
+    },
+    {
+      name: 'Events & Heritage',
+      presets: [
+        { label: 'Festivals & Jatras', collector: 'events', localityId: 'loc_in_ga', recency: 'upcoming', prompt: 'Find upcoming Goa festivals, Shigmo, Carnival, São João, and village zatras.' },
+        { label: 'Music & Cultural Events', collector: 'events', localityId: 'loc_in_ga', recency: 'upcoming', prompt: 'Find upcoming concerts, theatre, art, and cultural events in Goa.' },
+        { label: 'Sports Events', collector: 'events', localityId: 'loc_in_ga', recency: 'upcoming', prompt: 'Find upcoming football, marathon, and sports events in Goa.' },
+        { label: 'Temples & Churches', collector: 'cms_content', localityId: 'loc_in_ga', recency: 'any', prompt: 'Create accurate local guides for historic Goan temples, churches, and heritage landmarks.' },
+        { label: 'Restaurants, Bakeries & Food', collector: 'cms_content', localityId: 'loc_in_ga_ng_panaji', recency: 'any', prompt: 'Create local guides on traditional Goan fish thalis, bakeries, and coastal walks.' },
+        { label: 'Village Attractions', collector: 'cms_content', localityId: 'loc_in_ga', recency: 'any', prompt: 'Create short guides on quieter Goan villages, backwaters, and hidden gems.' },
+      ],
+    },
+    {
+      name: 'Marketplace',
+      presets: [
+        { label: 'Used Vehicles', collector: 'marketplace', localityId: 'loc_in_ga', recency: 'last_30d', prompt: 'Create sample used scooter, bike, or car listings in Goa with realistic INR prices.' },
+        { label: 'Furniture', collector: 'marketplace', localityId: 'loc_in_ga_sg_margao', recency: 'last_30d', prompt: 'Create sample household furniture listings in Goa with realistic INR prices.' },
+        { label: 'Electronics', collector: 'marketplace', localityId: 'loc_in_ga_ng_panaji', recency: 'last_30d', prompt: 'Create sample electronics listings in Goa with realistic INR prices.' },
+        { label: 'Free Items', collector: 'marketplace', localityId: 'loc_in_ga', recency: 'last_30d', prompt: 'Create sample free giveaway community items in Goa (priceInr: 0).' },
+      ],
     },
   ];
 
@@ -1172,10 +1280,16 @@ export class DataDiscoveryPageComponent implements OnInit {
   applyAiQuickPrompt(chip: {
     collector: DataCollectorMode;
     localityId: string;
+    localityMode?: 'strict' | 'nearby' | 'district';
+    recency?: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any';
+    evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
     prompt: string;
   }): void {
     this.aiCollector = chip.collector;
     this.aiLocalityId = chip.localityId;
+    if (chip.localityMode) this.aiLocalityMode = chip.localityMode;
+    if (chip.recency) this.aiRecency = chip.recency;
+    if (chip.evidenceMode) this.aiEvidenceMode = chip.evidenceMode;
     this.aiCustomFocus = chip.prompt;
     this.buildStructuredAiPrompt();
   }
