@@ -181,6 +181,10 @@ interface ImportExecutionSummary {
 
         <div class="toolbar-row">
           <div class="btn-row">
+            <button mat-flat-button color="primary" type="button" (click)="openAiModal()">
+              <mat-icon>psychology</mat-icon>
+              Discover with AI
+            </button>
             <button mat-stroked-button color="primary" type="button" (click)="loadSample('auto')">
               <mat-icon>auto_awesome</mat-icon>
               Load Full Multi-Collector Goa Bundle
@@ -379,6 +383,91 @@ interface ImportExecutionSummary {
             <button mat-stroked-button type="button" (click)="inspectedRow = null">
               Close
             </button>
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (aiModalOpen) {
+      <div class="drawer-backdrop" (click)="!aiLoading && closeAiModal()">
+        <div class="drawer-modal" style="max-width: 640px; width: 92vw;" (click)="$event.stopPropagation()">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px;">
+            <div>
+              <h2 style="margin:0; font-size:19px;">Discover with AI (Gemini)</h2>
+              <p class="muted" style="margin:2px 0 0; font-size:13px;">
+                Describe what to find or paste raw text. Output drops into the preview grid for duplicate checking before import.
+              </p>
+            </div>
+            <button mat-icon-button type="button" [disabled]="aiLoading" (click)="closeAiModal()" aria-label="Close">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <mat-form-field appearance="outline">
+              <mat-label>Target Collector</mat-label>
+              <mat-select [(ngModel)]="aiCollector" [disabled]="aiLoading">
+                <mat-option value="auto">Auto-detect (Multi-collector)</mat-option>
+                <mat-option value="local_faves">Local Faves &amp; Places</mat-option>
+                <mat-option value="events">Goa Events &amp; Festivals</mat-option>
+                <mat-option value="public_info">Public Info &amp; Notices</mat-option>
+                <mat-option value="cms_content">Guides &amp; Editorial Stories</mat-option>
+                <mat-option value="news">News &amp; YouTube Videos</mat-option>
+                <mat-option value="marketplace">Marketplace Listings</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              @for (chip of aiQuickPrompts; track chip.label) {
+                <button
+                  mat-stroked-button
+                  type="button"
+                  style="font-size:12px;"
+                  [disabled]="aiLoading"
+                  (click)="applyAiQuickPrompt(chip)"
+                >
+                  {{ chip.label }}
+                </button>
+              }
+            </div>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Prompt or raw text to convert into JSON</mat-label>
+              <textarea
+                matInput
+                rows="5"
+                [(ngModel)]="aiPrompt"
+                [disabled]="aiLoading"
+                placeholder="e.g. Find 5 popular heritage cafes in Fontainhas, Panaji with addresses and opening hours"
+              ></textarea>
+            </mat-form-field>
+
+            <mat-checkbox [(ngModel)]="aiUseGrounding" [disabled]="aiLoading">
+              Use Google Search grounding (live web lookup)
+            </mat-checkbox>
+
+            @if (aiLoading) {
+              <mat-progress-bar mode="indeterminate" />
+            }
+            @if (aiError) {
+              <div class="error-box">{{ aiError }}</div>
+            }
+
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+              <button mat-stroked-button type="button" [disabled]="aiLoading" (click)="closeAiModal()">
+                Cancel
+              </button>
+              <button
+                mat-flat-button
+                color="primary"
+                type="button"
+                [disabled]="aiLoading || aiPrompt.trim().length < 5"
+                (click)="runAiDiscovery()"
+              >
+                <mat-icon>{{ aiLoading ? 'hourglass_top' : 'psychology' }}</mat-icon>
+                {{ aiLoading ? 'Generating JSON…' : 'Generate & Preview' }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -680,6 +769,78 @@ export class DataDiscoveryPageComponent implements OnInit {
   previewFresh = false;
   importProgressLabel = 'Importing...';
   inspectedRow: DiscoveryPreviewRow | null = null;
+  aiModalOpen = false;
+  aiLoading = false;
+  aiError: string | null = null;
+  aiCollector: DataCollectorMode = 'auto';
+  aiPrompt = '';
+  aiUseGrounding = true;
+  readonly aiQuickPrompts: ReadonlyArray<{ label: string; collector: DataCollectorMode; prompt: string }> = [
+    {
+      label: 'Panaji Cafes',
+      collector: 'local_faves',
+      prompt: 'Find 5 well-known cafes and heritage bakeries in Fontainhas and Panaji, Goa with addresses and short descriptions.',
+    },
+    {
+      label: 'Goa YouTube Guides',
+      collector: 'cms_content',
+      prompt: 'Find 3 recent Goa travel guide YouTube videos covering South Goa beaches, backwaters, and local food.',
+    },
+    {
+      label: 'Ponda Civic Updates',
+      collector: 'public_info',
+      prompt: 'Find recent official Goa public service or electricity/water maintenance notices relevant to Ponda.',
+    },
+  ];
+
+  openAiModal(): void {
+    this.aiError = null;
+    this.aiCollector = this.collectorMode;
+    this.aiModalOpen = true;
+    this.cdr.detectChanges();
+  }
+
+  closeAiModal(): void {
+    if (this.aiLoading) return;
+    this.aiModalOpen = false;
+    this.aiError = null;
+    this.cdr.detectChanges();
+  }
+
+  applyAiQuickPrompt(chip: { collector: DataCollectorMode; prompt: string }): void {
+    this.aiCollector = chip.collector;
+    this.aiPrompt = chip.prompt;
+    this.aiError = null;
+  }
+
+  async runAiDiscovery(): Promise<void> {
+    if (this.aiLoading || this.aiPrompt.trim().length < 5) return;
+    this.aiLoading = true;
+    this.aiError = null;
+    this.cdr.detectChanges();
+    try {
+      const res = await this.cms.discoverWithAi({
+        prompt: this.aiPrompt.trim(),
+        targetCollector: this.aiCollector,
+        useSearchGrounding: this.aiUseGrounding,
+      });
+      this.rawJson = res.jsonText;
+      this.collectorMode = this.aiCollector;
+      this.aiModalOpen = false;
+      this.snack.open(
+        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : ''}) — checking duplicates...`,
+        'OK',
+        { duration: 4000 }
+      );
+      await this.previewItems();
+    } catch (err) {
+      this.aiError =
+        err instanceof Error ? err.message : 'AI discovery failed. Please try again.';
+    } finally {
+      this.aiLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
 
   existingCounts: Record<DataCollectorId, number> = {
     local_faves: 0,

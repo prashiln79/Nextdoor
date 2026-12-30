@@ -12,6 +12,10 @@ import {
 } from './firebaseRestAdmin';
 import { extractBearerToken, type CmsRole, type VerifiedFirebaseUser } from './firebaseAuth';
 import {
+  runGeminiDataDiscovery,
+  type GeminiDiscoveryCollector,
+} from './geminiDiscovery';
+import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
   sanitizePushText,
@@ -1015,6 +1019,23 @@ export async function handleCmsFoundationRoutes(params: {
     };
     await firestoreSetDoc(saJson, 'cmsEventOccurrences', id, record);
     return respond(200, { occurrence: record });
+  }
+
+  // 9b. AI-Assisted Data Discovery (Google Gemini, Admin-only)
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/ai-discover') {
+    assertCmsPermission(user, 'create_editorial_content');
+    const body = await parseJson<{
+      prompt?: string;
+      targetCollector?: GeminiDiscoveryCollector;
+      useSearchGrounding?: boolean;
+    }>(request);
+    const result = await runGeminiDataDiscovery({
+      apiKey: env.GEMINI_API_KEY,
+      prompt: String(body.prompt ?? ''),
+      targetCollector: body.targetCollector ?? 'auto',
+      useSearchGrounding: body.useSearchGrounding !== false,
+    });
+    return respond(200, result);
   }
 
   // 10. Phase 5: Community Contributors & Sensitive Moderation Escalation

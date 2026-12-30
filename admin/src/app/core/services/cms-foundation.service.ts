@@ -2129,4 +2129,17 @@ export class CmsFoundationService {
 
     return { createdCount, failedCount: errors.length, errors };
   }
+
+  async discoverWithAi(input: {
+    prompt: string;
+    targetCollector: string;
+    useSearchGrounding: boolean;
+  }): Promise<{
+    jsonText: string;
+    model: string;
+    grounded: boolean;
+    groundingSources: Array<{ title: string; url: string }>;
+  }> {
+    return this.fb.callWorker('/v1/admin/cms/ai-discover', input, 'POST');
+  }
 }
