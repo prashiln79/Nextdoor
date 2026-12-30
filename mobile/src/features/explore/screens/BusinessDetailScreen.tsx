@@ -204,20 +204,67 @@ export function BusinessDetailScreen(): React.JSX.Element {
     if (!guardAction('comment', 'BusinessDetail')) return;
     setRecNote(myRec?.note ?? '');
     setRecRating(myRec?.rating ?? null);
+    setFeedback('');
     setRecOpen(true);
   };
 
+  const canSubmitRec = recRating !== null || recNote.trim().length > 0;
+
   const handleSaveRec = async () => {
     if (!profile) return;
+    const trimmedNote = recNote.trim();
+    if (recRating === null && !trimmedNote) {
+      setFeedback('Please add a star rating or a short recommendation note.');
+      return;
+    }
+
+    const prevBusiness = business;
+    const prevRecs = recsQuery.data ?? [];
+    const now = Date.now();
+    const isNew = !myRec;
+
+    // 0ms optimistic update so UI reflects immediately
+    const optimisticRec = {
+      ...(myRec ?? {}),
+      id: myRec?.id ?? `${businessId}_${profile.id}`,
+      businessId,
+      userId: profile.id,
+      userSnapshot: {
+        displayName: profile.displayName,
+        handle: profile.handle,
+        avatarUrl: profile.avatarUrl,
+        badges: profile.badges,
+      },
+      note: trimmedNote,
+      rating: recRating,
+      createdAt: myRec?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    queryClient.setQueryData(['businessRecommendations', businessId], (old: typeof prevRecs = []) =>
+      isNew
+        ? [optimisticRec, ...old]
+        : old.map((r) => (r.userId === profile.id ? optimisticRec : r))
+    );
+    if (isNew) {
+      queryClient.setQueryData(['business', businessId], (old: typeof business | undefined) =>
+        old ? { ...old, recommendationCount: (old.recommendationCount ?? 0) + 1 } : old
+      );
+    }
+
+    setRecOpen(false);
     setSavingRec(true);
-    setFeedback('');
+    setFeedback('Local Fave & rating saved!');
+
     try {
-      await submitBusinessRecommendationMobile(business, profile, activeLocality, recNote, recRating);
-      setRecOpen(false);
-      setFeedback('Local Fave & rating saved!');
-      await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
+      await submitBusinessRecommendationMobile(business, profile, activeLocality, trimmedNote, recRating);
       void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      void queryClient.invalidateQueries({ queryKey: ['business', businessId] });
+      void queryClient.invalidateQueries({ queryKey: ['businessRecommendations', businessId] });
     } catch (err) {
+      // Roll back optimistic state on failure
+      queryClient.setQueryData(['businessRecommendations', businessId], prevRecs);
+      queryClient.setQueryData(['business', businessId], prevBusiness);
       setFeedback(err instanceof Error ? err.message : 'Unable to save recommendation.');
     } finally {
       setSavingRec(false);
@@ -226,13 +273,34 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
   const handleRemoveRec = async () => {
     if (!profile) return;
-    await removeBusinessRecommendationMobile(business, profile.id);
+    const prevBusiness = business;
+    const prevRecs = recsQuery.data ?? [];
+
+    // 0ms optimistic removal
+    queryClient.setQueryData(['businessRecommendations', businessId], (old: typeof prevRecs = []) =>
+      old.filter((r) => r.userId !== profile.id)
+    );
+    queryClient.setQueryData(['business', businessId], (old: typeof business | undefined) =>
+      old
+        ? { ...old, recommendationCount: Math.max(0, (old.recommendationCount ?? 0) - 1) }
+        : old
+    );
+
     setRecOpen(false);
     setRecNote('');
     setRecRating(null);
     setFeedback('Recommendation removed.');
-    await Promise.all([businessQuery.refetch(), recsQuery.refetch()]);
-    void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+
+    try {
+      await removeBusinessRecommendationMobile(business, profile.id);
+      void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      void queryClient.invalidateQueries({ queryKey: ['business', businessId] });
+      void queryClient.invalidateQueries({ queryKey: ['businessRecommendations', businessId] });
+    } catch (err) {
+      queryClient.setQueryData(['businessRecommendations', businessId], prevRecs);
+      queryClient.setQueryData(['business', businessId], prevBusiness);
+      setFeedback(err instanceof Error ? err.message : 'Unable to remove recommendation.');
+    }
   };
 
   const handlePickProof = async () => {
@@ -787,15 +855,21 @@ export function BusinessDetailScreen(): React.JSX.Element {
             </View>
           </View>
           <AppInput
-            label="Why do you recommend this business? (optional)"
+            label="Why do you recommend this business?"
             value={recNote}
             onChangeText={setRecNote}
             placeholder="Share your genuine experience with neighbours..."
             multiline
           />
+          {!canSubmitRec ? (
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Add a star rating or write a short note to save your recommendation.
+            </Text>
+          ) : null}
           <AppButton
             title={savingRec ? 'Saving...' : 'Save Fave'}
             loading={savingRec}
+            disabled={!canSubmitRec || savingRec}
             onPress={() => void handleSaveRec()}
           />
           {myRec ? (
