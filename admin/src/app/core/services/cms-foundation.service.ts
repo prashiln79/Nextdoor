@@ -47,6 +47,7 @@ import {
   CMS_ROLE_DESCRIPTIONS,
   CMS_ROLE_LABELS,
   CMS_ROLE_PERMISSIONS,
+  GOA_LOCALITIES_SEED,
   computeDefaultListingExpiry,
   mapCmsRoleToLegacyUserRole,
   type BusinessProfile,
@@ -1586,7 +1587,7 @@ export class CmsFoundationService {
     batch.delete(adminDoc(this.fb.db, 'cmsContent', contentId));
     batch.delete(adminDoc(this.fb.db, 'posts', `cms_${contentId}`));
     batch.delete(adminDoc(this.fb.db, 'news', `cms_${contentId}`));
-    batch.delete(adminDoc(this.fb.db, 'localityAlerts', `alert_cms_${contentId}`));
+    batch.delete(adminDoc(this.fb.db, 'localityAlerts', `cmsalert_${contentId}`));
     addCmsAuditLogToBatch(batch, this.fb.db, {
       actorUid: staff.uid,
       actorCmsRole: staff.cmsRole,
@@ -1601,6 +1602,79 @@ export class CmsFoundationService {
       .callWorker('/v1/admin/news/snapshots/rebuild', { scope: 'published' }, 'POST')
       .catch(() => undefined);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+  }
+
+  async convertCmsContentToAlert(
+    item: Record<string, unknown>,
+    options: { severity?: 'advisory' | 'warning' | 'emergency'; expiresInDays?: number } = {}
+  ): Promise<{ alertId: string }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    const id = String(item['id'] ?? '').trim();
+    if (!id) throw new Error('Missing content ID.');
+
+    const now = Date.now();
+    const alertId = `cmsalert_${id}`;
+    const primaryLocalityId = String(item['primaryLocalityId'] ?? 'loc_in_ga');
+    const locMeta = GOA_LOCALITIES_SEED.find((l) => l.id === primaryLocalityId);
+    const rawLocIds = Array.isArray(item['localityIds']) ? (item['localityIds'] as string[]) : [];
+    const localityAncestors = Array.from(
+      new Set([
+        'loc_in',
+        'loc_in_ga',
+        ...(locMeta?.ancestors ?? []),
+        ...rawLocIds,
+        primaryLocalityId,
+      ])
+    );
+    const templateFields = (item['templateFields'] as Record<string, unknown>) ?? {};
+    const severityRaw = options.severity ?? String(templateFields['severity'] ?? 'warning').toLowerCase();
+    const severity: 'advisory' | 'warning' | 'emergency' =
+      severityRaw === 'emergency' || severityRaw === 'advisory' ? severityRaw : 'warning';
+    const expiresInMs = (options.expiresInDays ?? 7) * 24 * 60 * 60 * 1000;
+    const title = String(item['title'] ?? 'Local Alert').trim();
+    const summary = String(item['summary'] ?? '').trim();
+    const body = summary || String(item['body'] ?? title).trim().slice(0, 500);
+
+    const alertDoc: Record<string, unknown> = {
+      id: alertId,
+      localityId: primaryLocalityId,
+      localityAncestors,
+      localitySnapshot: {
+        id: primaryLocalityId,
+        name: locMeta?.name ?? 'Goa',
+        level: locMeta?.level ?? 'state',
+      },
+      title,
+      body,
+      severity,
+      active: true,
+      isOfficial: true,
+      expiresAt: typeof item['expiresAt'] === 'number' && (item['expiresAt'] as number) > now
+        ? item['expiresAt']
+        : now + expiresInMs,
+      createdBy: staff.uid,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'localityAlerts', alertId), alertDoc);
+    batch.update(adminDoc(this.fb.db, 'cmsContent', id), {
+      contentType: 'public_alert',
+      updatedAt: now,
+    });
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_content_converted_to_alert',
+      targetCollection: 'localityAlerts',
+      targetId: alertId,
+      summary: `Converted CMS content "${title}" (${id}) to ${severity} alert`,
+      nowMs: now,
+    });
+    await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return { alertId };
   }
 
   async deleteCmsEventSeries(eventId: string): Promise<void> {
