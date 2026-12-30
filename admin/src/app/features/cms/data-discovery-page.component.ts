@@ -379,6 +379,17 @@ interface ImportExecutionSummary {
                 <mat-icon>{{ isRowImporting(row) ? 'hourglass_top' : 'publish' }}</mat-icon>
                 {{ isRowImporting(row) ? 'Importing...' : 'Import This Item' }}
               </button>
+            } @else if (row.status === 'duplicate' && row.duplicateSource === 'existing') {
+              <button
+                mat-flat-button
+                color="primary"
+                type="button"
+                [disabled]="importing || loadingIndex || isRowImporting(row)"
+                (click)="updateDuplicateRow(row, true)"
+              >
+                <mat-icon>{{ isRowImporting(row) ? 'hourglass_top' : 'sync' }}</mat-icon>
+                {{ isRowImporting(row) ? 'Updating...' : 'Update Existing' }}
+              </button>
             }
             <button mat-stroked-button type="button" (click)="inspectedRow = null">
               Close
@@ -1507,6 +1518,16 @@ export class DataDiscoveryPageComponent implements OnInit {
                 void this.importSingleRow(row, false);
               },
             } as any);
+          } else if (row.status === 'duplicate' && row.duplicateSource === 'existing') {
+            actions.push({
+              label: this.isRowImporting(row) ? 'Updating...' : 'Update',
+              tone: 'primary',
+              loading: this.isRowImporting(row),
+              disabled: this.importing || this.loadingIndex || this.isRowImporting(row),
+              onClick: () => {
+                void this.updateDuplicateRow(row, false);
+              },
+            } as any);
           }
           return actions;
         },
@@ -1554,6 +1575,50 @@ export class DataDiscoveryPageComponent implements OnInit {
       if (closeModalAfter) {
         this.inspectedRow = null;
       }
+    } finally {
+      this.importingRowKeys.delete(row.rowKey);
+      this.gridApi?.refreshCells({ force: true });
+      this.cdr.detectChanges();
+    }
+  }
+
+  async updateDuplicateRow(row: DiscoveryPreviewRow, closeModalAfter: boolean): Promise<void> {
+    if (
+      row.status !== 'duplicate' ||
+      row.duplicateSource !== 'existing' ||
+      this.importing ||
+      this.loadingIndex ||
+      this.isRowImporting(row)
+    ) {
+      return;
+    }
+    const payload = this.getNormalizedPayload(row) as Record<string, unknown>;
+    if (!payload || typeof payload !== 'object') return;
+
+    this.importingRowKeys.add(row.rowKey);
+    this.gridApi?.refreshCells({ force: true });
+    this.cdr.detectChanges();
+    try {
+      const res = await this.cms.updateExistingDiscoveryRecord({
+        collector: row.collector,
+        explicitId: row.explicitId,
+        matchTitle: row.title,
+        patch: payload,
+      });
+      this.snack.open(
+        `Updated existing "${row.title}" in ${res.targetCollection}.`,
+        'OK',
+        { duration: 3500 }
+      );
+      if (closeModalAfter) {
+        this.inspectedRow = null;
+      }
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Update failed',
+        'Close',
+        { duration: 4000 }
+      );
     } finally {
       this.importingRowKeys.delete(row.rowKey);
       this.gridApi?.refreshCells({ force: true });
