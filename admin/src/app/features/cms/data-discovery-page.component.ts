@@ -390,70 +390,187 @@ interface ImportExecutionSummary {
 
     @if (aiModalOpen) {
       <div class="drawer-backdrop" (click)="!aiLoading && closeAiModal()">
-        <div class="drawer-modal" style="max-width: 640px; width: 92vw;" (click)="$event.stopPropagation()">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px;">
-            <div>
-              <h2 style="margin:0; font-size:19px;">Discover with AI (Gemini)</h2>
-              <p class="muted" style="margin:2px 0 0; font-size:13px;">
-                Describe what to find or paste raw text. Output drops into the preview grid for duplicate checking before import.
-              </p>
+        <div class="ai-modal-shell" (click)="$event.stopPropagation()">
+          <!-- Fixed Header -->
+          <div class="ai-modal-header">
+            <div class="ai-modal-title-group">
+              <div class="ai-icon-badge">
+                <mat-icon>psychology</mat-icon>
+              </div>
+              <div>
+                <h2 class="ai-modal-title">Discover with AI (Gemini)</h2>
+                <p class="ai-modal-subtitle">
+                  Use the structured builder or paste raw text to generate accurate, schema-validated Goa Connect JSON.
+                </p>
+              </div>
             </div>
-            <button mat-icon-button type="button" [disabled]="aiLoading" (click)="closeAiModal()" aria-label="Close">
+            <button mat-icon-button type="button" [disabled]="aiLoading" (click)="closeAiModal()" aria-label="Close modal">
               <mat-icon>close</mat-icon>
             </button>
           </div>
 
-          <div style="display:flex; flex-direction:column; gap:12px;">
-            <mat-form-field appearance="outline">
-              <mat-label>Target Collector</mat-label>
-              <mat-select [(ngModel)]="aiCollector" [disabled]="aiLoading">
-                <mat-option value="auto">Auto-detect (Multi-collector)</mat-option>
-                <mat-option value="local_faves">Local Faves &amp; Places</mat-option>
-                <mat-option value="events">Goa Events &amp; Festivals</mat-option>
-                <mat-option value="public_info">Public Info &amp; Notices</mat-option>
-                <mat-option value="cms_content">Guides &amp; Editorial Stories</mat-option>
-                <mat-option value="news">News &amp; YouTube Videos</mat-option>
-                <mat-option value="marketplace">Marketplace Listings</mat-option>
-              </mat-select>
-            </mat-form-field>
+          <!-- Scrollable Body: 2-column split (options left, Final Prompt right) -->
+          <div class="ai-modal-body">
+            <div class="ai-two-col">
+              <!-- Left Column: Quick Presets + Accuracy & Prompt Builder -->
+              <div class="ai-col-left">
+                <div class="ai-section">
+                  <div class="ai-section-label">Quick Presets</div>
+                  <div class="ai-chip-row">
+                    @for (chip of aiQuickPrompts; track chip.label) {
+                      <button
+                        mat-stroked-button
+                        type="button"
+                        class="ai-preset-btn"
+                        [disabled]="aiLoading"
+                        (click)="applyAiQuickPrompt(chip)"
+                      >
+                        {{ chip.label }}
+                      </button>
+                    }
+                  </div>
+                </div>
 
-            <div style="display:flex; flex-wrap:wrap; gap:6px;">
-              @for (chip of aiQuickPrompts; track chip.label) {
-                <button
-                  mat-stroked-button
-                  type="button"
-                  style="font-size:12px;"
-                  [disabled]="aiLoading"
-                  (click)="applyAiQuickPrompt(chip)"
-                >
-                  {{ chip.label }}
-                </button>
-              }
+                <div class="ai-builder-box">
+                  <div class="ai-builder-head">
+                    <span class="ai-section-label" style="margin:0;">Accuracy &amp; Prompt Builder</span>
+                    <button
+                      mat-stroked-button
+                      color="primary"
+                      type="button"
+                      class="ai-build-btn"
+                      [disabled]="aiLoading"
+                      (click)="buildStructuredAiPrompt()"
+                    >
+                      <mat-icon>auto_fix_high</mat-icon>
+                      Rebuild
+                    </button>
+                  </div>
+
+                  <div class="ai-form-grid">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Target Collector</mat-label>
+                      <mat-select [(ngModel)]="aiCollector" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option value="auto">Auto-detect (Multi-collector)</mat-option>
+                        <mat-option value="local_faves">Local Faves &amp; Places</mat-option>
+                        <mat-option value="events">Goa Events &amp; Festivals</mat-option>
+                        <mat-option value="public_info">Public Info &amp; Notices</mat-option>
+                        <mat-option value="cms_content">Guides &amp; Editorial Stories</mat-option>
+                        <mat-option value="news">News &amp; YouTube Videos</mat-option>
+                        <mat-option value="marketplace">Marketplace Listings</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Target Goa Locality</mat-label>
+                      <mat-select [(ngModel)]="aiLocalityId" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        @for (loc of goaLocalities; track loc.id) {
+                          <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                        }
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Maximum Items</mat-label>
+                      <mat-select [(ngModel)]="aiItemCount" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option [value]="3">Up to 3 items</mat-option>
+                        <mat-option [value]="5">Up to 5 items</mat-option>
+                        <mat-option [value]="8">Up to 8 items</mat-option>
+                        <mat-option [value]="12">Up to 12 items</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Recency / Timeframe</mat-label>
+                      <mat-select [(ngModel)]="aiRecency" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option value="last_24h">Last 24 hours</mat-option>
+                        <mat-option value="last_7d">Last 7 days</mat-option>
+                        <mat-option value="last_30d">Last 30 days</mat-option>
+                        <mat-option value="last_90d">Last 90 days</mat-option>
+                        <mat-option value="upcoming">Upcoming only</mat-option>
+                        <mat-option value="any">Any / Evergreen</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Locality Matching</mat-label>
+                      <mat-select [(ngModel)]="aiLocalityMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option value="strict">Strict — selected locality only</mat-option>
+                        <mat-option value="nearby">Nearby — surrounding areas</mat-option>
+                        <mat-option value="district">District-wide</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Evidence Requirement</mat-label>
+                      <mat-select [(ngModel)]="aiEvidenceMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option value="original_required">Original source page required</mat-option>
+                        <mat-option value="official_preferred">Official / primary preferred</mat-option>
+                        <mat-option value="allow_secondary">Allow credible secondary</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Min Quality Score</mat-label>
+                      <mat-select [(ngModel)]="aiMinQualityScore" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                        <mat-option [value]="60">60 / 100 (Broad)</mat-option>
+                        <mat-option [value]="70">70 / 100 (Balanced)</mat-option>
+                        <mat-option [value]="75">75 / 100 (Recommended)</mat-option>
+                        <mat-option [value]="85">85 / 100 (Strict)</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+                  </div>
+
+                  <div class="ai-checks-row">
+                    <mat-checkbox [(ngModel)]="aiUseGrounding" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                      Live Google Search grounding
+                    </mat-checkbox>
+                    <mat-checkbox [checked]="true" [disabled]="true">
+                      Verifiable source URLs (mandatory)
+                    </mat-checkbox>
+                    <mat-checkbox [(ngModel)]="aiSkipExisting" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                      URL + content similarity dedupe
+                    </mat-checkbox>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Column: Final Prompt -->
+              <div class="ai-col-right">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <label class="ai-section-label" style="margin:0;">Final Prompt / Topic / Raw Text</label>
+                  <span class="muted" style="font-size:12px;">{{ aiPrompt.length }} / 4000 chars</span>
+                </div>
+                <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
+                  <textarea
+                    matInput
+                    rows="14"
+                    [(ngModel)]="aiPrompt"
+                    [disabled]="aiLoading"
+                    placeholder="Pick a quick preset or adjust the options on the left — your high-accuracy prompt updates here live. You can also paste raw text to convert into JSON."
+                  ></textarea>
+                </mat-form-field>
+
+                @if (aiLoading) {
+                  <div class="ai-status-bar">
+                    <mat-progress-bar mode="indeterminate" />
+                    <span class="muted" style="font-size:12px;">Querying Gemini 3.5 Flash-Lite{{ aiUseGrounding ? ' with Google Search' : '' }}…</span>
+                  </div>
+                }
+                @if (aiError) {
+                  <div class="error-box">{{ aiError }}</div>
+                }
+              </div>
             </div>
+          </div>
 
-            <mat-form-field appearance="outline">
-              <mat-label>Prompt or raw text to convert into JSON</mat-label>
-              <textarea
-                matInput
-                rows="5"
-                [(ngModel)]="aiPrompt"
-                [disabled]="aiLoading"
-                placeholder="e.g. Find 5 popular heritage cafes in Fontainhas, Panaji with addresses and opening hours"
-              ></textarea>
-            </mat-form-field>
-
-            <mat-checkbox [(ngModel)]="aiUseGrounding" [disabled]="aiLoading">
-              Use Google Search grounding (live web lookup)
-            </mat-checkbox>
-
-            @if (aiLoading) {
-              <mat-progress-bar mode="indeterminate" />
-            }
-            @if (aiError) {
-              <div class="error-box">{{ aiError }}</div>
-            }
-
-            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+          <!-- Fixed Footer -->
+          <div class="ai-modal-footer">
+            <span class="ai-footer-note">
+              <mat-icon>verified_user</mat-icon>
+              Nothing is saved to Firestore until you review duplicates &amp; click Import.
+            </span>
+            <div style="display:flex; gap:8px;">
               <button mat-stroked-button type="button" [disabled]="aiLoading" (click)="closeAiModal()">
                 Cancel
               </button>
@@ -479,6 +596,180 @@ interface ImportExecutionSummary {
         display: flex;
         flex-direction: column;
         gap: 16px;
+      }
+      .ai-modal-shell {
+        width: min(1060px, 95vw);
+        max-height: 90vh;
+        background: #ffffff;
+        border-radius: 16px;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .ai-two-col {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 20px;
+        align-items: start;
+      }
+      .ai-col-left,
+      .ai-col-right {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        min-width: 0;
+      }
+      .ai-prompt-field {
+        width: 100%;
+      }
+      .ai-prompt-field textarea {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      @media (max-width: 840px) {
+        .ai-two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+      .ai-modal-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 18px 24px;
+        border-bottom: 1px solid #e5e7eb;
+        background: #f9fafb;
+      }
+      .ai-modal-title-group {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .ai-icon-badge {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: #e6f4eb;
+        color: #0d6538;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .ai-modal-title {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 700;
+        color: #111827;
+        line-height: 1.3;
+      }
+      .ai-modal-subtitle {
+        margin: 3px 0 0;
+        font-size: 13px;
+        color: #6b7280;
+        line-height: 1.45;
+      }
+      .ai-modal-body {
+        padding: 20px 24px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .ai-section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ai-section-label {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #4b5563;
+      }
+      .ai-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .ai-preset-btn {
+        font-size: 12px;
+        line-height: 1;
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 999px;
+      }
+      .ai-builder-box {
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: 16px;
+        background: #f9fafb;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .ai-builder-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .ai-build-btn {
+        height: 34px;
+        font-size: 13px;
+      }
+      .ai-form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      @media (max-width: 600px) {
+        .ai-form-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .ai-checks-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px 12px;
+      }
+      @media (max-width: 600px) {
+        .ai-checks-row {
+          grid-template-columns: 1fr;
+        }
+      }
+      .ai-status-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ai-modal-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 24px;
+        border-top: 1px solid #e5e7eb;
+        background: #f9fafb;
+      }
+      .ai-footer-note {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #6b7280;
+      }
+      .ai-footer-note mat-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #16834a;
       }
       .page-header {
         display: flex;
@@ -773,29 +1064,100 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiLoading = false;
   aiError: string | null = null;
   aiCollector: DataCollectorMode = 'auto';
+  aiLocalityId = 'loc_in_ga';
+  aiItemCount = 5;
+  aiRecency: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any' = 'last_30d';
+  aiLocalityMode: 'strict' | 'nearby' | 'district' = 'strict';
+  aiEvidenceMode: 'original_required' | 'official_preferred' | 'allow_secondary' = 'original_required';
+  aiMinQualityScore = 75;
   aiPrompt = '';
+  private aiCustomFocus = '';
   aiUseGrounding = true;
-  readonly aiQuickPrompts: ReadonlyArray<{ label: string; collector: DataCollectorMode; prompt: string }> = [
+  aiSkipExisting = true;
+  readonly aiQuickPrompts: ReadonlyArray<{
+    label: string;
+    collector: DataCollectorMode;
+    localityId: string;
+    prompt: string;
+  }> = [
     {
       label: 'Panaji Cafes',
       collector: 'local_faves',
-      prompt: 'Find 5 well-known cafes and heritage bakeries in Fontainhas and Panaji, Goa with addresses and short descriptions.',
+      localityId: 'loc_in_ga_ng_panaji',
+      prompt: 'Find well-known cafes and heritage bakeries in Fontainhas and Panaji, Goa with exact addresses, services, and short descriptions.',
     },
     {
       label: 'Goa YouTube Guides',
       collector: 'cms_content',
-      prompt: 'Find 3 recent Goa travel guide YouTube videos covering South Goa beaches, backwaters, and local food.',
+      localityId: 'loc_in_ga_sg',
+      prompt: 'Find recent Goa travel guide YouTube videos covering South Goa beaches, backwaters, and local food. Include creator sourceAttribution and sourceUrl.',
     },
     {
       label: 'Ponda Civic Updates',
       collector: 'public_info',
-      prompt: 'Find recent official Goa public service or electricity/water maintenance notices relevant to Ponda.',
+      localityId: 'loc_in_ga_sg_ponda',
+      prompt: 'Find recent official Goa public service or electricity/water maintenance notices relevant to Ponda with department name and helpline.',
+    },
+    {
+      label: 'Latest Goa News',
+      collector: 'news',
+      localityId: 'loc_in_ga',
+      prompt: 'Find recent verified Goa news stories covering roads, infrastructure, tourism, and government updates with real sourceUrl and sourceName.',
+    },
+    {
+      label: 'Public Services & Govt',
+      collector: 'local_faves',
+      localityId: 'loc_in_ga',
+      prompt: 'Find key Goa government offices and public services (electricity, water, RTO, panchayat, municipal councils) using category "public_services" with real addresses and descriptions.',
+    },
+    {
+      label: 'South Goa Clinics',
+      collector: 'local_faves',
+      localityId: 'loc_in_ga_sg_margao',
+      prompt: 'Find well-known clinics, hospitals, and pharmacies in Margao and South Goa using category "healthcare" with real addresses, hours, and services.',
+    },
+    {
+      label: 'Home Services',
+      collector: 'local_faves',
+      localityId: 'loc_in_ga_ng_mapusa',
+      prompt: 'Find reliable electricians, plumbers, or vehicle mechanics in Mapusa and North Goa with exact locality, services, and descriptions.',
+    },
+    {
+      label: 'Goa Heritage & Forts',
+      collector: 'local_faves',
+      localityId: 'loc_in_ga',
+      prompt: 'Find notable heritage sites, forts, and museums across Goa using categories "heritage" or "museums" with visitor info and opening hours.',
+    },
+    {
+      label: 'Upcoming Events',
+      collector: 'events',
+      localityId: 'loc_in_ga',
+      prompt: 'Find upcoming Goa cultural festivals, music gigs, food fairs, and community workshops with real start dates, venues, and descriptions. Exclude past events.',
+    },
+    {
+      label: 'North Goa Alerts',
+      collector: 'public_info',
+      localityId: 'loc_in_ga_ng_calangute',
+      prompt: 'Find recent traffic diversions, beach safety advisories, or planned power/water shutdowns affecting North Goa with official department attribution.',
+    },
+    {
+      label: 'Goa News Videos',
+      collector: 'news',
+      localityId: 'loc_in_ga',
+      prompt: 'Find recent YouTube news videos from Goan channels covering local news, tourism, or civic issues with real YouTube watch URLs and sourceName.',
+    },
+    {
+      label: 'Food & Bakery Guides',
+      collector: 'cms_content',
+      localityId: 'loc_in_ga_ng_panaji',
+      prompt: 'Create concise local guides on traditional Goan fish thalis, bakeries, and coastal walks in North Goa with authentic details and no fabricated URLs.',
     },
   ];
 
   openAiModal(): void {
     this.aiError = null;
     this.aiCollector = this.collectorMode;
+    this.aiLocalityId = this.defaultLocalityId || 'loc_in_ga';
     this.aiModalOpen = true;
     this.cdr.detectChanges();
   }
@@ -807,10 +1169,64 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.cdr.detectChanges();
   }
 
-  applyAiQuickPrompt(chip: { collector: DataCollectorMode; prompt: string }): void {
+  applyAiQuickPrompt(chip: {
+    collector: DataCollectorMode;
+    localityId: string;
+    prompt: string;
+  }): void {
     this.aiCollector = chip.collector;
-    this.aiPrompt = chip.prompt;
+    this.aiLocalityId = chip.localityId;
+    this.aiCustomFocus = chip.prompt;
+    this.buildStructuredAiPrompt();
+  }
+
+  buildStructuredAiPrompt(): void {
+    const locMeta = this.goaLocalities.find((l) => l.id === this.aiLocalityId);
+    const locName = locMeta?.name ?? 'Goa';
+    const collectorMap: Record<DataCollectorMode, string> = {
+      auto: 'relevant Goa Connect items',
+      local_faves: 'verified local businesses, cafes, shops, services, or attractions',
+      events: 'upcoming cultural events, festivals, meetups, or workshops',
+      public_info: 'official government notices, civic updates, or public safety advisories',
+      cms_content: 'local guides or editorial stories (include YouTube video links if relevant)',
+      news: 'verified local news articles or YouTube news videos',
+      marketplace: 'sample Goa For Sale & Free marketplace listings',
+    };
+    const recencyMap: Record<typeof this.aiRecency, string> = {
+      last_24h: 'published or updated in the last 24 hours',
+      last_7d: 'published or updated in the last 7 days',
+      last_30d: 'published or updated in the last 30 days',
+      last_90d: 'published or updated in the last 90 days',
+      upcoming: 'upcoming future dates only (exclude past/expired events)',
+      any: 'evergreen or currently active/open',
+    };
+    const modeLabel =
+      this.aiLocalityMode === 'strict'
+        ? `STRICT — only items located in or directly affecting ${locName}`
+        : this.aiLocalityMode === 'nearby'
+          ? `NEARBY — ${locName} and immediately surrounding areas`
+          : `DISTRICT-WIDE — matching district covering ${locName}`;
+
+    const lines = [
+      `Find up to ${this.aiItemCount} ${collectorMap[this.aiCollector]} for ${locName} (localityId: "${this.aiLocalityId}"), Goa, India. Return fewer if fewer genuinely qualify.`,
+      `Timeframe: ${recencyMap[this.aiRecency]}.`,
+      `Locality matching: ${modeLabel}.`,
+      `Evidence requirement: ${this.aiEvidenceMode.replace(/_/g, ' ')} (min score ${this.aiMinQualityScore}/100).`,
+      'Mandatory rule: include only real, verifiable http(s) URLs. Never fabricate URLs, phone numbers, dates, or reference numbers.',
+    ];
+    if (this.aiSkipExisting) {
+      lines.push('Deduplication rule: avoid repeating already-imported URLs or near-duplicate stories.');
+    }
+    const rawTrimmed = this.aiPrompt.trim();
+    if (!this.aiCustomFocus && rawTrimmed && !rawTrimmed.startsWith('Find ')) {
+      this.aiCustomFocus = rawTrimmed;
+    }
+    if (this.aiCustomFocus) {
+      lines.push(`Focus: ${this.aiCustomFocus}`);
+    }
+    this.aiPrompt = lines.join('\n');
     this.aiError = null;
+    this.cdr.detectChanges();
   }
 
   async runAiDiscovery(): Promise<void> {
@@ -819,18 +1235,28 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.aiError = null;
     this.cdr.detectChanges();
     try {
+      const locMeta = this.goaLocalities.find((l) => l.id === this.aiLocalityId);
       const res = await this.cms.discoverWithAi({
         prompt: this.aiPrompt.trim(),
         targetCollector: this.aiCollector,
         useSearchGrounding: this.aiUseGrounding,
+        localityMode: this.aiLocalityMode,
+        localityName: locMeta?.name,
+        maxItems: this.aiItemCount,
+        evidenceMode: this.aiEvidenceMode,
+        minQualityScore: this.aiMinQualityScore,
       });
       this.rawJson = res.jsonText;
       this.collectorMode = this.aiCollector;
       this.aiModalOpen = false;
+      const vs = res.verificationSummary;
+      const verText = vs
+        ? ` · ${vs.verified} verified, ${vs.needsReview} review, ${vs.rejected} rejected`
+        : '';
       this.snack.open(
-        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : ''}) — checking duplicates...`,
+        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : ''})${verText}`,
         'OK',
-        { duration: 4000 }
+        { duration: 5500 }
       );
       await this.previewItems();
     } catch (err) {
