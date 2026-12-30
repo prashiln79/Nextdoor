@@ -9,12 +9,42 @@ export type GeminiDiscoveryCollector =
   | 'marketplace'
   | 'news';
 
+export type GeminiLocalityMode = 'strict' | 'nearby' | 'district';
+export type GeminiEvidenceMode =
+  | 'original_required'
+  | 'official_preferred'
+  | 'allow_secondary';
+export type GeminiVerificationStatus =
+  | 'verified'
+  | 'needs_review'
+  | 'low_confidence'
+  | 'rejected';
+
+export interface CandidateVerification {
+  title: string;
+  collector: string;
+  url: string | null;
+  score: number;
+  status: GeminiVerificationStatus;
+  reasons: string[];
+  sourceReachable: boolean | null;
+  localityConfirmed: boolean | null;
+}
+
 export interface GeminiDiscoveryResult {
   jsonText: string;
   parsed: unknown;
   model: string;
   grounded: boolean;
   groundingSources: Array<{ title: string; url: string }>;
+  verification: CandidateVerification[];
+  verificationSummary: {
+    total: number;
+    verified: number;
+    needsReview: number;
+    lowConfidence: number;
+    rejected: number;
+  };
 }
 
 const SYSTEM_PROMPT = `You are a structured data extraction and research assistant for Goa Connect (Goa, India).
@@ -72,11 +102,172 @@ function stripJsonCodeFence(raw: string): string {
   return trimmed;
 }
 
+function isPublicHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h.endsWith('.local') ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyCandidateSource(
+  item: Record<string, unknown>,
+  collector: string,
+  localityHints: string[],
+  minScore: number
+): Promise<CandidateVerification> {
+  const title = String(item.headline ?? item.title ?? item.name ?? 'Untitled').trim();
+  const rawUrl = String(
+    item.sourceUrl ?? item.canonicalUrl ?? item.websiteUrl ?? item.officialDocumentUrl ?? ''
+  ).trim();
+  const validUrl = rawUrl && isPublicHttpUrl(rawUrl) ? rawUrl : null;
+  const reasons: string[] = [];
+
+  let sourceScore = 0;
+  let sourceReachable: boolean | null = null;
+  let localityConfirmed: boolean | null = null;
+  let pageText = '';
+
+  if (!validUrl) {
+    if (collector === 'news' || collector === 'public_info') {
+      reasons.push('Missing valid original source URL (mandatory)');
+    } else {
+      sourceScore = 10;
+      reasons.push('No external URL provided');
+    }
+  } else {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(validUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { 'User-Agent': 'GoaConnectVerifier/1.0' },
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+      sourceReachable = res.ok;
+      if (res.ok) {
+        sourceScore = 30;
+        const snippet = await res.text().catch(() => '');
+        pageText = snippet.slice(0, 60_000).toLowerCase();
+      } else {
+        sourceScore = 8;
+        reasons.push(`Source returned HTTP ${res.status}`);
+      }
+    } catch {
+      sourceReachable = false;
+      sourceScore = 10;
+      reasons.push('Source page could not be fetched (needs review)');
+    }
+  }
+
+  // Locality relevance (0..25)
+  const itemText = JSON.stringify(item).toLowerCase();
+  const hints = localityHints.map((h) => h.trim().toLowerCase()).filter(Boolean);
+  let localityScore = 10;
+  if (hints.length === 0 || hints.includes('goa')) {
+    localityScore = 20;
+  } else {
+    const matchedInPage = pageText && hints.some((h) => pageText.includes(h));
+    const matchedInItem = hints.some((h) => itemText.includes(h));
+    if (matchedInPage) {
+      localityScore = 25;
+      localityConfirmed = true;
+    } else if (matchedInItem) {
+      localityScore = 18;
+      localityConfirmed = false;
+      if (pageText) reasons.push('Locality mentioned in summary, not confirmed on source page');
+    } else {
+      localityScore = 5;
+      localityConfirmed = false;
+      reasons.push('Target locality not confirmed in candidate data');
+    }
+  }
+
+  // Date & freshness (0..20)
+  const dateField =
+    item.sourcePublishedAt ?? item.publishedAt ?? item.startDateIso ?? item.noticeDate;
+  let dateScore = 0;
+  let expired = false;
+  if (dateField) {
+    const ts = typeof dateField === 'number' ? dateField : Date.parse(String(dateField));
+    if (!Number.isNaN(ts)) {
+      if (collector === 'events' && ts < Date.now() - 86_400_000) {
+        expired = true;
+        reasons.push('Event date is in the past');
+      } else {
+        dateScore = 20;
+      }
+    } else {
+      dateScore = 8;
+      reasons.push('Unparseable date field');
+    }
+  } else if (collector === 'local_faves' || collector === 'cms_content') {
+    dateScore = 14;
+  } else {
+    dateScore = 5;
+    reasons.push('Missing publication or event date');
+  }
+
+  // Content accuracy & collector evidence (0..15)
+  const hasDesc = String(item.description ?? item.excerpt ?? item.summary ?? item.body ?? '').trim().length >= 25;
+  const contentScore = hasDesc ? 15 : 6;
+  if (!hasDesc) reasons.push('Description is too brief');
+
+  // URL / duplicate baseline (0..10)
+  const urlIntegrityScore = validUrl ? 10 : 4;
+  const totalScore = Math.min(100, sourceScore + localityScore + dateScore + contentScore + urlIntegrityScore);
+
+  // Mandatory checks cannot be overridden by a high score
+  let status: GeminiVerificationStatus;
+  if (expired || ((collector === 'news' || collector === 'public_info') && !validUrl)) {
+    status = 'rejected';
+  } else if (totalScore >= minScore && sourceReachable !== false && localityConfirmed !== false) {
+    status = 'verified';
+  } else if (totalScore >= 55) {
+    status = 'needs_review';
+  } else {
+    status = 'low_confidence';
+  }
+
+  return {
+    title,
+    collector,
+    url: validUrl,
+    score: totalScore,
+    status,
+    reasons,
+    sourceReachable,
+    localityConfirmed,
+  };
+}
+
 export async function runGeminiDataDiscovery(params: {
   apiKey: string | undefined;
   prompt: string;
   targetCollector?: GeminiDiscoveryCollector;
   useSearchGrounding?: boolean;
+  localityMode?: GeminiLocalityMode;
+  localityName?: string;
+  talukaName?: string;
+  districtName?: string;
+  maxItems?: number;
+  evidenceMode?: GeminiEvidenceMode;
+  minQualityScore?: number;
 }): Promise<GeminiDiscoveryResult> {
   const apiKey = params.apiKey?.trim();
   if (!apiKey) {
@@ -96,10 +287,44 @@ export async function runGeminiDataDiscovery(params: {
 
   const model = 'gemini-3.5-flash-lite';
   const collector = params.targetCollector ?? 'auto';
-  const userContent =
+  const maxItems = Math.min(12, Math.max(1, Number(params.maxItems ?? 5)));
+  const localityMode = params.localityMode ?? 'strict';
+  const evidenceMode = params.evidenceMode ?? 'original_required';
+  const minScore = Math.min(95, Math.max(40, Number(params.minQualityScore ?? 75)));
+
+  const collectorRules: Record<GeminiDiscoveryCollector, string> = {
+    auto: 'Use only the collector(s) that strictly match the request. Do not mix unrelated objectives.',
+    local_faves: 'Return ONLY real businesses/places/services with actual physical Goa location and operational evidence (address/website/phone if known).',
+    events: 'Return ONLY upcoming Goa events with explicit startDateIso and venue. Exclude past or expired events.',
+    public_info: 'Return ONLY official government notices, civic updates, or public advisories with issuing department and original sourceUrl.',
+    cms_content: 'Return ONLY credible local guides/editorial stories with real location and supporting sourceUrl when available.',
+    marketplace: 'Return ONLY genuinely available listings with realistic pricing and availability evidence.',
+    news: 'Return ONLY real news articles or YouTube news videos with original sourceUrl, sourceName, and sourcePublishedAt date. Do NOT return publisher homepages as articles.',
+  };
+
+  const localityInstruction = params.localityName
+    ? `Target locality: ${params.localityName}${params.talukaName ? ` (Taluka: ${params.talukaName})` : ''}${params.districtName ? ` (District: ${params.districtName})` : ''}. Locality matching mode: ${localityMode.toUpperCase()}.`
+    : 'Target locality: Goa, India.';
+
+  const evidenceInstruction =
+    evidenceMode === 'original_required'
+      ? 'Original source page URL is mandatory for each item. Skip any candidate without a real, verifiable URL.'
+      : evidenceMode === 'official_preferred'
+        ? 'Prefer official government or primary source URLs over third-party blogs.'
+        : 'Credible secondary sources are allowed when primary URLs are unavailable.';
+
+  const userContent = [
     collector === 'auto'
-      ? prompt
-      : `Target collector: "${collector}". Return a JSON bundle with only "${collector}" items.\n\nRequest:\n${prompt}`;
+      ? 'Choose the single best collector key for this request.'
+      : `Target collector: "${collector}". Return a JSON bundle with ONLY the "${collector}" key.`,
+    `Maximum items: ${maxItems}. Return FEWER items if fewer than ${maxItems} genuinely qualify. NEVER pad or fabricate entries.`,
+    localityInstruction,
+    evidenceInstruction,
+    `Collector validation rule: ${collectorRules[collector]}`,
+    '',
+    'Request:',
+    prompt,
+  ].join('\n');
 
   const invokeGemini = async (withSearch: boolean) => {
     const body: Record<string, unknown> = {
@@ -185,11 +410,50 @@ export async function runGeminiDataDiscovery(params: {
     if (groundingSources.length >= 10) break;
   }
 
+  // Stage 2: Independent source verification & evidence-based accuracy scoring (max 12 candidates)
+  const candidates: Array<{ collector: string; item: Record<string, unknown> }> = [];
+  if (Array.isArray(parsed)) {
+    for (const raw of parsed.slice(0, 12)) {
+      if (raw && typeof raw === 'object') {
+        candidates.push({ collector, item: raw as Record<string, unknown> });
+      }
+    }
+  } else if (parsed && typeof parsed === 'object') {
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        for (const raw of val) {
+          if (raw && typeof raw === 'object' && candidates.length < 12) {
+            candidates.push({ collector: key, item: raw as Record<string, unknown> });
+          }
+        }
+      }
+    }
+  }
+
+  const localityHints = [
+    params.localityName ?? '',
+    ...(localityMode !== 'strict' && params.talukaName ? [params.talukaName] : []),
+    ...(localityMode === 'district' && params.districtName ? [params.districtName] : []),
+  ].filter(Boolean);
+
+  const verification = await Promise.all(
+    candidates.map((c) => verifyCandidateSource(c.item, c.collector, localityHints, minScore))
+  );
+  const verificationSummary = {
+    total: verification.length,
+    verified: verification.filter((v) => v.status === 'verified').length,
+    needsReview: verification.filter((v) => v.status === 'needs_review').length,
+    lowConfidence: verification.filter((v) => v.status === 'low_confidence').length,
+    rejected: verification.filter((v) => v.status === 'rejected').length,
+  };
+
   return {
     jsonText: JSON.stringify(parsed, null, 2),
     parsed,
     model,
     grounded,
     groundingSources,
+    verification,
+    verificationSummary,
   };
 }

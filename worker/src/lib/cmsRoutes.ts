@@ -14,6 +14,8 @@ import { extractBearerToken, type CmsRole, type VerifiedFirebaseUser } from './f
 import {
   runGeminiDataDiscovery,
   type GeminiDiscoveryCollector,
+  type GeminiEvidenceMode,
+  type GeminiLocalityMode,
 } from './geminiDiscovery';
 import {
   dispatchNotificationToRecipients,
@@ -1021,19 +1023,33 @@ export async function handleCmsFoundationRoutes(params: {
     return respond(200, { occurrence: record });
   }
 
-  // 9b. AI-Assisted Data Discovery (Google Gemini, Admin-only)
+  // 9b. AI-Assisted Data Discovery (Google Gemini, Admin-only, 2-stage verification)
   if (request.method === 'POST' && pathname === '/v1/admin/cms/ai-discover') {
     assertCmsPermission(user, 'create_editorial_content');
     const body = await parseJson<{
       prompt?: string;
       targetCollector?: GeminiDiscoveryCollector;
       useSearchGrounding?: boolean;
+      localityMode?: GeminiLocalityMode;
+      localityName?: string;
+      talukaName?: string;
+      districtName?: string;
+      maxItems?: number;
+      evidenceMode?: GeminiEvidenceMode;
+      minQualityScore?: number;
     }>(request);
     const result = await runGeminiDataDiscovery({
       apiKey: env.GEMINI_API_KEY,
       prompt: String(body.prompt ?? ''),
       targetCollector: body.targetCollector ?? 'auto',
       useSearchGrounding: body.useSearchGrounding !== false,
+      localityMode: body.localityMode,
+      localityName: body.localityName,
+      talukaName: body.talukaName,
+      districtName: body.districtName,
+      maxItems: body.maxItems,
+      evidenceMode: body.evidenceMode,
+      minQualityScore: body.minQualityScore,
     });
     return respond(200, result);
   }
