@@ -153,23 +153,40 @@ export async function rebuildQueueNewsSnapshot(
 
 /**
  * Best-effort rebuild of R2 JSON snapshots after news sync, publish, or moderation mutations.
- * Never throws so primary mutations succeed even if R2 or Firestore quota is temporarily hit.
+ * Throttled per isolate (30s cooldown) so rapid single-row edits/archives do not burn
+ * hundreds of Firestore reads per click. Never throws so primary mutations succeed.
  */
+const SNAPSHOT_REBUILD_COOLDOWN_MS = 30_000;
+const lastSnapshotRebuildAt: Record<'published' | 'queue', number> = {
+  published: 0,
+  queue: 0,
+};
+
 export async function refreshNewsSnapshotsBestEffort(
   env: WorkerEnv,
   saJson: string | undefined,
-  scope: 'published' | 'queue' | 'both' = 'both'
+  scope: 'published' | 'queue' | 'both' = 'both',
+  options?: { force?: boolean }
 ): Promise<void> {
   if (!saJson) return;
+  const now = Date.now();
   const tasks: Array<Promise<unknown>> = [];
-  if (scope === 'published' || scope === 'both') {
+  if (
+    (scope === 'published' || scope === 'both') &&
+    (options?.force || now - lastSnapshotRebuildAt.published >= SNAPSHOT_REBUILD_COOLDOWN_MS)
+  ) {
+    lastSnapshotRebuildAt.published = now;
     tasks.push(
       rebuildPublishedNewsSnapshot(env, saJson).catch((err) => {
         console.warn('[newsSnapshotCache] published rebuild skipped:', err instanceof Error ? err.message : err);
       })
     );
   }
-  if (scope === 'queue' || scope === 'both') {
+  if (
+    (scope === 'queue' || scope === 'both') &&
+    (options?.force || now - lastSnapshotRebuildAt.queue >= SNAPSHOT_REBUILD_COOLDOWN_MS)
+  ) {
+    lastSnapshotRebuildAt.queue = now;
     tasks.push(
       rebuildQueueNewsSnapshot(env, saJson).catch((err) => {
         console.warn('[newsSnapshotCache] queue rebuild skipped:', err instanceof Error ? err.message : err);
