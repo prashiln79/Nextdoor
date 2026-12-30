@@ -2134,11 +2134,35 @@ export class CmsFoundationService {
     prompt: string;
     targetCollector: string;
     useSearchGrounding: boolean;
+    localityMode?: 'strict' | 'nearby' | 'district';
+    localityName?: string;
+    talukaName?: string;
+    districtName?: string;
+    maxItems?: number;
+    evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
+    minQualityScore?: number;
   }): Promise<{
     jsonText: string;
     model: string;
     grounded: boolean;
     groundingSources: Array<{ title: string; url: string }>;
+    verification?: Array<{
+      title: string;
+      collector: string;
+      url: string | null;
+      score: number;
+      status: 'verified' | 'needs_review' | 'low_confidence' | 'rejected';
+      reasons: string[];
+      sourceReachable: boolean | null;
+      localityConfirmed: boolean | null;
+    }>;
+    verificationSummary?: {
+      total: number;
+      verified: number;
+      needsReview: number;
+      lowConfidence: number;
+      rejected: number;
+    };
   }> {
     return this.fb.callWorker('/v1/admin/cms/ai-discover', input, 'POST');
   }
