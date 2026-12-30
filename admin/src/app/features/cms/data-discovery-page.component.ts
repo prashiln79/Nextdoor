@@ -1079,7 +1079,9 @@ export class DataDiscoveryPageComponent implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
 
   readonly collectors: readonly DataCollectorMeta[] = DATA_COLLECTOR_CATALOG;
-  readonly goaLocalities = GOA_LOCALITIES_SEED;
+  readonly goaLocalities = [...GOA_LOCALITIES_SEED].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+  );
 
   readonly gridTheme = GOA_AG_GRID_THEME;
   readonly defaultColDef = GOA_DEFAULT_COL_DEF;
