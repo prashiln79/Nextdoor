@@ -1677,15 +1677,22 @@ export class CmsFoundationService {
   async deleteCmsEventSeries(eventId: string): Promise<void> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
     const now = Date.now();
+    const occSnap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsEventOccurrences'), where('eventId', '==', eventId))
+    ).catch(() => null);
     const batch = writeBatch(this.fb.db);
+    batch.delete(adminDoc(this.fb.db, 'cmsEvents', eventId));
     batch.delete(adminDoc(this.fb.db, 'cmsEventSeries', eventId));
+    for (const occDoc of occSnap?.docs ?? []) {
+      batch.delete(occDoc.ref);
+    }
     addCmsAuditLogToBatch(batch, this.fb.db, {
       actorUid: staff.uid,
       actorCmsRole: staff.cmsRole,
       action: 'cms_event_deleted',
       targetCollection: 'cmsEventSeries',
       targetId: eventId,
-      summary: `Deleted event series ${eventId}`,
+      summary: `Deleted event series ${eventId} and ${occSnap?.size ?? 0} occurrence(s)`,
       nowMs: now,
     });
     await batch.commit();
