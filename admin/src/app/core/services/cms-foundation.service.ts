@@ -1598,9 +1598,6 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
-    void this.fb
-      .callWorker('/v1/admin/news/snapshots/rebuild', { scope: 'published' }, 'POST')
-      .catch(() => undefined);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 

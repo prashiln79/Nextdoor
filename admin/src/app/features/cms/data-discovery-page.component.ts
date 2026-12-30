@@ -97,7 +97,7 @@ interface ImportExecutionSummary {
           </p>
         </div>
         <div class="header-actions">
-          <button mat-stroked-button type="button" (click)="reloadExistingIndex()" [disabled]="loadingIndex || importing">
+          <button mat-stroked-button type="button" (click)="reloadExistingIndex(true)" [disabled]="loadingIndex || importing">
             <mat-icon>sync</mat-icon>
             {{ loadingIndex ? 'Refreshing Index...' : 'Refresh Existing Index' }}
           </button>
@@ -870,7 +870,20 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.gridApi?.setFilterModel(null);
   }
 
-  async reloadExistingIndex(): Promise<void> {
+  private existingIndexLoadedAt = 0;
+  private readonly INDEX_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  async reloadExistingIndex(force = false): Promise<void> {
+    if (
+      !force &&
+      this.existingIndexLoadedAt > 0 &&
+      Date.now() - this.existingIndexLoadedAt < this.INDEX_CACHE_TTL_MS
+    ) {
+      if (this.rawJson.trim()) {
+        this.parseInputJson();
+      }
+      return;
+    }
     this.loadingIndex = true;
     this.cdr.detectChanges();
     try {
@@ -908,6 +921,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         marketplaceListings,
         newsItems,
       });
+      this.existingIndexLoadedAt = Date.now();
 
       if (this.rawJson.trim()) {
         this.parseInputJson();
