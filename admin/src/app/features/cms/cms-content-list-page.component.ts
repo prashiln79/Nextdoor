@@ -667,6 +667,7 @@ export class CmsContentListPageComponent implements OnInit {
 
   activeTab = 0;
   busy = false;
+  busyActionKey: string | null = null;
   quickFilters = {
     content: '',
     businesses: '',
@@ -679,6 +680,7 @@ export class CmsContentListPageComponent implements OnInit {
   selectedBusinessIds: string[] = [];
   readonly bizRowSelectionConfig: RowSelectionOptions = {
     mode: 'multiRow',
+    selectAll: 'filtered',
     checkboxes: true,
     headerCheckbox: true,
     enableClickSelection: false,
@@ -750,8 +752,8 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 440,
-      minWidth: 410,
+      width: 560,
+      minWidth: 500,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -791,9 +793,17 @@ export class CmsContentListPageComponent implements OnInit {
               onClick: () => void this.republish(item),
             });
             actions.push({
-              label: 'Archive',
+              label: this.busyActionKey === `${item['id']}:archived` ? 'Archiving…' : 'Archive',
               disabled: this.busy,
+              loading: this.busyActionKey === `${item['id']}:archived`,
               onClick: () => void this.transition(item, 'archived', false),
+            });
+          }
+          if (String(item['contentType'] ?? '') !== 'public_alert') {
+            actions.push({
+              label: 'To Alert',
+              disabled: this.busy,
+              onClick: () => void this.convertToAlert(item),
             });
           }
           actions.push({
@@ -1155,6 +1165,9 @@ export class CmsContentListPageComponent implements OnInit {
     const id = String(item['id'] ?? '');
     if (!id) return;
     this.busy = true;
+    this.busyActionKey = `${id}:${targetState}`;
+    this.gridApis.content?.refreshCells({ columns: ['actions'], force: true });
+    this.cdr.detectChanges();
     try {
       const res = await this.cms.transitionContent(id, { targetState, verifyNow });
       const warning = typeof res['syncWarning'] === 'string' ? ` (${res['syncWarning']})` : '';
@@ -1164,6 +1177,8 @@ export class CmsContentListPageComponent implements OnInit {
       this.snack.open(err instanceof Error ? err.message : 'Transition failed', 'Close', { duration: 4000 });
     } finally {
       this.busy = false;
+      this.busyActionKey = null;
+      this.gridApis.content?.refreshCells({ columns: ['actions'], force: true });
       this.cdr.detectChanges();
     }
   }
@@ -1436,6 +1451,37 @@ export class CmsContentListPageComponent implements OnInit {
       await this.loadAll(true);
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async convertToAlert(item: Record<string, unknown>): Promise<void> {
+    const id = String(item['id'] ?? '').trim();
+    const title = String(item['title'] ?? id);
+    if (!id) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Convert "${title}" into an active Local Alert (visible for 7 days)?`)
+    ) {
+      return;
+    }
+    this.busy = true;
+    try {
+      await this.cms.convertCmsContentToAlert(item);
+      this.contentItems = this.contentItems.map((row) =>
+        String(row['id'] ?? '') === id
+          ? { ...row, contentType: 'public_alert', updatedAt: Date.now() }
+          : row
+      );
+      this.snack.open(`Converted "${title}" to an active Local Alert.`, 'OK', { duration: 3000 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Convert to alert failed',
+        'Close',
+        { duration: 4000 }
+      );
     } finally {
       this.busy = false;
       this.cdr.detectChanges();

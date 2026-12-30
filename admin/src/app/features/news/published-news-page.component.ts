@@ -711,8 +711,65 @@ import {
             (gridReady)="onNewsGridReady($event)"
             (modelUpdated)="onNewsModelUpdated($event)"
             (selectionChanged)="onGridSelectionChanged($event)"
+            (rowDoubleClicked)="openPreviewModal($event.data)"
           ></ag-grid-angular>
         </mat-card>
+
+        @if (previewArticle; as prevArt) {
+          <div class="drawer-backdrop" (click)="closePreviewModal()">
+            <mat-card class="drawer-modal preview-card-modal" (click)="$event.stopPropagation()">
+              <div class="drawer-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge" [class]="isArticleLive(prevArt) ? 'status-published' : isExpired(prevArt.expiresAt) ? 'withdrawn' : 'status-' + prevArt.publishingStatus">
+                    {{ isArticleLive(prevArt) ? 'LIVE' : isExpired(prevArt.expiresAt) ? 'EXPIRED' : (prevArt.publishingStatus | uppercase) }}
+                  </span>
+                  <span class="badge">{{ prevArt.categoryLabel }}</span>
+                  @if (prevArt.expiresAt === null) {
+                    <span class="badge status-published">PINNED</span>
+                  }
+                  <span class="muted small-meta">{{ prevArt.publisherName }}</span>
+                </div>
+                <button mat-icon-button type="button" (click)="closePreviewModal()" aria-label="Close preview">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+              <div class="drawer-body" style="display:flex; flex-direction:column; gap:14px;">
+                @if (prevArt.thumbnailUrl) {
+                  <img
+                    [src]="prevArt.thumbnailUrl"
+                    [alt]="prevArt.title"
+                    style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:12px; border:1px solid #e5e7eb;"
+                  />
+                }
+                <h2 style="margin:0; font-size:21px; line-height:1.35; font-weight:700; color:#111827;">
+                  {{ prevArt.title }}
+                </h2>
+                @if (prevArt.description) {
+                  <p style="margin:0; font-size:15px; line-height:1.6; color:#374151; white-space:pre-line;">
+                    {{ prevArt.description }}
+                  </p>
+                }
+                <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:13px; color:#6b7280; border-top:1px solid #e5e7eb; padding-top:12px;">
+                  <span><strong>Published:</strong> {{ formatTime(prevArt.originalPublishedAt) }}</span>
+                  @if (prevArt.expiresAt) {
+                    <span><strong>Expires:</strong> {{ formatTime(prevArt.expiresAt) }}</span>
+                  }
+                  @if (prevArt.localityIds.length) {
+                    <span><strong>Localities:</strong> {{ formatLocalities(prevArt.localityIds) }}</span>
+                  }
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; padding-top:4px;">
+                  @if (prevArt.originalUrl) {
+                    <a mat-flat-button color="primary" [href]="prevArt.originalUrl" target="_blank" rel="noopener noreferrer">
+                      Open Original ↗
+                    </a>
+                  }
+                  <button mat-stroked-button type="button" (click)="closePreviewModal()">Close</button>
+                </div>
+              </div>
+            </mat-card>
+          </div>
+        }
 
         @if (activeDrawerArticle; as drawerArt) {
           <div class="drawer-backdrop" (click)="closeDrawers()">
@@ -1198,6 +1255,7 @@ export class PublishedNewsPageComponent implements OnInit {
 
   loading = true;
   busy = false;
+  busyActionKey: string | null = null;
   backfillingLocalities = false;
   showManualForm = false;
 
@@ -1237,6 +1295,18 @@ export class PublishedNewsPageComponent implements OnInit {
   showLegacyProjection = false;
   visibleLimit = 30;
   selectedArticleIds = new Set<string>();
+  previewArticle: NewsArticle | null = null;
+
+  openPreviewModal(article: NewsArticle | undefined | null): void {
+    if (!article) return;
+    this.previewArticle = article;
+    this.cdr.detectChanges();
+  }
+
+  closePreviewModal(): void {
+    this.previewArticle = null;
+    this.cdr.detectChanges();
+  }
   private newsGridApi: GridApi<NewsArticle> | null = null;
 
   readonly gridTheme = GOA_AG_GRID_THEME;
@@ -1384,8 +1454,8 @@ export class PublishedNewsPageComponent implements OnInit {
     {
       colId: 'actions',
       headerName: 'Actions',
-      width: 685,
-      minWidth: 685,
+      width: 315,
+      minWidth: 280,
       sortable: false,
       filter: false,
       cellRenderer: AdminActionButtonsCellComponent,
@@ -1432,13 +1502,15 @@ export class PublishedNewsPageComponent implements OnInit {
           if (art.publishingStatus === 'published') {
             actions.push(
               {
-                label: 'Unpublish',
+                label: this.busyActionKey === `${art.id}:unpublish` ? 'Unpublishing…' : 'Unpublish',
                 disabled: this.busy,
+                loading: this.busyActionKey === `${art.id}:unpublish`,
                 onClick: () => void this.applyAction(art, 'unpublish', false),
               },
               {
-                label: 'Archive',
+                label: this.busyActionKey === `${art.id}:archive` ? 'Archiving…' : 'Archive',
                 disabled: this.busy,
+                loading: this.busyActionKey === `${art.id}:archive`,
                 onClick: () => void this.applyAction(art, 'archive', false),
               },
               {
@@ -2188,6 +2260,8 @@ export class PublishedNewsPageComponent implements OnInit {
     includeEdits: boolean
   ): Promise<void> {
     this.busy = true;
+    this.busyActionKey = `${art.id}:${action}`;
+    this.newsGridApi?.refreshCells({ columns: ['actions'], force: true });
     this.cdr.detectChanges();
     try {
       const catOpt = this.categoryOptions.find((c) => c.value === this.editDraft.categoryId);
@@ -2226,6 +2300,8 @@ export class PublishedNewsPageComponent implements OnInit {
       });
     } finally {
       this.busy = false;
+      this.busyActionKey = null;
+      this.newsGridApi?.refreshCells({ columns: ['actions'], force: true });
       this.cdr.detectChanges();
     }
   }
