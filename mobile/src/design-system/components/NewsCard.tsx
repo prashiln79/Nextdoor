@@ -11,9 +11,18 @@ import {
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   formatRelativeTime,
+  resolveNewsTrustStatus,
   type NewsItem,
   type NewsLabel,
+  type TrustTone,
 } from '../../shared';
+
+function mapTrustToneToStatusTone(tone: TrustTone): StatusTone {
+  if (tone === 'green') return 'success';
+  if (tone === 'blue') return 'brand';
+  if (tone === 'amber') return 'warning';
+  return 'neutral';
+}
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import { CachedVideoPoster } from './CachedImage';
@@ -59,6 +68,7 @@ export function NewsCard({
 }: NewsCardProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const labelMeta = LABEL_CONFIG[article.label];
+  const trust = resolveNewsTrustStatus(article);
   const isCarousel = variant === 'carousel';
   const isCompact = variant === 'compact';
   const isFeatured = variant === 'featured';
@@ -109,8 +119,15 @@ export function NewsCard({
             {categoryLabel}
           </Text>
         </View>
-        {article.label === 'global_advisory' || article.label === 'official_update' || article.label === 'sponsored' ? (
+        {article.label === 'global_advisory' || article.label === 'sponsored' ? (
           <StatusPill label={labelMeta.text} tone={labelMeta.tone} />
+        ) : trust.articleStatus !== 'sourced' ? (
+          <StatusPill
+            label={trust.isCorrected ? `${trust.meta.shortLabel} · Corrected` : trust.meta.shortLabel}
+            tone={mapTrustToneToStatusTone(trust.meta.tone)}
+          />
+        ) : trust.isCorrected ? (
+          <StatusPill label="Corrected" tone="neutral" />
         ) : null}
       </View>
 

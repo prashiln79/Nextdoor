@@ -679,6 +679,7 @@ export class CmsContentListPageComponent implements OnInit {
   selectedBusinessIds: string[] = [];
   readonly bizRowSelectionConfig: RowSelectionOptions = {
     mode: 'multiRow',
+    selectAll: 'filtered',
     checkboxes: true,
     headerCheckbox: true,
     enableClickSelection: false,

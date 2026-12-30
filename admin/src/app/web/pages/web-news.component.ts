@@ -13,6 +13,7 @@ import {
   formatNewsCategoryLabel,
   formatNewsTrustLabel,
   isExpiredTimestamp,
+  resolveNewsTrustStatus,
 } from '../../shared';
 import { WebAuthService } from '../services/web-auth.service';
 import {
@@ -101,14 +102,22 @@ import {
                 } @else {
                   <span class="badge">{{ formatLabel(item.category, item.categoryLabel) }}</span>
                 }
-                @if (trustLabel(item); as tl) {
-                  <span
-                    class="badge"
-                    [class.trust-badge]="item.label !== 'global_advisory'"
-                    [class.advisory-badge]="item.label === 'global_advisory'"
-                  >
-                    {{ tl }}
-                  </span>
+                @if (item.label === 'global_advisory') {
+                  <span class="badge advisory-badge">Global advisory</span>
+                } @else if (trustFor(item); as trust) {
+                  @if (trust.articleStatus !== 'sourced') {
+                    <span
+                      class="badge"
+                      [class.trust-badge]="trust.meta.tone === 'green'"
+                      [style.background]="trust.meta.tone === 'blue' ? '#EFF6FF' : trust.meta.tone === 'amber' ? '#FEF3C7' : null"
+                      [style.color]="trust.meta.tone === 'blue' ? '#1D4ED8' : trust.meta.tone === 'amber' ? '#92400E' : null"
+                    >
+                      {{ trust.meta.shortLabel }}
+                    </span>
+                  }
+                  @if (trust.isCorrected) {
+                    <span class="badge">Corrected</span>
+                  }
                 }
                 <span class="muted small yt-inline">
                   @if (youtubeVideoId(item)) {
@@ -395,6 +404,10 @@ export class WebNewsComponent implements OnInit {
 
   inlineEmbedUrl(item: WebNewsItem): SafeResourceUrl | null {
     return this.inlineEmbedCache.get(item.id) ?? null;
+  }
+
+  trustFor(item: WebNewsItem) {
+    return resolveNewsTrustStatus(item);
   }
 
   resolvedThumb(item: WebNewsItem): string | null {

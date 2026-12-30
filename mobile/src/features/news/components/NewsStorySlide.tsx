@@ -11,11 +11,13 @@ import {
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   formatRelativeTime,
+  resolveNewsTrustStatus,
   type NewsItem,
 } from '../../../shared';
 import {
   CachedVideoPoster,
   CategoryImage,
+  StatusPill,
   VerificationBadge,
   YouTubeIcon,
   hitSlop,
@@ -76,6 +78,15 @@ export function NewsStorySlide({
   const categoryLabel = isYouTube
     ? 'Video'
     : formatNewsCategoryLabel(article.category, article.categoryLabel);
+  const trust = resolveNewsTrustStatus(article);
+  const trustTone =
+    trust.meta.tone === 'green'
+      ? 'success'
+      : trust.meta.tone === 'blue'
+        ? 'brand'
+        : trust.meta.tone === 'amber'
+          ? 'warning'
+          : 'neutral';
 
   return (
     <View
@@ -215,6 +226,10 @@ export function NewsStorySlide({
                   {article.localitySnapshot.name}
                 </Text>
               </View>
+              {trust.articleStatus !== 'sourced' ? (
+                <StatusPill label={trust.meta.shortLabel} tone={trustTone} />
+              ) : null}
+              {trust.isCorrected ? <StatusPill label="Corrected" tone="neutral" /> : null}
             </View>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
               {index + 1} / {total}
