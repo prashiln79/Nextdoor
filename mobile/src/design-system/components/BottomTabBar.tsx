@@ -33,26 +33,30 @@ export function BottomTabBar({
   const { colors, shadows, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
   const bottomPad = Math.max(insets.bottom + spacing.sm, spacing.lg);
+  const activeRouteName = state.routes[state.index]?.name;
+  const showCreateFab = activeRouteName !== 'NewsTab';
 
   return (
     <View pointerEvents="box-none" style={styles.host}>
-      {/* Floating green Create action button anchored cleanly above bottom bar */}
-      <Pressable
-        onPress={onPressCreate}
-        accessibilityRole="button"
-        accessibilityLabel="Create post, question, or local report"
-        style={({ pressed }) => [
-          styles.createFab,
-          shadows.floating,
-          {
-            bottom: bottomPad + 72,
-            right: spacing.lg,
-            backgroundColor: pressed ? colors.primaryDark : colors.primary,
-          },
-        ]}
-      >
-        <Plus size={26} color={colors.onPrimary} strokeWidth={2.4} />
-      </Pressable>
+      {/* Floating green Create action button anchored cleanly above bottom bar (hidden on News tab) */}
+      {showCreateFab ? (
+        <Pressable
+          onPress={onPressCreate}
+          accessibilityRole="button"
+          accessibilityLabel="Create post, question, or local report"
+          style={({ pressed }) => [
+            styles.createFab,
+            shadows.floating,
+            {
+              bottom: bottomPad + 72,
+              right: spacing.lg,
+              backgroundColor: pressed ? colors.primaryDark : colors.primary,
+            },
+          ]}
+        >
+          <Plus size={26} color={colors.onPrimary} strokeWidth={2.4} />
+        </Pressable>
+      ) : null}
 
       {/* Persistent 5-destination bar */}
       <View
