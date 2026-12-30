@@ -796,6 +796,12 @@ export class CmsContentListPageComponent implements OnInit {
               onClick: () => void this.transition(item, 'archived', false),
             });
           }
+          actions.push({
+            label: 'Delete',
+            tone: 'warn',
+            disabled: this.busy,
+            onClick: () => void this.deleteContentItem(item),
+          });
           return actions;
         },
       },
@@ -923,8 +929,8 @@ export class CmsContentListPageComponent implements OnInit {
     {
       headerName: 'Actions',
       colId: 'actions',
-      width: 260,
-      minWidth: 230,
+      width: 340,
+      minWidth: 300,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -939,6 +945,12 @@ export class CmsContentListPageComponent implements OnInit {
           {
             label: 'Open Calendar',
             routerLink: ['/dashboard/cms/events'],
+          },
+          {
+            label: 'Delete',
+            tone: 'warn',
+            disabled: this.busy,
+            onClick: () => void this.deleteEventItem(evt),
           },
         ],
       },
@@ -1422,6 +1434,49 @@ export class CmsContentListPageComponent implements OnInit {
       await this.cms.deleteSeededMarketplaceListing(item.id);
       this.snack.open(`Deleted ${item.title}.`, 'OK', { duration: 2500 });
       await this.loadAll(true);
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteContentItem(item: Record<string, unknown>): Promise<void> {
+    const id = String(item['id'] ?? '').trim();
+    const title = String(item['title'] ?? id);
+    if (!id) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Delete "${title}" and its feed projection(s)? This cannot be undone.`)
+    ) {
+      return;
+    }
+    this.busy = true;
+    try {
+      await this.cms.deleteCmsContent(id);
+      this.contentItems = this.contentItems.filter((row) => String(row['id'] ?? '') !== id);
+      this.snack.open(`Deleted "${title}".`, 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteEventItem(evt: Record<string, unknown>): Promise<void> {
+    const id = String(evt['id'] ?? '').trim();
+    const name = String(evt['name'] ?? evt['title'] ?? id);
+    if (!id) return;
+    if (typeof window !== 'undefined' && !window.confirm(`Delete event "${name}"? This cannot be undone.`)) {
+      return;
+    }
+    this.busy = true;
+    try {
+      await this.cms.deleteCmsEventSeries(id);
+      this.eventSeries = this.eventSeries.filter((row) => String(row['id'] ?? '') !== id);
+      this.snack.open(`Deleted "${name}".`, 'OK', { duration: 2500 });
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', { duration: 4000 });
     } finally {

@@ -45,6 +45,7 @@ import {
 import {
   DATA_COLLECTOR_CATALOG,
   buildDiscoveryExistingIndex,
+  buildDiscoveryNewsDedupeKeys,
   buildDiscoverySampleJson,
   parseDataDiscoveryJson,
   type DataCollectorId,
@@ -230,13 +231,13 @@ interface ImportExecutionSummary {
         </div>
 
         <mat-form-field appearance="outline" class="json-field">
-          <mat-label>Paste JSON Array or Multi-Collector Goa Bundle (local_faves, events, public_info, cms_content, marketplace)</mat-label>
+          <mat-label>Paste JSON Array or Multi-Collector Goa Bundle (local_faves, events, public_info, cms_content, marketplace, news)</mat-label>
           <textarea
             matInput
             rows="9"
             [(ngModel)]="rawJson"
             (ngModelChange)="onRawJsonChange()"
-            placeholder='{"local_faves": [...], "events": [...], "public_info": [...], "cms_content": [...], "marketplace": [...]}'
+            placeholder='{"local_faves": [...], "events": [...], "public_info": [...], "cms_content": [...], "marketplace": [...], "news": [...]}'
           ></textarea>
         </mat-form-field>
 
@@ -686,6 +687,7 @@ export class DataDiscoveryPageComponent implements OnInit {
     public_info: 0,
     cms_content: 0,
     marketplace: 0,
+    news: 0,
   };
 
   previewRows: DiscoveryPreviewRow[] = [];
@@ -700,6 +702,7 @@ export class DataDiscoveryPageComponent implements OnInit {
       public_info: { total: 0, ready: 0, duplicate: 0, error: 0 },
       cms_content: { total: 0, ready: 0, duplicate: 0, error: 0 },
       marketplace: { total: 0, ready: 0, duplicate: 0, error: 0 },
+      news: { total: 0, ready: 0, duplicate: 0, error: 0 },
     },
   };
   importResults: ImportExecutionSummary[] = [];
@@ -871,11 +874,12 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.loadingIndex = true;
     this.cdr.detectChanges();
     try {
-      const [businesses, eventsRes, cmsItems, marketplaceListings] = await Promise.all([
+      const [businesses, eventsRes, cmsItems, marketplaceListings, newsItems] = await Promise.all([
         this.cms.fetchBusinessesForCms(500).catch(() => [] as BusinessProfile[]),
         this.cms.fetchEvents().catch(() => ({ series: [] as Record<string, unknown>[], occurrences: [] })),
         this.cms.fetchContentList().catch(() => [] as Record<string, unknown>[]),
         this.cms.fetchMarketplaceListingsForCms(500).catch(() => [] as MarketplaceListing[]),
+        this.cms.fetchExistingNewsForDedupe(300).catch(() => [] as Record<string, unknown>[]),
       ]);
 
       const publicInfoCount = cmsItems.filter((item) => {
@@ -894,6 +898,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         public_info: publicInfoCount,
         cms_content: Math.max(0, cmsItems.length - publicInfoCount),
         marketplace: marketplaceListings.length,
+        news: newsItems.length,
       };
 
       this.existingIndex = buildDiscoveryExistingIndex({
@@ -901,6 +906,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         events: eventsRes.series,
         cmsContent: cmsItems,
         marketplaceListings,
+        newsItems,
       });
 
       if (this.rawJson.trim()) {
@@ -964,6 +970,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         public_info: { total: 0, ready: 0, duplicate: 0, error: 0 },
         cms_content: { total: 0, ready: 0, duplicate: 0, error: 0 },
         marketplace: { total: 0, ready: 0, duplicate: 0, error: 0 },
+        news: { total: 0, ready: 0, duplicate: 0, error: 0 },
       },
     };
     this.cdr.detectChanges();
@@ -1040,6 +1047,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         public_info: [],
         cms_content: [],
         marketplace: [],
+        news: [],
       };
       for (const r of readyRows) {
         byCollector[r.collector].push(r);
@@ -1051,6 +1059,7 @@ export class DataDiscoveryPageComponent implements OnInit {
         public_info: new Map(),
         cms_content: new Map(),
         marketplace: new Map(),
+        news: new Map(),
       };
 
       const runs: ImportExecutionSummary[] = [];
@@ -1294,6 +1303,54 @@ export class DataDiscoveryPageComponent implements OnInit {
         runs.push(res);
       }
 
+      // 6. News & YouTube Videos (bulk writeBatch + R2 published snapshot rebuild)
+      if (byCollector.news.length > 0) {
+        const res: ImportExecutionSummary = {
+          collector: 'news',
+          label: 'News & Video',
+          imported: 0,
+          skippedDuplicate: this.parseSummary.byCollector.news.duplicate,
+          failed: 0,
+          notes: [],
+        };
+        const batchPayloads: Record<string, unknown>[] = [];
+        const existingNewsKeys = this.existingIndex.newsKeys ?? new Map<string, string>();
+        for (const row of byCollector.news) {
+          const item = row.newsPayload;
+          if (!item) continue;
+          const keys = buildDiscoveryNewsDedupeKeys({
+            id: row.explicitId,
+            sourceUrl: item.sourceUrl,
+            canonicalUrl: item.canonicalUrl,
+            headline: item.headline,
+            sourceName: item.sourceName,
+          });
+          if (findDuplicateMatch(keys, existingNewsKeys, runtimeImportedKeys.news)) {
+            res.skippedDuplicate += 1;
+            continue;
+          }
+          for (const k of keys) runtimeImportedKeys.news.set(k, item.headline);
+          batchPayloads.push(item as unknown as Record<string, unknown>);
+        }
+        this.importProgressLabel = `Bulk importing ${batchPayloads.length} News / Video item(s)...`;
+        this.cdr.detectChanges();
+        if (batchPayloads.length > 0) {
+          try {
+            const out = await this.cms.bulkSaveNewsItems(batchPayloads, {
+              publishImmediately: this.publishImmediately,
+            });
+            res.imported = out.createdCount;
+            res.failed = out.failedCount;
+            res.notes.push(...out.errors);
+          } catch (err) {
+            res.failed = batchPayloads.length;
+            res.notes.push(err instanceof Error ? err.message : 'News bulk import failed');
+          }
+        }
+        totalDone += byCollector.news.length;
+        runs.push(res);
+      }
+
       this.importResults = runs;
       const importedSum = runs.reduce((acc, r) => acc + r.imported, 0);
       const dupSum = runs.reduce((acc, r) => acc + r.skippedDuplicate, 0);
@@ -1317,6 +1374,7 @@ export class DataDiscoveryPageComponent implements OnInit {
       row.eventSummary ??
       row.cmsPayload ??
       row.marketplaceListing ??
+      row.newsPayload ??
       row.rawEntry
     );
   }

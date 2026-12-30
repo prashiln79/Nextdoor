@@ -213,6 +213,258 @@ export function matchesLocalNewsFilter(
   return false;
 }
 
+export const NEWS_RANKING_WEIGHTS = {
+  freshness: {
+    within1h: 30,
+    within3h: 25,
+    within6h: 20,
+    within12h: 15,
+    within24h: 10,
+    within48h: 5,
+    older: 0,
+  },
+  locality: {
+    exact: 30,
+    taluka: 20,
+    district: 10,
+    goaWide: 5,
+  },
+  editorial: {
+    verifiedBreaking: 50,
+    officialAnnouncement: 30,
+  },
+} as const;
+
+export type NewsSortMode = 'for_you' | 'latest';
+
+export interface RankableNewsMeta {
+  isBreaking?: boolean;
+  importance?: string | null;
+  canonicalUrl?: string | null;
+}
+
+export function isVerifiedBreakingNews(article: NewsItem): boolean {
+  const meta = article as NewsItem & RankableNewsMeta;
+  return (
+    meta.isBreaking === true ||
+    String(meta.importance ?? '').trim().toLowerCase() === 'breaking'
+  );
+}
+
+export function isImportantOfficialNews(article: NewsItem): boolean {
+  const meta = article as NewsItem & RankableNewsMeta;
+  const importance = String(meta.importance ?? '').trim().toLowerCase();
+  return (
+    article.label === 'official_update' ||
+    article.label === 'global_advisory' ||
+    article.category === 'global_emergency' ||
+    importance === 'high' ||
+    importance === 'official'
+  );
+}
+
+export function computeNewsFreshnessScore(
+  publishedAt: number | undefined | null,
+  nowMs = Date.now()
+): number {
+  if (typeof publishedAt !== 'number' || !Number.isFinite(publishedAt) || publishedAt <= 0) {
+    return NEWS_RANKING_WEIGHTS.freshness.older;
+  }
+  // Clamp future-dated timestamps so they do not unfairly beat valid fresh articles.
+  const effectiveTs = publishedAt > nowMs ? nowMs : publishedAt;
+  const ageHours = Math.max(0, (nowMs - effectiveTs) / 3_600_000);
+  if (ageHours <= 1) return NEWS_RANKING_WEIGHTS.freshness.within1h;
+  if (ageHours <= 3) return NEWS_RANKING_WEIGHTS.freshness.within3h;
+  if (ageHours <= 6) return NEWS_RANKING_WEIGHTS.freshness.within6h;
+  if (ageHours <= 12) return NEWS_RANKING_WEIGHTS.freshness.within12h;
+  if (ageHours <= 24) return NEWS_RANKING_WEIGHTS.freshness.within24h;
+  if (ageHours <= 48) return NEWS_RANKING_WEIGHTS.freshness.within48h;
+  return NEWS_RANKING_WEIGHTS.freshness.older;
+}
+
+export function normalizeCanonicalNewsUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    const trackingParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid', 'ref'];
+    for (const p of trackingParams) {
+      u.searchParams.delete(p);
+    }
+    u.hash = '';
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const path = u.pathname.replace(/\/+$/, '') || '/';
+    const qs = u.searchParams.toString();
+    return `${u.protocol}//${host}${path}${qs ? `?${qs}` : ''}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+/**
+ * Deduplicates news articles using:
+ *   1. Stable article ID
+ *   2. Canonical URL (tracking params removed)
+ *   3. Normalized publisher + headline fallback
+ */
+export function dedupeNewsArticles<T extends NewsItem>(items: readonly T[]): T[] {
+  const seenIds = new Set<string>();
+  const seenUrls = new Set<string>();
+  const seenPublisherHeadline = new Set<string>();
+  const out: T[] = [];
+
+  for (const item of items) {
+    if (seenIds.has(item.id)) continue;
+
+    const meta = item as T & RankableNewsMeta;
+    const canonUrl = normalizeCanonicalNewsUrl(meta.canonicalUrl || item.sourceUrl);
+    if (canonUrl && seenUrls.has(canonUrl)) continue;
+
+    // Use publisher + normalized headline fallback only when canonical URL is absent
+    // so distinct URLs are never accidentally collapsed.
+    const pubKey = String(item.publisherId || item.publisherSnapshot?.name || item.sourceName || '')
+      .trim()
+      .toLowerCase();
+    const titleKey = String(item.headline || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    const compositeKey = !canonUrl && pubKey && titleKey ? `${pubKey}::${titleKey}` : '';
+    if (compositeKey && seenPublisherHeadline.has(compositeKey)) continue;
+
+    seenIds.add(item.id);
+    if (canonUrl) seenUrls.add(canonUrl);
+    if (compositeKey) seenPublisherHeadline.add(compositeKey);
+    out.push(item);
+  }
+  return out;
+}
+
+export function getNewsPublisherKey(article: NewsItem): string {
+  return (
+    article.publisherId?.trim() ||
+    article.publisherSnapshot?.name?.trim().toLowerCase() ||
+    article.sourceName?.trim().toLowerCase() ||
+    `single:${article.id}`
+  );
+}
+
+/**
+ * Scores and orders news articles deterministically with:
+ *   - 'latest': strict publication timestamp desc (verified breaking hoisted only when designated)
+ *   - 'for_you': freshness + locality + verified breaking + official/important + publisher diversity
+ */
+export function rankNewsArticles<T extends NewsItem>(
+  items: readonly T[],
+  options: {
+    sortMode?: NewsSortMode;
+    activeLocalityId: string;
+    activeAncestors: readonly string[];
+    ignoreLocalityWeight?: boolean;
+    nowMs?: number;
+  }
+): T[] {
+  const nowMs = options.nowMs ?? Date.now();
+  const sortMode = options.sortMode ?? 'for_you';
+  const deduped = dedupeNewsArticles(items);
+  if (deduped.length <= 1) return deduped;
+
+  const getSafePublishedAt = (art: T): number => {
+    const raw = art.sourcePublishedAt || art.ingestedAt || 0;
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return raw > nowMs ? nowMs : raw;
+  };
+
+  if (sortMode === 'latest') {
+    return [...deduped].sort((a, b) => {
+      const aBreaking = isVerifiedBreakingNews(a) ? 1 : 0;
+      const bBreaking = isVerifiedBreakingNews(b) ? 1 : 0;
+      if (bBreaking !== aBreaking) return bBreaking - aBreaking;
+      const timeDiff = getSafePublishedAt(b) - getSafePublishedAt(a);
+      if (timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  const canonicalId = resolveCanonicalLocalityId(options.activeLocalityId);
+  const canonicalAncestors = options.activeAncestors.map((id) => resolveCanonicalLocalityId(id));
+  const districtId =
+    canonicalAncestors.find((id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')) ??
+    null;
+  const talukaId =
+    canonicalAncestors[3] && canonicalAncestors[3] !== canonicalId
+      ? canonicalAncestors[3]
+      : null;
+
+  const computeLocalityScore = (item: T): number => {
+    if (options.ignoreLocalityWeight || canonicalId === 'loc_in_ga') {
+      return NEWS_RANKING_WEIGHTS.locality.goaWide;
+    }
+    const itemLoc = resolveCanonicalLocalityId(item.localityId || 'loc_in_ga');
+    const itemAncs = (item.localityAncestors ?? []).map((id) => resolveCanonicalLocalityId(id));
+    if (
+      itemLoc === canonicalId ||
+      item.localityId === options.activeLocalityId ||
+      itemLoc.startsWith(`${canonicalId}_`) ||
+      itemAncs.includes(canonicalId)
+    ) {
+      return NEWS_RANKING_WEIGHTS.locality.exact;
+    }
+    if (talukaId && (itemLoc === talukaId || itemAncs.includes(talukaId))) {
+      return NEWS_RANKING_WEIGHTS.locality.taluka;
+    }
+    if (districtId && (itemLoc === districtId || itemAncs.includes(districtId))) {
+      return NEWS_RANKING_WEIGHTS.locality.district;
+    }
+    return NEWS_RANKING_WEIGHTS.locality.goaWide;
+  };
+
+  const scored = deduped
+    .map((item) => {
+      const breaking = isVerifiedBreakingNews(item);
+      const score =
+        computeNewsFreshnessScore(item.sourcePublishedAt || item.ingestedAt, nowMs) +
+        computeLocalityScore(item) +
+        (breaking ? NEWS_RANKING_WEIGHTS.editorial.verifiedBreaking : 0) +
+        (isImportantOfficialNews(item) ? NEWS_RANKING_WEIGHTS.editorial.officialAnnouncement : 0);
+      return {
+        item,
+        score,
+        breaking,
+        pubKey: getNewsPublisherKey(item),
+        publishedAt: getSafePublishedAt(item),
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.publishedAt !== a.publishedAt) return b.publishedAt - a.publishedAt;
+      return a.item.id.localeCompare(b.item.id);
+    });
+
+  // Soft publisher diversity: avoid consecutive articles from same publisher
+  // unless the next item is a verified breaking story.
+  const remaining = [...scored];
+  const out: T[] = [];
+  while (remaining.length > 0) {
+    const prev = out[out.length - 1];
+    const prevPubKey = prev ? getNewsPublisherKey(prev) : null;
+    let pickIdx = 0;
+
+    if (prevPubKey && !remaining[0]!.breaking) {
+      const limit = Math.min(remaining.length, 6);
+      for (let i = 0; i < limit; i += 1) {
+        if (remaining[i]!.pubKey !== prevPubKey) {
+          pickIdx = i;
+          break;
+        }
+      }
+    }
+    out.push(remaining.splice(pickIdx, 1)[0]!.item);
+  }
+  return out;
+}
+
 /**
  * Prioritizes news items by proximity to the user's active locality:
  *   0. Exact locality (or child locality)

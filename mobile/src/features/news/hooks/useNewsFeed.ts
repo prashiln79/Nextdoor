@@ -8,13 +8,14 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import type { NewsCategory, NewsItem } from '../../../shared';
+import type { Bookmark, NewsCategory, NewsItem } from '../../../shared';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { queryKeys } from '../../../cache/queryKeys';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import { fetchUserBookmarks } from '../../profile/services/profileService';
-import { formatNewsShareText } from '../services/newsHelpers';
+import { formatNewsShareText, type NewsSortMode } from '../services/newsHelpers';
 import {
   fetchFollowedPublisherIds,
   fetchNewsFeedPage,
@@ -85,12 +86,14 @@ export function useFollowedPublishersQuery() {
 
 export function useNewsFeedQuery(params: {
   category: NewsCategory | 'all';
+  sortMode?: NewsSortMode;
   followedOnly: boolean;
   ancestors: readonly string[];
 }) {
   const { firebaseUser } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
+  const sortMode: NewsSortMode = params.sortMode ?? 'for_you';
 
   return useInfiniteQuery<
     NewsPageResult,
@@ -102,6 +105,7 @@ export function useNewsFeedQuery(params: {
     queryKey: [
       'newsFeed',
       params.category,
+      sortMode,
       params.followedOnly,
       activeLocality.id,
       followedPublisherIds.join(','),
@@ -115,6 +119,7 @@ export function useNewsFeedQuery(params: {
     queryFn: ({ pageParam }) =>
       fetchNewsFeedPage({
         category: params.category,
+        sortMode,
         localityId: activeLocality.id,
         localityAncestors: params.ancestors,
         followedOnly: params.followedOnly,
@@ -128,7 +133,9 @@ export function useNewsFeedQuery(params: {
 export function useNewsBookmarkIds() {
   const { firebaseUser } = useAuth();
   const { data } = useQuery({
-    queryKey: ['userBookmarks', firebaseUser?.uid],
+    queryKey: queryKeys.profiles.bookmarks(firebaseUser?.uid),
+    staleTime: CACHE_POLICIES.bookmarks.staleTime,
+    gcTime: CACHE_POLICIES.bookmarks.gcTime,
     enabled: Boolean(firebaseUser?.uid),
     queryFn: () => fetchUserBookmarks(firebaseUser!.uid),
   });
@@ -191,7 +198,35 @@ export function useNewsEngagementActions() {
       });
     },
     onMutate: async ({ article, currentlyBookmarked }) => {
-      const delta = currentlyBookmarked ? -1 : 1;
+      const uid = firebaseUser?.uid;
+      const bmKey = queryKeys.profiles.bookmarks(uid);
+      const prevBookmarks = queryClient.getQueryData<Bookmark[]>(bmKey);
+      const nextBookmarked = !currentlyBookmarked;
+      const delta = nextBookmarked ? 1 : -1;
+
+      if (uid) {
+        queryClient.setQueryData<Bookmark[]>(bmKey, (old = []) => {
+          const bmId = `news_${article.id}`;
+          if (!nextBookmarked) {
+            return old.filter((item) => item.id !== bmId && !(item.targetType === 'news' && item.targetId === article.id));
+          }
+          if (old.some((item) => item.targetType === 'news' && item.targetId === article.id)) {
+            return old;
+          }
+          return [
+            {
+              id: bmId,
+              targetType: 'news',
+              targetId: article.id,
+              titleSnapshot: article.headline.slice(0, 140),
+              localityName: article.localitySnapshot?.name || 'Goa',
+              createdAt: Date.now(),
+            },
+            ...old,
+          ];
+        });
+      }
+
       patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
         ...prev,
         engagement: {
@@ -199,13 +234,21 @@ export function useNewsEngagementActions() {
           bookmarkCount: Math.max(0, prev.engagement.bookmarkCount + delta),
         },
       }));
-      return { article };
+      return { article, prevBookmarks };
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['userBookmarks', firebaseUser?.uid] });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.profiles.bookmarks(firebaseUser?.uid),
+      });
     },
     onError: (err, _vars, ctx) => {
       if (ctx) {
+        if (ctx.prevBookmarks !== undefined) {
+          queryClient.setQueryData(
+            queryKeys.profiles.bookmarks(firebaseUser?.uid),
+            ctx.prevBookmarks
+          );
+        }
         patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
       }
       Alert.alert('Bookmark failed', getFriendlyErrorMessage(err));

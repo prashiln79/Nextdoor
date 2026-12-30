@@ -43,7 +43,7 @@ import {
   useNewsEngagementActions,
   useNewsFeedQuery,
 } from './hooks/useNewsFeed';
-import { NEWS_CATEGORY_LABELS } from './services/newsHelpers';
+import { NEWS_CATEGORY_LABELS, type NewsSortMode } from './services/newsHelpers';
 
 const CURATED_CATEGORIES: Array<{ key: NewsCategory | 'all'; label: string }> = [
   { key: 'all', label: 'For You' },
@@ -62,6 +62,7 @@ export function NewsScreen(): React.JSX.Element {
   const isOffline = useUiPrefsStore((s) => s.isOffline);
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
+  const [sortMode, setSortMode] = useState<NewsSortMode>('for_you');
   const [followedOnly, setFollowedOnly] = useState(false);
   const [videosOnly, setVideosOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'swipe' | 'list'>('swipe');
@@ -97,6 +98,7 @@ export function NewsScreen(): React.JSX.Element {
 
   const newsQuery = useNewsFeedQuery({
     category: selectedCategory,
+    sortMode,
     followedOnly,
     ancestors,
   });
@@ -315,6 +317,11 @@ export function NewsScreen(): React.JSX.Element {
               }}
             />
           ))}
+          <CategoryChip
+            label={sortMode === 'latest' ? 'Latest ✓' : 'Latest'}
+            selected={sortMode === 'latest'}
+            onPress={() => setSortMode((s) => (s === 'latest' ? 'for_you' : 'latest'))}
+          />
           <CategoryChip
             label="Videos"
             selected={videosOnly}

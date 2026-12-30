@@ -22,7 +22,7 @@ export interface AppTheme {
 
 const ThemeContext = createContext<AppTheme>({
   isDark: false,
-  preference: 'light',
+  preference: 'system',
   colors: resolveThemeColors(false),
   spacing,
   radii,

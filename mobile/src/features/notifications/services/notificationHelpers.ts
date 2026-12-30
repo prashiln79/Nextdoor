@@ -27,11 +27,6 @@ export const NOTIFICATION_PREF_OPTIONS: readonly NotificationPrefOption[] = [
     subtitle: 'Important verified local and Goa-wide stories (throttled digest)',
   },
   {
-    key: 'citizenReportUpdates',
-    title: 'Citizen Report Status Updates',
-    subtitle: 'When reports you filed or follow move from Submitted to Verified or Resolved',
-  },
-  {
     key: 'localityPosts',
     title: 'Followed Locality Highlights',
     subtitle: 'Throttled highlights from your home and followed villages/talukas',
@@ -52,19 +47,9 @@ export const NOTIFICATION_PREF_OPTIONS: readonly NotificationPrefOption[] = [
     subtitle: 'Appreciation on your posts',
   },
   {
-    key: 'newFollowers',
-    title: 'New followers',
-    subtitle: 'When neighbours follow your public profile',
-  },
-  {
     key: 'eventReminders',
-    title: 'Event reminders (Phase 2)',
+    title: 'Event reminders',
     subtitle: 'Reminders for RSVPed local events',
-  },
-  {
-    key: 'groupActivity',
-    title: 'Group activity (Phase 2)',
-    subtitle: 'Updates from groups you join',
   },
   {
     key: 'marketplaceInquiries',
