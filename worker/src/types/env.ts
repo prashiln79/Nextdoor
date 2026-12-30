@@ -37,6 +37,21 @@ export interface KVNamespaceBinding {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+export interface D1PreparedStatementBinding {
+  bind(...values: unknown[]): D1PreparedStatementBinding;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[]; success: boolean }>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
+}
+
+export interface D1DatabaseBinding {
+  prepare(query: string): D1PreparedStatementBinding;
+  batch<T = Record<string, unknown>>(
+    statements: D1PreparedStatementBinding[]
+  ): Promise<Array<{ results: T[]; success: boolean }>>;
+  exec(query: string): Promise<{ count: number; duration: number }>;
+}
+
 export interface QueueBinding<T = unknown> {
   send(message: T): Promise<void>;
   sendBatch?(messages: Array<{ body: T }>): Promise<void>;
@@ -103,4 +118,7 @@ export interface WorkerEnv {
 
   // Optional Cloudflare Queue binding for bulk notification fan-out
   NOTIFICATION_QUEUE?: QueueBinding;
+
+  // Optional Cloudflare D1 database for News & Sync (5M reads/day, 100K writes/day free)
+  NEWS_DB?: D1DatabaseBinding;
 }

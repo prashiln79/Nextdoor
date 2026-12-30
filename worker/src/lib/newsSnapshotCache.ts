@@ -1,5 +1,10 @@
 import type { WorkerEnv } from '../types/env';
 import { firestoreListCollection } from './firebaseRestAdmin';
+import {
+  getNewsD1,
+  listNewsArticlesD1,
+  listPublishedNewsD1,
+} from './newsD1Repository';
 
 export const PUBLISHED_NEWS_SNAPSHOT_KEY = 'snapshots/news-published.json';
 export const QUEUE_NEWS_SNAPSHOT_KEY = 'snapshots/news-queue.json';
@@ -77,8 +82,19 @@ export async function rebuildPublishedNewsSnapshot(
   saJson: string,
   maxItems = 250
 ): Promise<NewsSnapshotEnvelope> {
-  const raw = await firestoreListCollection<Record<string, unknown>>(saJson, 'news', maxItems);
-  const items = sortByPublishedDesc(raw.filter(isPublicPublishedNewsDoc)).slice(0, maxItems);
+  const d1 = getNewsD1(env);
+  let items: Record<string, unknown>[] = [];
+  if (d1) {
+    try {
+      items = await listPublishedNewsD1(d1, { maxItems });
+    } catch (err) {
+      console.warn('[newsSnapshotCache] D1 published read failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+    }
+  }
+  if (items.length === 0) {
+    const raw = await firestoreListCollection<Record<string, unknown>>(saJson, 'news', maxItems);
+    items = sortByPublishedDesc(raw.filter(isPublicPublishedNewsDoc)).slice(0, maxItems);
+  }
   const snapshot: NewsSnapshotEnvelope = {
     version: 1,
     generatedAt: Date.now(),
@@ -101,12 +117,23 @@ export async function rebuildQueueNewsSnapshot(
   saJson: string,
   maxItems = 250
 ): Promise<NewsSnapshotEnvelope> {
-  const raw = await firestoreListCollection<Record<string, unknown>>(
-    saJson,
-    'newsArticles',
-    maxItems
-  );
-  const items = sortByImportedDesc(raw).slice(0, maxItems);
+  const d1 = getNewsD1(env);
+  let items: Record<string, unknown>[] = [];
+  if (d1) {
+    try {
+      items = await listNewsArticlesD1(d1, { maxItems });
+    } catch (err) {
+      console.warn('[newsSnapshotCache] D1 queue read failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+    }
+  }
+  if (items.length === 0) {
+    const raw = await firestoreListCollection<Record<string, unknown>>(
+      saJson,
+      'newsArticles',
+      maxItems
+    );
+    items = sortByImportedDesc(raw).slice(0, maxItems);
+  }
   const snapshot: NewsSnapshotEnvelope = {
     version: 1,
     generatedAt: Date.now(),
