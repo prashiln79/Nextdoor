@@ -261,7 +261,7 @@ const CMS_FEED_ONLY_LABELS = new Set([
                   (click)="playInlineVideo(post.id, post.externalUrl, $event)"
                   aria-label="Play YouTube video"
                 >
-                  <img [src]="post.media[0].url" loading="lazy" alt="YouTube thumbnail" class="post-img" />
+                  <img [src]="postYouTubeThumb(post)" loading="lazy" alt="YouTube thumbnail" class="post-img" />
                   <span class="yt-play-overlay yt-play-overlay--lg" aria-hidden="true">
                     <mat-icon>play_arrow</mat-icon>
                   </span>
@@ -868,6 +868,16 @@ export class WebHomeFeedComponent implements OnInit {
       next.add(id);
       return next;
     });
+  }
+
+  postYouTubeThumb(post: { externalUrl?: string | null; media?: Array<{ url?: string; thumbUrl?: string | null }> }): string {
+    const first = post.media?.[0];
+    if (first?.thumbUrl && !extractYouTubeVideoId(first.thumbUrl)) {
+      return first.thumbUrl;
+    }
+    const ytId = extractYouTubeVideoId(post.externalUrl || first?.url || '');
+    if (ytId) return buildYouTubeThumbnailUrl(ytId);
+    return first?.thumbUrl || first?.url || '';
   }
 
   newsThumb(item: WebNewsItem): string | null {
