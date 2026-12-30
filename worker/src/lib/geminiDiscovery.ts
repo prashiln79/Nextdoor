@@ -94,7 +94,7 @@ export async function runGeminiDataDiscovery(params: {
     throw new PolicyError(400, 'Prompt is too long (maximum 4000 characters).');
   }
 
-  const model = 'gemini-2.5-flash';
+  const model = 'gemini-3.5-flash-lite';
   const collector = params.targetCollector ?? 'auto';
   const userContent =
     collector === 'auto'
