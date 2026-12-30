@@ -1925,7 +1925,7 @@ export async function handleNewsAdminRoutes(params: {
         if (recipients.length > 0) {
           await dispatchNotificationToRecipients({
             env,
-            type: 'locality_post',
+            type: 'local_news',
             actorId: user.uid,
             actorName: sanitizePushText(String(art.publisherName || 'Goa Connect News'), 60),
             targetType: 'post',
@@ -2033,7 +2033,7 @@ export async function handleNewsAdminRoutes(params: {
       if (recipients.length > 0) {
         await dispatchNotificationToRecipients({
           env,
-          type: 'locality_post',
+          type: 'local_news',
           actorId: user.uid,
           actorName: sanitizePushText(String(updated.publisherName || 'Goa Connect News'), 60),
           targetType: 'post',
@@ -2241,7 +2241,7 @@ export async function handleNewsAdminRoutes(params: {
         const count = result.totalPublished;
         await dispatchNotificationToRecipients({
           env,
-          type: 'locality_post',
+          type: 'local_news',
           actorId: 'system:news-sync',
           actorName: 'Goa Connect News',
           targetType: 'news',

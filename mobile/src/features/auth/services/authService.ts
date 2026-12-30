@@ -42,6 +42,7 @@ import { useOutboxStore } from '../../../cache/offlineOutbox';
 import { GOOGLE_WEB_CLIENT_ID } from '../../../config/env';
 import { getFirebaseAuth, getFirebaseDb } from '../../../config/firebase';
 import { cleanupEntityMediaViaWorker } from '../../../services/mediaService';
+import { unregisterCurrentDeviceFromWorker } from '../../notifications/services/notificationService';
 import {
   fetchFollowedLocalities,
   followLocalityForUser,
@@ -73,6 +74,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
   emergencyAlerts: true,
   eventReminders: true,
   groupActivity: true,
+  marketplaceInquiries: true,
   pushEnabled: true,
 };
 
@@ -740,6 +742,12 @@ export async function deleteCurrentUserAccount(passwordForReauth?: string): Prom
   if (passwordForReauth && user.email) {
     const cred = EmailAuthProvider.credential(user.email, passwordForReauth);
     await reauthenticateWithCredential(user, cred);
+  }
+
+  try {
+    await unregisterCurrentDeviceFromWorker();
+  } catch {
+    // Non-blocking cleanup if worker is unreachable during account deletion
   }
 
   try {
