@@ -185,7 +185,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
             <a [routerLink]="['/local-faves', biz.id]" class="biz-card">
               <div class="biz-cover" [style.background]="brandGradient(biz)">
                 @if (coverImage(biz); as cover) {
-                  <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                  <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" (error)="markCoverFailed(biz.id)" />
                 } @else {
                   @if (brandTheme(biz).coverAssetPath; as artPath) {
                     <img [src]="artPath" [alt]="biz.name" class="biz-cover-art" loading="lazy" />
@@ -275,7 +275,7 @@ import { selectSavedBusinessIds } from '../store/web-cache.selectors';
                   <a [routerLink]="['/local-faves', biz.id]" class="biz-card">
                     <div class="biz-cover" [style.background]="brandGradient(biz)">
                       @if (coverImage(biz); as cover) {
-                        <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" />
+                        <img [src]="cover" [alt]="biz.name" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" (error)="markCoverFailed(biz.id)" />
                       } @else {
                         @if (brandTheme(biz).coverAssetPath; as artPath) {
                           <img [src]="artPath" [alt]="biz.name" class="biz-cover-art" loading="lazy" />
@@ -593,7 +593,14 @@ export class WebLocalFavesComponent implements OnInit {
       : `linear-gradient(135deg, ${t.heroStartHex} 0%, ${t.heroEndHex} 100%)`;
   }
 
+  private failedCoverIds = new Set<string>();
+
+  markCoverFailed(bizId: string): void {
+    this.failedCoverIds.add(bizId);
+  }
+
   coverImage(biz: WebBusinessProfile): string | null {
+    if (this.failedCoverIds.has(biz.id)) return null;
     return resolveBusinessCoverImage(biz);
   }
 

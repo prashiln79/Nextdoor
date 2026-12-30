@@ -1677,15 +1677,22 @@ export class CmsFoundationService {
   async deleteCmsEventSeries(eventId: string): Promise<void> {
     const staff = await requireStaffContext(this.fb, { requireAdmin: true });
     const now = Date.now();
+    const occSnap = await getDocs(
+      query(adminCollection(this.fb.db, 'cmsEventOccurrences'), where('eventId', '==', eventId))
+    ).catch(() => null);
     const batch = writeBatch(this.fb.db);
+    batch.delete(adminDoc(this.fb.db, 'cmsEvents', eventId));
     batch.delete(adminDoc(this.fb.db, 'cmsEventSeries', eventId));
+    for (const occDoc of occSnap?.docs ?? []) {
+      batch.delete(occDoc.ref);
+    }
     addCmsAuditLogToBatch(batch, this.fb.db, {
       actorUid: staff.uid,
       actorCmsRole: staff.cmsRole,
       action: 'cms_event_deleted',
       targetCollection: 'cmsEventSeries',
       targetId: eventId,
-      summary: `Deleted event series ${eventId}`,
+      summary: `Deleted event series ${eventId} and ${occSnap?.size ?? 0} occurrence(s)`,
       nowMs: now,
     });
     await batch.commit();
@@ -2128,6 +2135,89 @@ export class CmsFoundationService {
     }
 
     return { createdCount, failedCount: errors.length, errors };
+  }
+
+  async updateExistingDiscoveryRecord(params: {
+    collector: 'local_faves' | 'events' | 'public_info' | 'cms_content' | 'marketplace' | 'news';
+    explicitId?: string;
+    matchTitle: string;
+    patch: Record<string, unknown>;
+  }): Promise<{ targetCollection: string; targetId: string }> {
+    const staff = await requireStaffContext(this.fb, { permission: 'create_editorial_content' });
+    const now = Date.now();
+    const norm = (v: unknown) =>
+      String(v ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const needle = norm(params.matchTitle);
+
+    const colName =
+      params.collector === 'local_faves'
+        ? 'businesses'
+        : params.collector === 'events'
+          ? 'cmsEventSeries'
+          : params.collector === 'marketplace'
+            ? 'marketplaceListings'
+            : params.collector === 'news'
+              ? 'news'
+              : 'cmsContent';
+
+    let targetId = params.explicitId?.trim() || '';
+    if (!targetId) {
+      const snap = await getDocs(query(adminCollection(this.fb.db, colName), limit(500)));
+      const rawUrl = String(params.patch['sourceUrl'] ?? params.patch['canonicalUrl'] ?? '').trim().toLowerCase();
+      for (const d of snap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        const candidateTitle = norm(data['name'] ?? data['title'] ?? data['headline']);
+        const candidateUrl = String(data['sourceUrl'] ?? data['canonicalUrl'] ?? '').trim().toLowerCase();
+        if (
+          (rawUrl && candidateUrl && rawUrl === candidateUrl) ||
+          (needle && candidateTitle && candidateTitle === needle)
+        ) {
+          targetId = d.id;
+          break;
+        }
+      }
+    }
+    if (!targetId) {
+      throw new Error(`Could not locate existing record for "${params.matchTitle}" in ${colName}.`);
+    }
+
+    // Merge only non-empty incoming fields so existing data is never accidentally wiped
+    const cleanPatch: Record<string, unknown> = { updatedAt: now };
+    for (const [k, v] of Object.entries(params.patch)) {
+      if (v === undefined || v === null || k === 'id' || k === 'createdAt') continue;
+      if (typeof v === 'string' && !v.trim()) continue;
+      if (Array.isArray(v) && v.length === 0) continue;
+      cleanPatch[k] = v;
+    }
+
+    const batch = writeBatch(this.fb.db);
+    batch.update(adminDoc(this.fb.db, colName, targetId), cleanPatch);
+    if (params.collector === 'news') {
+      const artPatch: Record<string, unknown> = { updatedAt: now };
+      if (cleanPatch['headline']) artPatch['title'] = cleanPatch['headline'];
+      if (cleanPatch['excerpt']) artPatch['description'] = cleanPatch['excerpt'];
+      if (cleanPatch['thumbnailUrl']) artPatch['thumbnailUrl'] = cleanPatch['thumbnailUrl'];
+      if (cleanPatch['sourceUrl']) artPatch['originalUrl'] = cleanPatch['sourceUrl'];
+      if (cleanPatch['category']) artPatch['categoryId'] = cleanPatch['category'];
+      if (cleanPatch['isBreaking'] !== undefined) artPatch['isBreaking'] = cleanPatch['isBreaking'];
+      batch.set(adminDoc(this.fb.db, 'newsArticles', targetId), artPatch, { merge: true });
+    }
+    addCmsAuditLogToBatch(batch, this.fb.db, {
+      actorUid: staff.uid,
+      actorCmsRole: staff.cmsRole,
+      action: 'cms_discovery_record_updated',
+      targetCollection: colName,
+      targetId,
+      summary: `Updated existing ${colName}/${targetId} ("${params.matchTitle}") from Data Discovery`,
+      nowMs: now,
+    });
+    await batch.commit();
+    this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    return { targetCollection: colName, targetId };
   }
 
   async discoverWithAi(input: {
