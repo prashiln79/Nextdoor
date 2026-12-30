@@ -1,19 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Linking,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { Newspaper } from 'lucide-react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { LayoutList, Newspaper, Layers } from 'lucide-react-native';
 import {
-  NEWS_CATEGORIES,
+  buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   resolveYouTubeWatchUrl,
   type NewsCategory,
@@ -33,6 +36,7 @@ import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import { useLocalityStore } from '../../store/localityStore';
 import { useUiPrefsStore } from '../../store/uiPrefsStore';
 import { resolveLocalityAncestors } from '../localities/services/localityService';
+import { NewsStorySlide } from './components/NewsStorySlide';
 import {
   useFollowedPublishersQuery,
   useNewsBookmarkIds,
@@ -41,14 +45,27 @@ import {
 } from './hooks/useNewsFeed';
 import { NEWS_CATEGORY_LABELS } from './services/newsHelpers';
 
+const CURATED_CATEGORIES: Array<{ key: NewsCategory | 'all'; label: string }> = [
+  { key: 'all', label: 'For You' },
+  { key: 'goa_news', label: 'Goa' },
+  { key: 'local_news', label: 'Local' },
+  { key: 'government', label: 'Politics' },
+  { key: 'tourism', label: 'Tourism' },
+  { key: 'business', label: 'Business' },
+  { key: 'events', label: 'Events' },
+];
+
 export function NewsScreen(): React.JSX.Element {
-  const { colors, spacing, typography } = useTheme();
+  const { colors, radii, spacing, typography } = useTheme();
   const navigation = useNavigation();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const isOffline = useUiPrefsStore((s) => s.isOffline);
 
   const [selectedCategory, setSelectedCategory] = useState<NewsCategory | 'all'>('all');
   const [followedOnly, setFollowedOnly] = useState(false);
+  const [videosOnly, setVideosOnly] = useState(false);
+  const [viewMode, setViewMode] = useState<'swipe' | 'list'>('swipe');
+  const [slideHeight, setSlideHeight] = useState<number>(560);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [activeYouTubeItem, setActiveYouTubeItem] = useState<{
     videoId: string;
@@ -56,7 +73,6 @@ export function NewsScreen(): React.JSX.Element {
     subtitle: string;
     watchUrl: string | null;
   } | null>(null);
-  const [videosOnly, setVideosOnly] = useState(false);
   const [ancestors, setAncestors] = useState<string[]>([
     'loc_in',
     'loc_in_ga',
@@ -108,6 +124,9 @@ export function NewsScreen(): React.JSX.Element {
     return merged;
   }, [newsQuery.data, videosOnly]);
 
+  const articlesRef = useRef<NewsItem[]>(articles);
+  articlesRef.current = articles;
+
   const likedMap = useMemo(() => {
     const merged: Record<string, boolean> = {};
     for (const page of newsQuery.data?.pages ?? []) {
@@ -139,12 +158,42 @@ export function NewsScreen(): React.JSX.Element {
     }
   }, []);
 
-  const renderItem = useCallback(
+  // Preload next 2 images ahead of the currently visible story slide
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
+      const firstIndex = viewableItems[0]?.index;
+      if (typeof firstIndex !== 'number') return;
+      const list = articlesRef.current;
+      const urlsToPrefetch: string[] = [];
+      for (let offset = 1; offset <= 2; offset += 1) {
+        const next = list[firstIndex + offset];
+        if (!next) continue;
+        const ytId = extractYouTubeVideoId(next.sourceUrl);
+        const candidate = next.thumbnailUrl?.trim() || (ytId ? buildYouTubeThumbnailUrl(ytId) : '');
+        if (candidate && /^https?:\/\//i.test(candidate)) {
+          urlsToPrefetch.push(candidate);
+        }
+      }
+      if (urlsToPrefetch.length > 0) {
+        void ExpoImage.prefetch(urlsToPrefetch).catch(() => undefined);
+      }
+    }
+  ).current;
+
+  const handleFeedLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    if (nextHeight > 240 && Math.abs(nextHeight - slideHeight) > 4) {
+      setSlideHeight(nextHeight);
+    }
+  }, [slideHeight]);
+
+  const renderListItem = useCallback(
     ({ item }: { item: NewsItem }) => {
       const liked = Boolean(likedMap[item.id]);
       const bookmarked = Boolean(bookmarkMap[item.id]);
       return (
-        <View style={{ paddingHorizontal: spacing.lg, marginBottom: spacing.md }}>
+        <View style={{ paddingHorizontal: spacing.lg, marginBottom: spacing.lg }}>
           <NewsCard
             article={item}
             liked={liked}
@@ -168,31 +217,76 @@ export function NewsScreen(): React.JSX.Element {
       likedMap,
       navigation,
       spacing.lg,
-      spacing.md,
       toggleBookmark,
       toggleLike,
     ]
   );
 
-  const listHeader = useMemo(
-    () => (
-      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm }}>
-        <Text style={[typography.h3, { color: colors.textPrimary }]}>
-          Local & Goa News · {activeLocality.name}
-        </Text>
-        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
-          Source-attributed stories, official advisories, and community updates
-        </Text>
-      </View>
+  const renderSwipeItem = useCallback(
+    ({ item, index }: { item: NewsItem; index: number }) => (
+      <NewsStorySlide
+        article={item}
+        height={slideHeight}
+        index={index}
+        total={articles.length}
+        liked={Boolean(likedMap[item.id])}
+        bookmarked={Boolean(bookmarkMap[item.id])}
+        onPressFullStory={() => navigation.navigate('NewsDetail', { newsId: item.id })}
+        onPressSource={() => void handleOpenOriginal(item)}
+        onPressLike={() =>
+          toggleLike({ article: item, currentlyLiked: Boolean(likedMap[item.id]) })
+        }
+        onPressBookmark={() =>
+          toggleBookmark({
+            article: item,
+            currentlyBookmarked: Boolean(bookmarkMap[item.id]),
+          })
+        }
+        onPressShare={() => handleShareNews(item)}
+      />
     ),
-    [activeLocality.name, colors.textPrimary, colors.textSecondary, spacing.lg, spacing.md, spacing.sm, typography.caption, typography.h3]
+    [
+      articles.length,
+      bookmarkMap,
+      handleOpenOriginal,
+      handleShareNews,
+      likedMap,
+      navigation,
+      slideHeight,
+      toggleBookmark,
+      toggleLike,
+    ]
+  );
+
+  const emptyComponent = (
+    <View style={{ padding: spacing.lg, justifyContent: 'center', flex: 1 }}>
+      <EmptyState
+        title={followedOnly ? 'No stories from followed publishers' : 'No published news yet'}
+        body={
+          followedOnly
+            ? 'Open any news article and tap Follow Publisher to build your reading list.'
+            : `No stories match ${selectedCategory === 'all' ? 'For You' : NEWS_CATEGORY_LABELS[selectedCategory]} in ${activeLocality.name} right now.`
+        }
+        icon={<Newspaper size={24} color={colors.primary} />}
+        actionLabel={selectedCategory !== 'all' || followedOnly || videosOnly ? 'Show For You' : undefined}
+        onAction={
+          selectedCategory !== 'all' || followedOnly || videosOnly
+            ? () => {
+                setSelectedCategory('all');
+                setFollowedOnly(false);
+                setVideosOnly(false);
+              }
+            : undefined
+        }
+      />
+    </View>
   );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {isOffline ? <OfflineBanner message="You are offline — showing cached local news." /> : null}
 
-      {/* Category & Following Publishers Bar */}
+      {/* Curated Category Bar + Swipe/List Toggle */}
       <View
         style={[
           styles.filterBar,
@@ -203,114 +297,160 @@ export function NewsScreen(): React.JSX.Element {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
+            paddingLeft: spacing.lg,
+            paddingRight: spacing.sm,
             paddingVertical: spacing.sm,
             gap: spacing.sm,
           }}
         >
-          <CategoryChip
-            label={`Following (${followedPublisherIds.length})`}
-            selected={followedOnly}
-            onPress={() => setFollowedOnly((v) => !v)}
-          />
+          {CURATED_CATEGORIES.map((cat) => (
+            <CategoryChip
+              key={cat.key}
+              label={cat.label}
+              selected={!followedOnly && !videosOnly && selectedCategory === cat.key}
+              onPress={() => {
+                setFollowedOnly(false);
+                setVideosOnly(false);
+                setSelectedCategory(cat.key);
+              }}
+            />
+          ))}
           <CategoryChip
             label="Videos"
             selected={videosOnly}
             onPress={() => {
               setVideosOnly((v) => !v);
+              setFollowedOnly(false);
               setSelectedCategory('all');
             }}
           />
           <CategoryChip
-            label="All News"
-            selected={!followedOnly && !videosOnly && selectedCategory === 'all'}
+            label={`Following (${followedPublisherIds.length})`}
+            selected={followedOnly}
             onPress={() => {
-              setFollowedOnly(false);
+              setFollowedOnly((v) => !v);
               setVideosOnly(false);
-              setSelectedCategory('all');
             }}
           />
-          {NEWS_CATEGORIES.map((category) => (
-            <CategoryChip
-              key={category}
-              label={NEWS_CATEGORY_LABELS[category]}
-              selected={!followedOnly && !videosOnly && selectedCategory === category}
-              onPress={() => {
-                setFollowedOnly(false);
-                setVideosOnly(false);
-                setSelectedCategory(category);
-              }}
-            />
-          ))}
         </ScrollView>
+
+        <Pressable
+          onPress={() => setViewMode((m) => (m === 'swipe' ? 'list' : 'swipe'))}
+          accessibilityRole="button"
+          accessibilityLabel={
+            viewMode === 'swipe' ? 'Switch to scrolling list view' : 'Switch to swipe cards view'
+          }
+          style={[
+            styles.modeToggle,
+            {
+              backgroundColor: colors.surfaceMuted,
+              borderRadius: radii.md,
+              marginRight: spacing.md,
+            },
+          ]}
+        >
+          {viewMode === 'swipe' ? (
+            <LayoutList size={18} color={colors.textPrimary} />
+          ) : (
+            <Layers size={18} color={colors.primary} />
+          )}
+        </Pressable>
       </View>
 
-      {newsQuery.isLoading ? (
-        <View style={{ padding: spacing.lg, gap: spacing.md }}>
-          <LoadingSkeleton count={3} />
-        </View>
-      ) : newsQuery.isError ? (
-        <View style={{ padding: spacing.lg }}>
-          <ErrorState
-            title="Could not load local news"
-            body={getFriendlyErrorMessage(newsQuery.error)}
-            onRetry={() => newsQuery.refetch()}
-          />
-        </View>
-      ) : (
-        <FlatList
-          data={articles}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          ListHeaderComponent={listHeader}
-          contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={manualRefreshing}
-              onRefresh={() => {
-                void handleManualRefresh();
-              }}
-              tintColor={colors.primary}
+      {/* Main Feed Area */}
+      <View style={styles.feedArea} onLayout={handleFeedLayout}>
+        {newsQuery.isLoading ? (
+          <View style={{ padding: spacing.lg, gap: spacing.md }}>
+            <LoadingSkeleton count={viewMode === 'swipe' ? 1 : 3} />
+          </View>
+        ) : newsQuery.isError ? (
+          <View style={{ padding: spacing.lg }}>
+            <ErrorState
+              title="Could not load local news"
+              body={getFriendlyErrorMessage(newsQuery.error)}
+              onRetry={() => void newsQuery.refetch()}
             />
-          }
-          onEndReached={() => {
-            if (newsQuery.hasNextPage && !newsQuery.isFetchingNextPage) {
-              newsQuery.fetchNextPage();
-            }
-          }}
-          onEndReachedThreshold={0.5}
-          ListFooterComponent={
-            newsQuery.isFetchingNextPage ? (
-              <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
-                <ActivityIndicator color={colors.primary} />
-              </View>
-            ) : undefined
-          }
-          ListEmptyComponent={
-            <View style={{ padding: spacing.lg }}>
-              <EmptyState
-                title={followedOnly ? 'No stories from followed publishers' : 'No published news yet'}
-                body={
-                  followedOnly
-                    ? 'Open any news article and tap Follow Publisher to build your reading list.'
-                    : `No stories match ${selectedCategory === 'all' ? 'this filter' : NEWS_CATEGORY_LABELS[selectedCategory]} in ${activeLocality.name} right now.`
-                }
-                icon={<Newspaper size={24} color={colors.primary} />}
-                actionLabel={selectedCategory !== 'all' || followedOnly || videosOnly ? 'Show all news' : undefined}
-                onAction={
-                  selectedCategory !== 'all' || followedOnly || videosOnly
-                    ? () => {
-                        setSelectedCategory('all');
-                        setFollowedOnly(false);
-                        setVideosOnly(false);
-                      }
-                    : undefined
-                }
+          </View>
+        ) : viewMode === 'swipe' ? (
+          <FlatList
+            data={articles}
+            keyExtractor={(item) => item.id}
+            renderItem={renderSwipeItem}
+            pagingEnabled
+            snapToInterval={slideHeight}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            disableIntervalMomentum
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={2}
+            maxToRenderPerBatch={3}
+            windowSize={5}
+            getItemLayout={(_data, index) => ({
+              length: slideHeight,
+              offset: slideHeight * index,
+              index,
+            })}
+            viewabilityConfig={viewabilityConfig}
+            onViewableItemsChanged={onViewableItemsChanged}
+            refreshControl={
+              <RefreshControl
+                refreshing={manualRefreshing}
+                onRefresh={() => {
+                  void handleManualRefresh();
+                }}
+                tintColor={colors.primary}
               />
-            </View>
-          }
-        />
-      )}
+            }
+            onEndReached={() => {
+              if (newsQuery.hasNextPage && !newsQuery.isFetchingNextPage) {
+                void newsQuery.fetchNextPage();
+              }
+            }}
+            onEndReachedThreshold={0.8}
+            ListEmptyComponent={emptyComponent}
+          />
+        ) : (
+          <FlatList
+            data={articles}
+            keyExtractor={(item) => item.id}
+            renderItem={renderListItem}
+            ListHeaderComponent={
+              <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm }}>
+                <Text style={[typography.h1, { color: colors.textPrimary }]}>
+                  Local &amp; Goa News · {activeLocality.name}
+                </Text>
+                <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 2 }]}>
+                  Source-attributed stories prioritized for your locality
+                </Text>
+              </View>
+            }
+            contentContainerStyle={{ paddingBottom: spacing.xxxl + 64 }}
+            refreshControl={
+              <RefreshControl
+                refreshing={manualRefreshing}
+                onRefresh={() => {
+                  void handleManualRefresh();
+                }}
+                tintColor={colors.primary}
+              />
+            }
+            onEndReached={() => {
+              if (newsQuery.hasNextPage && !newsQuery.isFetchingNextPage) {
+                void newsQuery.fetchNextPage();
+              }
+            }}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              newsQuery.isFetchingNextPage ? (
+                <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
+                  <ActivityIndicator color={colors.primary} />
+                </View>
+              ) : undefined
+            }
+            ListEmptyComponent={emptyComponent}
+          />
+        )}
+      </View>
 
       <YouTubePlayerModal
         visible={Boolean(activeYouTubeItem)}
@@ -329,6 +469,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   filterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderBottomWidth: 1,
+  },
+  modeToggle: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feedArea: {
+    flex: 1,
   },
 });

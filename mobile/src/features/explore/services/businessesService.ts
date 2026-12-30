@@ -54,6 +54,57 @@ export async function fetchAllActiveBusinesses(maxItems = 500): Promise<Business
     .filter((b) => b.status === 'active');
 }
 
+/**
+ * Bounded locality-scoped query for Explore previews & tile counts.
+ * Dramatically cuts Firestore reads compared to scanning all 500 businesses.
+ */
+export async function fetchBusinessesForExploreScope(
+  localityId: string,
+  ancestors: readonly string[],
+  scope: 'my_locality' | 'nearby' | 'all_goa',
+  maxItems = 40
+): Promise<BusinessProfile[]> {
+  const db = getFirebaseDb();
+  const col = appCollection(db, 'businesses');
+
+  if (scope === 'all_goa' || localityId === 'loc_in_ga') {
+    const snap = await getDocs(
+      query(col, where('status', '==', 'active'), limit(Math.min(maxItems, 60)))
+    );
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+      .filter((b) => b.status === 'active');
+  }
+
+  // For 'my_locality' scope on exact locality; for 'nearby' widen to taluka/district ancestor
+  const targetId =
+    scope === 'nearby'
+      ? ancestors[3] || ancestors[2] || localityId
+      : localityId;
+
+  try {
+    const snap = await getDocs(
+      query(
+        col,
+        where('status', '==', 'active'),
+        where('localityAncestors', 'array-contains', targetId),
+        limit(maxItems)
+      )
+    );
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+      .filter((b) => b.status === 'active');
+  } catch {
+    // Graceful fallback if composite index is absent in a dev project
+    const fallbackSnap = await getDocs(
+      query(col, where('status', '==', 'active'), limit(Math.min(maxItems * 2, 80)))
+    );
+    return fallbackSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))
+      .filter((b) => b.status === 'active');
+  }
+}
+
 export async function fetchBusinessByIdMobile(
   businessId: string
 ): Promise<BusinessProfile | null> {
