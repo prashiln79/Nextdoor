@@ -67,8 +67,8 @@ export async function fetchGroupsForLocality(
 ): Promise<Group[]> {
   const db = getFirebaseDb();
   const snap = await getDocs(
-    query(appCollection(db, 'groups'), where('status', '==', 'active'), limit(50))
-  ).catch(() => getDocs(query(appCollection(db, 'groups'), limit(50))));
+    query(appCollection(db, 'groups'), where('status', '==', 'active'), limit(30))
+  ).catch(() => getDocs(query(appCollection(db, 'groups'), limit(30))));
   const all = snap.docs
     .map((d) => d.data() as Group)
     .filter((g) => g.status === 'active' && g.visibility === 'public');
@@ -164,11 +164,11 @@ export async function fetchEventsForLocality(
 ): Promise<EventItem[]> {
   const db = getFirebaseDb();
   const [eventsSnap, cmsEventsSnap, cmsOccSnap] = await Promise.all([
-    getDocs(query(appCollection(db, 'events'), orderBy('startAt', 'desc'), limit(100)))
-      .catch(() => getDocs(query(appCollection(db, 'events'), limit(100))))
+    getDocs(query(appCollection(db, 'events'), orderBy('startAt', 'desc'), limit(40)))
+      .catch(() => getDocs(query(appCollection(db, 'events'), limit(40))))
       .catch(() => null),
-    getDocs(query(appCollection(db, 'cmsEvents'), limit(100))).catch(() => null),
-    getDocs(query(appCollection(db, 'cmsEventOccurrences'), limit(120))).catch(() => null),
+    getDocs(query(appCollection(db, 'cmsEvents'), limit(40))).catch(() => null),
+    getDocs(query(appCollection(db, 'cmsEventOccurrences'), limit(50))).catch(() => null),
   ]);
 
   const items: EventItem[] = [];

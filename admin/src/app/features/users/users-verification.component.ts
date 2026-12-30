@@ -76,75 +76,6 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
       <div class="center-pad"><mat-spinner diameter="32"></mat-spinner></div>
     } @else {
       <mat-tab-group>
-        <mat-tab label="Verification Queue ({{ pendingVerificationsCount }})">
-          <div class="tab-body">
-            @if (verifications.length === 0) {
-              <mat-card class="panel">No verification requests submitted yet.</mat-card>
-            } @else {
-              <div class="stack">
-                @for (req of verifications; track req.id) {
-                  <mat-card class="panel">
-                    <div class="row-between">
-                      <div>
-                        <span class="pill">{{ req.type | uppercase }}</span>
-                        <span class="pill status-{{ req.status }}">{{ req.status | uppercase }}</span>
-                        <strong>User: {{ req.userId }}</strong>
-                        <div class="muted">
-                          Locality: <code>{{ req.localityId }}</code> · Submitted
-                          {{ formatTime(req.createdAt) }}
-                        </div>
-                        @if (req.notes) {
-                          <p class="notes">Notes: {{ req.notes }}</p>
-                        }
-                      </div>
-                      <div class="proof-actions">
-                        @for (key of req.proofObjectKeys; track key; let i = $index) {
-                          <button
-                            mat-stroked-button
-                            type="button"
-                            (click)="openSignedProof(key)"
-                          >
-                            View Proof #{{ i + 1 }} (Private R2)
-                          </button>
-                        }
-                      </div>
-                    </div>
-
-                    @if (req.status === 'pending') {
-                      <div class="decision-row">
-                        <mat-form-field appearance="outline" class="note-input">
-                          <mat-label>Review note / rejection reason</mat-label>
-                          <input
-                            matInput
-                            [(ngModel)]="decisionNotes[req.id]"
-                            placeholder="Verified electricity bill / address mismatch"
-                          />
-                        </mat-form-field>
-                        <button
-                          mat-flat-button
-                          color="primary"
-                          type="button"
-                          (click)="decideVerification(req, true)"
-                        >
-                          Approve &amp; Grant Claims
-                        </button>
-                        <button
-                          mat-stroked-button
-                          color="warn"
-                          type="button"
-                          (click)="decideVerification(req, false)"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    }
-                  </mat-card>
-                }
-              </div>
-            }
-          </div>
-        </mat-tab>
-
         <mat-tab label="Users &amp; Staff Claims ({{ users.length }})">
           <div class="tab-body stack">
             <!-- Quick Filter Chips -->
@@ -231,6 +162,75 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
               [headerHeight]="44"
               (gridReady)="onGridReady('users', $event)"
             ></ag-grid-angular>
+          </div>
+        </mat-tab>
+
+        <mat-tab label="Verification Queue ({{ pendingVerificationsCount }})">
+          <div class="tab-body">
+            @if (verifications.length === 0) {
+              <mat-card class="panel">No verification requests submitted yet.</mat-card>
+            } @else {
+              <div class="stack">
+                @for (req of verifications; track req.id) {
+                  <mat-card class="panel">
+                    <div class="row-between">
+                      <div>
+                        <span class="pill">{{ req.type | uppercase }}</span>
+                        <span class="pill status-{{ req.status }}">{{ req.status | uppercase }}</span>
+                        <strong>User: {{ req.userId }}</strong>
+                        <div class="muted">
+                          Locality: <code>{{ req.localityId }}</code> · Submitted
+                          {{ formatTime(req.createdAt) }}
+                        </div>
+                        @if (req.notes) {
+                          <p class="notes">Notes: {{ req.notes }}</p>
+                        }
+                      </div>
+                      <div class="proof-actions">
+                        @for (key of req.proofObjectKeys; track key; let i = $index) {
+                          <button
+                            mat-stroked-button
+                            type="button"
+                            (click)="openSignedProof(key)"
+                          >
+                            View Proof #{{ i + 1 }} (Private R2)
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    @if (req.status === 'pending') {
+                      <div class="decision-row">
+                        <mat-form-field appearance="outline" class="note-input">
+                          <mat-label>Review note / rejection reason</mat-label>
+                          <input
+                            matInput
+                            [(ngModel)]="decisionNotes[req.id]"
+                            placeholder="Verified electricity bill / address mismatch"
+                          />
+                        </mat-form-field>
+                        <button
+                          mat-flat-button
+                          color="primary"
+                          type="button"
+                          (click)="decideVerification(req, true)"
+                        >
+                          Approve &amp; Grant Claims
+                        </button>
+                        <button
+                          mat-stroked-button
+                          color="warn"
+                          type="button"
+                          (click)="decideVerification(req, false)"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    }
+                  </mat-card>
+                }
+              </div>
+            }
           </div>
         </mat-tab>
 

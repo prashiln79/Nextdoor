@@ -1,22 +1,47 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   AlertTriangle,
   Bell,
+  ChevronDown,
+  ChevronUp,
+  Info,
   MapPin,
   MessageCircle,
   Share2,
   ShieldAlert,
 } from 'lucide-react-native';
 import {
+  GOA_LOCALITIES_SEED,
   formatRelativeTime,
+  resolveCanonicalLocalityId,
   type AlertSeverity,
   type CitizenReportStatus,
-} from "../../shared";
+} from '../../shared';
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import { StatusPill, type StatusTone } from './CategoryChip';
 import { VerificationBadge } from './VerificationBadge';
+
+const LOCALITY_NAME_BY_ID = new Map(
+  GOA_LOCALITIES_SEED.map((loc) => [loc.id, loc.name])
+);
+
+function formatReadableLocality(raw: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return 'Goa';
+  if (!trimmed.startsWith('loc_')) return trimmed;
+  const canonical = resolveCanonicalLocalityId(trimmed);
+  return (
+    LOCALITY_NAME_BY_ID.get(canonical) ??
+    LOCALITY_NAME_BY_ID.get(trimmed) ??
+    trimmed
+      .replace(/^loc_in_ga_/, '')
+      .replace(/^(ng|sg|kv)_/, '')
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+  );
+}
 
 const REPORT_STATUS_META: Record<
   CitizenReportStatus,
@@ -62,7 +87,6 @@ export function AlertCard({
   isVerifiedResident = false,
   reportStatus,
   severity = 'warning',
-  showZonePreview = false,
   subscribed = false,
   commentCount = 0,
   onPressCard,
@@ -70,85 +94,148 @@ export function AlertCard({
   onPressComment,
   onPressShare,
 }: AlertCardProps): React.JSX.Element {
-  const { colors, radii, shadows, spacing, typography } = useTheme();
+  const { colors, radii, spacing, typography } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+
+  const readableLocality = formatReadableLocality(localityName);
+
+  const severityMeta =
+    severity === 'emergency'
+      ? { label: 'Emergency', accent: '#DC2626', Icon: ShieldAlert }
+      : severity === 'warning'
+        ? { label: 'Warning', accent: '#D97706', Icon: AlertTriangle }
+        : { label: 'Information', accent: '#2563EB', Icon: Info };
+
+  const SeverityIcon = severityMeta.Icon;
 
   const statusMeta = reportStatus
     ? REPORT_STATUS_META[reportStatus]
     : severity === 'emergency'
-      ? { label: 'Emergency', tone: 'error' as StatusTone }
-      : { label: 'Live Alert', tone: 'warning' as StatusTone };
+      ? { label: 'Live Alert', tone: 'error' as StatusTone }
+      : severity === 'warning'
+        ? { label: 'Live Alert', tone: 'warning' as StatusTone }
+        : { label: categoryLabel || 'Advisory', tone: 'brand' as StatusTone };
 
-  const zoneBg =
-    severity === 'emergency'
-      ? '#FCECEC'
-      : isOfficial
-        ? colors.primaryLight
-        : '#FDF5E6';
-  const pinColor =
-    severity === 'emergency'
-      ? colors.error
-      : isOfficial
-        ? colors.primary
-        : colors.warning;
+  const hasFooter = Boolean(onPressSubscribe || onPressComment || onPressShare);
 
   return (
     <Pressable
       onPress={onPressCard}
-      style={[
+      disabled={!onPressCard}
+      accessibilityRole={onPressCard ? 'button' : undefined}
+      accessibilityLabel={`${severityMeta.label}: ${title}`}
+      style={({ pressed }) => [
         styles.card,
-        shadows.subtle,
         {
           backgroundColor: colors.surface,
           borderColor: colors.border,
-          borderRadius: radii.card,
+          borderLeftColor: severityMeta.accent,
+          borderRadius: 14,
+          padding: 14,
+          opacity: pressed && onPressCard ? 0.96 : 1,
         },
       ]}
     >
-      {showZonePreview ? (
-        <View style={[styles.zoneHeader, { backgroundColor: zoneBg }]}>
-          <View style={[styles.zonePin, { backgroundColor: colors.surface, borderColor: pinColor }]}>
-            {isOfficial ? (
-              <ShieldAlert size={20} color={pinColor} strokeWidth={2} />
-            ) : (
-              <AlertTriangle size={20} color={pinColor} strokeWidth={2} />
-            )}
-          </View>
-          <View style={[styles.zoneLabel, { backgroundColor: colors.surface, borderRadius: radii.pill }]}>
-            <MapPin size={12} color={colors.textSecondary} />
-            <Text style={[typography.caption, { color: colors.textPrimary, marginLeft: 4 }]}>
-              {localityName} zone
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
-      <View style={{ padding: spacing.lg }}>
-        <View style={styles.titleRow}>
+      {/* Row 1: Compact severity icon + label + status pill + time */}
+      <View style={styles.topRow}>
+        <View style={styles.severityLeft}>
+          <SeverityIcon size={15} color={severityMeta.accent} strokeWidth={2.2} />
           <Text
-            style={[typography.caption, { color: pinColor, fontWeight: '600', flex: 1 }]}
+            style={{
+              fontSize: 12.5,
+              fontWeight: '700',
+              color: severityMeta.accent,
+            }}
             numberOfLines={1}
           >
-            {categoryLabel}
+            {reportStatus ? categoryLabel : severityMeta.label}
           </Text>
           <StatusPill label={statusMeta.label} tone={statusMeta.tone} />
         </View>
-
-        <Text
-          style={[typography.h2, { color: colors.textPrimary, marginTop: spacing.xs }]}
-          numberOfLines={2}
-        >
-          {title}
+        <Text style={[typography.caption, { color: colors.textSecondary, fontSize: 12 }]}>
+          {formatRelativeTime(timestampMs)}
         </Text>
+      </View>
 
-        <Text
-          style={[typography.body, { color: colors.textPrimary, marginTop: spacing.sm }]}
-          numberOfLines={4}
-        >
-          {description}
-        </Text>
+      {/* Row 2: Headline (17px semibold, max 2 lines) */}
+      <Text
+        style={{
+          fontSize: 17,
+          lineHeight: 23,
+          fontWeight: '600',
+          color: colors.textPrimary,
+          marginTop: 6,
+        }}
+        numberOfLines={2}
+      >
+        {title}
+      </Text>
 
-        <View style={[styles.sourceRow, { marginTop: spacing.md }]}>
-          <Text style={[typography.caption, { color: colors.textPrimary, fontWeight: '600' }]}>
+      {/* Row 3: Collapsible description */}
+      {description ? (
+        <View style={{ marginTop: 4 }}>
+          {expanded ? (
+            <Text
+              style={{
+                fontSize: 14.5,
+                lineHeight: 21,
+                fontWeight: '400',
+                color: colors.textSecondary,
+              }}
+            >
+              {description}
+            </Text>
+          ) : null}
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              setExpanded((prev) => !prev);
+            }}
+            hitSlop={hitSlop}
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? 'Hide alert details' : 'Show alert details'}
+            style={styles.collapseToggle}
+          >
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontWeight: '600',
+                color: colors.primary,
+              }}
+            >
+              {expanded ? 'Hide details' : 'Show details'}
+            </Text>
+            {expanded ? (
+              <ChevronUp size={14} color={colors.primary} />
+            ) : (
+              <ChevronDown size={14} color={colors.primary} />
+            )}
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Row 4: Human-readable affected locality + official source indicator */}
+      <View style={[styles.metaRow, { marginTop: 8 }]}>
+        <View style={styles.localityInline}>
+          <MapPin size={12.5} color={colors.textSecondary} />
+          <Text
+            style={{
+              fontSize: 12.5,
+              fontWeight: '600',
+              color: colors.textPrimary,
+              flexShrink: 1,
+            }}
+            numberOfLines={1}
+          >
+            {readableLocality}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 12.5, color: colors.textSecondary }}>·</Text>
+        <View style={styles.sourceInline}>
+          <Text
+            style={{ fontSize: 12.5, color: colors.textSecondary, flexShrink: 1 }}
+            numberOfLines={1}
+          >
             {sourceLabel}
           </Text>
           {isOfficial ? (
@@ -156,32 +243,36 @@ export function AlertCard({
           ) : isVerifiedResident ? (
             <VerificationBadge kind="resident" compact />
           ) : null}
-          <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: spacing.xs }]}>
-            · {localityName} · {formatRelativeTime(timestampMs)}
-          </Text>
         </View>
+      </View>
 
-        {!isOfficial ? (
-          <View
-            style={[
-              styles.disclaimerBox,
-              {
-                backgroundColor: colors.background,
-                borderRadius: radii.sm,
-                paddingHorizontal: spacing.sm,
-                paddingVertical: 6,
-                marginTop: spacing.sm,
-              },
-            ]}
-          >
-            <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Community report — does not confirm official government receipt.
-            </Text>
-          </View>
-        ) : null}
+      {/* Subtle disclaimer for citizen reports */}
+      {!isOfficial ? (
+        <Text
+          style={{
+            fontSize: 12,
+            color: colors.textSecondary,
+            marginTop: 6,
+            fontStyle: 'italic',
+          }}
+        >
+          Community report — does not confirm official government receipt.
+        </Text>
+      ) : null}
 
-        <View style={[styles.footer, { marginTop: spacing.md }]}>
-          <View style={[styles.leftFooter, { gap: spacing.sm }]}>
+      {/* Row 5: Optional compact actions */}
+      {hasFooter ? (
+        <View
+          style={[
+            styles.footer,
+            {
+              borderTopColor: colors.border,
+              marginTop: 10,
+              paddingTop: 8,
+            },
+          ]}
+        >
+          <View style={styles.leftFooter}>
             {onPressSubscribe ? (
               <Pressable
                 onPress={onPressSubscribe}
@@ -195,19 +286,18 @@ export function AlertCard({
                 ]}
               >
                 <Bell
-                  size={15}
+                  size={14}
                   color={subscribed ? colors.primaryDark : colors.textPrimary}
                 />
                 <Text
-                  style={[
-                    typography.label,
-                    {
-                      color: subscribed ? colors.primaryDark : colors.textPrimary,
-                      marginLeft: 5,
-                    },
-                  ]}
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: subscribed ? colors.primaryDark : colors.textPrimary,
+                    marginLeft: 5,
+                  }}
                 >
-                  {subscribed ? 'Following updates' : 'Follow updates'}
+                  {subscribed ? 'Following' : 'Follow updates'}
                 </Text>
               </Pressable>
             ) : null}
@@ -221,25 +311,41 @@ export function AlertCard({
                   { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
                 ]}
               >
-                <MessageCircle size={15} color={colors.textPrimary} />
-                <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
+                <MessageCircle size={14} color={colors.textPrimary} />
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: colors.textPrimary,
+                    marginLeft: 5,
+                  }}
+                >
                   {commentCount}
                 </Text>
               </Pressable>
             ) : null}
           </View>
 
-          {onPressShare ? (
-            <Pressable
-              onPress={onPressShare}
-              hitSlop={hitSlop}
-              style={[styles.circleAction, { backgroundColor: colors.surfaceMuted }]}
-            >
-              <Share2 size={15} color={colors.textPrimary} />
-            </Pressable>
-          ) : null}
+          <View style={styles.rightFooter}>
+            {onPressCard ? (
+              <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary, marginRight: spacing.xs }}>
+                View details
+              </Text>
+            ) : null}
+            {onPressShare ? (
+              <Pressable
+                onPress={onPressShare}
+                hitSlop={hitSlop}
+                accessibilityRole="button"
+                accessibilityLabel="Share alert"
+                style={[styles.circleAction, { backgroundColor: colors.surfaceMuted }]}
+              >
+                <Share2 size={14} color={colors.textPrimary} />
+              </Pressable>
+            ) : null}
+          </View>
         </View>
-      </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -247,62 +353,74 @@ export function AlertCard({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    overflow: 'hidden',
+    borderLeftWidth: 3.5,
   },
-  zoneHeader: {
-    height: 112,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  zonePin: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  zoneLabel: {
-    position: 'absolute',
-    bottom: 8,
-    left: 12,
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: 8,
   },
-  sourceRow: {
+  severityLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    flexWrap: 'wrap',
+  },
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
+    gap: 5,
   },
-  disclaimerBox: {},
+  localityInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    flexShrink: 1,
+  },
+  collapseToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 3,
+    marginTop: 4,
+    paddingVertical: 2,
+  },
+  sourceInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+  },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   leftFooter: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  rightFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   pillAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 40,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    minHeight: 34,
   },
   circleAction: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
