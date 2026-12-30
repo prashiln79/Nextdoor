@@ -109,6 +109,9 @@ export interface WorkerEnv {
   // Optional Expo Push Access Token (only needed if Enhanced Security is enabled in Expo)
   EXPO_ACCESS_TOKEN?: string;
 
+  // Optional Google Gemini API key for Admin Data Discovery ("Discover with AI")
+  GEMINI_API_KEY?: string;
+
   // Cloudflare R2 bucket bindings
   R2_PUBLIC?: R2BucketBinding;
   R2_PRIVATE?: R2BucketBinding;
