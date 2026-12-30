@@ -743,14 +743,11 @@ export class WebDataService {
         }
       }
       await this.auth.ensureSignedInOrGuest();
-      const [eventsSnap, occSnap, newsEvents] = await Promise.all([
+      const [eventsSnap, occSnap] = await Promise.all([
         getDocs(query(adminCollection(this.firebase.db, 'cmsEvents'), limit(80))),
         getDocs(query(adminCollection(this.firebase.db, 'cmsEventOccurrences'), limit(100))).catch(
           () => null
         ),
-        this.fetchNewsPage({ category: 'events', localityId: 'loc_in_ga', pageSize: 15 }).catch(() => ({
-          items: [] as WebNewsItem[],
-        })),
       ]);
       const seriesById = new Map<string, Record<string, unknown>>();
       for (const d of eventsSnap.docs) {
@@ -778,6 +775,10 @@ export class WebDataService {
       for (const d of occSnap?.docs ?? []) {
         const occ = d.data() as Record<string, unknown>;
         const parentId = typeof occ['eventId'] === 'string' ? occ['eventId'] : '';
+        if (parentId && !seriesById.has(parentId)) {
+          // Skip orphaned occurrences whose parent event series was deleted in Admin
+          continue;
+        }
         if (parentId) seriesIdsWithOccurrence.add(parentId);
         const series = parentId ? seriesById.get(parentId) ?? {} : {};
         const localityIds = Array.isArray(occ['localityIds'])
@@ -856,22 +857,9 @@ export class WebDataService {
           };
         });
 
-      const fromNews: WebEventItem[] = newsEvents.items.map((n) => ({
-        id: n.id,
-        title: n.headline,
-        description: n.excerpt,
-        venue: n.localitySnapshot?.name || 'Goa',
-        organizerName: n.publisherSnapshot?.name || n.sourceName || 'Goa Connect',
-        category: 'Event',
-        localityIds: n.localityId ? [n.localityId] : [],
-        publishedAt: n.sourcePublishedAt,
-        confirmationStatus: 'confirmed',
-        coverUrl: n.thumbnailUrl ?? null,
-      }));
-
       const seen = new Set<string>();
       const combined: WebEventItem[] = [];
-      for (const item of [...datedCmsItems, ...bareSeriesItems, ...fromNews]) {
+      for (const item of [...datedCmsItems, ...bareSeriesItems]) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
         combined.push(item);
