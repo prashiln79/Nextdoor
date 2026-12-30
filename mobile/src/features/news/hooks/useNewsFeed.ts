@@ -15,7 +15,7 @@ import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import { fetchUserBookmarks } from '../../profile/services/profileService';
-import { formatNewsShareText } from '../services/newsHelpers';
+import { formatNewsShareText, type NewsSortMode } from '../services/newsHelpers';
 import {
   fetchFollowedPublisherIds,
   fetchNewsFeedPage,
@@ -86,12 +86,14 @@ export function useFollowedPublishersQuery() {
 
 export function useNewsFeedQuery(params: {
   category: NewsCategory | 'all';
+  sortMode?: NewsSortMode;
   followedOnly: boolean;
   ancestors: readonly string[];
 }) {
   const { firebaseUser } = useAuth();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
+  const sortMode: NewsSortMode = params.sortMode ?? 'for_you';
 
   return useInfiniteQuery<
     NewsPageResult,
@@ -103,6 +105,7 @@ export function useNewsFeedQuery(params: {
     queryKey: [
       'newsFeed',
       params.category,
+      sortMode,
       params.followedOnly,
       activeLocality.id,
       followedPublisherIds.join(','),
@@ -116,6 +119,7 @@ export function useNewsFeedQuery(params: {
     queryFn: ({ pageParam }) =>
       fetchNewsFeedPage({
         category: params.category,
+        sortMode,
         localityId: activeLocality.id,
         localityAncestors: params.ancestors,
         followedOnly: params.followedOnly,

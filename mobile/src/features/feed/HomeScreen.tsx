@@ -33,7 +33,11 @@ import {
   useNewsBookmarkIds,
   useNewsEngagementActions,
 } from '../news/hooks/useNewsFeed';
-import { mapCmsNewsItemsToFeedPosts, mergeAndSortFeedPosts } from './services/feedHelpers';
+import {
+  mapCmsNewsItemsToFeedPosts,
+  mergeAndSortFeedPosts,
+  rankHomeForYouPosts,
+} from './services/feedHelpers';
 import {
   discardOutboxItem,
   flushUserOutbox,
@@ -101,6 +105,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
 
   const isOffline = useUiPrefsStore((s) => s.isOffline);
   const activeLocality = useLocalityStore((s) => s.activeLocality);
+  const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const activeFeedFilter = useLocalityStore((s) => s.activeFeedFilter);
   const setActiveFeedFilter = useLocalityStore((s) => s.setActiveFeedFilter);
 
@@ -175,11 +180,19 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
       activeLocalityId: activeLocality.id,
       activeAncestors,
     });
+    const combined = [...directPosts, ...cmsPosts];
     return {
-      posts: mergeAndSortFeedPosts([...directPosts, ...cmsPosts]),
+      posts:
+        activeFeedFilter === 'for_you'
+          ? rankHomeForYouPosts(combined, {
+              activeLocalityId: activeLocality.id,
+              activeAncestors,
+              followedLocalityIds: followedLocalities.map((l) => l.id),
+            })
+          : mergeAndSortFeedPosts(combined),
       cmsNewsById: cmsMap,
     };
-  }, [activeFeedFilter, activeLocality.id, cmsFeedQuery.data, directPosts]);
+  }, [activeFeedFilter, activeLocality.id, cmsFeedQuery.data, directPosts, followedLocalities]);
 
   useLiveHomeFeedSync(directPosts);
 
