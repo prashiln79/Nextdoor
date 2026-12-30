@@ -22,7 +22,7 @@ interface UiPrefsState {
 export const useUiPrefsStore = create<UiPrefsState>()(
   persist(
     (set) => ({
-      themePreference: 'light',
+      themePreference: 'system',
       language: 'en',
       exploreScope: 'my_locality',
       isOffline: false,

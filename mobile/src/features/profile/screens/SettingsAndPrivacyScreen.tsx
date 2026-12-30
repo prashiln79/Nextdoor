@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
   SUPPORTED_LANGUAGES,
@@ -33,9 +34,9 @@ import { updateOwnPrivateSettings } from '../services/profileService';
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: 'English',
-  kok: 'Konkani (Preview)',
-  mr: 'Marathi (Preview)',
-  hi: 'Hindi (Preview)',
+  kok: 'Konkani (Soon)',
+  mr: 'Marathi (Soon)',
+  hi: 'Hindi (Soon)',
 };
 
 export function SettingsAndPrivacyScreen(): React.JSX.Element {
@@ -66,12 +67,13 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
+  const [notificationsExpanded, setNotificationsExpanded] = useState(false);
 
   const handleToggleNotificationPref = async (
     key: keyof NotificationPreferences,
     nextVal: boolean
   ) => {
-    if (!firebaseUser || !privateProfile) return;
+    if (!firebaseUser || !privateProfile || isGuest) return;
     setErrorMsg(null);
     setSavingNotifKey(key);
     const nextPrefs: NotificationPreferences = {
@@ -83,7 +85,7 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
         notificationPrefs: nextPrefs,
       });
       void syncNotificationPreferencesWithWorker(nextPrefs);
-      if (nextVal && (key === 'pushEnabled' || nextPrefs.pushEnabled)) {
+      if (nextVal && key === 'pushEnabled') {
         const locs = Array.from(
           new Set([activeLocality.id, ...getSeedLocalityAncestors(activeLocality.id)])
         );
@@ -101,6 +103,7 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
   };
 
   const handleLanguageChange = async (next: SupportedLanguage) => {
+    if (next !== 'en') return;
     setLanguage(next);
     if (firebaseUser && privateProfile) {
       try {
@@ -215,15 +218,26 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
       >
         <Text style={[typography.h3, { color: colors.textPrimary }]}>Appearance</Text>
         <View style={styles.chipRow}>
-          {(['light', 'dark', 'system'] as ThemePreference[]).map((opt) => (
+          {(
+            [
+              { value: 'light', label: 'Light' },
+              { value: 'dark', label: 'Dark' },
+              { value: 'system', label: 'Auto' },
+            ] as { value: ThemePreference; label: string }[]
+          ).map((opt) => (
             <CategoryChip
-              key={opt}
-              label={opt.charAt(0).toUpperCase() + opt.slice(1)}
-              selected={themePreference === opt}
-              onPress={() => setThemePreference(opt)}
+              key={opt.value}
+              label={opt.label}
+              selected={themePreference === opt.value}
+              onPress={() => setThemePreference(opt.value)}
             />
           ))}
         </View>
+        {themePreference === 'system' ? (
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            Follows your device light/dark mode automatically.
+          </Text>
+        ) : null}
       </View>
 
       {/* Language */}
@@ -243,14 +257,18 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
         <Text style={[typography.h3, { color: colors.textPrimary }]}>Language</Text>
         <View style={styles.chipRow}>
           {SUPPORTED_LANGUAGES.map((lang) => (
-            <CategoryChip
-              key={lang}
-              label={LANGUAGE_LABELS[lang]}
-              selected={language === lang}
-              onPress={() => handleLanguageChange(lang)}
-            />
+            <View key={lang} style={{ opacity: lang === 'en' ? 1 : 0.45 }}>
+              <CategoryChip
+                label={LANGUAGE_LABELS[lang]}
+                selected={language === lang || (lang === 'en' && language !== 'en')}
+                onPress={() => handleLanguageChange(lang)}
+              />
+            </View>
           ))}
         </View>
+        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+          Konkani, Marathi, and Hindi translations are coming soon.
+        </Text>
       </View>
 
       {/* Notification Preferences */}
@@ -263,36 +281,81 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
             borderColor: colors.border,
             borderRadius: radii.card,
             padding: spacing.lg,
-            gap: spacing.md,
+            gap: notificationsExpanded ? spacing.md : 0,
           },
         ]}
       >
-        <Text style={[typography.h3, { color: colors.textPrimary }]}>
-          Notifications & Alerts
-        </Text>
-        <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Control which push and inbox categories notify you. High-traffic posts are automatically
-          throttled; emergency locality alerts use a dedicated priority channel.
-        </Text>
-        {privateProfile?.notificationPrefs
-          ? NOTIFICATION_PREF_OPTIONS.map((opt) => (
-              <View key={opt.key} style={styles.prefRow}>
-                <View style={{ flex: 1, marginRight: spacing.md }}>
-                  <Text style={[typography.label, { color: colors.textPrimary }]}>
-                    {opt.title}
-                  </Text>
-                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
-                    {opt.subtitle}
-                  </Text>
-                </View>
-                <Switch
-                  value={Boolean(privateProfile.notificationPrefs[opt.key])}
-                  disabled={savingNotifKey === opt.key}
-                  onValueChange={(val) => handleToggleNotificationPref(opt.key, val)}
-                />
-              </View>
-            ))
-          : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: notificationsExpanded }}
+          onPress={() => setNotificationsExpanded((prev) => !prev)}
+          style={styles.prefRow}
+        >
+          <View style={{ flex: 1, marginRight: spacing.md }}>
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>
+              Notifications & Alerts
+            </Text>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+              {isGuest
+                ? 'Link Google or Email to customize push notifications'
+                : privateProfile?.notificationPrefs?.pushEnabled === false
+                  ? 'Push notifications paused'
+                  : `${NOTIFICATION_PREF_OPTIONS.filter((opt) => {
+                      const raw = privateProfile?.notificationPrefs?.[opt.key];
+                      return opt.key === 'marketplaceInquiries' ? raw !== false : Boolean(raw);
+                    }).length} of ${NOTIFICATION_PREF_OPTIONS.length} enabled`}
+            </Text>
+          </View>
+          {notificationsExpanded ? (
+            <ChevronUp size={20} color={colors.textSecondary} />
+          ) : (
+            <ChevronDown size={20} color={colors.textSecondary} />
+          )}
+        </Pressable>
+        {notificationsExpanded ? (
+          <>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {isGuest
+                ? 'Link Google or Email to customize push notification preferences.'
+                : 'Control which push and inbox categories notify you. High-traffic posts are automatically throttled; emergency locality alerts use a dedicated priority channel.'}
+            </Text>
+            {!isGuest && privateProfile?.notificationPrefs
+              ? NOTIFICATION_PREF_OPTIONS.map((opt) => {
+                  const masterEnabled = privateProfile.notificationPrefs.pushEnabled !== false;
+                  const isChild = opt.key !== 'pushEnabled';
+                  const effectiveDisabled =
+                    savingNotifKey === opt.key || (isChild && !masterEnabled);
+                  const rawValue = privateProfile.notificationPrefs[opt.key];
+                  const switchValue =
+                    opt.key === 'marketplaceInquiries'
+                      ? rawValue !== false
+                      : Boolean(rawValue);
+                  return (
+                    <View
+                      key={opt.key}
+                      style={[styles.prefRow, isChild && !masterEnabled ? { opacity: 0.5 } : null]}
+                    >
+                      <View style={{ flex: 1, marginRight: spacing.md }}>
+                        <Text style={[typography.label, { color: colors.textPrimary }]}>
+                          {opt.title}
+                        </Text>
+                        <Text
+                          style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}
+                        >
+                          {opt.subtitle}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={isChild && !masterEnabled ? false : switchValue}
+                        disabled={effectiveDisabled}
+                        onValueChange={(val) => handleToggleNotificationPref(opt.key, val)}
+                      />
+                    </View>
+                  );
+                })
+              : null}
+          </>
+        ) : null}
       </View>
 
       {/* Privacy & Account */}

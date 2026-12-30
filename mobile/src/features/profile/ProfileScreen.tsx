@@ -13,6 +13,7 @@ import {
 import {
   CategoryChip,
   EmptyState,
+  ErrorState,
   LoadingSkeleton,
   ProfileHeader,
   StatusPill,
@@ -201,6 +202,11 @@ export function ProfileScreen(): React.JSX.Element {
         ) : activeTab === 'bookmarks' ? (
           bookmarksQuery.isLoading ? (
             <LoadingSkeleton count={2} />
+          ) : bookmarksQuery.isError ? (
+            <ErrorState
+              body="Could not load your saved bookmarks right now."
+              onRetry={() => void bookmarksQuery.refetch()}
+            />
           ) : (bookmarksQuery.data?.length ?? 0) === 0 ? (
             <EmptyState
               title="No saved bookmarks"

@@ -762,7 +762,7 @@ export default {
           const count = res.totalPublished;
           await dispatchNotificationToRecipients({
             env,
-            type: 'locality_post',
+            type: 'local_news',
             actorId: 'system:news-cron',
             actorName: 'Goa Connect News',
             targetType: 'news',
