@@ -18,9 +18,11 @@ import {
   MARKETPLACE_CONDITIONS,
   MARKETPLACE_CONTACT_PREFERENCES,
   buildLocalitySnapshot,
+  buildYouTubeThumbnailUrl,
   computeDefaultListingExpiry,
   detectGoaLocalities,
   detectNewsCategory,
+  extractYouTubeVideoId,
   hasCmsPermission,
   resolveCanonicalLocalityId,
   resolveEffectiveCmsRole,
@@ -650,6 +652,8 @@ export function buildMobileNewsProjectionLocal(
     typeof doc.templateFields['featuredImageUrl'] === 'string'
       ? doc.templateFields['featuredImageUrl']
       : null;
+  const ytId = extractYouTubeVideoId(doc.sourceUrl);
+  const resolvedThumbUrl = featuredImageUrl || (ytId ? buildYouTubeThumbnailUrl(ytId) : null);
 
   return {
     id: `cms_${doc.id}`,
@@ -670,7 +674,7 @@ export function buildMobileNewsProjectionLocal(
     authorId: doc.authorUid,
     sourceName: doc.sourceAttribution || 'Goa Connect',
     sourceUrl: doc.sourceUrl || 'https://prashiln79.github.io/Nextdoor/',
-    thumbnailUrl: featuredImageUrl,
+    thumbnailUrl: resolvedThumbUrl,
     localityId,
     localityAncestors: Array.from(
       new Set(['loc_in', 'loc_in_ga', ...doc.localityIds])
@@ -717,6 +721,8 @@ export function buildMobilePostProjectionLocal(
     : doc.summary?.trim()
       ? `${doc.title}\n\n${doc.summary.trim()}`
       : doc.title;
+  const ytId = extractYouTubeVideoId(doc.sourceUrl);
+  const ytThumb = ytId ? buildYouTubeThumbnailUrl(ytId) : null;
 
   return {
     id: `cms_${doc.id}`,
@@ -732,7 +738,23 @@ export function buildMobilePostProjectionLocal(
     },
     type: postType,
     body: body.slice(0, 4000),
-    media: [],
+    ...(ytId && doc.sourceUrl ? { externalLinks: [doc.sourceUrl] } : {}),
+    media:
+      ytId && doc.sourceUrl && ytThumb
+        ? [
+            {
+              mediaId: `cms_yt_${doc.id}`,
+              objectKey: '',
+              url: doc.sourceUrl,
+              thumbUrl: ytThumb,
+              type: 'video',
+              mimeType: 'image/jpeg',
+              fileSize: 1,
+              width: 1200,
+              height: 675,
+            },
+          ]
+        : [],
     localityId,
     localityAncestors: Array.from(
       new Set(['loc_in', 'loc_in_ga', ...doc.localityIds])
