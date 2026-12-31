@@ -1240,6 +1240,63 @@ export async function handleNotificationRoutes(params: {
     return respond(200, { ok: true, device: { id: docId, platform, active: true } });
   }
 
+  // 1b. POST /api/notifications/test (0 Firestore reads/writes — returns exact Expo ticket/error)
+  if (request.method === 'POST' && pathname === '/api/notifications/test') {
+    if (user.isAnonymous) {
+      throw new PolicyError(403, 'Sign in with Google or Email to send a test push notification.');
+    }
+    const body = await parseJson<{ expoPushToken?: string }>(request);
+    const token = typeof body.expoPushToken === 'string' ? body.expoPushToken.trim() : '';
+    if (!token || !isValidExpoPushToken(token)) {
+      throw new PolicyError(400, 'A valid ExponentPushToken[...] is required.');
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (env.EXPO_ACCESS_TOKEN?.trim()) {
+      headers.Authorization = `Bearer ${env.EXPO_ACCESS_TOKEN.trim()}`;
+    }
+
+    const expoRes = await fetch(EXPO_PUSH_SEND_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify([
+        {
+          to: token,
+          title: 'Goa Connect Test Push',
+          body: 'Push notifications are working on this device!',
+          sound: 'default',
+          channelId: 'goa-connect-community',
+          priority: 'high',
+          data: { type: 'local_news', url: 'goaconnect://notifications' },
+        },
+      ]),
+    });
+
+    const rawText = await expoRes.text().catch(() => '');
+    let parsed: { data?: Array<{ status?: string; id?: string; message?: string; details?: Record<string, unknown> }>; errors?: unknown[] } | null = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      // keep rawText for debugging
+    }
+    const ticket = parsed?.data?.[0] ?? null;
+    const isOk = expoRes.ok && ticket?.status === 'ok';
+    return respond(isOk ? 200 : 502, {
+      ok: isOk,
+      httpStatus: expoRes.status,
+      ticket,
+      error: isOk
+        ? null
+        : ticket?.message ||
+          (ticket?.details?.error ? String(ticket.details.error) : null) ||
+          rawText.slice(0, 300) ||
+          'Expo Push API returned an error.',
+    });
+  }
+
   // 2. POST /api/notifications/devices/unregister
   if (request.method === 'POST' && pathname === '/api/notifications/devices/unregister') {
     const body = await parseJson<{

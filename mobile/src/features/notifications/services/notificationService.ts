@@ -473,4 +473,33 @@ export async function triggerDomainEventPushNotification(params: {
   }).catch(() => undefined);
 }
 
+export async function sendTestPushViaWorker(expoPushToken: string): Promise<{
+  ok: boolean;
+  httpStatus?: number;
+  ticket?: { status?: string; id?: string; message?: string; details?: Record<string, unknown> } | null;
+  error?: string | null;
+}> {
+  if (!R2_WORKER_URL) {
+    return { ok: false, error: 'R2_WORKER_URL is not configured in this build.' };
+  }
+  const token = await getAuthenticatedIdToken();
+  if (!token) {
+    return { ok: false, error: 'Sign in with Google or Email first.' };
+  }
+  const res = await fetch(`${R2_WORKER_URL}/api/notifications/test`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ expoPushToken }),
+  });
+  const text = await res.text().catch(() => '');
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { ok: false, httpStatus: res.status, error: text.slice(0, 200) || `HTTP ${res.status}` };
+  }
+}
+
 export const requestAndRegisterFcmToken = registerPushTokenIfPermitted;
