@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -8,6 +9,34 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useTheme } from '../ThemeContext';
+
+const WEB_AUTOFILL_STYLE_ID = 'goa-connect-web-autofill-reset';
+
+function ensureWebAutofillReset(bgColor: string, textColor: string): void {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') {
+    return;
+  }
+  let el = document.getElementById(WEB_AUTOFILL_STYLE_ID) as HTMLStyleElement | null;
+  if (!el) {
+    el = document.createElement('style');
+    el.id = WEB_AUTOFILL_STYLE_ID;
+    document.head.appendChild(el);
+  }
+  el.textContent = `
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    textarea:-webkit-autofill {
+      -webkit-box-shadow: 0 0 0 1000px ${bgColor} inset !important;
+      -webkit-text-fill-color: ${textColor} !important;
+      transition: background-color 9999s ease-out 0s;
+    }
+    input:focus,
+    textarea:focus {
+      outline: none !important;
+    }
+  `;
+}
 
 export interface AppInputProps extends TextInputProps {
   label?: string;
@@ -33,6 +62,10 @@ export function AppInput({
 }: AppInputProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
   const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    ensureWebAutofillReset(colors.surface, colors.textPrimary);
+  }, [colors.surface, colors.textPrimary]);
 
   const borderColor = errorText
     ? colors.error

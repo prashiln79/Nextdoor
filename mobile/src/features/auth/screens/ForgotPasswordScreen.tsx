@@ -41,7 +41,10 @@ export function ForgotPasswordScreen(): React.JSX.Element {
   };
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: colors.background, padding: spacing.xl }]}>
+    <SafeAreaView
+      edges={['bottom', 'left', 'right']}
+      style={[styles.root, { backgroundColor: colors.background, padding: spacing.xl }]}
+    >
       <Text style={[typography.h1, { color: colors.textPrimary }]}>Reset password</Text>
       <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 4 }]}>
         We will send a password reset link to your email address.
