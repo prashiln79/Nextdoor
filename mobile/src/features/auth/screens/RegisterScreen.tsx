@@ -61,7 +61,10 @@ export function RegisterScreen(): React.JSX.Element {
   };
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['bottom', 'left', 'right']}
+      style={[styles.root, { backgroundColor: colors.background }]}
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'android' ? 'height' : undefined}
         style={{ flex: 1 }}

@@ -54,6 +54,7 @@ export type RootStackParamList = {
   EditProfile: undefined;
   VerificationRequest: undefined;
   SettingsAndPrivacy: undefined;
+  ReportAppIssue: undefined;
   PrivacyPolicy: undefined;
   Groups: undefined;
   Events: undefined;

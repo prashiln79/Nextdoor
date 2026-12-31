@@ -120,6 +120,7 @@ service cloud.firestore {
     //   - citizenReports/{reportId} + statusHistory/{eventId}, comments/{commentId}, subscribers/{userId}
     //   - contentReports/{reportId} (active users incl. guests if allowed by config; status=='pending' on create)
     //   - verificationRequests/{requestId} (registered users only; scoped private/verifications/{uid}/... proof keys)
+    //   - appIssues/{issueId} (registered users create/read own; staff read/update reply & status; delete denied)
     //   - localityAlerts/{alertId}
     //   - moderationLogs/{logId} (append-only)
     //   - analyticsDaily/{dateId}
@@ -1531,6 +1532,42 @@ service cloud.firestore {
         isValidNullableMillis(data.reviewedAt);
     }
 
+    function isValidAppIssue(data, issueId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'category', 'title', 'description', 'status',
+          'adminReply', 'adminRepliedAt', 'adminRepliedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userEmail', 'localityName',
+          'category', 'title', 'description', 'status',
+          'platform', 'appVersion', 'osVersion',
+          'adminReply', 'adminRepliedAt', 'adminRepliedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == issueId &&
+        isValidString(data.id, 3, 128) &&
+        isValidString(data.userId, 2, 128) &&
+        (!('userName' in data) || isValidNullableString(data.userName, 0, 100)) &&
+        (!('userEmail' in data) || data.userEmail == null || isValidEmail(data.userEmail)) &&
+        (!('localityName' in data) || isValidNullableString(data.localityName, 0, 120)) &&
+        data.category in [
+          'bug', 'crash', 'ui', 'performance',
+          'notifications', 'account', 'feature_request', 'other'
+        ] &&
+        data.title is string && data.title.size() >= 4 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
+        data.status in ['open', 'in_progress', 'resolved', 'closed'] &&
+        (!('platform' in data) || isValidNullableString(data.platform, 0, 40)) &&
+        (!('appVersion' in data) || isValidNullableString(data.appVersion, 0, 40)) &&
+        (!('osVersion' in data) || isValidNullableString(data.osVersion, 0, 60)) &&
+        (data.adminReply == null || (data.adminReply is string && data.adminReply.size() <= 2000)) &&
+        (data.adminRepliedAt == null || data.adminRepliedAt is int) &&
+        (data.adminRepliedBy == null || (data.adminRepliedBy is string && data.adminRepliedBy.size() <= 160)) &&
+        data.createdAt is int &&
+        data.updatedAt is int;
+    }
+
     function isValidLocalityAlert(data, alertId) {
       return data.keys().hasAll([
           'id', 'localityId', 'localityAncestors', 'localitySnapshot',
@@ -2884,6 +2921,28 @@ service cloud.firestore {
           );
 
         allow delete: if isAdmin();
+      }
+
+      match /appIssues/{issueId} {
+        allow read: if (isActiveAccount() && resource.data.userId == request.auth.uid) ||
+          isModeratorOrAdmin();
+
+        // Strictly registered non-anonymous users only
+        allow create: if isRegisteredUser() &&
+          isValidAppIssue(request.resource.data, issueId) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.status == 'open' &&
+          request.resource.data.adminReply == null &&
+          request.resource.data.adminRepliedAt == null &&
+          request.resource.data.adminRepliedBy == null;
+
+        allow update: if isModeratorOrAdmin() &&
+          isValidAppIssue(request.resource.data, issueId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'adminReply', 'adminRepliedAt', 'adminRepliedBy', 'updatedAt'
+          ]);
+
+        allow delete: if false;
       }
 
       // -------------------------------------------------------------
