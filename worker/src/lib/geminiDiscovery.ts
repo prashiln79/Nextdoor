@@ -382,7 +382,7 @@ export async function runGeminiDataDiscovery(params: {
   const minScore = Math.min(95, Math.max(40, Number(params.minQualityScore ?? 75)));
 
   const collectorRules: Record<GeminiDiscoveryCollector, string> = {
-    auto: 'Use only the collector(s) that strictly match the request. Do not mix unrelated objectives.',
+    auto: 'Include each collector key requested by the user (local_faves, events, public_info, cms_content, marketplace, news). If the user asks for all types or a full bundle, return a balanced multi-collector JSON object with relevant entries under each key and omit keys with no qualifying real items.',
     local_faves: 'Return ONLY real businesses/places/services with actual physical Goa location and operational evidence (address/website/phone if known).',
     events: 'Return ONLY upcoming Goa events with explicit startDateIso and venue. Exclude past or expired events.',
     public_info: 'Return ONLY official government notices, civic updates, or public advisories with issuing department and original sourceUrl.',
@@ -404,7 +404,7 @@ export async function runGeminiDataDiscovery(params: {
 
   const userContent = [
     collector === 'auto'
-      ? 'Choose the single best collector key for this request.'
+      ? 'Target collector: "auto" — include every collector key requested (single collector or multi-collector JSON bundle).'
       : `Target collector: "${collector}". Return a JSON bundle with ONLY the "${collector}" key.`,
     `Maximum items: ${maxItems}. Return FEWER items if fewer than ${maxItems} genuinely qualify. NEVER pad or fabricate entries.`,
     localityInstruction,

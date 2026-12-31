@@ -103,6 +103,13 @@ export const appRoutes: Routes = [
           ),
       },
       {
+        path: 'app-issues',
+        loadComponent: () =>
+          import('./features/support/app-issues-page.component').then(
+            (m) => m.AppIssuesPageComponent
+          ),
+      },
+      {
         path: 'localities',
         loadComponent: () =>
           import('./features/localities/localities-settings.component').then(

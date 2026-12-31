@@ -5,6 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bookmark,
+  Bug,
   ChevronRight,
   Settings,
   ShieldCheck,
@@ -173,6 +174,36 @@ export function ProfileScreen(): React.JSX.Element {
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
               Appearance, language, followed localities ({followedLocalities.length}), account
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.textSecondary} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            if (!guardAction('report_content', 'Profile')) return;
+            navigation.navigate('ReportAppIssue');
+          }}
+          style={[
+            styles.menuCard,
+            shadows.subtle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+            },
+          ]}
+        >
+          <View style={[styles.iconBox, { backgroundColor: colors.surfaceMuted }]}>
+            <Bug size={20} color={colors.textPrimary} />
+          </View>
+          <View style={{ flex: 1, marginLeft: spacing.md }}>
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>
+              Report an App Issue
+            </Text>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+              Send bugs, crashes, or feedback &amp; view admin replies
             </Text>
           </View>
           <ChevronRight size={18} color={colors.textSecondary} />

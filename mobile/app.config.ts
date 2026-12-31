@@ -146,6 +146,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             compileSdkVersion: 37,
             targetSdkVersion: 36,
             kotlinVersion: '2.4.0',
+            buildArchs: ['armeabi-v7a', 'arm64-v8a'],
             enableMinifyInReleaseBuilds: true,
             enableShrinkResourcesInReleaseBuilds: true,
             extraProguardRules:

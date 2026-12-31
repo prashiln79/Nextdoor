@@ -1142,6 +1142,16 @@ export class DataDiscoveryPageComponent implements OnInit {
     prompt: string;
   }> = [
     {
+      label: 'All Types – Full Bundle',
+      collector: 'auto',
+      localityId: 'loc_in_ga',
+      localityMode: 'nearby',
+      recency: 'last_7d',
+      evidenceMode: 'original_required',
+      prompt:
+        'Return a balanced multi-collector JSON bundle covering ALL Goa Connect types for this locality: "news" (latest verified articles with sourceUrl & sourceName), "public_info" (official notices & advisories), "events" (upcoming events with startDateIso & venue), "local_faves" (notable businesses, places & services with addresses), "cms_content" (local guides or YouTube travel/culture videos), and "marketplace" (genuine Goa classifieds/listings if available). Omit any collector key that has no qualifying real items.',
+    },
+    {
       label: 'Goa News – Last 7 Days',
       collector: 'news',
       localityId: 'loc_in_ga',
@@ -1311,7 +1321,7 @@ export class DataDiscoveryPageComponent implements OnInit {
     const locMeta = this.goaLocalities.find((l) => l.id === this.aiLocalityId);
     const locName = locMeta?.name ?? 'Goa';
     const collectorMap: Record<DataCollectorMode, string> = {
-      auto: 'relevant Goa Connect items',
+      auto: 'items across all matching Goa Connect types (news, public_info, events, local_faves, cms_content, marketplace)',
       local_faves: 'verified local businesses, cafes, shops, services, or attractions',
       events: 'upcoming cultural events, festivals, meetups, or workshops',
       public_info: 'official government notices, civic updates, or public safety advisories',

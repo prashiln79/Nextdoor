@@ -107,6 +107,10 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
               </span>
             }
           </a>
+          <a mat-list-item routerLink="app-issues" routerLinkActive="active-link">
+            <mat-icon matListItemIcon>bug_report</mat-icon>
+            <span matListItemTitle>App Issues</span>
+          </a>
           <a mat-list-item routerLink="users" routerLinkActive="active-link">
             <mat-icon matListItemIcon>verified_user</mat-icon>
             <span matListItemTitle>Users & Verifications</span>
