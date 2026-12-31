@@ -1,22 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Linking,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { Image as ExpoImage } from 'expo-image';
-import { LayoutList, Newspaper, Layers } from 'lucide-react-native';
+import { Newspaper } from 'lucide-react-native';
 import {
-  buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
   resolveYouTubeWatchUrl,
   type NewsCategory,
@@ -36,7 +32,6 @@ import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import { useLocalityStore } from '../../store/localityStore';
 import { useUiPrefsStore } from '../../store/uiPrefsStore';
 import { resolveLocalityAncestors } from '../localities/services/localityService';
-import { NewsStorySlide } from './components/NewsStorySlide';
 import {
   useFollowedPublishersQuery,
   useNewsBookmarkIds,
@@ -56,7 +51,7 @@ const CURATED_CATEGORIES: Array<{ key: NewsCategory | 'all'; label: string }> = 
 ];
 
 export function NewsScreen(): React.JSX.Element {
-  const { colors, radii, spacing, typography } = useTheme();
+  const { colors, spacing, typography } = useTheme();
   const navigation = useNavigation();
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const isOffline = useUiPrefsStore((s) => s.isOffline);
@@ -65,8 +60,6 @@ export function NewsScreen(): React.JSX.Element {
   const [sortMode, setSortMode] = useState<NewsSortMode>('for_you');
   const [followedOnly, setFollowedOnly] = useState(false);
   const [videosOnly, setVideosOnly] = useState(false);
-  const [viewMode, setViewMode] = useState<'swipe' | 'list'>('swipe');
-  const [slideHeight, setSlideHeight] = useState<number>(560);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [activeYouTubeItem, setActiveYouTubeItem] = useState<{
     videoId: string;
@@ -126,9 +119,6 @@ export function NewsScreen(): React.JSX.Element {
     return merged;
   }, [newsQuery.data, videosOnly]);
 
-  const articlesRef = useRef<NewsItem[]>(articles);
-  articlesRef.current = articles;
-
   const likedMap = useMemo(() => {
     const merged: Record<string, boolean> = {};
     for (const page of newsQuery.data?.pages ?? []) {
@@ -160,36 +150,6 @@ export function NewsScreen(): React.JSX.Element {
     }
   }, []);
 
-  // Preload next 2 images ahead of the currently visible story slide
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
-      const firstIndex = viewableItems[0]?.index;
-      if (typeof firstIndex !== 'number') return;
-      const list = articlesRef.current;
-      const urlsToPrefetch: string[] = [];
-      for (let offset = 1; offset <= 2; offset += 1) {
-        const next = list[firstIndex + offset];
-        if (!next) continue;
-        const ytId = extractYouTubeVideoId(next.sourceUrl);
-        const candidate = next.thumbnailUrl?.trim() || (ytId ? buildYouTubeThumbnailUrl(ytId) : '');
-        if (candidate && /^https?:\/\//i.test(candidate)) {
-          urlsToPrefetch.push(candidate);
-        }
-      }
-      if (urlsToPrefetch.length > 0) {
-        void ExpoImage.prefetch(urlsToPrefetch).catch(() => undefined);
-      }
-    }
-  ).current;
-
-  const handleFeedLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (nextHeight > 240 && Math.abs(nextHeight - slideHeight) > 4) {
-      setSlideHeight(nextHeight);
-    }
-  }, [slideHeight]);
-
   const renderListItem = useCallback(
     ({ item }: { item: NewsItem }) => {
       const liked = Boolean(likedMap[item.id]);
@@ -219,42 +179,6 @@ export function NewsScreen(): React.JSX.Element {
       likedMap,
       navigation,
       spacing.lg,
-      toggleBookmark,
-      toggleLike,
-    ]
-  );
-
-  const renderSwipeItem = useCallback(
-    ({ item, index }: { item: NewsItem; index: number }) => (
-      <NewsStorySlide
-        article={item}
-        height={slideHeight}
-        index={index}
-        total={articles.length}
-        liked={Boolean(likedMap[item.id])}
-        bookmarked={Boolean(bookmarkMap[item.id])}
-        onPressFullStory={() => navigation.navigate('NewsDetail', { newsId: item.id })}
-        onPressSource={() => void handleOpenOriginal(item)}
-        onPressLike={() =>
-          toggleLike({ article: item, currentlyLiked: Boolean(likedMap[item.id]) })
-        }
-        onPressBookmark={() =>
-          toggleBookmark({
-            article: item,
-            currentlyBookmarked: Boolean(bookmarkMap[item.id]),
-          })
-        }
-        onPressShare={() => handleShareNews(item)}
-      />
-    ),
-    [
-      articles.length,
-      bookmarkMap,
-      handleOpenOriginal,
-      handleShareNews,
-      likedMap,
-      navigation,
-      slideHeight,
       toggleBookmark,
       toggleLike,
     ]
@@ -340,35 +264,13 @@ export function NewsScreen(): React.JSX.Element {
             }}
           />
         </ScrollView>
-
-        <Pressable
-          onPress={() => setViewMode((m) => (m === 'swipe' ? 'list' : 'swipe'))}
-          accessibilityRole="button"
-          accessibilityLabel={
-            viewMode === 'swipe' ? 'Switch to scrolling list view' : 'Switch to swipe cards view'
-          }
-          style={[
-            styles.modeToggle,
-            {
-              backgroundColor: colors.surfaceMuted,
-              borderRadius: radii.md,
-              marginRight: spacing.md,
-            },
-          ]}
-        >
-          {viewMode === 'swipe' ? (
-            <LayoutList size={18} color={colors.textPrimary} />
-          ) : (
-            <Layers size={18} color={colors.primary} />
-          )}
-        </Pressable>
       </View>
 
-      {/* Main Feed Area */}
-      <View style={styles.feedArea} onLayout={handleFeedLayout}>
+      {/* Main Feed Area (Standard scrollable NewsCard list) */}
+      <View style={styles.feedArea}>
         {newsQuery.isLoading ? (
           <View style={{ padding: spacing.lg, gap: spacing.md }}>
-            <LoadingSkeleton count={viewMode === 'swipe' ? 1 : 3} />
+            <LoadingSkeleton count={3} />
           </View>
         ) : newsQuery.isError ? (
           <View style={{ padding: spacing.lg }}>
@@ -378,44 +280,6 @@ export function NewsScreen(): React.JSX.Element {
               onRetry={() => void newsQuery.refetch()}
             />
           </View>
-        ) : viewMode === 'swipe' ? (
-          <FlatList
-            data={articles}
-            keyExtractor={(item) => item.id}
-            renderItem={renderSwipeItem}
-            pagingEnabled
-            snapToInterval={slideHeight}
-            snapToAlignment="start"
-            decelerationRate="fast"
-            disableIntervalMomentum
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={2}
-            maxToRenderPerBatch={3}
-            windowSize={5}
-            getItemLayout={(_data, index) => ({
-              length: slideHeight,
-              offset: slideHeight * index,
-              index,
-            })}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
-            refreshControl={
-              <RefreshControl
-                refreshing={manualRefreshing}
-                onRefresh={() => {
-                  void handleManualRefresh();
-                }}
-                tintColor={colors.primary}
-              />
-            }
-            onEndReached={() => {
-              if (newsQuery.hasNextPage && !newsQuery.isFetchingNextPage) {
-                void newsQuery.fetchNextPage();
-              }
-            }}
-            onEndReachedThreshold={0.8}
-            ListEmptyComponent={emptyComponent}
-          />
         ) : (
           <FlatList
             data={articles}
