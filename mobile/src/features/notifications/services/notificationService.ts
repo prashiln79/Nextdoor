@@ -72,7 +72,7 @@ export async function setupAndroidNotificationChannels(): Promise<void> {
       ExpoNotifications.setNotificationChannelAsync(ANDROID_NOTIFICATION_CHANNELS.community, {
         name: 'Community Updates',
         description: 'Locality updates, comments, replies, likes, and news digests',
-        importance: ExpoNotifications.AndroidImportance.DEFAULT,
+        importance: ExpoNotifications.AndroidImportance.HIGH,
       }),
       ExpoNotifications.setNotificationChannelAsync(ANDROID_NOTIFICATION_CHANNELS.alerts, {
         name: 'Emergency & Civic Alerts',
@@ -89,7 +89,7 @@ export async function setupAndroidNotificationChannels(): Promise<void> {
       ExpoNotifications.setNotificationChannelAsync(ANDROID_NOTIFICATION_CHANNELS.events, {
         name: 'Events & Reminders',
         description: 'Reminders for upcoming Goa community events and festivals',
-        importance: ExpoNotifications.AndroidImportance.DEFAULT,
+        importance: ExpoNotifications.AndroidImportance.HIGH,
       }),
     ]);
   } catch {

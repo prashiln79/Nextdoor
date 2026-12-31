@@ -1268,7 +1268,7 @@ export async function handleNotificationRoutes(params: {
           title: 'Goa Connect Test Push',
           body: 'Push notifications are working on this device!',
           sound: 'default',
-          channelId: 'goa-connect-community',
+          channelId: 'goa-connect-emergency',
           priority: 'high',
           data: { type: 'local_news', url: 'goaconnect://notifications' },
         },
