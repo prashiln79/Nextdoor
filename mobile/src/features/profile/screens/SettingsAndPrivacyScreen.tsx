@@ -9,10 +9,7 @@ import {
 } from '../../../shared';
 import { NOTIFICATION_PREF_OPTIONS } from '../../notifications/services/notificationHelpers';
 import {
-  getPushPermissionStatus,
-  obtainExpoPushTokenSafe,
   requestContextualPushPermissionAndRegister,
-  sendTestPushViaWorker,
   syncNotificationPreferencesWithWorker,
 } from '../../notifications/services/notificationService';
 import { getSeedLocalityAncestors } from '../../localities/services/localityService';
@@ -71,36 +68,6 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
 
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
   const [notificationsExpanded, setNotificationsExpanded] = useState(false);
-  const [diagRunning, setDiagRunning] = useState(false);
-  const [diagResult, setDiagResult] = useState<string | null>(null);
-
-  const handleRunPushDiagnostic = async (sendTest: boolean) => {
-    setDiagRunning(true);
-    setDiagResult(null);
-    try {
-      const perm = await getPushPermissionStatus();
-      const expoToken = await obtainExpoPushTokenSafe();
-      const lines = [
-        `Permission: ${perm}`,
-        `Token: ${expoToken ? `${expoToken.slice(0, 32)}…` : 'Missing (check google-services.json / EAS projectId / real device)'}`,
-      ];
-      if (sendTest && expoToken) {
-        const res = await sendTestPushViaWorker(expoToken);
-        if (res.ok) {
-          lines.push(`Test Push: Sent! Ticket ${res.ticket?.id ?? 'ok'}`);
-        } else {
-          lines.push(`Test Push Error: ${res.error || 'Unknown Expo error'}`);
-        }
-      } else if (sendTest && !expoToken) {
-        lines.push('Test Push skipped: no Expo push token obtained.');
-      }
-      setDiagResult(lines.join('\n'));
-    } catch (err) {
-      setDiagResult(err instanceof Error ? err.message : 'Diagnostic failed.');
-    } finally {
-      setDiagRunning(false);
-    }
-  };
 
   const handleToggleNotificationPref = async (
     key: keyof NotificationPreferences,
@@ -387,48 +354,6 @@ export function SettingsAndPrivacyScreen(): React.JSX.Element {
                   );
                 })
               : null}
-            {!isGuest ? (
-              <View
-                style={{
-                  borderTopWidth: 1,
-                  borderTopColor: colors.border,
-                  paddingTop: spacing.md,
-                  gap: spacing.sm,
-                }}
-              >
-                <Text style={[typography.label, { color: colors.textPrimary }]}>
-                  Push Diagnostics
-                </Text>
-                <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <AppButton
-                    title="Check Status"
-                    variant="outline"
-                    loading={diagRunning}
-                    onPress={() => void handleRunPushDiagnostic(false)}
-                  />
-                  <AppButton
-                    title="Send Test Push"
-                    variant="secondary"
-                    loading={diagRunning}
-                    onPress={() => void handleRunPushDiagnostic(true)}
-                  />
-                </View>
-                {diagResult ? (
-                  <Text
-                    style={[
-                      typography.caption,
-                      {
-                        color: diagResult.includes('Error') || diagResult.includes('Missing')
-                          ? colors.error
-                          : colors.textSecondary,
-                      },
-                    ]}
-                  >
-                    {diagResult}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
           </>
         ) : null}
       </View>

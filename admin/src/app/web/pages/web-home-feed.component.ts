@@ -206,19 +206,13 @@ const CMS_FEED_ONLY_LABELS = new Set([
             <div class="post-head">
               <div class="avatar">{{ (post.authorSnapshot?.displayName || 'N').slice(0, 1).toUpperCase() }}</div>
               <div class="post-author">
-                @if (isClickableAuthor(post)) {
-                  <a
-                    [routerLink]="['/profile', post.authorId]"
-                    [queryParams]="authorQueryParams(post)"
-                    class="author-name"
-                  >
-                    {{ post.authorSnapshot?.displayName || 'Neighbour' }}
-                  </a>
-                } @else {
-                  <span class="author-name" style="cursor: default; text-decoration: none;">
-                    {{ post.authorSnapshot?.displayName || 'Goa Connect Editorial' }}
-                  </span>
-                }
+                <a
+                  [routerLink]="['/profile', post.authorId]"
+                  [queryParams]="authorQueryParams(post)"
+                  class="author-name"
+                >
+                  {{ post.authorSnapshot?.displayName || 'Neighbour' }}
+                </a>
                 <div class="meta">
                   {{ post.localitySnapshot?.name || 'Goa' }} · {{ data.formatRelativeTime(post.createdAt) }}
                 </div>
@@ -841,27 +835,6 @@ export class WebHomeFeedComponent implements OnInit {
 
   isYouTubePost(post: WebPost): boolean {
     return Boolean(extractYouTubeVideoId(post.externalUrl)) || Boolean(post.media?.some((m) => m.type === 'video'));
-  }
-
-  isClickableAuthor(post: WebPost): boolean {
-    const id = String(post.authorId ?? '').trim();
-    if (!id) return false;
-    if (
-      id === 'goa_connect_editorial' ||
-      id === 'publisher:editorial' ||
-      id === 'publisher:pub_manual_discovery' ||
-      id === 'cms_editorial'
-    ) {
-      return false;
-    }
-    // Admin-added CMS posts / guides only link when backed by a real publisher:<id>
-    if (
-      (post.type === 'cms_feed' || String(post.id ?? '').startsWith('cms_')) &&
-      !id.startsWith('publisher:')
-    ) {
-      return false;
-    }
-    return true;
   }
 
   authorQueryParams(post: WebPost): { publisher: string } | null {

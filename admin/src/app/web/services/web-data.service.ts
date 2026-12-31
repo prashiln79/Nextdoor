@@ -892,7 +892,7 @@ export class WebDataService {
         }
       }
 
-      const recentPage = await this.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 200 }).catch(
+      const recentPage = await this.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 30 }).catch(
         () => ({ items: [] as WebNewsItem[], cursor: null, hasMore: false })
       );
       const requestedName = opts?.publisherName?.trim().toLowerCase() ?? '';
@@ -926,7 +926,7 @@ export class WebDataService {
         websiteUrl: publisherData?.['websiteUrl'] ?? null,
         logoUrl: publisherData?.['logoUrl'] ?? firstMatch?.publisherSnapshot?.logoUrl ?? null,
         isVerified: verified,
-        recentNews: filteredItems,
+        recentNews: filteredItems.slice(0, 12),
       };
     }
 
