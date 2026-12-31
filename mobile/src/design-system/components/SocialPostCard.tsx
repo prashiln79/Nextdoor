@@ -105,9 +105,9 @@ export function SocialPostCard({
       <View style={styles.header}>
         <Pressable
           onPress={onPressAuthor}
-          disabled={Boolean(post.publisherIdentity)}
+          disabled={Boolean(post.publisherIdentity) || !onPressAuthor}
           style={styles.authorArea}
-          accessibilityRole="button"
+          accessibilityRole={onPressAuthor && !post.publisherIdentity ? 'button' : 'text'}
           accessibilityLabel={`View profile of ${post.authorSnapshot.displayName}`}
         >
           <UserAvatar

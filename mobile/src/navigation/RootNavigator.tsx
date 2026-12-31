@@ -23,6 +23,7 @@ import { LocalityPrivacyAndFollowScreen } from '../features/onboarding/screens/L
 import { NameAndAvatarScreen } from '../features/onboarding/screens/NameAndAvatarScreen';
 import { SelectLocalityHierarchyScreen } from '../features/onboarding/screens/SelectLocalityHierarchyScreen';
 import { NewsDetailScreen } from '../features/news/screens/NewsDetailScreen';
+import { PublisherProfileScreen } from '../features/news/screens/PublisherProfileScreen';
 import { useFcmNotificationWiring } from '../features/notifications/hooks/useNotifications';
 import { NotificationsScreen } from '../features/notifications/screens/NotificationsScreen';
 import type { NotificationRouteTarget } from '../features/notifications/services/notificationHelpers';
@@ -253,6 +254,11 @@ export function RootNavigator(): React.JSX.Element {
             name="NewsDetail"
             component={NewsDetailScreen}
             options={{ title: 'Local News' }}
+          />
+          <RootStack.Screen
+            name="PublisherProfile"
+            component={PublisherProfileScreen}
+            options={{ title: 'Publisher Profile' }}
           />
           <RootStack.Screen
             name="CitizenReportDetail"

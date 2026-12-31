@@ -102,75 +102,571 @@ export class WebNotificationsComponent implements OnInit {
   standalone: true,
   imports: [CommonModule, RouterLink],
   template: `
-    <div class="stack">
-      <a routerLink="/" class="link">← Back to Feed</a>
-      <div class="card">
-        @if (loading()) {
-          <p class="muted">Loading profile...</p>
-        } @else if (!profile()) {
-          <h2>Profile not found</h2>
-          <p class="muted">This profile may no longer be available.</p>
-        } @else {
-          <div class="pub-head">
-            @if (profile()!['logoUrl']) {
-              <img [src]="$any(profile()!['logoUrl'])" [alt]="profile()!['displayName']" class="logo-img" />
-            } @else {
-              <div class="logo-fallback">{{ (profile()!['displayName'] + '').slice(0, 2).toUpperCase() || 'GC' }}</div>
-            }
-            <div>
-              <div class="name-row">
-                <h1 class="title">{{ profile()!['displayName'] || 'Neighbour' }}</h1>
-                @if (profile()!['isPublisherProfile']) {
-                  <span class="badge">{{ profile()!['isVerified'] ? 'Verified Publisher' : 'News & Feeds' }}</span>
-                }
-              </div>
-              <p class="muted">{{ profile()!['bio'] || 'Goa Connect community member.' }}</p>
-              @if (profile()!['websiteUrl']) {
-                <p class="muted" style="margin-top: 6px;">
-                  <a [href]="$any(profile()!['websiteUrl'])" target="_blank" rel="noopener noreferrer" class="link">
-                    {{ profile()!['websiteUrl'] }} ↗
-                  </a>
-                </p>
-              }
-            </div>
-          </div>
+    <div class="profile-page">
+      <div class="top-nav-row">
+        <a routerLink="/" class="back-link">← Back to Feed</a>
+        @if (profile()?.['isPublisherProfile']) {
+          <a routerLink="/news" class="back-link">All Local News →</a>
         }
       </div>
 
-      @if (recentNews().length > 0) {
-        <div class="card stack">
-          <div class="row-between">
-            <h2 class="sub">Recent Updates ({{ recentNews().length }})</h2>
-            <a routerLink="/news" class="link">Browse all Local News →</a>
+      @if (loading()) {
+        <div class="hero-card skeleton-card">
+          <div class="skel-banner"></div>
+          <div class="skel-body">
+            <div class="skel-line w-40"></div>
+            <div class="skel-line w-70"></div>
           </div>
-          @for (item of recentNews(); track item.id) {
-            <a [routerLink]="['/news', item.id]" class="news-item-link">
-              <strong>{{ item.headline }}</strong>
-              <span class="muted">
-                {{ item.localitySnapshot?.name || 'Goa' }} · {{ data.formatRelativeTime(item.sourcePublishedAt) }}
-              </span>
-            </a>
-          }
         </div>
+      } @else if (!profile()) {
+        <div class="hero-card empty-card">
+          <h2 class="empty-title">Profile not found</h2>
+          <p class="empty-desc">This profile may have been moved or is no longer available.</p>
+          <a routerLink="/news" class="btn-primary">Browse Local News</a>
+        </div>
+      } @else {
+        <!-- Hero Profile / Publisher Header Card -->
+        <section class="hero-card">
+          <div class="hero-banner" [class.hero-banner--pub]="profile()!['isPublisherProfile']">
+            @if (profile()!['isPublisherProfile']) {
+              <span class="banner-tag">
+                {{ profile()!['isVerified'] ? 'Verified Publisher on Goa Connect' : 'Goa Connect News Source' }}
+              </span>
+            }
+          </div>
+
+          <div class="hero-body">
+            <div class="hero-identity-row">
+              @if (profile()!['logoUrl']) {
+                <img
+                  [src]="$any(profile()!['logoUrl'])"
+                  [alt]="profile()!['displayName']"
+                  class="hero-logo"
+                  referrerpolicy="no-referrer"
+                />
+              } @else {
+                <div class="hero-logo-fallback">
+                  {{ (profile()!['displayName'] + '').slice(0, 2).toUpperCase() || 'GC' }}
+                </div>
+              }
+
+              <div class="hero-actions">
+                @if (profile()!['websiteUrl']) {
+                  <a
+                    [href]="$any(profile()!['websiteUrl'])"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn-primary"
+                  >
+                    Visit Website ↗
+                  </a>
+                }
+                @if (profile()!['isPublisherProfile']) {
+                  <a routerLink="/news" class="btn-outline">Local News</a>
+                }
+              </div>
+            </div>
+
+            <div class="hero-text">
+              <div class="name-row">
+                <h1 class="hero-name">{{ profile()!['displayName'] || 'Neighbour' }}</h1>
+                @if (profile()!['isPublisherProfile']) {
+                  <span
+                    class="trust-pill"
+                    [class.trust-pill--verified]="profile()!['isVerified']"
+                  >
+                    {{ profile()!['isVerified'] ? '✓ Verified Publisher' : 'News & Feeds' }}
+                  </span>
+                }
+              </div>
+
+              <p class="hero-bio">
+                {{
+                  profile()!['bio'] ||
+                    (profile()!['isPublisherProfile']
+                      ? 'Verified news and local updates published on Goa Connect.'
+                      : 'Goa Connect community member.')
+                }}
+              </p>
+
+              @if (profile()!['websiteUrl']) {
+                <a
+                  [href]="$any(profile()!['websiteUrl'])"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="website-link"
+                >
+                  {{ profile()!['websiteUrl'] }}
+                </a>
+              }
+            </div>
+
+            <div class="hero-stats">
+              <div class="stat-box">
+                <span class="stat-val">{{ recentNews().length }}</span>
+                <span class="stat-lbl">Recent Updates</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-val">{{ profile()!['isVerified'] ? 'Verified' : 'Active' }}</span>
+                <span class="stat-lbl">Source Status</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-val">Goa</span>
+                <span class="stat-lbl">Coverage</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Recent Stories Editorial Grid -->
+        @if (recentNews().length > 0) {
+          <section class="updates-section">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">All Stories</h2>
+                <p class="section-sub">
+                  All published stories from {{ profile()!['displayName'] || 'this publisher' }}
+                </p>
+              </div>
+              <span class="count-pill">{{ recentNews().length }} stories</span>
+            </div>
+
+            <div class="news-grid">
+              @for (item of recentNews(); track item.id) {
+                <a [routerLink]="['/news', item.id]" class="story-card">
+                  <div class="story-media">
+                    @if (item.thumbnailUrl) {
+                      <img
+                        [src]="item.thumbnailUrl"
+                        [alt]="item.headline"
+                        class="story-img"
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                      />
+                    } @else {
+                      <div class="story-img-fallback">
+                        <span class="fallback-brand">Goa Connect</span>
+                        <span class="fallback-cat">{{ item.categoryLabel || item.category || 'Local News' }}</span>
+                      </div>
+                    }
+                  </div>
+
+                  <div class="story-body">
+                    <div class="story-meta">
+                      <span class="story-cat">{{ item.categoryLabel || item.category || 'News' }}</span>
+                      <span class="story-dot">·</span>
+                      <span>{{ item.localitySnapshot?.name || 'Goa' }}</span>
+                      <span class="story-dot">·</span>
+                      <span>{{ data.formatRelativeTime(item.sourcePublishedAt) }}</span>
+                    </div>
+
+                    <h3 class="story-headline">{{ item.headline }}</h3>
+
+                    @if (item.excerpt) {
+                      <p class="story-excerpt">{{ item.excerpt }}</p>
+                    }
+
+                    <div class="story-footer">
+                      <span class="read-more">Read story →</span>
+                    </div>
+                  </div>
+                </a>
+              }
+            </div>
+          </section>
+        } @else if (profile()!['isPublisherProfile']) {
+          <div class="hero-card empty-card">
+            <h3 class="empty-title">No recent stories yet</h3>
+            <p class="empty-desc">
+              New stories published by {{ profile()!['displayName'] }} will appear here automatically.
+            </p>
+          </div>
+        }
       }
     </div>
   `,
   styles: [
     `
-      .stack { display: flex; flex-direction: column; gap: 12px; }
-      .card { background: #fff; border: 1px solid var(--gc-border); border-radius: 14px; padding: 18px; }
-      .pub-head { display: flex; gap: 14px; align-items: flex-start; }
-      .logo-img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; border: 1px solid var(--gc-border); flex-shrink: 0; }
-      .logo-fallback { width: 52px; height: 52px; border-radius: 12px; background: var(--gc-primary-light); color: var(--gc-primary-dark); font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
-      .name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .title { margin: 0; font-size: 22px; }
-      .sub { margin: 0; font-size: 16px; }
-      .badge { background: var(--gc-primary-light); color: var(--gc-primary-dark); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
-      .muted { margin: 6px 0 0; font-size: 13px; color: var(--gc-text-secondary); }
-      .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-      .link { color: var(--gc-primary); font-weight: 600; font-size: 13px; text-decoration: none; }
-      .news-item-link { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid #f1f4f1; color: inherit; text-decoration: none; font-size: 14px; }
-      .news-item-link:hover strong { color: var(--gc-primary-dark); }
+      .profile-page {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .top-nav-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .back-link {
+        color: var(--gc-primary);
+        font-weight: 600;
+        font-size: 14px;
+        text-decoration: none;
+      }
+      .back-link:hover {
+        text-decoration: underline;
+      }
+
+      /* Hero Card */
+      .hero-card {
+        background: #ffffff;
+        border: 1px solid var(--gc-border);
+        border-radius: 16px;
+        overflow: hidden;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      }
+      .hero-banner {
+        height: 88px;
+        background: linear-gradient(135deg, #f3f4f6 0%, #f9fafb 100%);
+        border-bottom: 1px solid var(--gc-border);
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-end;
+        padding: 14px 20px;
+      }
+      .hero-banner--pub {
+        background: linear-gradient(135deg, #e6f4eb 0%, #eef9f2 55%, #f8fcf9 100%);
+      }
+      .banner-tag {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        color: var(--gc-primary-dark);
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid rgba(22, 131, 74, 0.18);
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+      .hero-body {
+        padding: 0 24px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .hero-identity-row {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-top: -36px;
+        flex-wrap: wrap;
+      }
+      .hero-logo,
+      .hero-logo-fallback {
+        width: 76px;
+        height: 76px;
+        border-radius: 18px;
+        border: 3px solid #ffffff;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+        flex-shrink: 0;
+      }
+      .hero-logo {
+        object-fit: cover;
+        background: #ffffff;
+      }
+      .hero-logo-fallback {
+        background: var(--gc-primary-light);
+        color: var(--gc-primary-dark);
+        font-size: 26px;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+      }
+      .hero-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding-bottom: 4px;
+      }
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: var(--gc-primary);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .btn-primary:hover {
+        background: var(--gc-primary-dark);
+      }
+      .btn-outline {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 14px;
+        border-radius: 999px;
+        border: 1px solid var(--gc-border);
+        background: #ffffff;
+        color: #1f2937;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .btn-outline:hover {
+        background: #f9fafb;
+      }
+      .hero-text {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .name-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .hero-name {
+        margin: 0;
+        font-size: 24px;
+        line-height: 1.25;
+        font-weight: 700;
+        color: #111827;
+      }
+      .trust-pill {
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 999px;
+        padding: 3px 10px;
+        background: #f3f4f6;
+        color: #374151;
+      }
+      .trust-pill--verified {
+        background: var(--gc-primary-light);
+        color: var(--gc-primary-dark);
+      }
+      .hero-bio {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: #4b5563;
+        max-width: 68ch;
+      }
+      .website-link {
+        font-size: 13px;
+        color: var(--gc-primary);
+        text-decoration: none;
+        word-break: break-all;
+      }
+      .website-link:hover {
+        text-decoration: underline;
+      }
+      .hero-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #f1f5f9;
+      }
+      .stat-box {
+        min-width: 110px;
+        padding: 8px 14px;
+        border-radius: 12px;
+        background: #f8faf9;
+        border: 1px solid #e8ece8;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .stat-val {
+        font-size: 16px;
+        font-weight: 700;
+        color: #111827;
+      }
+      .stat-lbl {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+
+      /* Recent Stories Section */
+      .updates-section {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .section-title {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 700;
+        color: #111827;
+      }
+      .section-sub {
+        margin: 2px 0 0;
+        font-size: 13px;
+        color: var(--gc-text-secondary);
+      }
+      .count-pill {
+        font-size: 12px;
+        font-weight: 600;
+        color: #4b5563;
+        background: #ffffff;
+        border: 1px solid var(--gc-border);
+        border-radius: 999px;
+        padding: 4px 10px;
+      }
+      .news-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      @media (max-width: 720px) {
+        .news-grid {
+          grid-template-columns: 1fr;
+        }
+        .hero-body {
+          padding: 0 16px 18px;
+        }
+      }
+      .story-card {
+        display: flex;
+        flex-direction: column;
+        background: #ffffff;
+        border: 1px solid var(--gc-border);
+        border-radius: 16px;
+        overflow: hidden;
+        color: inherit;
+        text-decoration: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .story-card:hover {
+        border-color: rgba(22, 131, 74, 0.35);
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+      }
+      .story-media {
+        aspect-ratio: 16 / 9;
+        width: 100%;
+        background: #f3f6f4;
+        overflow: hidden;
+        border-bottom: 1px solid #eef2ef;
+      }
+      .story-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .story-img-fallback {
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(135deg, #edf7f0 0%, #f6faf7 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+      }
+      .fallback-brand {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--gc-primary-dark);
+      }
+      .fallback-cat {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--gc-text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .story-body {
+        padding: 14px 16px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+      }
+      .story-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .story-cat {
+        font-weight: 600;
+        color: var(--gc-primary-dark);
+      }
+      .story-dot {
+        opacity: 0.6;
+      }
+      .story-headline {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.4;
+        font-weight: 600;
+        color: #111827;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .story-excerpt {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #4b5563;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .story-footer {
+        margin-top: auto;
+        padding-top: 6px;
+      }
+      .read-more {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--gc-primary);
+      }
+
+      /* Empty / Loading */
+      .empty-card {
+        padding: 32px 24px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+      .empty-title {
+        margin: 0;
+        font-size: 18px;
+        color: #111827;
+      }
+      .empty-desc {
+        margin: 0 0 6px;
+        font-size: 14px;
+        color: var(--gc-text-secondary);
+      }
+      .skel-banner {
+        height: 88px;
+        background: #eef2ef;
+      }
+      .skel-body {
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .skel-line {
+        height: 14px;
+        border-radius: 6px;
+        background: #eef2ef;
+      }
+      .w-40 { width: 40%; }
+      .w-70 { width: 70%; }
     `,
   ],
 })

@@ -353,24 +353,43 @@ export function NewsDetailScreen(): React.JSX.Element {
             ]}
           >
             <View style={styles.publisherTop}>
-              <UserAvatar
-                name={article.publisherSnapshot.name}
-                uri={article.publisherSnapshot.logoUrl}
-                size="md"
-              />
-              <View style={{ flex: 1, marginLeft: spacing.sm }}>
-                <View style={styles.rowCenter}>
-                  <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}>
-                    {article.publisherSnapshot.name}
+              <Pressable
+                style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                disabled={
+                  !article.publisherId ||
+                  article.publisherId === 'editorial' ||
+                  article.publisherId === 'pub_manual_discovery'
+                }
+                onPress={() =>
+                  article.publisherId
+                    ? navigation.navigate('PublisherProfile', {
+                        publisherId: article.publisherId,
+                        publisherName: article.publisherSnapshot.name,
+                        logoUrl: article.publisherSnapshot.logoUrl,
+                        isVerified: article.publisherSnapshot.isVerified,
+                      })
+                    : undefined
+                }
+              >
+                <UserAvatar
+                  name={article.publisherSnapshot.name}
+                  uri={article.publisherSnapshot.logoUrl}
+                  size="md"
+                />
+                <View style={{ flex: 1, marginLeft: spacing.sm }}>
+                  <View style={styles.rowCenter}>
+                    <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}>
+                      {article.publisherSnapshot.name}
+                    </Text>
+                    {article.publisherSnapshot.isVerified ? (
+                      <VerificationBadge kind="publisher" compact />
+                    ) : null}
+                  </View>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    {NEWS_SOURCE_TYPE_LABELS[article.sourceType]}
                   </Text>
-                  {article.publisherSnapshot.isVerified ? (
-                    <VerificationBadge kind="publisher" compact />
-                  ) : null}
                 </View>
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  {NEWS_SOURCE_TYPE_LABELS[article.sourceType]}
-                </Text>
-              </View>
+              </Pressable>
               {article.publisherId ? (
                 <AppButton
                   title={isFollowingPublisher ? 'Following' : 'Follow'}

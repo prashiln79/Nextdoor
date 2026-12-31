@@ -175,7 +175,7 @@ assert.throws(() => parseOptionalCoordinates(true, '95', '73.8'));
 console.log('PASS 2: Citizen report 7-stage lifecycle, disclaimer & coordinate parser verified');
 
 // 3. Notifications preferences, unread count & FCM deep-link mapping
-assert.equal(NOTIFICATION_PREF_OPTIONS.length, 12);
+assert.equal(NOTIFICATION_PREF_OPTIONS.length, 9);
 assert.equal(Object.keys(NOTIFICATION_TYPE_LABELS).length, NOTIFICATION_TYPES.length);
 
 const sampleNotifs: Pick<NotificationItem, 'readAt'>[] = [

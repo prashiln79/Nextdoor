@@ -694,10 +694,20 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                   ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
                   : navigation.navigate('PostDetail', { postId: item.id })
               }
-              onPressAuthor={() =>
+              onPressAuthor={
                 cmsNews
-                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
-                  : handleOpenAuthor(item.authorId)
+                  ? () => navigation.navigate('NewsDetail', { newsId: cmsNews.id })
+                  : (() => {
+                      const aid = String(item.authorId ?? '').trim();
+                      const isSynthetic =
+                        !aid ||
+                        aid === 'goa_connect_editorial' ||
+                        aid === 'publisher:editorial' ||
+                        aid === 'publisher:pub_manual_discovery' ||
+                        aid === 'cms_editorial' ||
+                        (String(item.id ?? '').startsWith('cms_') && !aid.startsWith('publisher:'));
+                      return isSynthetic ? undefined : () => handleOpenAuthor(item.authorId);
+                    })()
               }
               onPressMedia={(index) => {
                 const mediaItem = item.media[index];

@@ -43,6 +43,12 @@ export type RootStackParamList = {
   CreateCitizenReport: undefined;
   PostDetail: { postId: string; commentId?: string };
   NewsDetail: { newsId: string };
+  PublisherProfile: {
+    publisherId: string;
+    publisherName?: string;
+    logoUrl?: string | null;
+    isVerified?: boolean;
+  };
   CitizenReportDetail: { reportId: string };
   UserProfile: { userId: string };
   EditProfile: undefined;

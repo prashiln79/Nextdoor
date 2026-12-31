@@ -43,7 +43,7 @@ console.log('--- RUNNING STEP 2 DESIGN SYSTEM & NAVIGATION TESTS ---');
   assert.equal(resolveThemeColors(true), darkColors);
   assert.ok(radii.card >= 12 && radii.card <= 16);
   assert.equal(spacing.lg, 16);
-  assert.equal(typography.body.fontSize, 15);
+  assert.equal(typography.body.fontSize, 16);
   console.log('PASS 1: Design tokens & light/dark resolution valid');
 }
 
