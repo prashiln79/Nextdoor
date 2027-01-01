@@ -140,6 +140,16 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
               <button mat-stroked-button type="button" (click)="resetFilter('businesses')">
                 Reset Filters
               </button>
+              <button
+                mat-stroked-button
+                color="primary"
+                type="button"
+                [disabled]="businesses.length === 0"
+                (click)="runBusinessQualityAudit()"
+              >
+                <mat-icon>fact_check</mat-icon>
+                Check Duplicates &amp; Incomplete
+              </button>
               @if (selectedBusinessIds.length > 0) {
                 <button
                   mat-stroked-button
@@ -185,6 +195,7 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
               [headerHeight]="44"
               (gridReady)="onGridReady('businesses', $event)"
               (selectionChanged)="onBusinessSelectionChanged($event)"
+              (rowDoubleClicked)="$event.data && openBusinessEdit($event.data)"
             />
           </div>
         </mat-tab>
@@ -321,6 +332,35 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
                 <input class="ctrl" [(ngModel)]="bizDraft.websiteUrl" maxlength="400" />
               </label>
             </div>
+            <label class="field-lbl">
+              <span>Cover Image URL</span>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <input
+                  class="ctrl"
+                  style="flex: 1;"
+                  [(ngModel)]="bizDraft.coverUrl"
+                  placeholder="https://... (JPG, PNG, or WebP)"
+                  maxlength="600"
+                />
+                @if (bizDraft.coverUrl.trim()) {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    (click)="bizDraft.coverUrl = ''"
+                  >
+                    Clear
+                  </button>
+                }
+              </div>
+              @if (bizDraft.coverUrl.trim()) {
+                <img
+                  [src]="bizDraft.coverUrl.trim()"
+                  alt="Cover preview"
+                  referrerpolicy="no-referrer"
+                  style="margin-top: 8px; width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; border: 1px solid #e2e8f0;"
+                />
+              }
+            </label>
             <label class="field-lbl">
               <span>Description</span>
               <textarea class="ctrl" rows="3" [(ngModel)]="bizDraft.description" maxlength="2000"></textarea>
@@ -460,9 +500,237 @@ import { CmsFoundationService } from '../../core/services/cms-foundation.service
         </div>
       </div>
     }
+
+    <!-- Local Faves Duplicate & Incomplete Data Audit Modal -->
+    @if (bizAuditOpen) {
+      <div class="drawer-backdrop" (click)="bizAuditOpen = false">
+        <div class="drawer-modal biz-audit-modal" (click)="$event.stopPropagation()">
+          <div class="drawer-head">
+            <div>
+              <h2>Local Faves Quality Check ({{ businesses.length }} scanned)</h2>
+              <p class="muted" style="margin: 2px 0 0;">
+                {{ bizDuplicateGroups.length }} duplicate group(s) · {{ bizIncompleteRows.length }} incomplete item(s)
+              </p>
+            </div>
+            <button mat-stroked-button type="button" (click)="bizAuditOpen = false">Close</button>
+          </div>
+
+          <div class="drawer-body biz-audit-body">
+            <div class="audit-tab-row">
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="bizAuditTab === 'duplicates' ? 'primary' : undefined"
+                (click)="bizAuditTab = 'duplicates'"
+              >
+                Duplicates ({{ bizDuplicateGroups.length }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                [color]="bizAuditTab === 'incomplete' ? 'primary' : undefined"
+                (click)="bizAuditTab = 'incomplete'"
+              >
+                Incomplete Data ({{ bizIncompleteRows.length }})
+              </button>
+            </div>
+
+            @if (bizAuditTab === 'duplicates') {
+              @if (bizDuplicateGroups.length === 0) {
+                <div class="audit-empty">No duplicate Local Faves detected by name.</div>
+              } @else {
+                @for (grp of bizDuplicateGroups; track grp.key) {
+                  <div class="audit-group-card">
+                    <div class="audit-group-head">
+                      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <strong>{{ grp.name }}</strong>
+                        <span class="audit-count-pill">{{ grp.items.length }} copies</span>
+                      </div>
+                      <button
+                        mat-flat-button
+                        color="primary"
+                        type="button"
+                        [disabled]="busy"
+                        (click)="mergeDuplicateGroup(grp)"
+                      >
+                        <mat-icon>merge_type</mat-icon>
+                        {{ busy ? 'Merging…' : 'Merge into 1' }}
+                      </button>
+                    </div>
+                    @for (b of grp.items; track b.id) {
+                      <div class="audit-item-row">
+                        <div class="audit-item-info">
+                          <div class="audit-item-meta">
+                            <span>{{ b.localitySnapshot?.name || b.localityId || 'No locality' }}</span>
+                            <span>·</span>
+                            <span>{{ b.category }}</span>
+                            <span>·</span>
+                            <span>{{ b.status }}</span>
+                            <span>·</span>
+                            <span>{{ b.recommendationCount || 0 }} faves</span>
+                          </div>
+                          <code class="audit-id">{{ b.id }}</code>
+                        </div>
+                        <div class="audit-item-actions">
+                          <button mat-stroked-button type="button" (click)="editBusinessFromAudit(b)">
+                            Edit
+                          </button>
+                          <button
+                            mat-stroked-button
+                            color="warn"
+                            type="button"
+                            [disabled]="busy"
+                            (click)="deleteBusinessFromAudit(b)"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              }
+            } @else {
+              @if (bizIncompleteRows.length === 0) {
+                <div class="audit-empty">All Local Faves look complete!</div>
+              } @else {
+                @for (row of bizIncompleteRows; track row.business.id) {
+                  <div class="audit-item-row audit-incomplete-row">
+                    <div class="audit-item-info">
+                      <strong>{{ row.business.name || 'Unnamed' }}</strong>
+                      <div class="audit-item-meta">
+                        <span>{{ row.business.localitySnapshot?.name || row.business.localityId || 'No locality' }}</span>
+                        <span>·</span>
+                        <span>{{ row.business.category }}</span>
+                      </div>
+                      <div class="audit-missing-list">
+                        @for (m of row.missing; track m) {
+                          <span class="audit-missing-pill">{{ m }}</span>
+                        }
+                      </div>
+                    </div>
+                    <div class="audit-item-actions">
+                      <button
+                        mat-flat-button
+                        color="primary"
+                        type="button"
+                        [disabled]="busy || updatingBizAiId !== null"
+                        (click)="updateBusinessWithAi(row.business, row.missing)"
+                      >
+                        <mat-icon>{{ updatingBizAiId === row.business.id ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
+                        {{ updatingBizAiId === row.business.id ? 'Updating…' : 'Update with AI' }}
+                      </button>
+                      <button mat-stroked-button type="button" (click)="editBusinessFromAudit(row.business)">
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                }
+              }
+            }
+          </div>
+
+          <div class="drawer-foot">
+            <button mat-stroked-button type="button" (click)="bizAuditOpen = false">Close</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
+      .biz-audit-modal {
+        width: min(780px, 100%);
+        max-height: 86vh;
+      }
+      .biz-audit-body {
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .audit-tab-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .audit-empty {
+        padding: 16px;
+        border-radius: 10px;
+        background: #f0fdf4;
+        color: #166534;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .audit-group-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 12px;
+        background: #f8fafc;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .audit-group-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .audit-count-pill {
+        background: #fef3c7;
+        color: #92400e;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .audit-item-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+      }
+      .audit-item-info {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .audit-item-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 12px;
+        color: #64748b;
+      }
+      .audit-id {
+        font-size: 11px;
+        color: #475569;
+      }
+      .audit-item-actions {
+        display: flex;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .audit-missing-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 2px;
+      }
+      .audit-missing-pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #fee2e2;
+        color: #991b1b;
+      }
       .header-row {
         display: flex;
         justify-content: space-between;
@@ -1232,6 +1500,7 @@ export class CmsContentListPageComponent implements OnInit {
     openingHours: '',
     contactPhone: '',
     websiteUrl: '',
+    coverUrl: '',
     status: 'active' as 'pending' | 'active' | 'suspended',
     isVerified: false,
   };
@@ -1270,6 +1539,7 @@ export class CmsContentListPageComponent implements OnInit {
       openingHours: biz.openingHours || '',
       contactPhone: biz.contactPhone || '',
       websiteUrl: biz.websiteUrl || '',
+      coverUrl: (biz as unknown as { coverUrl?: string | null }).coverUrl || '',
       status: biz.status,
       isVerified: Boolean(biz.isVerified),
     };
@@ -1286,6 +1556,7 @@ export class CmsContentListPageComponent implements OnInit {
         openingHours: this.bizDraft.openingHours || null,
         contactPhone: this.bizDraft.contactPhone || null,
         websiteUrl: this.bizDraft.websiteUrl || null,
+        coverUrl: this.bizDraft.coverUrl.trim() || null,
       });
       this.businesses = this.businesses.map((b) =>
         b.id === biz.id
@@ -1299,6 +1570,7 @@ export class CmsContentListPageComponent implements OnInit {
               openingHours: this.bizDraft.openingHours.trim() || null,
               contactPhone: this.bizDraft.contactPhone.trim() || null,
               websiteUrl: this.bizDraft.websiteUrl.trim() || null,
+              coverUrl: this.bizDraft.coverUrl.trim() || null,
               status: this.bizDraft.status,
               isVerified: this.bizDraft.isVerified,
               updatedAt: Date.now(),
@@ -1395,6 +1667,295 @@ export class CmsContentListPageComponent implements OnInit {
       this.snack.open(err instanceof Error ? err.message : 'Update failed', 'Close', { duration: 4000 });
     } finally {
       this.savingEdit = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  bizAuditOpen = false;
+  bizAuditTab: 'duplicates' | 'incomplete' = 'duplicates';
+  updatingBizAiId: string | null = null;
+  bizDuplicateGroups: Array<{ key: string; name: string; items: BusinessProfile[] }> = [];
+  bizIncompleteRows: Array<{ business: BusinessProfile; missing: string[] }> = [];
+
+  runBusinessQualityAudit(): void {
+    const groups = new Map<string, { key: string; name: string; items: BusinessProfile[] }>();
+    const incomplete: Array<{ business: BusinessProfile; missing: string[] }> = [];
+
+    for (const biz of this.businesses) {
+      const normName = (biz.name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+      if (normName) {
+        const existing = groups.get(normName);
+        if (existing) {
+          existing.items.push(biz);
+        } else {
+          groups.set(normName, { key: normName, name: biz.name || normName, items: [biz] });
+        }
+      }
+
+      const missing: string[] = [];
+      if (!biz.localityId || biz.localityId === 'loc_in_ga') {
+        missing.push('Specific Locality');
+      }
+      if (!biz.address || biz.address.trim().length < 5) {
+        missing.push('Address');
+      }
+      if (!biz.description || biz.description.trim().length < 15) {
+        missing.push('Description');
+      }
+      if (!biz.category) {
+        missing.push('Category');
+      }
+      const hasImage = Boolean(
+        (biz as unknown as { coverUrl?: string | null }).coverUrl ||
+          (biz as unknown as { imageUrl?: string | null }).imageUrl ||
+          (biz as unknown as { logoUrl?: string | null }).logoUrl ||
+          ((biz as unknown as { galleryUrls?: string[] }).galleryUrls?.length ?? 0) > 0
+      );
+      if (!hasImage) {
+        missing.push('Image');
+      }
+      if (!biz.contactPhone && !biz.websiteUrl) {
+        missing.push('Phone / Website');
+      }
+      if (missing.length > 0) {
+        incomplete.push({ business: biz, missing });
+      }
+    }
+
+    this.bizDuplicateGroups = Array.from(groups.values())
+      .filter((g) => g.items.length > 1)
+      .sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
+    this.bizIncompleteRows = incomplete.sort(
+      (a, b) =>
+        b.missing.length - a.missing.length ||
+        (a.business.name || '').localeCompare(b.business.name || '')
+    );
+    this.bizAuditTab = this.bizDuplicateGroups.length > 0 ? 'duplicates' : 'incomplete';
+    this.bizAuditOpen = true;
+    this.cdr.detectChanges();
+  }
+
+  editBusinessFromAudit(biz: BusinessProfile): void {
+    this.bizAuditOpen = false;
+    this.openBusinessEdit(biz);
+  }
+
+  async updateBusinessWithAi(biz: BusinessProfile, missing: string[]): Promise<void> {
+    if (this.updatingBizAiId !== null || this.busy) return;
+    this.updatingBizAiId = biz.id;
+    this.cdr.detectChanges();
+    try {
+      const locName = biz.localitySnapshot?.name || 'Goa';
+      const prompt = [
+        `Research and return accurate verified details for the single Goa business/place "${biz.name}" in ${locName}, Goa, India.`,
+        `Specifically find these missing fields: ${missing.join(', ')}.`,
+        `Existing address: ${biz.address || 'unknown'}.`,
+        `Existing category: ${biz.category}.`,
+        'Return ONLY real, verifiable details. Never fabricate phone numbers, URLs, or addresses.',
+      ].join('\n');
+
+      const res = await this.cms.discoverWithAi({
+        prompt,
+        targetCollector: 'local_faves',
+        useSearchGrounding: true,
+        localityMode: 'nearby',
+        localityId: biz.localityId || 'loc_in_ga',
+        localityName: locName,
+        maxItems: 1,
+        evidenceMode: 'allow_secondary',
+        minQualityScore: 40,
+      });
+
+      const parsed = JSON.parse(res.jsonText) as {
+        local_faves?: Array<Record<string, unknown>>;
+      };
+      const candidate = parsed?.local_faves?.[0];
+      if (!candidate) {
+        this.snack.open(`AI could not find verified details for "${biz.name}".`, 'OK', {
+          duration: 3500,
+        });
+        return;
+      }
+
+      const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+      const nextDescription =
+        biz.description && biz.description.trim().length >= 15
+          ? biz.description.trim()
+          : str(candidate['description']) || biz.description || '';
+      const nextAddress =
+        biz.address && biz.address.trim().length >= 5
+          ? biz.address.trim()
+          : str(candidate['address']) || biz.address || null;
+      const nextHours = biz.openingHours || str(candidate['openingHours']) || null;
+      const nextPhone = biz.contactPhone || str(candidate['contactPhone']) || null;
+      const nextWebsite =
+        biz.websiteUrl || str(candidate['websiteUrl']) || str(candidate['sourceUrl']) || null;
+
+      await this.cms.updateBusinessDetails(biz.id, {
+        name: biz.name.trim(),
+        category: biz.category,
+        description: nextDescription,
+        address: nextAddress,
+        serviceAreaText: biz.serviceAreaText || '',
+        openingHours: nextHours,
+        contactPhone: nextPhone,
+        websiteUrl: nextWebsite,
+        status: biz.status,
+        isVerified: biz.isVerified,
+      });
+
+      this.businesses = this.businesses.map((b) =>
+        b.id === biz.id
+          ? {
+              ...b,
+              description: nextDescription,
+              address: nextAddress,
+              openingHours: nextHours,
+              contactPhone: nextPhone,
+              websiteUrl: nextWebsite,
+            }
+          : b
+      );
+      this.snack.open(`Updated "${biz.name}" with AI details.`, 'OK', { duration: 3000 });
+      this.runBusinessQualityAudit();
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'AI update failed.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.updatingBizAiId = null;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async mergeDuplicateGroup(grp: {
+    key: string;
+    name: string;
+    items: BusinessProfile[];
+  }): Promise<void> {
+    if (grp.items.length < 2 || this.busy) return;
+    const scoreBiz = (b: BusinessProfile): number => {
+      let s = (b.recommendationCount ?? 0) * 10;
+      if (b.isVerified) s += 20;
+      if (b.localityId && b.localityId !== 'loc_in_ga') s += 8;
+      if (b.address && b.address.trim().length >= 5) s += 4;
+      if (b.description && b.description.trim().length >= 15) s += 4;
+      if (b.contactPhone) s += 3;
+      if (b.websiteUrl) s += 3;
+      if (b.openingHours) s += 2;
+      if ((b as unknown as { coverUrl?: string | null }).coverUrl) s += 4;
+      return s;
+    };
+    const sorted = [...grp.items].sort((a, b) => scoreBiz(b) - scoreBiz(a));
+    const primary = sorted[0]!;
+    const others = sorted.slice(1);
+    const otherIds = others.map((o) => o.id);
+
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Merge ${grp.items.length} copies of "${primary.name}" into "${primary.id}"?\n\nBest details will be preserved and ${otherIds.length} duplicate doc(s) will be deleted.`
+      )
+    ) {
+      return;
+    }
+
+    const pickLongest = (vals: Array<string | null | undefined>): string => {
+      return vals
+        .map((v) => (v ?? '').trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length)[0] ?? '';
+    };
+    const mergedLocality =
+      sorted.find((b) => b.localityId && b.localityId !== 'loc_in_ga') ?? primary;
+    const mergedServices = Array.from(
+      new Set(sorted.flatMap((b) => b.services ?? []).map((s) => s.trim()).filter(Boolean))
+    );
+    const mergedDescription = pickLongest(sorted.map((b) => b.description));
+    const mergedAddress = pickLongest(sorted.map((b) => b.address)) || null;
+    const mergedPhone = pickLongest(sorted.map((b) => b.contactPhone)) || null;
+    const mergedWebsite = pickLongest(sorted.map((b) => b.websiteUrl)) || null;
+    const mergedHours = pickLongest(sorted.map((b) => b.openingHours)) || null;
+    const mergedServiceArea = pickLongest(sorted.map((b) => b.serviceAreaText));
+
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      await this.cms.updateBusinessDetails(primary.id, {
+        name: primary.name.trim(),
+        category: primary.category,
+        description: mergedDescription,
+        address: mergedAddress,
+        serviceAreaText: mergedServiceArea,
+        openingHours: mergedHours,
+        contactPhone: mergedPhone,
+        websiteUrl: mergedWebsite,
+        status: primary.status,
+        isVerified: Boolean(sorted.some((b) => b.isVerified)),
+      });
+      await this.cms.bulkDeleteBusinesses(otherIds);
+
+      const deletedSet = new Set(otherIds);
+      this.businesses = this.businesses
+        .filter((b) => !deletedSet.has(b.id))
+        .map((b) =>
+          b.id === primary.id
+            ? {
+                ...b,
+                description: mergedDescription,
+                address: mergedAddress,
+                serviceAreaText: mergedServiceArea,
+                openingHours: mergedHours,
+                contactPhone: mergedPhone,
+                websiteUrl: mergedWebsite,
+                services: mergedServices,
+                localityId: mergedLocality.localityId,
+                localitySnapshot: mergedLocality.localitySnapshot,
+                localityAncestors: mergedLocality.localityAncestors,
+              }
+            : b
+        );
+      this.snack.open(
+        `Merged ${grp.items.length} copies of "${primary.name}" into 1.`,
+        'OK',
+        { duration: 3500 }
+      );
+      this.runBusinessQualityAudit();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Merge failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteBusinessFromAudit(biz: BusinessProfile): Promise<void> {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Delete duplicate "${biz.name}" (${biz.id})?`)
+    ) {
+      return;
+    }
+    this.busy = true;
+    this.cdr.detectChanges();
+    try {
+      await this.cms.deleteBusiness(biz.id);
+      this.businesses = this.businesses.filter((b) => b.id !== biz.id);
+      this.snack.open(`Deleted ${biz.name}.`, 'OK', { duration: 2500 });
+      this.runBusinessQualityAudit();
+    } catch (err) {
+      this.snack.open(err instanceof Error ? err.message : 'Delete failed', 'Close', {
+        duration: 4000,
+      });
+    } finally {
+      this.busy = false;
       this.cdr.detectChanges();
     }
   }

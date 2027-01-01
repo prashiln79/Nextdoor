@@ -1340,6 +1340,7 @@ export class CmsFoundationService {
       openingHours: string | null;
       contactPhone: string | null;
       websiteUrl: string | null;
+      coverUrl?: string | null;
       status: 'pending' | 'active' | 'suspended';
       isVerified: boolean;
     }
@@ -1355,6 +1356,9 @@ export class CmsFoundationService {
       openingHours: patch.openingHours?.trim() ? patch.openingHours.trim().slice(0, 200) : null,
       contactPhone: patch.contactPhone?.trim() ? patch.contactPhone.trim().slice(0, 40) : null,
       websiteUrl: patch.websiteUrl?.trim() ? patch.websiteUrl.trim().slice(0, 400) : null,
+      ...(patch.coverUrl !== undefined
+        ? { coverUrl: patch.coverUrl?.trim() ? patch.coverUrl.trim().slice(0, 600) : null }
+        : {}),
       status: patch.status,
       isVerified: patch.isVerified,
       verificationStatus: patch.isVerified ? 'verified' : 'unverified',

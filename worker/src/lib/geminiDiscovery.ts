@@ -64,7 +64,7 @@ Top-level format:
 Include ONLY the collector key(s) relevant to the user's request (or the requested targetCollector).
 
 Collector schemas:
-1. "local_faves": { "collector": "local_faves", "name": string, "category": "restaurants"|"cafes"|"hotels"|"shops"|"electricians"|"plumbers"|"mechanics"|"healthcare"|"professionals"|"heritage"|"parks_zoos"|"museums"|"travel"|"public_services", "localityId": string, "address": string, "description": string, "openingHours": string?, "contactPhone": string?, "websiteUrl": string?, "services": string[] }
+1. "local_faves": { "collector": "local_faves", "name": string, "category": "restaurants"|"hotels"|"shops"|"electricians"|"plumbers"|"mechanics"|"healthcare"|"travel_operators"|"local_professionals"|"home_services"|"beaches"|"parks_zoos"|"heritage_landmarks"|"museums_culture"|"public_services", "localityId": string, "address": string, "description": string, "openingHours": string?, "contactPhone": string?, "websiteUrl": string?, "services": string[] }
 2. "events": { "collector": "events", "name": string, "category": "festivals"|"music"|"community"|"workshops"|"sports"|"food"|"exhibitions", "recurrencePattern": "one_time"|"annual_fixed"|"annual_lunar", "typicalMonth": 1-12, "startDateIso": "YYYY-MM-DD", "localityId": string, "venue": string, "description": string }
 3. "public_info": { "collector": "public_info", "contentType": "official_notice"|"service_update"|"public_alert"|"community_update", "title": string, "summary": string, "body": string, "localityId": string, "mappedFeedCategory": "government"|"infrastructure"|"roads"|"education"|"health"|"global_emergency", "department": string, "referenceNumber": string?, "helpline": string?, "severity": "advisory"|"warning"|"emergency"? }
 4. "cms_content": { "collector": "cms_content", "contentType": "local_guide"|"editorial_original", "title": string, "summary": string, "body": string, "localityId": string, "mappedFeedCategory": "tourism"|"food"|"environment"|"events"|"local_news", "sourceAttribution": string?, "sourceUrl": string?, "language": "en" }
@@ -510,8 +510,15 @@ export async function runGeminiDataDiscovery(params: {
   // Normalize discovered items: fill blank localityId, normalize invalid local_faves categories & URLs
   const LOCAL_FAVES_CATEGORY_MAP: Record<string, string> = {
     tourist_attraction: 'parks_zoos',
+    nature_attraction: 'parks_zoos',
+    nature_attractions: 'parks_zoos',
+    scenic_spot: 'parks_zoos',
+    viewpoint: 'parks_zoos',
     attraction: 'parks_zoos',
-    beach: 'parks_zoos',
+    beach: 'beaches',
+    beaches: 'beaches',
+    coast: 'beaches',
+    coastline: 'beaches',
     waterfall: 'parks_zoos',
     park: 'parks_zoos',
     zoo: 'parks_zoos',
@@ -541,9 +548,10 @@ export async function runGeminiDataDiscovery(params: {
     mechanic: 'mechanics',
   };
   const VALID_LOCAL_FAVES_CATEGORIES = new Set([
-    'restaurants', 'cafes', 'hotels', 'shops', 'electricians', 'plumbers',
-    'mechanics', 'healthcare', 'professionals', 'heritage', 'parks_zoos',
-    'museums', 'travel', 'public_services',
+    'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
+    'mechanics', 'healthcare', 'travel_operators', 'local_professionals',
+    'home_services', 'beaches', 'parks_zoos', 'heritage_landmarks',
+    'museums_culture', 'public_services',
   ]);
   const normalizeItem = (key: string, raw: Record<string, unknown>) => {
     if (!raw.collector || typeof raw.collector !== 'string') {

@@ -508,7 +508,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   ]);
 
   const renderEmpty = useCallback(() => {
-    if (feedQuery.isLoading) {
+    if (feedQuery.isLoading && posts.length === 0) {
       return <LoadingSkeleton count={3} />;
     }
     if (feedQuery.isError) {
