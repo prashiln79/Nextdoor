@@ -19,11 +19,6 @@ import {
   type GeminiLocalityMode,
 } from './geminiDiscovery';
 import {
-  fetchExistingKeysForDedupe,
-  formatUserDemandBandForAi,
-  getLocalityGaps,
-} from './localityGaps';
-import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
   sanitizePushText,
@@ -1029,22 +1024,6 @@ export async function handleCmsFoundationRoutes(params: {
     return respond(200, { occurrence: record });
   }
 
-  // 9a. Simple Locality Data Gaps (existing D1 tables + aggregate Firestore user counts, KV cached)
-  if (request.method === 'GET' && pathname === '/v1/admin/cms/locality-gaps') {
-    assertCmsPermission(user, 'create_editorial_content');
-    if (!env.NEWS_DB) {
-      return respond(503, { error: 'D1 binding NEWS_DB is not configured.' });
-    }
-    const forceRefresh = new URL(request.url).searchParams.get('refresh') === '1';
-    const result = await getLocalityGaps({
-      env,
-      db: env.NEWS_DB,
-      saJson,
-      forceRefresh,
-    });
-    return respond(200, result);
-  }
-
   // 9b. AI-Assisted Data Discovery (Google Gemini, Admin-only, 2-stage verification)
   if (request.method === 'POST' && pathname === '/v1/admin/cms/ai-discover') {
     assertCmsPermission(user, 'create_editorial_content');
@@ -1061,25 +1040,14 @@ export async function handleCmsFoundationRoutes(params: {
       maxItems?: number;
       evidenceMode?: GeminiEvidenceMode;
       minQualityScore?: number;
-      missingCategories?: string[];
-      userDemandBand?: string;
     }>(request);
-    const targetLocalityId = String(body.localityId ?? 'loc_in_ga').trim() || 'loc_in_ga';
-    const { existingUrls, existingTitles } = await fetchExistingKeysForDedupe(
-      env.NEWS_DB,
-      targetLocalityId
-    );
-    const missingCategories = Array.isArray(body.missingCategories)
-      ? body.missingCategories.map((c) => String(c).trim()).filter(Boolean).slice(0, 8)
-      : undefined;
-    const userDemandContext = formatUserDemandBandForAi(undefined, body.userDemandBand);
     const result = await runGeminiDataDiscovery({
       apiKey: env.GEMINI_API_KEY,
       prompt: String(body.prompt ?? ''),
       targetCollector: body.targetCollector ?? 'auto',
       useSearchGrounding: body.useSearchGrounding !== false,
       localityMode: body.localityMode,
-      localityId: targetLocalityId,
+      localityId: body.localityId,
       localityName: body.localityName,
       talukaName: body.talukaName,
       districtName: body.districtName,
@@ -1087,10 +1055,6 @@ export async function handleCmsFoundationRoutes(params: {
       maxItems: body.maxItems,
       evidenceMode: body.evidenceMode,
       minQualityScore: body.minQualityScore,
-      missingCategories,
-      userDemandContext,
-      existingUrls,
-      existingTitles,
     });
     return respond(200, result);
   }
