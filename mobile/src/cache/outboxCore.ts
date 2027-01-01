@@ -105,8 +105,23 @@ export interface OutboxHandlers {
   toggleFollow: (payload: OutboxToggleFollowPayload) => Promise<void>;
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code).toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota exceeded')
+  );
+}
+
 export function isLikelyNetworkOutageError(error: unknown): boolean {
   if (!error) return false;
+  if (isQuotaExceededError(error)) return true;
   const code =
     typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code).toLowerCase()
