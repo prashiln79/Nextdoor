@@ -35,6 +35,18 @@ import {
   validateBusinessesSnapshotJson,
 } from './lib/businessesD1Repository';
 import { getAdminOverviewStats } from './lib/overviewD1';
+import {
+  EVENTS_SNAPSHOT_R2_KEY,
+  MARKETPLACE_SNAPSHOT_R2_KEY,
+  countPhase5D1,
+  rebuildEventsSnapshotR2,
+  rebuildMarketplaceSnapshotR2,
+  rebuildPhase5SnapshotsR2,
+  upsertCmsContentD1,
+  upsertCmsEventD1,
+  upsertCmsOccurrenceD1,
+  upsertMarketplaceListingD1,
+} from './lib/cmsEventsMarketD1';
 import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
@@ -574,6 +586,50 @@ export async function handleWorkerRequest(
     });
   }
 
+  // Public CDN-cached snapshots for Events & Marketplace (Phase 5, 0 Firestore reads)
+  if (
+    normalizedPathname === '/v1/public/events' ||
+    normalizedPathname === '/v1/public/marketplace'
+  ) {
+    if (request.method !== 'GET') {
+      return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders, {
+        Allow: 'GET, OPTIONS',
+      });
+    }
+    const isEvents = normalizedPathname === '/v1/public/events';
+    const r2Key = isEvents ? EVENTS_SNAPSHOT_R2_KEY : MARKETPLACE_SNAPSHOT_R2_KEY;
+    const obj = env.R2_PUBLIC?.get ? await env.R2_PUBLIC.get(r2Key).catch(() => null) : null;
+    if (obj) {
+      const text = await obj.text();
+      return new Response(text, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=120, s-maxage=300',
+          'X-Cache': 'R2-HIT',
+        },
+      });
+    }
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      return jsonResponse(503, { error: 'Phase 5 D1 database is not bound.' }, corsHeaders);
+    }
+    const built = isEvents
+      ? await rebuildEventsSnapshotR2(env, d1)
+      : await rebuildMarketplaceSnapshotR2(env, d1);
+    return new Response(built.payload, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        ETag: built.etag,
+        'X-Cache': 'R2-MISS-BUILT',
+      },
+    });
+  }
+
   // Public CDN-cached snapshot of published news articles (0 Firestore reads on cache hit)
   if (request.method === 'GET' && normalizedPathname === '/v1/news/published-snapshot') {
     const cached = await getPublishedNewsSnapshot(env);
@@ -619,6 +675,7 @@ export async function handleWorkerRequest(
         normalizedPathname.startsWith('/v1/admin/cms/') ||
         normalizedPathname.startsWith('/v1/admin/businesses/') ||
         normalizedPathname.startsWith('/v1/admin/overview/') ||
+        normalizedPathname.startsWith('/v1/admin/phase5/') ||
         normalizedPathname.startsWith('/v1/community/') ||
         normalizedPathname === '/api/notifications' ||
         normalizedPathname.startsWith('/api/notifications/') ||
@@ -638,6 +695,67 @@ export async function handleWorkerRequest(
       return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
         'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
       });
+    }
+
+    if (normalizedPathname.startsWith('/v1/admin/phase5/')) {
+      if (user.role !== 'admin' && user.role !== 'moderator') {
+        return jsonResponse(403, { error: 'Staff access required.' }, corsHeaders);
+      }
+      const d1 = getNewsD1(env);
+      if (!d1) {
+        return jsonResponse(503, { error: 'Phase 5 D1 database is not bound.' }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/phase5/d1/status') {
+        const counts = await countPhase5D1(d1);
+        return jsonResponse(200, { bound: true, counts }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase5/snapshots/rebuild') {
+        const snapshots = await rebuildPhase5SnapshotsR2(env, d1);
+        return jsonResponse(200, { ok: true, snapshots }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase5/d1/backfill') {
+        if (user.role !== 'admin') {
+          return jsonResponse(403, { error: 'Admin access required.' }, corsHeaders);
+        }
+        if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+          return jsonResponse(503, { error: 'FIREBASE_SERVICE_ACCOUNT_JSON is not configured.' }, corsHeaders);
+        }
+        const saJson = env.FIREBASE_SERVICE_ACCOUNT_JSON;
+        const errors: Array<{ collection: string; id: string; error: string }> = [];
+        const synced = { cmsContent: 0, cmsEvents: 0, cmsOccurrences: 0, marketplaceListings: 0 };
+
+        const runOne = async (
+          collection: string,
+          key: keyof typeof synced,
+          writer: (doc: Record<string, unknown>) => Promise<void>
+        ) => {
+          const docs = await firestoreListCollection<Record<string, unknown>>(saJson, collection, 1000);
+          for (const d of docs) {
+            try {
+              await writer(d);
+              synced[key] += 1;
+            } catch (err) {
+              errors.push({ collection, id: String(d['id'] ?? ''), error: String(err) });
+            }
+          }
+        };
+
+        await runOne('cmsContent', 'cmsContent', (d) => upsertCmsContentD1(d1, d));
+        await runOne('cmsEvents', 'cmsEvents', (d) => upsertCmsEventD1(d1, d));
+        await runOne('cmsEventOccurrences', 'cmsOccurrences', (d) => upsertCmsOccurrenceD1(d1, d));
+        await runOne('marketplaceListings', 'marketplaceListings', (d) =>
+          upsertMarketplaceListingD1(d1, d)
+        );
+
+        const snapshots = await rebuildPhase5SnapshotsR2(env, d1);
+        const counts = await countPhase5D1(d1);
+        return jsonResponse(
+          200,
+          { ok: errors.length === 0, synced, counts, snapshots, errors: errors.slice(0, 20) },
+          corsHeaders
+        );
+      }
+      return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }
 
     if (normalizedPathname.startsWith('/v1/admin/overview/')) {
