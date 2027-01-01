@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ArrowLeft,
   Award,
   Briefcase,
   Building2,
@@ -534,20 +535,24 @@ export function BusinessDetailScreen(): React.JSX.Element {
           </View>
         </View>
 
-        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.xs, gap: spacing.md }}>
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xl, paddingTop: spacing.sm, gap: spacing.md }}>
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
               <View style={styles.badgeRow}>
-                <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]}>
+                <Text
+                  style={[
+                    typography.h2,
+                    { color: colors.textPrimary, flexShrink: 1, fontSize: 20, lineHeight: 26, fontWeight: '600' },
+                  ]}
+                >
                   {business.name}
                 </Text>
-                {verified ? <VerificationBadge kind="business" compact /> : null}
               </View>
-              <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+              <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 4, fontSize: 14, lineHeight: 20 }]}>
                 {getBusinessCategoryLabel(business.category)} ·{' '}
                 {business.localitySnapshot?.name ?? business.serviceAreaText}
               </Text>
-              <View style={[styles.badgeRow, { marginTop: 6 }]}>
+              <View style={[styles.badgeRow, { marginTop: 8 }]}>
                 <StatusPill
                   label={verified ? 'Verified' : 'Unverified'}
                   tone={verified ? 'success' : 'neutral'}
@@ -602,12 +607,13 @@ export function BusinessDetailScreen(): React.JSX.Element {
           <View style={styles.actionWrap}>
             {canRecommend ? (
               <AppButton
-                title={myRec ? 'Update Fave' : 'Recommend / Fave'}
+                title={myRec ? 'Update Fave' : 'Recommend'}
                 variant={myRec ? 'secondary' : 'primary'}
-                size="sm"
+                size="md"
+                style={styles.actionBtn}
                 leftIcon={
                   <ThumbsUp
-                    size={14}
+                    size={15}
                     color={myRec ? colors.textPrimary : colors.onPrimary}
                   />
                 }
@@ -619,7 +625,8 @@ export function BusinessDetailScreen(): React.JSX.Element {
               <AppButton
                 title="Manage Profile"
                 variant="outline"
-                size="sm"
+                size="md"
+                style={styles.actionBtn}
                 onPress={openEditDrawer}
               />
             ) : null}
@@ -628,8 +635,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
               <AppButton
                 title="Claim Business"
                 variant="outline"
-                size="sm"
-                leftIcon={<ShieldCheck size={14} color={colors.textPrimary} />}
+                size="md"
+                style={styles.actionBtn}
+                leftIcon={<ShieldCheck size={15} color={colors.textPrimary} />}
                 onPress={() => setClaimOpen(true)}
               />
             ) : null}
@@ -637,8 +645,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
             <AppButton
               title="Report"
               variant="ghost"
-              size="sm"
-              leftIcon={<Flag size={14} color={colors.textSecondary} />}
+              size="md"
+              style={styles.actionBtn}
+              leftIcon={<Flag size={15} color={colors.textSecondary} />}
               onPress={() => void handleReportBusiness()}
             />
           </View>
@@ -647,7 +656,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
             <Text style={[typography.bodySmall, { color: colors.primaryDark }]}>{feedback}</Text>
           ) : null}
 
-          <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 22 }]}>
+          <Text style={[typography.body, { color: colors.textPrimary, fontSize: 16, lineHeight: 24 }]}>
             {business.description}
           </Text>
 
@@ -657,56 +666,68 @@ export function BusinessDetailScreen(): React.JSX.Element {
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
-                borderRadius: radii.md,
+                borderRadius: radii.card,
                 padding: spacing.md,
                 gap: spacing.sm,
               },
             ]}
           >
             <View style={styles.infoLine}>
-              <MapPin size={15} color={colors.primary} />
-              <Text style={[typography.bodySmall, { color: colors.textPrimary, flex: 1 }]}>
+              <MapPin size={16} color={colors.primary} style={{ marginTop: 2 }} />
+              <Text style={[typography.bodySmall, { color: colors.textPrimary, flex: 1, lineHeight: 20 }]}>
                 {business.address || business.serviceAreaText}
               </Text>
             </View>
-            <AppButton
-              title="Get Directions"
-              size="sm"
-              variant="secondary"
-              leftIcon={<Compass size={14} color={colors.textPrimary} />}
-              onPress={() => void Linking.openURL(getLocalBusinessDirectionsUrl(business))}
-            />
             <View style={styles.infoLine}>
-              <Clock size={15} color={colors.primary} />
+              <Clock size={16} color={colors.primary} />
               <Text style={[typography.bodySmall, { color: colors.textSecondary, flex: 1 }]}>
                 {business.openingHours || 'Hours not specified'}
               </Text>
             </View>
-            {business.contactPhone ? (
+            <View
+              style={[
+                styles.infoActionsRow,
+                { borderTopColor: colors.border, paddingTop: spacing.sm, marginTop: 2 },
+              ]}
+            >
               <AppButton
-                title={`Call ${business.contactPhone}`}
+                title="Directions"
                 size="sm"
                 variant="secondary"
-                leftIcon={<Phone size={14} color={colors.textPrimary} />}
-                onPress={() => void Linking.openURL(`tel:${business.contactPhone}`)}
+                leftIcon={<Compass size={14} color={colors.textPrimary} />}
+                onPress={() => void Linking.openURL(getLocalBusinessDirectionsUrl(business))}
               />
-            ) : null}
-            {business.websiteUrl ? (
-              <AppButton
-                title="Visit Website"
-                size="sm"
-                variant="outline"
-                leftIcon={<Globe size={14} color={colors.textPrimary} />}
-                onPress={() => void Linking.openURL(business.websiteUrl!)}
-              />
-            ) : null}
+              {business.contactPhone ? (
+                <AppButton
+                  title={business.contactPhone}
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Phone size={14} color={colors.textPrimary} />}
+                  onPress={() => void Linking.openURL(`tel:${business.contactPhone}`)}
+                />
+              ) : null}
+              {business.websiteUrl ? (
+                <AppButton
+                  title="Website"
+                  size="sm"
+                  variant="outline"
+                  leftIcon={<Globe size={14} color={colors.textPrimary} />}
+                  onPress={() => void Linking.openURL(business.websiteUrl!)}
+                />
+              ) : null}
+            </View>
           </View>
 
           {(business.services?.length ?? 0) > 0 ? (
-            <View style={styles.chipWrap}>
-              {business.services!.map((srv) => (
-                <CategoryChip key={srv} label={srv} />
-              ))}
+            <View style={{ gap: spacing.xs }}>
+              <Text style={[typography.label, { color: colors.textSecondary }]}>
+                Services &amp; Offerings
+              </Text>
+              <View style={styles.chipWrap}>
+                {business.services!.map((srv) => (
+                  <CategoryChip key={srv} label={srv} />
+                ))}
+              </View>
             </View>
           ) : null}
 
@@ -719,14 +740,14 @@ export function BusinessDetailScreen(): React.JSX.Element {
           ) : null}
 
           {/* Business Updates */}
-          <Text style={[typography.h3, { color: colors.textPrimary, marginTop: spacing.sm }]}>
+          <Text style={[typography.h3, { color: colors.textPrimary, fontSize: 17, fontWeight: '600', marginTop: spacing.sm }]}>
             Business Updates ({updatesQuery.data?.length ?? 0})
           </Text>
           {isManager ? (
             <View
               style={[
                 styles.infoBox,
-                { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.md, padding: spacing.md, gap: spacing.sm },
+                { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm },
               ]}
             >
               <AppInput
@@ -742,6 +763,29 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 multiline
               />
               <AppButton title="Publish Update" size="sm" onPress={() => void handlePostUpdate()} />
+            </View>
+          ) : null}
+          {(updatesQuery.data ?? []).length === 0 && !isManager ? (
+            <View
+              style={[
+                styles.emptyCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderRadius: radii.card,
+                  padding: spacing.lg,
+                },
+              ]}
+            >
+              <View style={[styles.emptyIconCircle, { backgroundColor: colors.surfaceMuted }]}>
+                <Clock size={18} color={colors.textSecondary} />
+              </View>
+              <Text style={[typography.label, { color: colors.textPrimary, marginTop: 8 }]}>
+                No updates posted yet
+              </Text>
+              <Text style={[typography.bodySmall, { color: colors.textSecondary, textAlign: 'center', marginTop: 2 }]}>
+                Seasonal hours, announcements, and offers from this business will appear here.
+              </Text>
             </View>
           ) : null}
           {(updatesQuery.data ?? []).map((upd) => (
@@ -780,7 +824,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 ]}
               >
                 <View style={styles.recHeader}>
-                  <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     <Text style={[typography.label, { color: colors.textPrimary }]}>
                       {rec.userSnapshot?.displayName || 'Neighbour'} · {rec.localitySnapshot?.name || 'Goa'} ·{' '}
                       {formatRelativeTime(rec.updatedAt)}
@@ -794,14 +838,16 @@ export function BusinessDetailScreen(): React.JSX.Element {
                       </View>
                     ) : null}
                   </View>
-                  <AppButton
-                    title="Report"
-                    size="sm"
-                    variant="ghost"
-                    onPress={() =>
-                      void handleReportRecommendation(rec.userId, rec.userSnapshot?.displayName || 'Neighbour')
-                    }
-                  />
+                  <View style={{ flexShrink: 0 }}>
+                    <AppButton
+                      title="Report"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        void handleReportRecommendation(rec.userId, rec.userSnapshot?.displayName || 'Neighbour')
+                      }
+                    />
+                  </View>
                 </View>
                 <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
                   {rec.note || 'Recommended as a Local Fave'}
@@ -825,9 +871,20 @@ export function BusinessDetailScreen(): React.JSX.Element {
               gap: spacing.md,
             }}
           >
-          <Text style={[typography.h2, { color: colors.textPrimary }]}>
-            Recommend {business.name}
-          </Text>
+          <View style={styles.modalHeaderRow}>
+            <Pressable
+              onPress={() => setRecOpen(false)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close recommend modal"
+              style={[styles.modalBackBtn, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <ArrowLeft size={20} color={colors.textPrimary} />
+            </Pressable>
+            <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>
+              Recommend {business.name}
+            </Text>
+          </View>
           <View style={{ gap: 6 }}>
             <Text style={[typography.label, { color: colors.textSecondary }]}>
               Your rating (optional)
@@ -924,9 +981,20 @@ export function BusinessDetailScreen(): React.JSX.Element {
               gap: spacing.md,
             }}
           >
-          <Text style={[typography.h2, { color: colors.textPrimary }]}>
-            Claim {business.name}
-          </Text>
+          <View style={styles.modalHeaderRow}>
+            <Pressable
+              onPress={() => setClaimOpen(false)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close claim modal"
+              style={[styles.modalBackBtn, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <ArrowLeft size={20} color={colors.textPrimary} />
+            </Pressable>
+            <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>
+              Claim {business.name}
+            </Text>
+          </View>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
             Claims require Admin verification before ownership or Verified badges are granted.
           </Text>
@@ -996,7 +1064,18 @@ export function BusinessDetailScreen(): React.JSX.Element {
               gap: spacing.md,
             }}
           >
-          <Text style={[typography.h2, { color: colors.textPrimary }]}>Manage Business Profile</Text>
+          <View style={styles.modalHeaderRow}>
+            <Pressable
+              onPress={() => setEditOpen(false)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close manage business modal"
+              style={[styles.modalBackBtn, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <ArrowLeft size={20} color={colors.textPrimary} />
+            </Pressable>
+            <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>Manage Business Profile</Text>
+          </View>
           <AppInput label="Name" value={editName} onChangeText={setEditName} />
           <AppInput label="Address" value={editAddress} onChangeText={setEditAddress} />
           <AppInput label="Public Phone" value={editPhone} onChangeText={setEditPhone} />
@@ -1067,11 +1146,24 @@ export function BusinessDetailScreen(): React.JSX.Element {
               gap: spacing.md,
             }}
           >
-          <Text style={[typography.h2, { color: colors.textPrimary }]}>
-            {reportTarget?.targetType === 'businessRecommendation'
-              ? 'Report Recommendation'
-              : 'Report Business'}
-          </Text>
+          <View style={styles.modalHeaderRow}>
+            <Pressable
+              onPress={() => {
+                if (!submittingReport) setReportTarget(null);
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close report modal"
+              style={[styles.modalBackBtn, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <ArrowLeft size={20} color={colors.textPrimary} />
+            </Pressable>
+            <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>
+              {reportTarget?.targetType === 'businessRecommendation'
+                ? 'Report Recommendation'
+                : 'Report Business'}
+            </Text>
+          </View>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
             Reporting: {reportTarget?.label}
           </Text>
@@ -1148,16 +1240,28 @@ const styles = StyleSheet.create({
   modalFooter: {
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modalBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   coverWrap: {
     position: 'relative',
     width: '100%',
-    height: 148,
+    height: 136,
     borderBottomWidth: StyleSheet.hairlineWidth,
     justifyContent: 'flex-start',
     alignItems: 'flex-end',
     overflow: 'hidden',
   },
-  cover: { width: '100%', height: 148 },
+  cover: { width: '100%', height: 136 },
   coverArt: {
     position: 'absolute',
     top: 0,
@@ -1165,7 +1269,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     width: '100%',
-    height: 148,
+    height: 136,
   },
   brandHeroCover: { padding: 12, zIndex: 1 },
   heroCategoryPill: {
@@ -1205,10 +1309,35 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
   },
-  actionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  actionWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  actionBtn: { minHeight: 42 },
+  emptyCard: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   infoBox: { borderWidth: 1 },
-  infoLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  infoLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  infoActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   galleryImg: { width: 120, height: 90, borderRadius: 10 },
-  recHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  recHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
 });
