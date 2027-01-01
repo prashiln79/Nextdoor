@@ -355,16 +355,17 @@ export function BusinessesScreen(): React.JSX.Element {
       </ScrollView>
 
       <Modal visible={addOpen} animationType="slide" onRequestClose={() => setAddOpen(false)}>
-        <ScrollView
-          style={[styles.container, { backgroundColor: colors.background }]}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
-            paddingTop: Math.max(insets.top, spacing.lg),
-            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            gap: spacing.md,
-          }}
-        >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
+              paddingBottom: spacing.xl,
+              gap: spacing.md,
+            }}
+          >
           <View style={styles.headerRow}>
             <Text style={[typography.h2, { color: colors.textPrimary }]}>Add a Goa Business</Text>
             <AppButton title="Close" variant="ghost" size="sm" onPress={() => setAddOpen(false)} />
@@ -410,17 +411,32 @@ export function BusinessesScreen(): React.JSX.Element {
             onPress={() => void handlePickGallery()}
           />
 
-          {submitMsg ? (
-            <Text style={[typography.bodySmall, { color: colors.error }]}>{submitMsg}</Text>
-          ) : null}
-
-          <AppButton
-            title={submitting ? 'Submitting...' : 'Submit Business'}
-            loading={submitting}
-            fullWidth
-            onPress={() => void handleSubmitBusiness()}
-          />
-        </ScrollView>
+          </ScrollView>
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              },
+            ]}
+          >
+            {submitMsg ? (
+              <Text style={[typography.bodySmall, { color: colors.error, marginBottom: spacing.xs }]}>
+                {submitMsg}
+              </Text>
+            ) : null}
+            <AppButton
+              title={submitting ? 'Submitting...' : 'Submit Business'}
+              loading={submitting}
+              fullWidth
+              onPress={() => void handleSubmitBusiness()}
+            />
+          </View>
+        </View>
       </Modal>
     </>
   );
@@ -433,5 +449,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  modalFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 });

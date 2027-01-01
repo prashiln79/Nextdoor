@@ -24,6 +24,7 @@ import {
   useTheme,
 } from '../../../design-system';
 import { formatNewsCategoryLabel } from '../services/newsHelpers';
+import { usePostEngagement } from '../../../store/engagementStore';
 
 export interface NewsStorySlideProps {
   article: NewsItem;
@@ -64,6 +65,9 @@ export function NewsStorySlide({
   onPressShare,
 }: NewsStorySlideProps): React.JSX.Element {
   const { colors, radii, spacing, typography } = useTheme();
+  const storeEng = usePostEngagement(article.id);
+  const resolvedLiked = storeEng?.isLikedByMe ?? liked;
+  const resolvedLikeCount = storeEng?.likeCount ?? article.engagement.likeCount;
   const ytVideoId = extractYouTubeVideoId(article.sourceUrl);
   const isYouTube = Boolean(ytVideoId);
   const imageUri =
@@ -308,22 +312,22 @@ export function NewsStorySlide({
               onPress={onPressLike}
               hitSlop={hitSlop}
               accessibilityRole="button"
-              accessibilityLabel={liked ? 'Unlike story' : 'Like story'}
+              accessibilityLabel={resolvedLiked ? 'Unlike story' : 'Like story'}
               style={styles.iconBtn}
             >
               <Heart
                 size={18}
-                color={liked ? colors.primary : colors.textSecondary}
-                fill={liked ? colors.primary : 'transparent'}
+                color={resolvedLiked ? colors.primary : colors.textSecondary}
+                fill={resolvedLiked ? colors.primary : 'transparent'}
               />
-              {article.engagement.likeCount > 0 ? (
+              {resolvedLikeCount > 0 ? (
                 <Text
                   style={[
                     typography.caption,
-                    { color: liked ? colors.primaryDark : colors.textSecondary, marginLeft: 5 },
+                    { color: resolvedLiked ? colors.primaryDark : colors.textSecondary, marginLeft: 5 },
                   ]}
                 >
-                  {article.engagement.likeCount}
+                  {resolvedLikeCount}
                 </Text>
               ) : null}
             </Pressable>

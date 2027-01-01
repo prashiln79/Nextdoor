@@ -25,6 +25,7 @@ import { queryKeys } from '../../../cache/queryKeys';
 import type { Bookmark, Post } from '../../../shared';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
+import { useEngagementStore } from '../../../store/engagementStore';
 import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
@@ -201,7 +202,18 @@ export function useLiveHomeFeedSync(currentFeedPosts: readonly Post[]): void {
             existing.engagement.commentCount !== livePost.engagement.commentCount ||
             existing.body !== livePost.body
           ) {
-            patchPostAcrossAllFeedCaches(queryClient, livePost.id, () => livePost);
+            const accepted = useEngagementStore.getState().syncEngagement(livePost.id, {
+              likeCount: livePost.engagement.likeCount,
+              commentCount: livePost.engagement.commentCount,
+              updatedAt: livePost.updatedAt,
+            });
+            if (accepted || existing.body !== livePost.body) {
+              patchPostAcrossAllFeedCaches(queryClient, livePost.id, (prev) =>
+                accepted
+                  ? livePost
+                  : { ...livePost, engagement: prev.engagement }
+              );
+            }
           }
         }
 
@@ -376,21 +388,21 @@ export function usePostEngagementActions() {
       }
     },
     onMutate: async ({ post, currentlyLiked }) => {
-      const nextLiked = !currentlyLiked;
-      patchLikedInFeedCaches(queryClient, uid, post.id, nextLiked);
-      patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
-        ...p,
-        engagement: {
-          ...p.engagement,
-          likeCount: Math.max(0, p.engagement.likeCount + (nextLiked ? 1 : -1)),
-        },
-      }));
       return { postId: post.id, prevLiked: currentlyLiked };
+    },
+    onSuccess: (result, { post }) => {
+      const store = useEngagementStore.getState();
+      if (result.queuedOffline) {
+        store.markLikeQueued(post.id);
+      } else {
+        store.confirmLike(post.id, { isLikedByMe: result.nextLiked });
+      }
     },
     onSettled: (_data, _err, { post }) => {
       inFlightLikesRef.current.delete(post.id);
     },
     onError: (err, { post }, context) => {
+      useEngagementStore.getState().rollbackMutation(post.id);
       if (context) {
         patchLikedInFeedCaches(queryClient, uid, context.postId, context.prevLiked);
         patchPostAcrossAllFeedCaches(queryClient, context.postId, (p) => ({
@@ -414,13 +426,36 @@ export function usePostEngagementActions() {
       if (!guardAction('like', 'Feed')) {
         return;
       }
+      // Read the freshest state from Zustand so rapid like/unlike taps never use a stale prop
+      const currentEntry = useEngagementStore.getState().entities[vars.post.id];
+      const liveCurrentlyLiked = currentEntry?.isLikedByMe ?? vars.currentlyLiked;
+      const nextLiked = !liveCurrentlyLiked;
+      const store = useEngagementStore.getState();
+      const base = {
+        likeCount: vars.post.engagement.likeCount,
+        commentCount: vars.post.engagement.commentCount,
+        isLikedByMe: liveCurrentlyLiked,
+      };
+      if (nextLiked) {
+        store.optimisticLike(vars.post.id, base);
+      } else {
+        store.optimisticUnlike(vars.post.id, base);
+      }
+      patchLikedInFeedCaches(queryClient, uid, vars.post.id, nextLiked);
+      patchPostAcrossAllFeedCaches(queryClient, vars.post.id, (p) => ({
+        ...p,
+        engagement: {
+          ...p.engagement,
+          likeCount: Math.max(0, p.engagement.likeCount + (nextLiked ? 1 : -1)),
+        },
+      }));
       if (inFlightLikesRef.current.has(vars.post.id)) {
         return;
       }
       inFlightLikesRef.current.add(vars.post.id);
-      toggleLikeMutation.mutate(vars);
+      toggleLikeMutation.mutate({ post: vars.post, currentlyLiked: liveCurrentlyLiked });
     },
-    [guardAction, toggleLikeMutation]
+    [guardAction, queryClient, toggleLikeMutation, uid]
   );
 
   const toggleBookmarkMutation = useMutation({
@@ -454,6 +489,10 @@ export function usePostEngagementActions() {
     onMutate: async ({ post, currentlyBookmarked }) => {
       if (!uid) return { postId: post.id, prevBookmarked: currentlyBookmarked };
       const nextBookmarked = !currentlyBookmarked;
+      useEngagementStore.getState().setBookmark(post.id, nextBookmarked, {
+        likeCount: post.engagement.likeCount,
+        commentCount: post.engagement.commentCount,
+      });
       const bmId = `post_${post.id}`;
 
       queryClient.setQueryData<Bookmark[]>(queryKeys.profiles.bookmarks(uid), (old = []) => {
@@ -487,6 +526,7 @@ export function usePostEngagementActions() {
     },
     onError: (err, { post }, context) => {
       if (uid && context) {
+        useEngagementStore.getState().setBookmark(post.id, context.prevBookmarked);
         void queryClient.invalidateQueries({ queryKey: queryKeys.profiles.bookmarks(uid) });
         patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
           ...p,

@@ -9,6 +9,7 @@ import {
   invalidateOnFollowChanged,
   invalidateOnPostCreated,
 } from './cacheInvalidation';
+import { useEngagementStore } from '../store/engagementStore';
 import {
   enqueueOutboxItem,
   processOutboxQueue,
@@ -291,6 +292,9 @@ export async function flushUserOutbox(params: {
           queryKey: ['newsFeed'],
         });
       } else if (item.type === 'toggle_like') {
+        useEngagementStore.getState().confirmLike(item.payload.postId, {
+          isLikedByMe: item.payload.desiredLiked,
+        });
         void params.queryClient.invalidateQueries({
           queryKey: ['postDetail', item.payload.postId],
         });

@@ -6,6 +6,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { CACHE_POLICIES } from '../cache/cachePolicies';
+import {
+  clearPersistedEngagementForUser,
+  hydrateEngagementForUser,
+} from '../cache/engagementPersistence';
 import { initConnectivityAndFocusSync } from '../cache/networkMonitor';
 import { clearOutboxForUser, useOutboxAutoSync } from '../cache/offlineOutbox';
 import { createOutboxHandlers } from '../cache/outboxHandlers';
@@ -19,8 +23,11 @@ import {
 import { initFirebaseServices } from '../config/firebase';
 import { ThemeProvider, useTheme } from '../design-system';
 import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
+import { InAppUpdateChecker } from './InAppUpdateChecker';
 import { unregisterCurrentDeviceFromWorker } from '../features/notifications/services/notificationService';
 import i18n from '../i18n';
+import { useEngagementStore } from '../store/engagementStore';
+import { useMessagesReadStore } from '../store/messagesReadStore';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
 function ThemedStatusBar(): React.JSX.Element {
@@ -57,16 +64,23 @@ function PersistedQueryShell({
     const prevUid = previousUidRef.current;
     if (prevUid !== uid) {
       if (prevUid) {
+        void clearPersistedEngagementForUser(prevUid);
+        void useMessagesReadStore.getState().clearForUser(prevUid);
         void clearUserSessionCaches({ queryClient, previousUid: prevUid });
         void clearOutboxForUser(prevUid);
       } else {
+        useEngagementStore.getState().clearUserEngagement();
         queryClient.clear();
       }
       previousUidRef.current = uid;
     }
+    void hydrateEngagementForUser(uid);
+    void useMessagesReadStore.getState().hydrateForUser(uid);
   }, [queryClient, uid]);
 
   const handleBeforeLogout = useCallback(async (loggingOutUid: string | null) => {
+    await clearPersistedEngagementForUser(loggingOutUid);
+    await useMessagesReadStore.getState().clearForUser(loggingOutUid);
     await clearUserSessionCaches({
       queryClient,
       previousUid: loggingOutUid,
@@ -143,6 +157,7 @@ export function AppProviders({
             <AuthProvider onBeforeLogout={runRegisteredSessionCacheClear}>
               <PersistedQueryShell>
                 <ThemedStatusBar />
+                <InAppUpdateChecker />
                 {children}
               </PersistedQueryShell>
             </AuthProvider>

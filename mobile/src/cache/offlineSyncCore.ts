@@ -22,7 +22,7 @@ export interface RunWithOfflineQueueCoreOptions<T> {
   enqueue: (meta: OfflineEnqueueMeta) => Promise<unknown>;
   /** Optional immediate cache update executed right after local queueing. */
   applyLocalCache?: (value: T) => void;
-  /** Show a consistent user-facing notice when queued locally. Defaults to true. */
+  /** Show a user-facing notice when queued locally. Defaults to false (silent internal sync). */
   notifyUser?: boolean;
   /** Optional short noun used in the confirmation message (e.g. "Your comment"). */
   itemLabel?: string;
@@ -68,7 +68,7 @@ export async function runWithOfflineQueueCore<T>(
     await options.enqueue(meta);
     options.applyLocalCache?.(options.optimisticValue);
 
-    if (options.notifyUser !== false && options.onNotify) {
+    if (options.notifyUser === true && options.onNotify) {
       const subject = options.itemLabel?.trim() || 'Your change';
       const reasonText = quotaHit
         ? 'when Goa Connect quota resets'

@@ -276,14 +276,20 @@ export function NotificationsScreen(): React.JSX.Element {
                   {renderTypeIcon(item.type, iconColor)}
                 </View>
 
-                <View style={{ flex: 1, marginLeft: spacing.md }}>
+                <View style={{ flex: 1, minWidth: 0, marginLeft: spacing.md }}>
                   <View style={styles.cardHeader}>
                     <StatusPill
                       label={NOTIFICATION_TYPE_LABELS[item.type]}
                       tone={isEmergency ? 'error' : isRead ? 'neutral' : 'brand'}
                     />
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {formatIndianDateTime(item.createdAt)} · {formatRelativeTime(item.createdAt)}
+                    <Text
+                      style={[
+                        typography.caption,
+                        { color: colors.textSecondary, flexShrink: 1 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {formatRelativeTime(item.createdAt)} · {formatIndianDateTime(item.createdAt)}
                     </Text>
                   </View>
                   <Text
@@ -335,8 +341,10 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   toolbar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     borderBottomWidth: 1,
   },
   chipRow: { flexDirection: 'row', gap: 8 },
@@ -344,6 +352,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     borderWidth: 1,
+    overflow: 'hidden',
   },
   iconWrap: {
     width: 40,
@@ -351,11 +360,14 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
   },
   unreadDot: {
     width: 9,

@@ -128,3 +128,8 @@ export function getUserOutboxStorageKey(uid: string | null | undefined): string 
   const safeUid = uid ? uid.replace(/[^a-zA-Z0-9_-]/g, '_') : 'guest';
   return `${OUTBOX_STORAGE_PREFIX}:${safeUid}`;
 }
+
+export function getUserEngagementStorageKey(uid: string | null | undefined): string {
+  const safeUid = uid ? uid.replace(/[^a-zA-Z0-9_-]/g, '_') : 'guest';
+  return `goa_connect_engagement_v1:${safeUid}`;
+}

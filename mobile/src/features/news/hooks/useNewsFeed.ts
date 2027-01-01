@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { Alert, Share } from 'react-native';
 import {
   useInfiniteQuery,
@@ -12,6 +12,7 @@ import type { Bookmark, NewsCategory, NewsItem } from '../../../shared';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { isQuotaExceededError } from '../../../cache/outboxCore';
 import { queryKeys } from '../../../cache/queryKeys';
+import { useEngagementStore } from '../../../store/engagementStore';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -248,6 +249,7 @@ export function useNewsBookmarkIds() {
 export function useNewsEngagementActions() {
   const { firebaseUser, guardAction } = useAuth();
   const queryClient = useQueryClient();
+  const inFlightNewsLikesRef = useRef<Set<string>>(new Set());
 
   const likeMutation = useMutation({
     mutationFn: async (params: { article: NewsItem; currentlyLiked: boolean }) => {
@@ -260,22 +262,20 @@ export function useNewsEngagementActions() {
       });
     },
     onMutate: async ({ article, currentlyLiked }) => {
-      const nextLiked = !currentlyLiked;
-      const delta = nextLiked ? 1 : -1;
-      patchNewsLikedCaches(queryClient, article.id, nextLiked);
-      patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
-        ...prev,
-        engagement: {
-          ...prev.engagement,
-          likeCount: Math.max(0, prev.engagement.likeCount + delta),
-        },
-      }));
       return { article, currentlyLiked };
     },
-    onError: (err, _vars, ctx) => {
+    onSuccess: (nextLiked, { article }) => {
+      useEngagementStore.getState().confirmLike(article.id, { isLikedByMe: nextLiked });
+    },
+    onSettled: (_data, _err, { article }) => {
+      inFlightNewsLikesRef.current.delete(article.id);
+    },
+    onError: (err, { article }, ctx) => {
       if (isQuotaExceededError(err)) {
+        useEngagementStore.getState().markLikeQueued(article.id);
         return;
       }
+      useEngagementStore.getState().rollbackMutation(article.id);
       if (ctx) {
         patchNewsLikedCaches(queryClient, ctx.article.id, ctx.currentlyLiked);
         patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
@@ -300,6 +300,10 @@ export function useNewsEngagementActions() {
       const prevBookmarks = queryClient.getQueryData<Bookmark[]>(bmKey);
       const nextBookmarked = !currentlyBookmarked;
       const delta = nextBookmarked ? 1 : -1;
+      useEngagementStore.getState().setBookmark(article.id, nextBookmarked, {
+        likeCount: article.engagement.likeCount,
+        commentCount: article.engagement.commentCount,
+      });
 
       if (uid) {
         queryClient.setQueryData<Bookmark[]>(bmKey, (old = []) => {
@@ -343,6 +347,7 @@ export function useNewsEngagementActions() {
         return;
       }
       if (ctx) {
+        useEngagementStore.getState().setBookmark(ctx.article.id, ctx.article.engagement ? Boolean(ctx.prevBookmarks?.some((b) => b.targetType === 'news' && b.targetId === ctx.article.id)) : false);
         if (ctx.prevBookmarks !== undefined) {
           queryClient.setQueryData(
             queryKeys.profiles.bookmarks(firebaseUser?.uid),
@@ -393,9 +398,33 @@ export function useNewsEngagementActions() {
   const safeToggleLike = useCallback(
     (vars: { article: NewsItem; currentlyLiked: boolean }) => {
       if (!guardAction('like', 'News')) return;
-      likeMutation.mutate(vars);
+      const store = useEngagementStore.getState();
+      const currentEntry = store.entities[vars.article.id];
+      const liveCurrentlyLiked = currentEntry?.isLikedByMe ?? vars.currentlyLiked;
+      const nextLiked = !liveCurrentlyLiked;
+      const base = {
+        likeCount: vars.article.engagement.likeCount,
+        commentCount: vars.article.engagement.commentCount,
+        isLikedByMe: liveCurrentlyLiked,
+      };
+      if (nextLiked) {
+        store.optimisticLike(vars.article.id, base);
+      } else {
+        store.optimisticUnlike(vars.article.id, base);
+      }
+      patchNewsLikedCaches(queryClient, vars.article.id, nextLiked);
+      patchNewsAcrossCaches(queryClient, vars.article.id, (prev) => ({
+        ...prev,
+        engagement: {
+          ...prev.engagement,
+          likeCount: Math.max(0, prev.engagement.likeCount + (nextLiked ? 1 : -1)),
+        },
+      }));
+      if (inFlightNewsLikesRef.current.has(vars.article.id)) return;
+      inFlightNewsLikesRef.current.add(vars.article.id);
+      likeMutation.mutate({ article: vars.article, currentlyLiked: liveCurrentlyLiked });
     },
-    [guardAction, likeMutation]
+    [guardAction, likeMutation, queryClient]
   );
 
   const safeToggleBookmark = useCallback(

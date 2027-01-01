@@ -29,6 +29,7 @@ import {
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
+import { useMessagesReadStore } from '../../../store/messagesReadStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
   fetchInquiryMessagesMobile,
@@ -85,6 +86,14 @@ export function MessagesCenterScreen(): React.JSX.Element {
       setSelectedInquiry(match);
     }
   }, [requestedInquiryId, requestedListingId, allInquiries, selectedInquiry?.id]);
+
+  // Mark the open chat thread as seen so the header badge clears immediately
+  useEffect(() => {
+    if (!profile?.id || !selectedInquiry?.id) return;
+    useMessagesReadStore
+      .getState()
+      .markSeen(profile.id, selectedInquiry.id, Math.max(Date.now(), selectedInquiry.updatedAt ?? 0));
+  }, [profile?.id, selectedInquiry?.id, selectedInquiry?.updatedAt]);
   const sellingCount = useMemo(
     () => allInquiries.filter((i) => i.sellerId === profile?.id).length,
     [allInquiries, profile?.id]

@@ -523,8 +523,7 @@ async function runOutboxTests(): Promise<void> {
   assert.equal(cached, 1);
   assert.equal(capturedMeta!.reason, 'quota');
   assert.equal(capturedMeta!.retryAt, fixedNow + QUOTA_INITIAL_RETRY_DELAY_MS);
-  assert.equal(notified.length, 1);
-  assert.match(notified[0]!.message, /quota resets/i);
+  assert.equal(notified.length, 0); // Silent by default (internal plumbing)
 
   notified = [];
   capturedMeta = null;
@@ -539,6 +538,7 @@ async function runOutboxTests(): Promise<void> {
     applyLocalCache: () => {
       cached += 1;
     },
+    notifyUser: true,
     onNotify: (t, m) => notified.push({ title: t, message: m }),
     itemLabel: 'Your group',
   });
