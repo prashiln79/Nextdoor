@@ -28,6 +28,7 @@ import {
   useTheme,
 } from '../../../design-system';
 import type { RootStackParamList } from '../../../navigation/types';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
   fetchInquiryMessagesMobile,
@@ -160,7 +161,7 @@ export function MessagesCenterScreen(): React.JSX.Element {
       queryClient.setQueryData(msgKey, previousMessages);
       queryClient.setQueryData(inqKey, previousInquiries);
       setReplyText(trimmed);
-      setFeedback(err instanceof Error ? err.message : 'Unable to send reply.');
+      setFeedback(getFriendlyErrorMessage(err, 'Unable to send reply.'));
     } finally {
       setSending(false);
     }
@@ -177,7 +178,7 @@ export function MessagesCenterScreen(): React.JSX.Element {
         setSelectedInquiry(created);
         void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries', profile.id] });
       } catch (err) {
-        setFeedback(err instanceof Error ? err.message : 'Unable to send message.');
+        setFeedback(getFriendlyErrorMessage(err, 'Unable to send message.'));
       } finally {
         setSending(false);
       }

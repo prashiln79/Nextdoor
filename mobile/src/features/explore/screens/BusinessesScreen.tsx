@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Building2, Plus } from 'lucide-react-native';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { useFeatureFlags } from '../../../config/useFeatureFlags';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import {
   buildBusinessDiscoverySections,
   BUSINESS_CATEGORIES,
@@ -213,7 +214,7 @@ export function BusinessesScreen(): React.JSX.Element {
       setSubmitMsg('Submitted for Admin approval (unverified until approved).');
       void queryClient.invalidateQueries({ queryKey: ['businesses'] });
     } catch (err) {
-      setSubmitMsg(err instanceof Error ? err.message : 'Unable to submit business.');
+      setSubmitMsg(getFriendlyErrorMessage(err, 'Unable to submit business.'));
     } finally {
       setSubmitting(false);
     }

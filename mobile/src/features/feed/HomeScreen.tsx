@@ -636,7 +636,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         renderItem={({ item }) => {
           const outboxMeta = outboxPostStateById.get(item.id);
           const cmsNews = cmsNewsById.get(item.id);
-          const isLiked = Boolean(likedMap[item.id]);
+          const isLiked = cmsNews
+            ? Boolean(
+                queryClient.getQueryData<boolean>(['newsLiked', cmsNews.id]) ??
+                  likedMap[item.id]
+              )
+            : Boolean(likedMap[item.id]);
           const isBookmarked = cmsNews
             ? Boolean(newsBookmarkMap[cmsNews.id])
             : bookmarkedPostIds.has(item.id);

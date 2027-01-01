@@ -227,17 +227,27 @@ export async function processOutboxQueue(params: {
       }
       syncedItems.push(item);
     } catch (err) {
+      const quotaHit = isQuotaExceededError(err);
       const transient = isLikelyNetworkOutageError(err);
       const nextRetryCount = item.retryCount + 1;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const keepPending = transient && nextRetryCount < maxRetries;
+      const errMsg = quotaHit
+        ? 'Waiting for daily sync quota to reset'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      const keepPending = quotaHit
+        ? nextRetryCount < 48
+        : transient && nextRetryCount < maxRetries;
       const failedAt = nowFn();
+      const retryDelayMs = quotaHit
+        ? 30 * 60_000
+        : computeOutboxBackoffMs(nextRetryCount);
       const updated: OutboxItem = {
         ...item,
         status: keepPending ? 'pending' : 'failed',
         retryCount: nextRetryCount,
         ...(keepPending
-          ? { retryAt: failedAt + computeOutboxBackoffMs(nextRetryCount) }
+          ? { retryAt: failedAt + retryDelayMs }
           : { retryAt: undefined }),
         lastError: errMsg,
         updatedAt: failedAt,
