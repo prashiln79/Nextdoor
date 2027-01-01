@@ -511,6 +511,27 @@ interface ImportExecutionSummary {
                     </div>
                   </div>
 
+                  <div class="ai-section">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <label class="ai-section-label" style="margin:0;">Source URL(s) (optional, one per line)</label>
+                      <span class="muted" style="font-size:12px;">{{ parsedAiSourceUrls.length }} / 5 URL(s)</span>
+                    </div>
+                    <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
+                      <textarea
+                        matInput
+                        rows="2"
+                        [(ngModel)]="aiSourceUrlsText"
+                        [disabled]="aiLoading"
+                        placeholder="https://goa.gov.in/... (leave blank to search the web automatically)"
+                      ></textarea>
+                    </mat-form-field>
+                    @if (parsedAiSourceUrls.length > 0) {
+                      <span class="muted" style="font-size:12px;">
+                        Gemini will fetch {{ parsedAiSourceUrls.length }} source page(s) directly and extract structured items from them.
+                      </span>
+                    }
+                  </div>
+
                   <mat-expansion-panel
                     class="ai-advanced-panel"
                     [expanded]="aiAdvancedOpen"
@@ -1610,7 +1631,16 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiMinQualityScore = 75;
   aiPrompt = '';
   aiRawText = '';
+  aiSourceUrlsText = '';
   aiModalTabIndex = 0;
+
+  get parsedAiSourceUrls(): string[] {
+    return this.aiSourceUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^https?:\/\/.+/i.test(line))
+      .slice(0, 5);
+  }
   aiAdvancedOpen = false;
   private aiCustomFocus = '';
   aiUseGrounding = true;
@@ -1954,10 +1984,12 @@ export class DataDiscoveryPageComponent implements OnInit {
         locMeta?.level === 'district'
           ? locMeta
           : ancestorNodes.find((l) => l.level === 'district');
+      const sourceUrls = this.parsedAiSourceUrls;
       const res = await this.cms.discoverWithAi({
         prompt: this.aiPrompt.trim(),
         targetCollector: this.aiCollector,
-        useSearchGrounding: this.aiUseGrounding,
+        useSearchGrounding: sourceUrls.length > 0 ? false : this.aiUseGrounding,
+        sourceUrls: sourceUrls.length > 0 ? sourceUrls : undefined,
         localityMode: this.aiLocalityMode,
         localityId: this.aiLocalityId,
         localityName: locMeta?.name,

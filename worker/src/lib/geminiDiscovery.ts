@@ -1,4 +1,5 @@
 import { PolicyError } from './mediaPolicy';
+import { assertSafeExternalUrl } from './urlSecurity';
 
 export type GeminiDiscoveryCollector =
   | 'auto'
@@ -155,6 +156,96 @@ function extractOgImageUrl(html: string, baseUrl: string): string | null {
     }
   }
   return null;
+}
+
+function extractPageTitle(html: string): string {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  return match && match[1] ? match[1].replace(/\s+/g, ' ').trim() : '';
+}
+
+function htmlToReadableText(html: string, maxChars = 8000): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<\/?(?:p|div|li|tr|br|h[1-6]|section|article|header|footer|td|th)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxChars);
+}
+
+async function fetchSafeExternalHtml(
+  rawUrl: string,
+  timeoutMs = 5000,
+  maxRedirects = 3
+): Promise<{ finalUrl: string; html: string } | null> {
+  let currentUrl = rawUrl.trim();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    let parsed: URL;
+    try {
+      parsed = assertSafeExternalUrl(currentUrl);
+    } catch {
+      return null;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'GoaConnectDiscovery/1.0',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) return null;
+      currentUrl = new URL(location, parsed.toString()).toString();
+      continue;
+    }
+    if (!res.ok) return null;
+    const raw = await res.text().catch(() => '');
+    return { finalUrl: parsed.toString(), html: raw.slice(0, 120_000) };
+  }
+  return null;
+}
+
+async function fetchProvidedSourcePage(rawUrl: string): Promise<{
+  url: string;
+  title: string;
+  text: string;
+  imageUrl: string | null;
+} | null> {
+  try {
+    const fetched = await fetchSafeExternalHtml(rawUrl, 5000, 3);
+    if (!fetched) return null;
+    const text = htmlToReadableText(fetched.html, 8000);
+    if (text.length < 40) return null;
+    return {
+      url: fetched.finalUrl,
+      title: extractPageTitle(fetched.html) || fetched.finalUrl,
+      text,
+      imageUrl: extractOgImageUrl(fetched.html, fetched.finalUrl),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchWikipediaImageUrl(placeName: string): Promise<string | null> {
@@ -359,6 +450,7 @@ export async function runGeminiDataDiscovery(params: {
   prompt: string;
   targetCollector?: GeminiDiscoveryCollector;
   useSearchGrounding?: boolean;
+  sourceUrls?: string[];
   localityMode?: GeminiLocalityMode;
   localityId?: string;
   localityName?: string;
@@ -532,7 +624,52 @@ export async function runGeminiDataDiscovery(params: {
 
   let researchNotes = '';
 
-  if (grounded) {
+  // Direct source URL fetching: if admin provided explicit source URL(s), fetch them safely and use as grounded context
+  const cleanSourceUrls = (params.sourceUrls ?? [])
+    .map((u) => String(u ?? '').trim())
+    .filter((u) => u.length > 0 && isPublicHttpUrl(u))
+    .slice(0, 5);
+
+  if (cleanSourceUrls.length > 0) {
+    const fetchedPages = (
+      await Promise.all(cleanSourceUrls.map((u) => fetchProvidedSourcePage(u)))
+    ).filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+    console.log(
+      '[geminiDiscovery:source_fetch]',
+      JSON.stringify({
+        requested: cleanSourceUrls,
+        fetchedCount: fetchedPages.length,
+        fetched: fetchedPages.map((p) => ({
+          url: p.url,
+          title: p.title,
+          textLength: p.text.length,
+          hasImage: Boolean(p.imageUrl),
+        })),
+      })
+    );
+
+    if (fetchedPages.length === 0) {
+      throw new PolicyError(
+        502,
+        'Could not fetch readable content from the provided source URL(s). Please check that the links are public and accessible.'
+      );
+    }
+
+    appendGrounding(
+      fetchedPages.map((p) => ({ title: p.title, url: p.url })),
+      25
+    );
+    researchNotes = fetchedPages
+      .map(
+        (p, idx) =>
+          `=== SOURCE [${idx + 1}]: ${p.title} (${p.url}) ===\n${p.imageUrl ? `Image: ${p.imageUrl}\n` : ''}${p.text}`
+      )
+      .join('\n\n');
+    // Facts are grounded directly in the fetched source page(s); skip redundant web search
+    grounded = true;
+    fallbackFromGrounded = false;
+  } else if (grounded) {
     const RESEARCH_SYSTEM_PROMPT = `You are a factual research assistant for Goa Connect (Goa, India).
 Write concise plain-text bullet points summarizing verified real-world findings for the request.
 Include names, localities, addresses/venues, dates, departments, phone numbers, and descriptions when found.
