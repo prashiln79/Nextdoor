@@ -1,4 +1,5 @@
 import { getFirebaseDb } from '../../../config/firebase';
+import { R2_WORKER_URL } from '../../../config/env';
 import {
   doc,
   getDoc,
@@ -44,7 +45,35 @@ function resolveLocalityFields(locality: LocalitySnapshot) {
   return { ancestors, snapshot };
 }
 
+let bizSnapshotMemCache: { items: BusinessProfile[]; cachedAt: number } | null = null;
+const BIZ_SNAPSHOT_MEM_TTL_MS = 2 * 60_000;
+
 export async function fetchAllActiveBusinesses(maxItems = 500): Promise<BusinessProfile[]> {
+  if (
+    bizSnapshotMemCache &&
+    Date.now() - bizSnapshotMemCache.cachedAt < BIZ_SNAPSHOT_MEM_TTL_MS &&
+    bizSnapshotMemCache.items.length > 0
+  ) {
+    return bizSnapshotMemCache.items.slice(0, maxItems);
+  }
+
+  // Fast path: R2/D1 public snapshot (0 Firestore reads)
+  try {
+    const res = await fetch(`${R2_WORKER_URL}/v1/public/businesses`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const payload = (await res.json()) as { items?: BusinessProfile[] };
+      if (Array.isArray(payload.items) && payload.items.length > 0) {
+        const active = payload.items.filter((b) => b.status === 'active');
+        bizSnapshotMemCache = { items: active, cachedAt: Date.now() };
+        return active.slice(0, maxItems);
+      }
+    }
+  } catch {
+    // Fall through to Firestore if snapshot endpoint is unreachable or empty
+  }
+
   const db = getFirebaseDb();
   const snap = await getDocs(
     query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(maxItems))

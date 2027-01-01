@@ -9,6 +9,7 @@ import { handleCmsFoundationRoutes, runScheduledCommunityPostPublication } from 
 import {
   FirestoreQuotaError,
   fetchMediaMetadataRecord,
+  firestoreListCollection,
   listMediaRecordsByField,
   markMediaDeletedInFirestore,
   setFirebaseCustomClaimsViaRest,
@@ -646,6 +647,36 @@ export async function handleWorkerRequest(
       if (request.method === 'POST' && normalizedPathname === '/v1/admin/businesses/snapshot/rebuild') {
         const snap = await rebuildBusinessesSnapshotR2(env, d1);
         return jsonResponse(200, { ok: true, snapshot: snap }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/businesses/d1/backfill') {
+        if (user.role !== 'admin') {
+          return jsonResponse(403, { error: 'Admin access required.' }, corsHeaders);
+        }
+        if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+          return jsonResponse(503, { error: 'FIREBASE_SERVICE_ACCOUNT_JSON is not configured.' }, corsHeaders);
+        }
+        const items = await firestoreListCollection<Record<string, unknown>>(
+          env.FIREBASE_SERVICE_ACCOUNT_JSON,
+          'businesses',
+          500
+        );
+        let synced = 0;
+        const errors: Array<{ id: string; error: string }> = [];
+        for (const biz of items) {
+          try {
+            await upsertBusinessD1(d1, biz);
+            synced += 1;
+          } catch (err) {
+            errors.push({ id: String(biz['id'] ?? ''), error: String(err) });
+          }
+        }
+        const snapshot = await rebuildBusinessesSnapshotR2(env, d1);
+        const counts = await countBusinessesD1(d1);
+        return jsonResponse(
+          200,
+          { ok: errors.length === 0, sourceCount: items.length, synced, counts, snapshot, errors: errors.slice(0, 20) },
+          corsHeaders
+        );
       }
       return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }

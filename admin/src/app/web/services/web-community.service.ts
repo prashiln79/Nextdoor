@@ -722,6 +722,27 @@ export class WebCommunityService {
   // ===================== LOCAL FAVES (BUSINESSES) =====================
 
   async fetchBusinesses(maxItems = 120): Promise<WebBusinessProfile[]> {
+    // Fast path: R2/D1 public snapshot (0 Firestore reads)
+    try {
+      const workerBase = (
+        (this.firebase as unknown as { workerBaseUrl?: string }).workerBaseUrl ||
+        'https://goa-connect-media-worker.prashiln79.workers.dev'
+      ).replace(/\/+$/, '');
+      const res = await fetch(`${workerBase}/v1/public/businesses`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const payload = (await res.json()) as { items?: WebBusinessProfile[] };
+        if (Array.isArray(payload.items) && payload.items.length > 0) {
+          return payload.items
+            .filter((b) => b.status === 'active')
+            .slice(0, maxItems);
+        }
+      }
+    } catch {
+      // Fall through to Firestore if snapshot is empty or unreachable
+    }
+
     await this.auth.ensureSignedInOrGuest();
     const ref = adminCollection(this.firebase.db, 'businesses');
     try {
