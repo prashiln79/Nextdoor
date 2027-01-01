@@ -31,6 +31,16 @@ import {
   sanitizePushText,
 } from './notifications';
 import {
+  countAllNewsD1Tables,
+  getNewsD1,
+  listNewsArticlesD1,
+  listPublishedNewsD1,
+  upsertNewsArticleD1,
+  upsertPublishedNewsD1,
+  upsertPublisherD1,
+  upsertSourceD1,
+} from './newsD1Repository';
+import {
   getQueueNewsSnapshot,
   rebuildPublishedNewsSnapshot,
   rebuildQueueNewsSnapshot,
@@ -182,6 +192,7 @@ async function adjustPublisherArticleCountsWorker(
 
 async function applySingleArticleDecision(params: {
   saJson: string;
+  env?: WorkerEnv;
   user: VerifiedFirebaseUser;
   articleId: string;
   action:
@@ -334,14 +345,31 @@ async function applySingleArticleDecision(params: {
       },
     });
     await firestoreBatchSetDocs(params.saJson, docs);
+    const d1 = params.env ? getNewsD1(params.env) : null;
+    if (d1) {
+      await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch(() => undefined);
+      if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
+        await upsertPublishedNewsD1(
+          d1,
+          buildPublicNewsItemFromArticle(updated) as unknown as Record<string, unknown>
+        ).catch(() => undefined);
+      }
+    }
     return updated;
   }
 
   await firestoreSetDoc(params.saJson, 'newsArticles', updated.id, updated);
+  const d1 = params.env ? getNewsD1(params.env) : null;
+  if (d1) {
+    await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch(() => undefined);
+  }
 
   if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
     const publicNews = buildPublicNewsItemFromArticle(updated);
     await firestoreSetDoc(params.saJson, 'news', updated.id, publicNews);
+    if (d1) {
+      await upsertPublishedNewsD1(d1, publicNews as unknown as Record<string, unknown>).catch(() => undefined);
+    }
   } else if (
     params.action === 'unpublish' ||
     params.action === 'archive' ||
@@ -354,6 +382,14 @@ async function applySingleArticleDecision(params: {
       isWithdrawn: updated.isWithdrawn,
       updatedAt: now,
     }).catch(() => undefined);
+    if (d1) {
+      await upsertPublishedNewsD1(d1, {
+        ...buildPublicNewsItemFromArticle(updated),
+        status: 'removed',
+        isWithdrawn: updated.isWithdrawn,
+        updatedAt: now,
+      } as unknown as Record<string, unknown>).catch(() => undefined);
+    }
     await firestorePatchDoc(
       params.saJson,
       'localityAlerts',
@@ -1740,13 +1776,16 @@ export async function handleNewsAdminRoutes(params: {
     };
 
     await firestoreSetDoc(saJson, 'newsArticles', articleId, articleDoc);
+    const d1Import = getNewsD1(env);
+    if (d1Import) {
+      await upsertNewsArticleD1(d1Import, articleDoc as unknown as Record<string, unknown>).catch(() => undefined);
+    }
     if (articleDoc.publishingStatus === 'published') {
-      await firestoreSetDoc(
-        saJson,
-        'news',
-        articleId,
-        buildPublicNewsItemFromArticle(articleDoc, pub.type)
-      );
+      const publicDoc = buildPublicNewsItemFromArticle(articleDoc, pub.type);
+      await firestoreSetDoc(saJson, 'news', articleId, publicDoc);
+      if (d1Import) {
+        await upsertPublishedNewsD1(d1Import, publicDoc as unknown as Record<string, unknown>).catch(() => undefined);
+      }
     }
 
     await adjustPublisherArticleCountsWorker(
@@ -1785,6 +1824,110 @@ export async function handleNewsAdminRoutes(params: {
     }
     const built = await rebuildQueueNewsSnapshot(env, saJson);
     return respond(200, built, { 'X-Cache': 'R2-MISS-BUILT' });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/status') {
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      return respond(200, { bound: false, counts: null });
+    }
+    const counts = await countAllNewsD1Tables(d1);
+    return respond(200, { bound: true, database: 'goa-connect-news', counts });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/published') {
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    }
+    const url = new URL(request.url);
+    const maxItems = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
+    const items = await listPublishedNewsD1(d1, { maxItems });
+    return respond(200, { source: 'd1', count: items.length, items });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/articles') {
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    }
+    const url = new URL(request.url);
+    const maxItems = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
+    const items = await listNewsArticlesD1(d1, { maxItems });
+    return respond(200, { source: 'd1', count: items.length, items });
+  }
+
+  if (request.method === 'POST' && pathname === '/v1/admin/news/d1/backfill') {
+    if (user.role !== 'admin') {
+      throw new PolicyError(403, 'Admin access required to run D1 backfill.');
+    }
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is not configured on this Worker.');
+    }
+    const [publishers, sources, articles, published] = await Promise.all([
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 500),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'publisherSources', 300),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'newsArticles', 500),
+      firestoreListCollection<Record<string, unknown>>(saJson, 'news', 500),
+    ]);
+    const errors: Array<{ collection: string; id: string; error: string }> = [];
+    let syncedPublishers = 0;
+    let syncedSources = 0;
+    let syncedArticles = 0;
+    let syncedPublished = 0;
+
+    for (const p of publishers) {
+      try {
+        await upsertPublisherD1(d1, p);
+        syncedPublishers += 1;
+      } catch (err) {
+        errors.push({ collection: 'publishers', id: String(p['id'] ?? ''), error: String(err) });
+      }
+    }
+    for (const s of sources) {
+      try {
+        await upsertSourceD1(d1, s);
+        syncedSources += 1;
+      } catch (err) {
+        errors.push({ collection: 'publisherSources', id: String(s['id'] ?? ''), error: String(err) });
+      }
+    }
+    for (const a of articles) {
+      try {
+        await upsertNewsArticleD1(d1, a);
+        syncedArticles += 1;
+      } catch (err) {
+        errors.push({ collection: 'newsArticles', id: String(a['id'] ?? ''), error: String(err) });
+      }
+    }
+    for (const n of published) {
+      try {
+        await upsertPublishedNewsD1(d1, n);
+        syncedPublished += 1;
+      } catch (err) {
+        errors.push({ collection: 'news', id: String(n['id'] ?? ''), error: String(err) });
+      }
+    }
+
+    const counts = await countAllNewsD1Tables(d1);
+    return respond(200, {
+      ok: errors.length === 0,
+      sourceCounts: {
+        publishers: publishers.length,
+        sources: sources.length,
+        articles: articles.length,
+        published: published.length,
+      },
+      synced: {
+        publishers: syncedPublishers,
+        sources: syncedSources,
+        articles: syncedArticles,
+        published: syncedPublished,
+      },
+      d1Counts: counts,
+      errors: errors.slice(0, 25),
+    });
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/snapshots/rebuild') {
@@ -2015,6 +2158,7 @@ export async function handleNewsAdminRoutes(params: {
 
     const updated = await applySingleArticleDecision({
       saJson,
+      env,
       user,
       articleId,
       action: body.action,
