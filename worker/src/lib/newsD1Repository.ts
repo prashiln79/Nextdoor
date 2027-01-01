@@ -195,3 +195,101 @@ export async function countNewsRowsD1(
     articles: Number(art?.cnt ?? 0),
   };
 }
+
+export async function upsertPublisherD1(
+  db: D1DatabaseBinding,
+  publisher: Record<string, unknown>
+): Promise<void> {
+  const id = String(publisher['id'] ?? '').trim();
+  if (!id) return;
+  const name = String(publisher['name'] ?? id).trim();
+  const status = String(publisher['status'] ?? 'active');
+  const isVerified = publisher['isVerified'] ? 1 : 0;
+  const updatedAt = Number(publisher['updatedAt'] ?? Date.now()) || Date.now();
+  await db
+    .prepare(
+      `INSERT INTO news_publishers (id, name, status, is_verified, updated_at, data_json)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         status = excluded.status,
+         is_verified = excluded.is_verified,
+         updated_at = excluded.updated_at,
+         data_json = excluded.data_json`
+    )
+    .bind(id, name, status, isVerified, updatedAt, JSON.stringify(publisher))
+    .run();
+}
+
+export async function upsertSourceD1(
+  db: D1DatabaseBinding,
+  source: Record<string, unknown>
+): Promise<void> {
+  const id = String(source['id'] ?? '').trim();
+  if (!id) return;
+  const publisherId = String(source['publisherId'] ?? '').trim();
+  const sourceType = String(source['sourceType'] ?? 'rss');
+  const feedUrl = String(source['feedUrl'] ?? '').trim();
+  const autoSyncEnabled = source['autoSyncEnabled'] === false ? 0 : 1;
+  const status = String(source['status'] ?? 'active');
+  const lastSyncedAt =
+    typeof source['lastSyncedAt'] === 'number' ? source['lastSyncedAt'] : null;
+  const nextSyncAt =
+    typeof source['nextSyncAt'] === 'number' ? source['nextSyncAt'] : null;
+  const updatedAt = Number(source['updatedAt'] ?? Date.now()) || Date.now();
+  await db
+    .prepare(
+      `INSERT INTO news_sources (
+         id, publisher_id, source_type, feed_url, auto_sync_enabled,
+         status, last_synced_at, next_sync_at, updated_at, data_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         publisher_id = excluded.publisher_id,
+         source_type = excluded.source_type,
+         feed_url = excluded.feed_url,
+         auto_sync_enabled = excluded.auto_sync_enabled,
+         status = excluded.status,
+         last_synced_at = excluded.last_synced_at,
+         next_sync_at = excluded.next_sync_at,
+         updated_at = excluded.updated_at,
+         data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      publisherId,
+      sourceType,
+      feedUrl,
+      autoSyncEnabled,
+      status,
+      lastSyncedAt,
+      nextSyncAt,
+      updatedAt,
+      JSON.stringify(source)
+    )
+    .run();
+}
+
+export async function countAllNewsD1Tables(
+  db: D1DatabaseBinding
+): Promise<{
+  published: number;
+  articles: number;
+  publishers: number;
+  sources: number;
+  fetchLogs: number;
+}> {
+  const [pub, art, pubs, srcs, logs] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS cnt FROM news_published`).first<{ cnt: number }>(),
+    db.prepare(`SELECT COUNT(*) AS cnt FROM news_articles`).first<{ cnt: number }>(),
+    db.prepare(`SELECT COUNT(*) AS cnt FROM news_publishers`).first<{ cnt: number }>(),
+    db.prepare(`SELECT COUNT(*) AS cnt FROM news_sources`).first<{ cnt: number }>(),
+    db.prepare(`SELECT COUNT(*) AS cnt FROM news_fetch_logs`).first<{ cnt: number }>(),
+  ]);
+  return {
+    published: Number(pub?.cnt ?? 0),
+    articles: Number(art?.cnt ?? 0),
+    publishers: Number(pubs?.cnt ?? 0),
+    sources: Number(srcs?.cnt ?? 0),
+    fetchLogs: Number(logs?.cnt ?? 0),
+  };
+}

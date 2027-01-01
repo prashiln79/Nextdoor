@@ -10,7 +10,7 @@
 | Collection (`nextdoor/data/*`) | Current Source of Truth | Target | Phase | Status | Rollback Procedure |
 |---|---|---|---|---|---|
 | Firebase Auth / Claims | Firebase Auth | **Retained (Firebase)** | — | Retained | N/A |
-| `news`, `newsArticles`, `publishers`, `publisherSources` | Firestore + R2 snapshot | **Cloudflare D1 + R2** | Phase 2 | **D1 provisioned & bound (`NEWS_DB` / `goa-connect-news` / `b9fb7ead-5fb4-4bc7-ac8a-427d6d4b5d20`, APAC, 14/14 schema queries live)** — ready for backfill | Re-enable Firestore path via Worker config / previous Worker version |
+| `news`, `newsArticles`, `publishers`, `publisherSources` | **Cloudflare D1 (`NEWS_DB`) + R2** *(old Firestore archived)* | **Cloudflare D1 + R2** | Phase 2 | **Revised Phase 2 LIVE**: new/updated News writes go to D1 (`goa-connect-news`, APAC); read endpoints & snapshot rebuild use D1-first; historical Firestore backfill skipped (kept as archive) | Disable `NEWS_DB` binding or restore previous Worker version |
 | `businesses`, `businesses/*/recommendations` | Firestore | **Cloudflare D1 + R2** | Phase 3 | Not started | Keep Firestore authoritative; switch reads back to Firestore |
 | Admin Overview aggregates | Firestore (9 parallel scans) | **D1 aggregate endpoint + cache** | Phase 4 | Phase 1 2-min memory cache added | Revert to `fetchOverviewStats(true)` |
 | `cmsContent`, `cmsEvents`, `cmsEventOccurrences`, `cmsSources`, `cmsModerationCases`, `cmsLocationAliases` | Firestore | **Cloudflare D1** | Phase 5 | Not started | Per-domain backup + Worker version rollback |
