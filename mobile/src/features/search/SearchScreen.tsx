@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
-import { MapPin, Newspaper, Search, X } from 'lucide-react-native';
+import { MapPin, Newspaper, Search, Store, X } from 'lucide-react-native';
 import {
   AppInput,
   CategoryChip,
@@ -34,6 +34,7 @@ import {
   buildSnapshotFromHierarchy,
   searchSeedLocalities,
 } from '../localities/services/localityService';
+import { fetchAllActiveBusinesses } from '../explore/services/businessesService';
 import { fetchNewsFeedPage } from '../news/services/newsService';
 
 export function SearchScreen(): React.JSX.Element {
@@ -88,7 +89,36 @@ export function SearchScreen(): React.JSX.Element {
     staleTime: 60_000,
   });
 
+  const businessesQuery = useQuery({
+    queryKey: ['searchBusinessesBase'],
+    queryFn: () => fetchAllActiveBusinesses(500),
+    staleTime: 5 * 60_000,
+  });
+
   const needle = queryText.trim().toLowerCase();
+
+  const filteredBusinesses = useMemo(() => {
+    const all = businessesQuery.data ?? [];
+    if (!needle) return [];
+    return all
+      .filter((b) => {
+        if (
+          scope === 'locality' &&
+          !b.localityAncestors?.includes(activeLocality.id) &&
+          b.localityId !== activeLocality.id
+        ) {
+          return false;
+        }
+        return (
+          (b.name?.toLowerCase().includes(needle) ?? false) ||
+          (b.description?.toLowerCase().includes(needle) ?? false) ||
+          (b.address?.toLowerCase().includes(needle) ?? false) ||
+          (b.category?.toLowerCase().includes(needle) ?? false) ||
+          (b.localitySnapshot?.name?.toLowerCase().includes(needle) ?? false)
+        );
+      })
+      .slice(0, 10);
+  }, [businessesQuery.data, needle, scope, activeLocality.id]);
 
   const filteredPosts = useMemo(() => {
     const all = postsQuery.data ?? [];
@@ -215,6 +245,53 @@ export function SearchScreen(): React.JSX.Element {
                         >
                           {loc.name}
                         </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
+              {filteredBusinesses.length > 0 ? (
+                <>
+                  <Text
+                    style={[
+                      typography.label,
+                      { color: colors.textSecondary, marginTop: spacing.xs },
+                    ]}
+                  >
+                    Local Faves &amp; Places
+                  </Text>
+                  <View style={{ gap: spacing.xs }}>
+                    {filteredBusinesses.map((biz) => (
+                      <Pressable
+                        key={biz.id}
+                        onPress={() =>
+                          navigation.navigate('BusinessDetail', { businessId: biz.id })
+                        }
+                        style={[
+                          styles.newsRow,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radii.md,
+                          },
+                        ]}
+                      >
+                        <Store size={16} color={colors.primary} />
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[typography.body, { fontWeight: '600', color: colors.textPrimary }]}
+                          >
+                            {biz.name}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[typography.caption, { color: colors.textSecondary }]}
+                          >
+                            {biz.category} · {biz.localitySnapshot?.name ?? biz.address ?? 'Goa'}
+                          </Text>
+                        </View>
                       </Pressable>
                     ))}
                   </View>

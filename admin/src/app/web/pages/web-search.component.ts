@@ -369,7 +369,7 @@ export class WebSearchComponent implements OnInit {
         this.data.fetchNewsPage({ localityId: 'loc_in_ga', pageSize: 40, forceRefresh: true }),
         this.community.fetchAllEvents(20).catch(() => []),
         this.community.fetchMarketplaceListings(30).catch(() => []),
-        this.community.fetchBusinesses(30).catch(() => []),
+        this.community.fetchBusinesses(500).catch(() => []),
         this.community.fetchGroups(30).catch(() => []),
       ]);
       this.posts.set(postPage.items);
