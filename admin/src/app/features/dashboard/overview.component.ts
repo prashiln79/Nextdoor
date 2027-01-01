@@ -210,6 +210,26 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
           <div class="kpi-value">{{ healthySourcesCount }} / {{ activeSourcesCount }}</div>
           <a routerLink="../news/sources" class="kpi-link">Check sources →</a>
         </mat-card>
+        <mat-card class="kpi-card">
+          <div class="kpi-label">User Likes</div>
+          <div class="kpi-value">{{ stats.totalLikesCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card">
+          <div class="kpi-label">User Comments</div>
+          <div class="kpi-value">{{ stats.totalCommentsCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card">
+          <div class="kpi-label">Saved Bookmarks</div>
+          <div class="kpi-value">{{ stats.totalBookmarksCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card">
+          <div class="kpi-label">Active Users (7d)</div>
+          <div class="kpi-value">{{ stats.activeUsers7dCount }}</div>
+          <span class="kpi-sub">Of {{ stats.totalUsersLoaded }} loaded users</span>
+        </mat-card>
       </div>
 
       <!-- Users by Locality -->
@@ -636,6 +656,10 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
         color: var(--gc-primary);
         text-decoration: none;
         font-weight: 500;
+      }
+      .kpi-sub {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
       }
       .panel {
         padding: 20px;

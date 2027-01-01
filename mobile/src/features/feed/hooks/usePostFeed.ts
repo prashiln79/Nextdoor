@@ -20,7 +20,7 @@ import {
   enqueueOfflineLike,
   useOutboxStore,
 } from '../../../cache/offlineOutbox';
-import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
+import { isLikelyNetworkOutageError, isQuotaExceededError } from '../../../cache/outboxCore';
 import { queryKeys } from '../../../cache/queryKeys';
 import type { Bookmark, Post } from '../../../shared';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
@@ -434,10 +434,22 @@ export function usePostEngagementActions() {
       if (!uid) {
         throw new Error('Please sign in to save bookmarks.');
       }
-      return {
-        currentlyBookmarked,
-        nextBookmarked: await togglePostBookmark({ post, userId: uid }),
-      };
+      try {
+        return {
+          currentlyBookmarked,
+          nextBookmarked: await togglePostBookmark({ post, userId: uid }),
+          quotaDeferred: false,
+        };
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          return {
+            currentlyBookmarked,
+            nextBookmarked: !currentlyBookmarked,
+            quotaDeferred: true,
+          };
+        }
+        throw err;
+      }
     },
     onMutate: async ({ post, currentlyBookmarked }) => {
       if (!uid) return { postId: post.id, prevBookmarked: currentlyBookmarked };

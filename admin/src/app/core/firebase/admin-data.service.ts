@@ -89,6 +89,10 @@ export interface OverviewStats {
   queuedNewsCount: number;
   draftNewsCount: number;
   rejectedNewsCount: number;
+  totalLikesCount: number;
+  totalCommentsCount: number;
+  totalBookmarksCount: number;
+  activeUsers7dCount: number;
   recentLogs: ModerationLog[];
   localityUserCounts: LocalityUserCount[];
 }
@@ -330,6 +334,21 @@ export class AdminDataService {
     );
 
     const now = Date.now();
+    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const totalLikesCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.likeCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.likeCount ?? 0), 0);
+    const totalCommentsCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.commentCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.commentCount ?? 0), 0);
+    const totalBookmarksCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.bookmarkCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.bookmarkCount ?? 0), 0);
+    const activeUsers7dCount = usersSnap.docs.filter((docSnap) => {
+      const u = docSnap.data() as Partial<UserPublic>;
+      return (u.lastActiveAt ?? u.updatedAt ?? 0) >= sevenDaysAgo;
+    }).length;
+
     const recentLogs = logsSnap.docs
       .map((d) => d.data() as ModerationLog)
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -354,6 +373,10 @@ export class AdminDataService {
       queuedNewsCount,
       draftNewsCount,
       rejectedNewsCount,
+      totalLikesCount,
+      totalCommentsCount,
+      totalBookmarksCount,
+      activeUsers7dCount,
       recentLogs,
       localityUserCounts,
     };

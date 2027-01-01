@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-query';
 import type { Bookmark, NewsCategory, NewsItem } from '../../../shared';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { isQuotaExceededError } from '../../../cache/outboxCore';
 import { queryKeys } from '../../../cache/queryKeys';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
@@ -272,6 +273,9 @@ export function useNewsEngagementActions() {
       return { article, currentlyLiked };
     },
     onError: (err, _vars, ctx) => {
+      if (isQuotaExceededError(err)) {
+        return;
+      }
       if (ctx) {
         patchNewsLikedCaches(queryClient, ctx.article.id, ctx.currentlyLiked);
         patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
@@ -335,6 +339,9 @@ export function useNewsEngagementActions() {
       });
     },
     onError: (err, _vars, ctx) => {
+      if (isQuotaExceededError(err)) {
+        return;
+      }
       if (ctx) {
         if (ctx.prevBookmarks !== undefined) {
           queryClient.setQueryData(
