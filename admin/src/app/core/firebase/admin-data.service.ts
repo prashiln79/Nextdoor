@@ -2200,4 +2200,97 @@ export class AdminDataService {
       JSON.stringify(payload.featureFlags)
     );
   }
+
+  async fetchGroupsForAdmin(maxItems = 250): Promise<Array<{
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    visibility: 'public' | 'private';
+    status: 'active' | 'archived' | 'suspended';
+    localityId: string;
+    localitySnapshot?: { id?: string; name?: string; level?: string };
+    memberCount: number;
+    createdBy: string;
+    createdAt: number;
+    updatedAt: number;
+  }>> {
+    const col = adminCollection(this.fb.db, 'groups');
+    const snap = await getDocs(
+      query(col, orderBy('updatedAt', 'desc'), limit(maxItems))
+    ).catch(() => getDocs(query(col, limit(maxItems))));
+    return snap.docs.map((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        name: String(raw['name'] ?? d.id),
+        description: String(raw['description'] ?? ''),
+        category: String(raw['category'] ?? 'community'),
+        visibility: raw['visibility'] === 'private' ? 'private' : 'public',
+        status:
+          raw['status'] === 'suspended'
+            ? 'suspended'
+            : raw['status'] === 'archived'
+              ? 'archived'
+              : 'active',
+        localityId: String(raw['localityId'] ?? 'loc_in_ga'),
+        localitySnapshot: raw['localitySnapshot'] as { id?: string; name?: string; level?: string } | undefined,
+        memberCount: Number(raw['memberCount'] ?? 1) || 1,
+        createdBy: String(raw['createdBy'] ?? ''),
+        createdAt: Number(raw['createdAt'] ?? 0) || 0,
+        updatedAt: Number(raw['updatedAt'] ?? 0) || 0,
+      };
+    });
+  }
+
+  async fetchGroupMembersForAdmin(groupId: string): Promise<Array<{
+    userId: string;
+    role: string;
+    status: string;
+    joinedAt: number;
+  }>> {
+    const snap = await getDocs(
+      query(adminCollection(this.fb.db, 'groups', groupId, 'members'), limit(200))
+    );
+    return snap.docs.map((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      return {
+        userId: String(raw['userId'] ?? d.id),
+        role: String(raw['role'] ?? 'member'),
+        status: String(raw['status'] ?? 'active'),
+        joinedAt: Number(raw['joinedAt'] ?? 0) || 0,
+      };
+    });
+  }
+
+  async updateGroupForAdmin(
+    groupId: string,
+    patch: {
+      name: string;
+      description: string;
+      category: string;
+      visibility: 'public' | 'private';
+      status: 'active' | 'archived' | 'suspended';
+    }
+  ): Promise<void> {
+    await updateDoc(adminDoc(this.fb.db, 'groups', groupId), {
+      name: patch.name.trim().slice(0, 100),
+      description: patch.description.trim().slice(0, 1000),
+      category: patch.category.trim().slice(0, 60) || 'community',
+      visibility: patch.visibility,
+      status: patch.status,
+      updatedAt: Date.now(),
+    });
+    await this.writeAuditLog(
+      'group_updated',
+      'group',
+      groupId,
+      `${patch.name.trim()} (status=${patch.status}, visibility=${patch.visibility})`
+    );
+  }
+
+  async deleteGroupForAdmin(groupId: string, groupName: string): Promise<void> {
+    await deleteDoc(adminDoc(this.fb.db, 'groups', groupId));
+    await this.writeAuditLog('group_deleted', 'group', groupId, `Deleted group: ${groupName}`);
+  }
 }

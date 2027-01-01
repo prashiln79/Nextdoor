@@ -23,6 +23,7 @@ import { NewsScreen } from '../features/news/NewsScreen';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
 import { useUnreadNotificationsCount } from '../features/notifications/hooks/useNotifications';
 import { useLocalityStore } from '../store/localityStore';
+import { useMessagesReadStore } from '../store/messagesReadStore';
 import type { MainTabParamList } from './types';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -41,9 +42,13 @@ export function MainTabNavigator(): React.JSX.Element {
     staleTime: 60_000,
     queryFn: () => fetchMarketplaceInquiriesMobile(profile!.id),
   });
-  const unreadMessagesCount = (inquiriesQuery.data ?? []).filter(
-    (inq) => inq.status === 'open'
-  ).length;
+  const seenByInquiryId = useMessagesReadStore((s) => s.seenByInquiryId);
+  const unreadMessagesCount = (inquiriesQuery.data ?? []).filter((inq) => {
+    if (inq.status !== 'open') return false;
+    const lastActivity = inq.updatedAt ?? inq.createdAt ?? 0;
+    const lastSeen = seenByInquiryId[inq.id] ?? 0;
+    return lastActivity > lastSeen;
+  }).length;
   const activeLocality = useLocalityStore((s) => s.activeLocality);
   const followedLocalities = useLocalityStore((s) => s.followedLocalities);
   const setActiveLocality = useLocalityStore((s) => s.setActiveLocality);

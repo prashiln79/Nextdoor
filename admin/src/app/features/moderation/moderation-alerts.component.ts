@@ -47,6 +47,7 @@ import {
 } from '../../shared';
 import { AdminDataService, type CommunityIdentityOption } from '../../core/firebase/admin-data.service';
 import { CitizenReportsComponent } from '../reports/citizen-reports.component';
+import { CommunityGroupsTabComponent } from './community-groups-tab.component';
 
 @Component({
   selector: 'app-moderation-alerts',
@@ -67,6 +68,7 @@ import { CitizenReportsComponent } from '../reports/citizen-reports.component';
     AgGridAngular,
     AdminAutoGridHeightDirective,
     CitizenReportsComponent,
+    CommunityGroupsTabComponent,
   ],
   template: `
     <h1>Moderation, Citizen Reports, Alerts &amp; Audit Trail</h1>
@@ -428,6 +430,12 @@ import { CitizenReportsComponent } from '../reports/citizen-reports.component';
       <mat-tab label="Citizen Reports">
         <div class="tab-body">
           <app-citizen-reports></app-citizen-reports>
+        </div>
+      </mat-tab>
+
+      <mat-tab label="Neighbourhood Groups">
+        <div class="tab-body">
+          <app-community-groups-tab></app-community-groups-tab>
         </div>
       </mat-tab>
 

@@ -26,6 +26,7 @@ import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
 import { unregisterCurrentDeviceFromWorker } from '../features/notifications/services/notificationService';
 import i18n from '../i18n';
 import { useEngagementStore } from '../store/engagementStore';
+import { useMessagesReadStore } from '../store/messagesReadStore';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
 function ThemedStatusBar(): React.JSX.Element {
@@ -63,6 +64,7 @@ function PersistedQueryShell({
     if (prevUid !== uid) {
       if (prevUid) {
         void clearPersistedEngagementForUser(prevUid);
+        void useMessagesReadStore.getState().clearForUser(prevUid);
         void clearUserSessionCaches({ queryClient, previousUid: prevUid });
         void clearOutboxForUser(prevUid);
       } else {
@@ -72,10 +74,12 @@ function PersistedQueryShell({
       previousUidRef.current = uid;
     }
     void hydrateEngagementForUser(uid);
+    void useMessagesReadStore.getState().hydrateForUser(uid);
   }, [queryClient, uid]);
 
   const handleBeforeLogout = useCallback(async (loggingOutUid: string | null) => {
     await clearPersistedEngagementForUser(loggingOutUid);
+    await useMessagesReadStore.getState().clearForUser(loggingOutUid);
     await clearUserSessionCaches({
       queryClient,
       previousUid: loggingOutUid,
