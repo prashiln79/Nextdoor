@@ -1086,7 +1086,7 @@ service cloud.firestore {
         isValidString(data.excerpt, 1, 500) &&
         data.category in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'education', 'health', 'tourism', 'food', 'environment', 'business', 'agriculture',
           'sports', 'events', 'global_emergency'
         ] &&
         (!('categoryLabel' in data) || isValidString(data.categoryLabel, 1, 80)) &&
@@ -1173,7 +1173,7 @@ service cloud.firestore {
         isValidNullableString(data.author, 1, 140) &&
         data.categoryId in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'education', 'health', 'tourism', 'food', 'environment', 'business', 'agriculture',
           'sports', 'events', 'global_emergency'
         ] &&
         isValidString(data.categoryLabel, 1, 80) &&
@@ -1274,7 +1274,7 @@ service cloud.firestore {
         isValidString(data.label, 2, 80) &&
         data.mappedFeedCategory in [
           'goa_news', 'local_news', 'government', 'infrastructure', 'roads',
-          'education', 'tourism', 'food', 'environment', 'business', 'agriculture',
+          'education', 'health', 'tourism', 'food', 'environment', 'business', 'agriculture',
           'sports', 'events', 'global_emergency'
         ] &&
         data.isDefault is bool &&

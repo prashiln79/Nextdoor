@@ -11,6 +11,7 @@ const CATEGORY_ICON_NAME_MAP: Record<string, string> = {
   roads: 'Route',
   road_damage: 'Construction',
   education: 'GraduationCap',
+  health: 'HeartPulse',
   educational: 'BookOpen',
   tourism: 'Palmtree',
   food: 'Utensils',
