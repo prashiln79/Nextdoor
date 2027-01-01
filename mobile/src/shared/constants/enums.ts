@@ -178,6 +178,7 @@ export const NEWS_CATEGORIES = [
   'infrastructure',
   'roads',
   'education',
+  'health',
   'tourism',
   'food',
   'environment',

@@ -14,6 +14,7 @@ export const NEWS_CATEGORY_LABELS: Record<NewsCategory, string> = {
   infrastructure: 'Infrastructure',
   roads: 'Roads & Transport',
   education: 'Education',
+  health: 'Health',
   tourism: 'Tourism',
   food: 'Food & Dining',
   environment: 'Environment',

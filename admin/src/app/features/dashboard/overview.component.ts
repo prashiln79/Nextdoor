@@ -5,9 +5,10 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { formatIndianDateTime, type PublisherSource } from '../../shared';
+import { formatIndianDateTime, type PublisherSource, type UserPublic } from '../../shared';
 import {
   AdminDataService,
+  type LocalityUserCount,
   type OverviewStats,
 } from '../../core/firebase/admin-data.service';
 import { AdminNewsService } from '../news/admin-news.service';
@@ -211,32 +212,192 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
         </mat-card>
       </div>
 
-      <!-- Recent Moderation & Admin Audit Log -->
-      <mat-card class="panel">
+      <!-- Users by Locality -->
+      <mat-card class="panel locality-panel">
         <div class="panel-head-row">
-          <h2>Recent Moderation &amp; Admin Audit Log</h2>
-          <a routerLink="../moderation" class="kpi-link">View full log →</a>
+          <div>
+            <h2>Users by Locality</h2>
+            <span class="section-sub">
+              Based on {{ stats.totalUsersLoaded }} loaded user{{ stats.totalUsersLoaded === 1 ? '' : 's' }} · focus content on top localities
+            </span>
+          </div>
+          <a routerLink="../users" class="kpi-link">View all users →</a>
         </div>
-        @if (stats.recentLogs.length === 0) {
-          <p class="muted">No staff audit entries logged yet.</p>
+        @if (stats.localityUserCounts.length === 0) {
+          <p class="muted">No user locality data loaded yet.</p>
         } @else {
-          <div class="log-list">
-            @for (log of stats.recentLogs; track log.id) {
-              <div class="log-row">
-                <div>
-                  <span class="action-pill">{{ log.action }}</span>
-                  <strong>{{ log.targetType }}</strong> · <code>{{ log.targetId }}</code>
-                  <div class="muted">{{ log.note }}</div>
+          <div class="loc-list">
+            @for (loc of stats.localityUserCounts; track loc.localityId) {
+              <div class="loc-row">
+                <div class="loc-info">
+                  <div class="loc-name-row">
+                    <strong>{{ loc.localityName }}</strong>
+                    @if (loc.talukaName || loc.districtName) {
+                      <span class="loc-sub">
+                        {{ loc.talukaName }}{{ loc.talukaName && loc.districtName ? ' · ' : '' }}{{ loc.districtName }}
+                      </span>
+                    }
+                  </div>
+                  <div class="loc-bar-track">
+                    <div
+                      class="loc-bar-fill"
+                      [style.width.%]="getLocalityBarPercent(loc.count)"
+                    ></div>
+                  </div>
                 </div>
-                <div class="log-meta">
-                  <span>{{ log.actorRole }}</span>
-                  <span>{{ formatTime(log.createdAt) }}</span>
+                <div class="loc-metrics">
+                  <span class="loc-count">{{ loc.count }}</span>
+                  <span class="loc-pct">{{ getLocalitySharePercent(loc.count) }}%</span>
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    class="loc-analytics-btn"
+                    (click)="openLocalityAnalytics(loc)"
+                  >
+                    Analytics
+                  </button>
                 </div>
               </div>
             }
           </div>
         }
       </mat-card>
+
+      <!-- Recent Moderation & Admin Audit Log (Collapsible, default collapsed) -->
+      <mat-card class="panel">
+        <button
+          type="button"
+          class="panel-toggle-head"
+          (click)="auditLogExpanded = !auditLogExpanded"
+          [attr.aria-expanded]="auditLogExpanded"
+        >
+          <div class="toggle-title-group">
+            <mat-icon class="toggle-chevron">
+              {{ auditLogExpanded ? 'expand_less' : 'expand_more' }}
+            </mat-icon>
+            <h2>Recent Moderation &amp; Admin Audit Log</h2>
+            <span class="count-chip">{{ stats.recentLogs.length }}</span>
+          </div>
+          <a
+            routerLink="../moderation"
+            class="kpi-link"
+            (click)="$event.stopPropagation()"
+          >
+            View full log →
+          </a>
+        </button>
+        @if (auditLogExpanded) {
+          <div class="collapsible-body">
+            @if (stats.recentLogs.length === 0) {
+              <p class="muted">No staff audit entries logged yet.</p>
+            } @else {
+              <div class="log-list">
+                @for (log of stats.recentLogs; track log.id) {
+                  <div class="log-row">
+                    <div>
+                      <span class="action-pill">{{ log.action }}</span>
+                      <strong>{{ log.targetType }}</strong> · <code>{{ log.targetId }}</code>
+                      <div class="muted">{{ log.note }}</div>
+                    </div>
+                    <div class="log-meta">
+                      <span>{{ log.actorRole }}</span>
+                      <span>{{ formatTime(log.createdAt) }}</span>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+      </mat-card>
+    }
+
+    @if (selectedAnalyticsLocality) {
+      <div class="drawer-backdrop" (click)="closeLocalityAnalytics()">
+        <div class="drawer-modal" (click)="$event.stopPropagation()">
+          <div class="modal-head">
+            <div>
+              <h2>{{ selectedAnalyticsLocality.localityName }} — User Analytics</h2>
+              <div class="muted">
+                @if (selectedAnalyticsLocality.localityId !== '__none__') {
+                  <code>{{ selectedAnalyticsLocality.localityId }}</code>
+                }
+                @if (selectedAnalyticsLocality.talukaName || selectedAnalyticsLocality.districtName) {
+                  <span>
+                    · {{ selectedAnalyticsLocality.talukaName }}{{ selectedAnalyticsLocality.talukaName && selectedAnalyticsLocality.districtName ? ' · ' : '' }}{{ selectedAnalyticsLocality.districtName }}
+                  </span>
+                }
+              </div>
+            </div>
+            <button mat-stroked-button type="button" (click)="closeLocalityAnalytics()">
+              Close
+            </button>
+          </div>
+
+          <div class="modal-body">
+            <div class="modal-kpi-grid">
+              <div class="modal-kpi">
+                <span class="kpi-label">Users</span>
+                <strong>{{ selectedAnalytics.total }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Verified Residents</span>
+                <strong>{{ selectedAnalytics.verified }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Registered</span>
+                <strong>{{ selectedAnalytics.registered }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Guests</span>
+                <strong>{{ selectedAnalytics.guests }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Active (7d)</span>
+                <strong>{{ selectedAnalytics.active7d }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Total Posts</span>
+                <strong>{{ selectedAnalytics.totalPosts }}</strong>
+              </div>
+              <div class="modal-kpi">
+                <span class="kpi-label">Suspended</span>
+                <strong>{{ selectedAnalytics.suspended }}</strong>
+              </div>
+            </div>
+
+            <div class="modal-user-list">
+              <h3>Users in {{ selectedAnalyticsLocality.localityName }} ({{ selectedAnalytics.users.length }})</h3>
+              @if (selectedAnalytics.users.length === 0) {
+                <p class="muted">No loaded users belong to this locality yet.</p>
+              } @else {
+                @for (u of selectedAnalytics.users; track u.id) {
+                  <div class="modal-user-row">
+                    <div>
+                      <strong>{{ u.displayName || 'Unnamed user' }}</strong>
+                      @if (u.handle) {
+                        <span class="muted"> @{{ u.handle }}</span>
+                      }
+                      <div class="muted">
+                        {{ u.isGuest ? 'Guest' : 'Registered' }}
+                        · {{ u.badges.verifiedResident ? 'Verified' : 'Unverified' }}
+                        · {{ u.postCount || 0 }} post{{ (u.postCount || 0) === 1 ? '' : 's' }}
+                      </div>
+                    </div>
+                    <span
+                      class="action-pill"
+                      [class.status-inactive]="u.accountStatus !== 'active'"
+                    >
+                      {{ u.accountStatus || 'active' }}
+                    </span>
+                  </div>
+                }
+              }
+            </div>
+          </div>
+        </div>
+      </div>
     }
   `,
   styles: [
@@ -481,6 +642,186 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
         border-radius: 14px;
         border: 1px solid var(--gc-border);
       }
+      .locality-panel {
+        margin-bottom: 18px;
+      }
+      .loc-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .loc-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 12px;
+        background: var(--gc-bg);
+        border-radius: 10px;
+      }
+      .loc-info {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .loc-name-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 14px;
+      }
+      .loc-sub {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .loc-bar-track {
+        width: 100%;
+        height: 8px;
+        background: #e2e8f0;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      .loc-bar-fill {
+        height: 100%;
+        background: var(--gc-primary, #16834a);
+        border-radius: 999px;
+        min-width: 6px;
+      }
+      .loc-metrics {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+        justify-content: flex-end;
+      }
+      .loc-analytics-btn {
+        height: 32px;
+        line-height: 32px;
+        padding: 0 12px;
+        font-size: 12px;
+      }
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1200;
+        padding: 20px;
+      }
+      .drawer-modal {
+        width: min(720px, 100%);
+        max-height: 85vh;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        border-radius: 16px;
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+        overflow: hidden;
+      }
+      .modal-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 18px 22px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .modal-head h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+      .modal-body {
+        padding: 18px 22px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .modal-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+        gap: 10px;
+      }
+      .modal-kpi {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .modal-kpi strong {
+        font-size: 20px;
+        color: #0f172a;
+      }
+      .modal-user-list h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      .modal-user-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 8px;
+      }
+      .status-inactive {
+        background: #f1f5f9;
+        color: #64748b;
+      }
+      .loc-count {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--gc-text);
+      }
+      .loc-pct {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+        min-width: 34px;
+        text-align: right;
+      }
+      .panel-toggle-head {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+        text-align: left;
+        color: inherit;
+      }
+      .toggle-title-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .toggle-chevron {
+        color: var(--gc-text-secondary);
+      }
+      .count-chip {
+        background: var(--gc-bg);
+        border: 1px solid var(--gc-border);
+        color: var(--gc-text-secondary);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .collapsible-body {
+        margin-top: 14px;
+      }
       .panel-head-row {
         display: flex;
         align-items: center;
@@ -549,8 +890,30 @@ export class OverviewComponent implements OnInit {
   loading = false;
   errorMsg = '';
   lastUpdatedAt = 0;
+  auditLogExpanded = false;
   stats: OverviewStats | null = null;
   sources: PublisherSource[] = [];
+
+  selectedAnalyticsLocality: LocalityUserCount | null = null;
+  selectedAnalytics: {
+    total: number;
+    verified: number;
+    registered: number;
+    guests: number;
+    active7d: number;
+    totalPosts: number;
+    suspended: number;
+    users: UserPublic[];
+  } = {
+    total: 0,
+    verified: 0,
+    registered: 0,
+    guests: 0,
+    active7d: 0,
+    totalPosts: 0,
+    suspended: 0,
+    users: [],
+  };
 
   get activeSourcesCount(): number {
     return this.sources.filter((s) => s.isActive).length;
@@ -754,5 +1117,41 @@ export class OverviewComponent implements OnInit {
 
   formatTime(ts: number): string {
     return formatIndianDateTime(ts);
+  }
+
+  getLocalityBarPercent(count: number): number {
+    const max = this.stats?.localityUserCounts[0]?.count ?? 0;
+    if (max <= 0) return 0;
+    return Math.round((count / max) * 100);
+  }
+
+  getLocalitySharePercent(count: number): number {
+    const total = this.stats?.totalUsersLoaded ?? 0;
+    if (total <= 0) return 0;
+    return Math.round((count / total) * 100);
+  }
+
+  openLocalityAnalytics(loc: LocalityUserCount): void {
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const users = [...loc.users].sort(
+      (a, b) => (b.postCount ?? 0) - (a.postCount ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0)
+    );
+    this.selectedAnalytics = {
+      total: users.length,
+      verified: users.filter((u) => Boolean(u.badges?.verifiedResident)).length,
+      registered: users.filter((u) => !u.isGuest).length,
+      guests: users.filter((u) => Boolean(u.isGuest)).length,
+      active7d: users.filter((u) => (u.lastActiveAt ?? u.updatedAt ?? 0) >= sevenDaysAgo).length,
+      totalPosts: users.reduce((sum, u) => sum + (u.postCount ?? 0), 0),
+      suspended: users.filter((u) => u.accountStatus === 'suspended').length,
+      users,
+    };
+    this.selectedAnalyticsLocality = loc;
+    this.cdr.detectChanges();
+  }
+
+  closeLocalityAnalytics(): void {
+    this.selectedAnalyticsLocality = null;
+    this.cdr.detectChanges();
   }
 }

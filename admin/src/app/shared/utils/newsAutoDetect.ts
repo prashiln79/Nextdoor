@@ -5,6 +5,7 @@ export type NewsFeedCategory =
   | 'infrastructure'
   | 'roads'
   | 'education'
+  | 'health'
   | 'tourism'
   | 'food'
   | 'environment'
@@ -21,6 +22,7 @@ export const NEWS_CATEGORY_LABELS: Record<NewsFeedCategory, string> = {
   infrastructure: 'Infrastructure',
   roads: 'Roads & Transport',
   education: 'Education',
+  health: 'Health',
   tourism: 'Tourism',
   food: 'Food & Dining',
   environment: 'Environment',
@@ -548,6 +550,13 @@ export function mapRawCategoryToFeedCategory(raw: string | null | undefined): {
   if (/\b(educat\w*|school|schools|college|colleges|university|campus|exam|exams)\b/i.test(lower)) {
     return { categoryId: 'education', categoryLabel: NEWS_CATEGORY_LABELS.education };
   }
+  if (
+    /\b(health|hospital|hospitals|clinic|clinics|doctor|doctors|medical|medicine|pharmacy|gmc|wellness|vaccine|vaccination|blood donation|mental health|dental|ayurveda)\b/i.test(
+      lower
+    )
+  ) {
+    return { categoryId: 'health', categoryLabel: NEWS_CATEGORY_LABELS.health };
+  }
   if (/\b(food|foodie|dining|cuisine|culinary|restaurant|restaurants|recipe|recipes)\b/i.test(lower)) {
     return { categoryId: 'food', categoryLabel: NEWS_CATEGORY_LABELS.food };
   }
@@ -630,6 +639,16 @@ const NEWS_CATEGORY_RULES: readonly CategoryKeywordRule[] = [
       'education', 'school', 'schools', 'college', 'colleges', 'university', 'goa university',
       'gbshse', 'ssc', 'hssc', 'exam', 'exams', 'student', 'students', 'teacher', 'teachers',
       'scholarship', 'admission', 'neet', 'jee', 'iit', 'nit', 'campus',
+    ],
+  },
+  {
+    categoryId: 'health',
+    categoryLabel: 'Health',
+    keywords: [
+      'health', 'hospital', 'hospitals', 'clinic', 'clinics', 'doctor', 'doctors',
+      'medical', 'medicine', 'pharmacy', 'phc', 'chc', 'gmc', 'goa medical college',
+      'wellness', 'vaccine', 'vaccination', 'blood donation', 'mental health',
+      'fitness', 'ayurveda', 'dental', 'healthcare', 'health camp', 'checkup',
     ],
   },
   {

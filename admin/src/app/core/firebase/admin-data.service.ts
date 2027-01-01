@@ -66,6 +66,15 @@ import {
   type StaffActorContext,
 } from '../services/admin-firestore-helpers';
 
+export interface LocalityUserCount {
+  localityId: string;
+  localityName: string;
+  talukaName: string | null;
+  districtName: string | null;
+  count: number;
+  users: UserPublic[];
+}
+
 export interface OverviewStats {
   totalUsersLoaded: number;
   activeLocalitiesLoaded: number;
@@ -81,6 +90,7 @@ export interface OverviewStats {
   draftNewsCount: number;
   rejectedNewsCount: number;
   recentLogs: ModerationLog[];
+  localityUserCounts: LocalityUserCount[];
 }
 
 export interface CommunityIdentityOption {
@@ -274,6 +284,51 @@ export class AdminDataService {
     const contentReports = contentReportsSnap.docs.map((d) => d.data() as ContentReport);
     const verifications = verificationsSnap.docs.map((d) => d.data() as VerificationRequest);
     const alerts = alertsSnap.docs.map((d) => d.data() as LocalityAlert);
+    const localities = locSnap.docs.map((d) => d.data() as Locality);
+    const locMap = new Map<string, Locality>();
+    for (const loc of localities) {
+      if (loc.id) locMap.set(loc.id, loc);
+    }
+
+    const userCountMap = new Map<string, LocalityUserCount>();
+    for (const docSnap of usersSnap.docs) {
+      const user = docSnap.data() as UserPublic;
+      const locId = user.homeLocalityId || user.homeLocalitySnapshot?.id || '__none__';
+      if (locId === 'loc_in_ga') continue;
+      const existing = userCountMap.get(locId);
+      if (existing) {
+        existing.count += 1;
+        existing.users.push(user);
+        continue;
+      }
+      if (locId === '__none__') {
+        userCountMap.set(locId, {
+          localityId: locId,
+          localityName: 'No locality selected',
+          talukaName: null,
+          districtName: null,
+          count: 1,
+          users: [user],
+        });
+      } else {
+        const seeded = locMap.get(locId);
+        const snap = user.homeLocalitySnapshot;
+        const resolvedName = snap?.name || seeded?.name || locId;
+        if (resolvedName.trim().toLowerCase() === 'goa') continue;
+        userCountMap.set(locId, {
+          localityId: locId,
+          localityName: resolvedName,
+          talukaName: snap?.talukaName || (seeded?.parentId ? locMap.get(seeded.parentId)?.name : null) || null,
+          districtName: snap?.districtName || null,
+          count: 1,
+          users: [user],
+        });
+      }
+    }
+    const localityUserCounts = Array.from(userCountMap.values()).sort(
+      (a, b) => b.count - a.count || a.localityName.localeCompare(b.localityName)
+    );
+
     const now = Date.now();
     const recentLogs = logsSnap.docs
       .map((d) => d.data() as ModerationLog)
@@ -281,8 +336,7 @@ export class AdminDataService {
 
     return {
       totalUsersLoaded: usersSnap.size,
-      activeLocalitiesLoaded: locSnap.docs.filter((d) => (d.data() as Locality).isActive !== false)
-        .length,
+      activeLocalitiesLoaded: localities.filter((l) => l.isActive !== false).length,
       activePostsCount: posts.filter((p) => p.moderationStatus === 'active').length,
       publishedNewsCount: newsItems.filter(
         (n) => n.status === 'published' || n.status === 'corrected'
@@ -301,6 +355,7 @@ export class AdminDataService {
       draftNewsCount,
       rejectedNewsCount,
       recentLogs,
+      localityUserCounts,
     };
   }
 
