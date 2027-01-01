@@ -129,6 +129,30 @@ export async function upsertMarketplaceListingD1(
     .run();
 }
 
+export async function getMarketplaceListingD1(
+  db: D1DatabaseBinding,
+  listingId: string
+): Promise<Record<string, unknown> | null> {
+  const row = await db
+    .prepare(`SELECT data_json FROM marketplace_listings WHERE id = ?`)
+    .bind(listingId)
+    .first<{ data_json: string }>();
+  return row?.data_json ? safeParse<Record<string, unknown>>(row.data_json) : null;
+}
+
+export async function deleteMarketplaceListingD1(
+  db: D1DatabaseBinding,
+  listingId: string
+): Promise<boolean> {
+  const existing = await db
+    .prepare(`SELECT id FROM marketplace_listings WHERE id = ?`)
+    .bind(listingId)
+    .first<{ id: string }>();
+  if (!existing) return false;
+  await db.prepare(`DELETE FROM marketplace_listings WHERE id = ?`).bind(listingId).run();
+  return true;
+}
+
 async function safeCount(db: D1DatabaseBinding, sql: string): Promise<number> {
   try {
     const row = await db.prepare(sql).first<{ cnt: number }>();

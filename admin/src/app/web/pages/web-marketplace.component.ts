@@ -785,10 +785,22 @@ export class WebMarketplaceComponent implements OnInit {
     this.inquiries.set(await this.community.fetchMarketplaceInquiriesForUser().catch(() => []));
   }
 
-  toggleSave(listingId: string): void {
+  private readonly savingListingIds = new Set<string>();
+
+  async toggleSave(listingId: string): Promise<void> {
+    if (this.savingListingIds.has(listingId)) return;
+    this.savingListingIds.add(listingId);
     const willSave = !this.savedSet().has(listingId);
     this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId }));
-    void this.community.syncSavedListingCloud(listingId, willSave);
+    try {
+      await this.community.syncSavedListingCloud(listingId, willSave);
+    } catch (err) {
+      // Roll back optimistic toggle so UI reflects actual persisted state
+      this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId }));
+      console.warn('[marketplace] Failed to sync saved listing:', listingId, err);
+    } finally {
+      this.savingListingIds.delete(listingId);
+    }
   }
 
   applyPricePreset(val: string): void {
@@ -1189,12 +1201,24 @@ export class WebListingDetailComponent implements OnInit {
     }
   }
 
-  toggleSave(): void {
+  private savingToggle = false;
+
+  async toggleSave(): Promise<void> {
     const l = this.listing();
-    if (!l) return;
+    if (!l || this.savingToggle) return;
+    this.savingToggle = true;
     const willSave = !this.savedSet().has(l.id);
     this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId: l.id }));
-    void this.community.syncSavedListingCloud(l.id, willSave);
+    try {
+      await this.community.syncSavedListingCloud(l.id, willSave);
+    } catch (err) {
+      this.store.dispatch(WebCacheActions.toggleSavedListing({ listingId: l.id }));
+      this.feedback.set(
+        err instanceof Error ? `Could not update saved state: ${err.message}` : 'Could not update saved state.'
+      );
+    } finally {
+      this.savingToggle = false;
+    }
   }
 
   openContactSeller(): void {

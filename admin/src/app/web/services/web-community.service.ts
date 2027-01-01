@@ -704,9 +704,9 @@ export class WebCommunityService {
     if (!user || user.isAnonymous) return;
     const ref = adminDoc(this.firebase.db, 'users', user.uid, 'savedListings', listingId);
     if (saved) {
-      await setDoc(ref, { listingId, createdAt: Date.now() }).catch(() => undefined);
+      await setDoc(ref, { listingId, createdAt: Date.now() });
     } else {
-      await deleteDoc(ref).catch(() => undefined);
+      await deleteDoc(ref);
     }
   }
 
