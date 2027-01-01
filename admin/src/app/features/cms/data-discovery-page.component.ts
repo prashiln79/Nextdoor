@@ -67,6 +67,15 @@ interface ImportExecutionSummary {
   notes: string[];
 }
 
+interface SavedAiSource {
+  id: string;
+  label: string;
+  url: string;
+  collector: DataCollectorMode;
+}
+
+const AI_SAVED_SOURCES_KEY = 'goa_connect_ai_saved_sources_v1';
+
 @Component({
   selector: 'app-data-discovery-page',
   standalone: true,
@@ -512,10 +521,54 @@ interface ImportExecutionSummary {
                   </div>
 
                   <div class="ai-section">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div class="ai-source-head">
                       <label class="ai-section-label" style="margin:0;">Source URL(s) (optional, one per line)</label>
-                      <span class="muted" style="font-size:12px;">{{ parsedAiSourceUrls.length }} / 5 URL(s)</span>
+                      <div class="ai-source-actions">
+                        <span class="muted" style="font-size:12px;">{{ parsedAiSourceUrls.length }} / 5 URL(s)</span>
+                        <button
+                          mat-stroked-button
+                          type="button"
+                          class="ai-mini-btn"
+                          [disabled]="aiLoading || parsedAiSourceUrls.length === 0"
+                          (click)="saveCurrentUrlsToList()"
+                        >
+                          Save to list
+                        </button>
+                        <button
+                          mat-stroked-button
+                          type="button"
+                          class="ai-mini-btn"
+                          [disabled]="aiLoading"
+                          (click)="aiAddSourceOpen = !aiAddSourceOpen"
+                        >
+                          {{ aiAddSourceOpen ? 'Close' : '+ Add' }}
+                        </button>
+                      </div>
                     </div>
+
+                    @if (aiAddSourceOpen) {
+                      <div class="ai-add-source-row">
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                          <mat-label>Label (optional)</mat-label>
+                          <input matInput [(ngModel)]="aiNewSourceLabel" placeholder="e.g. Goa PWD Notices" />
+                        </mat-form-field>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                          <mat-label>Source URL</mat-label>
+                          <input matInput [(ngModel)]="aiNewSourceUrl" placeholder="https://goa.gov.in/..." />
+                        </mat-form-field>
+                        <button
+                          mat-flat-button
+                          color="primary"
+                          type="button"
+                          class="ai-mini-btn"
+                          [disabled]="!isValidHttpUrl(aiNewSourceUrl)"
+                          (click)="addSavedAiSource()"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    }
+
                     <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
                       <textarea
                         matInput
@@ -525,6 +578,33 @@ interface ImportExecutionSummary {
                         placeholder="https://goa.gov.in/... (leave blank to search the web automatically)"
                       ></textarea>
                     </mat-form-field>
+
+                    @if (savedAiSources.length > 0) {
+                      <div class="ai-saved-sources">
+                        <span class="ai-saved-label">Saved sources (click to use):</span>
+                        <div class="ai-chip-row">
+                          @for (src of savedAiSources; track src.id) {
+                            <span
+                              class="ai-saved-chip"
+                              [class.active]="isSourceUrlSelected(src.url)"
+                              [title]="src.url"
+                              (click)="toggleSavedAiSource(src)"
+                            >
+                              <span>{{ src.label }}</span>
+                              <button
+                                type="button"
+                                class="ai-saved-remove"
+                                aria-label="Remove saved source"
+                                (click)="removeSavedAiSource(src.id, $event)"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          }
+                        </div>
+                      </div>
+                    }
+
                     @if (parsedAiSourceUrls.length > 0) {
                       <span class="muted" style="font-size:12px;">
                         Gemini will fetch {{ parsedAiSourceUrls.length }} source page(s) directly and extract structured items from them.
@@ -925,6 +1005,81 @@ interface ImportExecutionSummary {
         flex-direction: column;
         gap: 14px;
         padding-top: 6px;
+      }
+      .ai-source-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .ai-source-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ai-mini-btn {
+        height: 28px !important;
+        min-height: 28px !important;
+        font-size: 12px !important;
+        padding: 0 10px !important;
+        line-height: 26px !important;
+      }
+      .ai-add-source-row {
+        display: grid;
+        grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) auto;
+        gap: 8px;
+        align-items: center;
+        padding: 10px;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        background: #f9fafb;
+      }
+      @media (max-width: 600px) {
+        .ai-add-source-row {
+          grid-template-columns: 1fr;
+        }
+      }
+      .ai-saved-sources {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ai-saved-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #64748b;
+      }
+      .ai-saved-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #1e293b;
+        font-size: 12px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .ai-saved-chip.active {
+        background: #e6f4eb;
+        border-color: #16834a;
+        color: #0d6538;
+        font-weight: 600;
+      }
+      .ai-saved-remove {
+        border: none;
+        background: transparent;
+        color: #64748b;
+        font-size: 15px;
+        line-height: 1;
+        padding: 0 2px;
+        cursor: pointer;
+      }
+      .ai-saved-remove:hover {
+        color: #b91c1c;
       }
       .ai-funnel-bar {
         display: flex;
@@ -1632,6 +1787,10 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiPrompt = '';
   aiRawText = '';
   aiSourceUrlsText = '';
+  aiAddSourceOpen = false;
+  aiNewSourceLabel = '';
+  aiNewSourceUrl = '';
+  savedAiSources: SavedAiSource[] = this.loadSavedAiSources();
   aiModalTabIndex = 0;
 
   get parsedAiSourceUrls(): string[] {
@@ -1640,6 +1799,113 @@ export class DataDiscoveryPageComponent implements OnInit {
       .map((line) => line.trim())
       .filter((line) => /^https?:\/\/.+/i.test(line))
       .slice(0, 5);
+  }
+
+  isValidHttpUrl(raw: string): boolean {
+    return /^https?:\/\/[^\s]+$/i.test(raw.trim());
+  }
+
+  isSourceUrlSelected(url: string): boolean {
+    const target = url.trim().toLowerCase();
+    return this.parsedAiSourceUrls.some((u) => u.toLowerCase() === target);
+  }
+
+  private loadSavedAiSources(): SavedAiSource[] {
+    try {
+      const raw = localStorage.getItem(AI_SAVED_SOURCES_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((s) => s?.url && s?.label) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private persistSavedAiSources(): void {
+    try {
+      localStorage.setItem(AI_SAVED_SOURCES_KEY, JSON.stringify(this.savedAiSources));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private deriveSourceLabel(url: string): string {
+    try {
+      const u = new URL(url);
+      return u.hostname.replace(/^www\./i, '');
+    } catch {
+      return url.slice(0, 32);
+    }
+  }
+
+  addSavedAiSource(): void {
+    const url = this.aiNewSourceUrl.trim();
+    if (!this.isValidHttpUrl(url)) return;
+    if (this.savedAiSources.some((s) => s.url.toLowerCase() === url.toLowerCase())) {
+      this.snack.open('Source URL is already in your saved list.', 'OK', { duration: 2500 });
+      return;
+    }
+    const label = this.aiNewSourceLabel.trim() || this.deriveSourceLabel(url);
+    this.savedAiSources = [
+      ...this.savedAiSources,
+      { id: `src_${Date.now()}`, label, url, collector: this.aiCollector },
+    ];
+    this.persistSavedAiSources();
+    this.aiNewSourceLabel = '';
+    this.aiNewSourceUrl = '';
+    this.aiAddSourceOpen = false;
+    this.cdr.detectChanges();
+  }
+
+  saveCurrentUrlsToList(): void {
+    const urls = this.parsedAiSourceUrls;
+    if (urls.length === 0) return;
+    let added = 0;
+    const next = [...this.savedAiSources];
+    for (const url of urls) {
+      if (next.some((s) => s.url.toLowerCase() === url.toLowerCase())) continue;
+      next.push({
+        id: `src_${Date.now()}_${added}`,
+        label: this.deriveSourceLabel(url),
+        url,
+        collector: this.aiCollector,
+      });
+      added++;
+    }
+    if (added > 0) {
+      this.savedAiSources = next;
+      this.persistSavedAiSources();
+      this.snack.open(`Saved ${added} source URL(s) to list.`, 'OK', { duration: 2500 });
+    } else {
+      this.snack.open('All URLs are already saved.', 'OK', { duration: 2500 });
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleSavedAiSource(src: SavedAiSource): void {
+    const current = this.aiSourceUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const exists = current.some((u) => u.toLowerCase() === src.url.toLowerCase());
+    if (exists) {
+      this.aiSourceUrlsText = current
+        .filter((u) => u.toLowerCase() !== src.url.toLowerCase())
+        .join('\n');
+    } else if (current.length >= 5) {
+      this.snack.open('Maximum 5 source URLs can be used at once.', 'OK', { duration: 2500 });
+      return;
+    } else {
+      this.aiSourceUrlsText = [...current, src.url].join('\n');
+    }
+    this.cdr.detectChanges();
+  }
+
+  removeSavedAiSource(id: string, event: Event): void {
+    event.stopPropagation();
+    this.savedAiSources = this.savedAiSources.filter((s) => s.id !== id);
+    this.persistSavedAiSources();
+    this.cdr.detectChanges();
   }
   aiAdvancedOpen = false;
   private aiCustomFocus = '';
