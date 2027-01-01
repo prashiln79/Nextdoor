@@ -216,7 +216,7 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
           <View style={styles.badgeRow}>
             <StatusPill label={statusMeta.label} tone={statusMeta.tone} />
             <StatusPill label={CITIZEN_REPORT_CATEGORY_LABELS[report.category]} tone="neutral" />
-            <StatusPill label={report.localitySnapshot.name} tone="brand" />
+            <StatusPill label={report.localitySnapshot?.name || 'Goa'} tone="brand" />
           </View>
 
           <Text style={[typography.h1, { color: colors.textPrimary }]}>{report.title}</Text>
@@ -227,16 +227,16 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
             style={styles.rowCenter}
           >
             <UserAvatar
-              name={report.reporterDisplay.displayName}
-              uri={report.reporterDisplay.avatarUrl}
+              name={report.reporterDisplay?.displayName || 'Neighbour'}
+              uri={report.reporterDisplay?.avatarUrl ?? null}
               size="sm"
             />
             <View style={{ flex: 1, marginLeft: spacing.sm }}>
               <View style={styles.rowCenter}>
                 <Text style={[typography.label, { color: colors.textPrimary }]}>
-                  {report.reporterDisplay.displayName}
+                  {report.reporterDisplay?.displayName || 'Neighbour'}
                 </Text>
-                {report.reporterDisplay.isVerifiedResident ? (
+                {report.reporterDisplay?.isVerifiedResident ? (
                   <VerificationBadge kind="resident" label="Verified Resident" compact />
                 ) : null}
               </View>
@@ -508,13 +508,13 @@ export function CitizenReportDetailScreen(): React.JSX.Element {
               <View key={c.id} style={[styles.commentRow, { borderColor: colors.border }]}>
                 <View style={styles.rowCenter}>
                   <UserAvatar
-                    name={c.authorSnapshot.displayName}
-                    uri={c.authorSnapshot.avatarUrl}
+                    name={c.authorSnapshot?.displayName || 'Neighbour'}
+                    uri={c.authorSnapshot?.avatarUrl ?? null}
                     size="sm"
                   />
                   <View style={{ marginLeft: spacing.sm }}>
                     <Text style={[typography.label, { color: colors.textPrimary }]}>
-                      {c.authorSnapshot.displayName}
+                      {c.authorSnapshot?.displayName || 'Neighbour'}
                     </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {formatRelativeTime(c.createdAt)}

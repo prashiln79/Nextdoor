@@ -114,7 +114,7 @@ export function PostActionsSheet({
         >
           <View style={[styles.header, { borderBottomColor: colors.border, paddingBottom: spacing.sm }]}>
             <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1}>
-              Post by {post.authorSnapshot.displayName}
+              Post by {post.authorSnapshot?.displayName || 'Neighbour'}
             </Text>
             <Pressable onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close options">
               <X size={20} color={colors.textSecondary} />
@@ -146,7 +146,7 @@ export function PostActionsSheet({
               <>
                 {!post.publisherIdentity ? <SheetActionRow
                   icon={<UserRound size={19} color={colors.textPrimary} />}
-                  label={`View ${post.authorSnapshot.displayName}'s profile`}
+                  label={`View ${post.authorSnapshot?.displayName || 'Neighbour'}'s profile`}
                   onPress={() => { onClose(); onPressViewAuthor(post); }}
                 /> : null}
                 {!post.publisherIdentity && onPressToggleFollowAuthor ? (
@@ -160,8 +160,8 @@ export function PostActionsSheet({
                     }
                     label={
                       isFollowingAuthor
-                        ? `Unfollow ${post.authorSnapshot.displayName}`
-                        : `Follow ${post.authorSnapshot.displayName}`
+                        ? `Unfollow ${post.authorSnapshot?.displayName || 'Neighbour'}`
+                        : `Follow ${post.authorSnapshot?.displayName || 'Neighbour'}`
                     }
                     onPress={() => {
                       onClose();

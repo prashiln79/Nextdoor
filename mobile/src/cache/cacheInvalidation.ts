@@ -64,6 +64,46 @@ export function patchPostAcrossAllFeedCaches(
   queryClient.setQueriesData<Post[]>({ queryKey: ['searchPosts'] }, (old) =>
     old ? old.map((item) => (item.id === postId ? updater(item) : item)) : old
   );
+
+  // Also keep matching CMS news / NewsDetail engagement counts in sync
+  const syncNewsItem = (newsItem: Record<string, unknown>) => {
+    if (newsItem['id'] !== postId) return newsItem;
+    const eng = (newsItem['engagement'] as {
+      likeCount?: number;
+      commentCount?: number;
+      bookmarkCount?: number;
+      shareCount?: number;
+    } | undefined) ?? { likeCount: 0, commentCount: 0, bookmarkCount: 0, shareCount: 0 };
+    const nextPost = updater({
+      id: postId,
+      engagement: {
+        likeCount: eng.likeCount ?? 0,
+        commentCount: eng.commentCount ?? 0,
+        bookmarkCount: eng.bookmarkCount ?? 0,
+        shareCount: eng.shareCount ?? 0,
+      },
+    } as Post);
+    return {
+      ...newsItem,
+      engagement: {
+        ...eng,
+        likeCount: nextPost.engagement.likeCount,
+        commentCount: nextPost.engagement.commentCount,
+        bookmarkCount: nextPost.engagement.bookmarkCount,
+        shareCount: nextPost.engagement.shareCount,
+      },
+    };
+  };
+
+  queryClient.setQueryData<Record<string, unknown> | null>(['newsDetail', postId], (old) =>
+    old ? syncNewsItem(old) : old
+  );
+  queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['homeCmsFeed'] }, (old) =>
+    old ? old.map((item) => (item['id'] === postId ? syncNewsItem(item) : item)) : old
+  );
+  queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['homeNewsCarousel'] }, (old) =>
+    old ? old.map((item) => (item['id'] === postId ? syncNewsItem(item) : item)) : old
+  );
 }
 
 export function patchLikedInFeedCaches(

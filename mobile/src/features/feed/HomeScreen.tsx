@@ -426,78 +426,45 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
           </View>
         </View>
 
-        {/* Today's Local News Carousel */}
-        <View style={styles.sectionHeader}>
-          <Text style={[typography.h3, { color: colors.textPrimary }]}>
-            {t('feed.todaysNews')} · {activeLocality.name}
-          </Text>
-          <Text
-            onPress={() => navigation.navigate('MainTabs', { screen: 'NewsTab' })}
-            style={[typography.label, { color: colors.primary }]}
-          >
-            {t('feed.seeAll')}
-          </Text>
-        </View>
+        {/* Today's Local News Carousel (hidden when fewer than 3 stories) */}
+        {newsItems.length >= 3 ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>
+                {t('feed.todaysNews')} · {activeLocality.name}
+              </Text>
+              <Text
+                onPress={() => navigation.navigate('MainTabs', { screen: 'NewsTab' })}
+                style={[typography.label, { color: colors.primary }]}
+              >
+                {t('feed.seeAll')}
+              </Text>
+            </View>
 
-        {newsQuery.isLoading ? (
-          <View
-            style={[
-              styles.newsLoadingCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: radii.lg,
-                padding: spacing.lg,
-              },
-            ]}
-          >
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: spacing.sm }]}>
-              Loading local news...
-            </Text>
-          </View>
-        ) : newsItems.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: spacing.md, paddingRight: spacing.lg }}
-          >
-            {newsItems.map((article) => (
-              <NewsCard
-                key={article.id}
-                article={article}
-                variant="carousel"
-                onPressCard={() => navigation.navigate('NewsDetail', { newsId: article.id })}
-                onPressReadOriginal={() =>
-                  void handleOpenSourceUrl(article.sourceUrl, {
-                    title: article.headline,
-                    subtitle: `${article.publisherSnapshot.name} · ${article.localitySnapshot.name}`,
-                  })
-                }
-                onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
-                onPressShare={() => void handleShareNews(article)}
-              />
-            ))}
-          </ScrollView>
-        ) : (
-          <Pressable
-            onPress={() => navigation.navigate('MainTabs', { screen: 'NewsTab' })}
-            style={[
-              styles.newsNoticeCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <Newspaper size={18} color={colors.primary} />
-            <Text style={[typography.bodySmall, { color: colors.textSecondary, flex: 1, marginLeft: spacing.sm }]}>
-              Verified Goa & {activeLocality.name} news stories will appear here as approved publishers publish updates.
-            </Text>
-          </Pressable>
-        )}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: spacing.md, paddingRight: spacing.lg }}
+            >
+              {newsItems.map((article) => (
+                <NewsCard
+                  key={article.id}
+                  article={article}
+                  variant="carousel"
+                  onPressCard={() => navigation.navigate('NewsDetail', { newsId: article.id })}
+                  onPressReadOriginal={() =>
+                    void handleOpenSourceUrl(article.sourceUrl, {
+                      title: article.headline,
+                      subtitle: `${article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'} · ${article.localitySnapshot?.name || 'Goa'}`,
+                    })
+                  }
+                  onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
+                  onPressShare={() => void handleShareNews(article)}
+                />
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
 
         {/* Feed Scope Subtitle */}
         <View style={styles.feedMetaRow}>
@@ -541,7 +508,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   ]);
 
   const renderEmpty = useCallback(() => {
-    if (feedQuery.isLoading) {
+    if (feedQuery.isLoading && posts.length === 0) {
       return <LoadingSkeleton count={3} />;
     }
     if (feedQuery.isError) {
@@ -669,7 +636,12 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
         renderItem={({ item }) => {
           const outboxMeta = outboxPostStateById.get(item.id);
           const cmsNews = cmsNewsById.get(item.id);
-          const isLiked = Boolean(likedMap[item.id]);
+          const isLiked = cmsNews
+            ? Boolean(
+                queryClient.getQueryData<boolean>(['newsLiked', cmsNews.id]) ??
+                  likedMap[item.id]
+              )
+            : Boolean(likedMap[item.id]);
           const isBookmarked = cmsNews
             ? Boolean(newsBookmarkMap[cmsNews.id])
             : bookmarkedPostIds.has(item.id);
@@ -689,11 +661,71 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                     }
                   : undefined
               }
-              onPressCard={() =>
-                cmsNews
-                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
-                  : navigation.navigate('PostDetail', { postId: item.id })
-              }
+              onPressCard={() => {
+                if (cmsNews) {
+                  queryClient.setQueryData(
+                    ['newsDetail', cmsNews.id],
+                    (old: typeof cmsNews | null | undefined) =>
+                      old
+                        ? {
+                            ...old,
+                            engagement: {
+                              ...old.engagement,
+                              likeCount: Math.max(
+                                old.engagement?.likeCount ?? 0,
+                                item.engagement?.likeCount ?? 0
+                              ),
+                              commentCount: Math.max(
+                                old.engagement?.commentCount ?? 0,
+                                item.engagement?.commentCount ?? 0
+                              ),
+                              bookmarkCount: Math.max(
+                                old.engagement?.bookmarkCount ?? 0,
+                                item.engagement?.bookmarkCount ?? 0
+                              ),
+                            },
+                          }
+                        : {
+                            ...cmsNews,
+                            engagement: {
+                              ...cmsNews.engagement,
+                              likeCount: item.engagement?.likeCount ?? cmsNews.engagement?.likeCount ?? 0,
+                              commentCount:
+                                item.engagement?.commentCount ?? cmsNews.engagement?.commentCount ?? 0,
+                              bookmarkCount:
+                                item.engagement?.bookmarkCount ?? cmsNews.engagement?.bookmarkCount ?? 0,
+                            },
+                          }
+                  );
+                  navigation.navigate('NewsDetail', { newsId: cmsNews.id });
+                } else {
+                  queryClient.setQueryData(
+                    ['postDetail', item.id],
+                    (old: typeof item | null | undefined) =>
+                      old
+                        ? {
+                            ...old,
+                            engagement: {
+                              ...old.engagement,
+                              likeCount: Math.max(
+                                old.engagement?.likeCount ?? 0,
+                                item.engagement?.likeCount ?? 0
+                              ),
+                              commentCount: Math.max(
+                                old.engagement?.commentCount ?? 0,
+                                item.engagement?.commentCount ?? 0
+                              ),
+                              bookmarkCount: Math.max(
+                                old.engagement?.bookmarkCount ?? 0,
+                                item.engagement?.bookmarkCount ?? 0
+                              ),
+                            },
+                          }
+                        : item
+                  );
+                  navigation.navigate('PostDetail', { postId: item.id });
+                }
+              }}
               onPressAuthor={
                 cmsNews
                   ? () => navigation.navigate('NewsDetail', { newsId: cmsNews.id })
@@ -716,7 +748,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 if (mediaItem?.type === 'video' && extractYouTubeVideoId(candidateUrl)) {
                   void handleOpenSourceUrl(candidateUrl, {
                     title: cmsNews?.headline || item.body,
-                    subtitle: `${item.authorSnapshot.displayName} · ${item.localitySnapshot.name}`,
+                    subtitle: `${item.authorSnapshot?.displayName || 'Neighbour'} · ${item.localitySnapshot?.name || 'Goa'}`,
                   });
                   return;
                 }

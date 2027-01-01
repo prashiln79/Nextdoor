@@ -182,7 +182,7 @@ export function NewsStorySlide({
                 { color: colors.textSecondary, marginTop: 4 },
               ]}
             >
-              Verified Local News · {article.localitySnapshot.name}
+              Verified Local News · {article.localitySnapshot?.name || 'Goa'}
             </Text>
           </Pressable>
         )}
@@ -223,7 +223,7 @@ export function NewsStorySlide({
                   style={[typography.caption, { color: colors.textSecondary }]}
                   numberOfLines={1}
                 >
-                  {article.localitySnapshot.name}
+                  {article.localitySnapshot?.name || 'Goa'}
                 </Text>
               </View>
               {trust.articleStatus !== 'sourced' ? (
@@ -269,7 +269,7 @@ export function NewsStorySlide({
             onPress={onPressSource}
             hitSlop={hitSlop}
             accessibilityRole="link"
-            accessibilityLabel={`Source: ${article.publisherSnapshot.name}`}
+            accessibilityLabel={`Source: ${article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}`}
             style={[styles.sourceRow, { marginTop: spacing.sm }]}
           >
             <Text
@@ -279,9 +279,9 @@ export function NewsStorySlide({
               ]}
               numberOfLines={1}
             >
-              {article.publisherSnapshot.name || article.sourceName}
+              {article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}
             </Text>
-            {article.publisherSnapshot.isVerified ? (
+            {article.publisherSnapshot?.isVerified ? (
               <VerificationBadge kind="publisher" compact />
             ) : null}
             <Text style={[typography.caption, { color: colors.textSecondary }]}>

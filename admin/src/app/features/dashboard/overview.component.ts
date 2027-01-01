@@ -26,6 +26,19 @@ interface AttentionItem {
 }
 
 const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
+const OVERVIEW_SNAPSHOT_STORAGE_KEY = 'goa_connect_overview_kpi_history_v1';
+
+type KpiMetricKey =
+  | 'totalUsersLoaded'
+  | 'activePostsCount'
+  | 'publishedNewsCount'
+  | 'activeAlertsCount'
+  | 'totalLikesCount'
+  | 'totalCommentsCount'
+  | 'totalBookmarksCount'
+  | 'activeUsers7dCount';
+
+type KpiSnapshotMap = Record<string, Partial<Record<KpiMetricKey, number>>>;
 
 @Component({
   selector: 'app-overview',
@@ -178,8 +191,13 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
         <span class="section-sub">Core community &amp; publishing totals</span>
       </div>
       <div class="kpi-grid">
-        <mat-card class="kpi-card">
-          <div class="kpi-label">Active Users</div>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('totalUsersLoaded') > 0" [class.kpi-changed-down]="getDelta('totalUsersLoaded') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Active Users</div>
+            @if (getDeltaLabel('totalUsersLoaded'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('totalUsersLoaded') > 0" [class.delta-down]="getDelta('totalUsersLoaded') < 0">{{ d }}</span>
+            }
+          </div>
           <div class="kpi-value">{{ stats.totalUsersLoaded }}</div>
           <a routerLink="../users" class="kpi-link">Manage users →</a>
         </mat-card>
@@ -188,18 +206,33 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
           <div class="kpi-value">{{ stats.activeLocalitiesLoaded }}</div>
           <a routerLink="../localities" class="kpi-link">Edit hierarchy →</a>
         </mat-card>
-        <mat-card class="kpi-card">
-          <div class="kpi-label">Community Posts</div>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('activePostsCount') > 0" [class.kpi-changed-down]="getDelta('activePostsCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Community Posts</div>
+            @if (getDeltaLabel('activePostsCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('activePostsCount') > 0" [class.delta-down]="getDelta('activePostsCount') < 0">{{ d }}</span>
+            }
+          </div>
           <div class="kpi-value">{{ stats.activePostsCount }}</div>
           <a routerLink="../moderation" class="kpi-link">Review posts →</a>
         </mat-card>
-        <mat-card class="kpi-card">
-          <div class="kpi-label">Published News</div>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('publishedNewsCount') > 0" [class.kpi-changed-down]="getDelta('publishedNewsCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Published News</div>
+            @if (getDeltaLabel('publishedNewsCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('publishedNewsCount') > 0" [class.delta-down]="getDelta('publishedNewsCount') < 0">{{ d }}</span>
+            }
+          </div>
           <div class="kpi-value">{{ stats.publishedNewsCount }}</div>
           <a routerLink="../news/published" class="kpi-link">Manage news →</a>
         </mat-card>
-        <mat-card class="kpi-card">
-          <div class="kpi-label">Active Alerts</div>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('activeAlertsCount') > 0" [class.kpi-changed-down]="getDelta('activeAlertsCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Active Alerts</div>
+            @if (getDeltaLabel('activeAlertsCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('activeAlertsCount') > 0" [class.delta-down]="getDelta('activeAlertsCount') < 0">{{ d }}</span>
+            }
+          </div>
           <div class="kpi-value">{{ stats.activeAlertsCount }}</div>
           <a routerLink="../moderation" [queryParams]="{ tab: 'alerts' }" class="kpi-link">
             Manage alerts →
@@ -209,6 +242,46 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
           <div class="kpi-label">Active News Feeds</div>
           <div class="kpi-value">{{ healthySourcesCount }} / {{ activeSourcesCount }}</div>
           <a routerLink="../news/sources" class="kpi-link">Check sources →</a>
+        </mat-card>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('totalLikesCount') > 0" [class.kpi-changed-down]="getDelta('totalLikesCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">User Likes</div>
+            @if (getDeltaLabel('totalLikesCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('totalLikesCount') > 0" [class.delta-down]="getDelta('totalLikesCount') < 0">{{ d }}</span>
+            }
+          </div>
+          <div class="kpi-value">{{ stats.totalLikesCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('totalCommentsCount') > 0" [class.kpi-changed-down]="getDelta('totalCommentsCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">User Comments</div>
+            @if (getDeltaLabel('totalCommentsCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('totalCommentsCount') > 0" [class.delta-down]="getDelta('totalCommentsCount') < 0">{{ d }}</span>
+            }
+          </div>
+          <div class="kpi-value">{{ stats.totalCommentsCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('totalBookmarksCount') > 0" [class.kpi-changed-down]="getDelta('totalBookmarksCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Saved Bookmarks</div>
+            @if (getDeltaLabel('totalBookmarksCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('totalBookmarksCount') > 0" [class.delta-down]="getDelta('totalBookmarksCount') < 0">{{ d }}</span>
+            }
+          </div>
+          <div class="kpi-value">{{ stats.totalBookmarksCount }}</div>
+          <span class="kpi-sub">Posts &amp; news combined</span>
+        </mat-card>
+        <mat-card class="kpi-card" [class.kpi-changed-up]="getDelta('activeUsers7dCount') > 0" [class.kpi-changed-down]="getDelta('activeUsers7dCount') < 0">
+          <div class="kpi-label-row">
+            <div class="kpi-label">Active Users (7d)</div>
+            @if (getDeltaLabel('activeUsers7dCount'); as d) {
+              <span class="delta-pill" [class.delta-up]="getDelta('activeUsers7dCount') > 0" [class.delta-down]="getDelta('activeUsers7dCount') < 0">{{ d }}</span>
+            }
+          </div>
+          <div class="kpi-value">{{ stats.activeUsers7dCount }}</div>
+          <span class="kpi-sub">Of {{ stats.totalUsersLoaded }} loaded users</span>
         </mat-card>
       </div>
 
@@ -637,6 +710,40 @@ const STALE_NEWS_SYNC_MS = 24 * 60 * 60 * 1000;
         text-decoration: none;
         font-weight: 500;
       }
+      .kpi-sub {
+        font-size: 12px;
+        color: var(--gc-text-secondary);
+      }
+      .kpi-label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .kpi-changed-up {
+        border-color: #86efac;
+        background: #f0fdf4;
+      }
+      .kpi-changed-down {
+        border-color: #fde68a;
+        background: #fffbeb;
+      }
+      .delta-pill {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .delta-up {
+        background: #dcfce7;
+        color: #166534;
+      }
+      .delta-down {
+        background: #fef3c7;
+        color: #92400e;
+      }
       .panel {
         padding: 20px;
         border-radius: 14px;
@@ -893,6 +1000,8 @@ export class OverviewComponent implements OnInit {
   auditLogExpanded = false;
   stats: OverviewStats | null = null;
   sources: PublisherSource[] = [];
+  private baselineSnapshot: Partial<Record<KpiMetricKey, number>> | null = null;
+  private baselineLabel = 'yesterday';
 
   selectedAnalyticsLocality: LocalityUserCount | null = null;
   selectedAnalytics: {
@@ -1101,12 +1210,13 @@ export class OverviewComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const [stats, sources] = await Promise.all([
-        this.adminData.fetchOverviewStats(),
+        this.adminData.fetchOverviewStats(forceRefresh),
         this.newsService.fetchSources({ forceRefresh }).catch(() => [] as PublisherSource[]),
       ]);
       this.stats = stats;
       this.sources = sources;
       this.lastUpdatedAt = Date.now();
+      this.recordAndResolveKpiBaseline(stats);
     } catch (err) {
       this.errorMsg = err instanceof Error ? err.message : 'Could not load overview metrics.';
     } finally {
@@ -1117,6 +1227,64 @@ export class OverviewComponent implements OnInit {
 
   formatTime(ts: number): string {
     return formatIndianDateTime(ts);
+  }
+
+  private recordAndResolveKpiBaseline(stats: OverviewStats): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterdayDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    let history: KpiSnapshotMap = {};
+    try {
+      history = JSON.parse(
+        window.localStorage.getItem(OVERVIEW_SNAPSHOT_STORAGE_KEY) || '{}'
+      ) as KpiSnapshotMap;
+    } catch {
+      history = {};
+    }
+
+    const priorDates = Object.keys(history)
+      .filter((d) => d < today)
+      .sort()
+      .reverse();
+    const compareKey = history[yesterdayDate] ? yesterdayDate : priorDates[0];
+    this.baselineSnapshot = compareKey ? history[compareKey] ?? null : null;
+    this.baselineLabel = compareKey === yesterdayDate ? 'yesterday' : compareKey ?? 'yesterday';
+
+    history[today] = {
+      totalUsersLoaded: stats.totalUsersLoaded,
+      activePostsCount: stats.activePostsCount,
+      publishedNewsCount: stats.publishedNewsCount,
+      activeAlertsCount: stats.activeAlertsCount,
+      totalLikesCount: stats.totalLikesCount,
+      totalCommentsCount: stats.totalCommentsCount,
+      totalBookmarksCount: stats.totalBookmarksCount,
+      activeUsers7dCount: stats.activeUsers7dCount,
+    };
+    // Keep last 14 days only
+    const keepDates = Object.keys(history).sort().slice(-14);
+    const trimmed: KpiSnapshotMap = {};
+    for (const d of keepDates) {
+      trimmed[d] = history[d];
+    }
+    try {
+      window.localStorage.setItem(OVERVIEW_SNAPSHOT_STORAGE_KEY, JSON.stringify(trimmed));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  getDelta(key: KpiMetricKey): number {
+    if (!this.stats || !this.baselineSnapshot) return 0;
+    const prev = this.baselineSnapshot[key];
+    if (typeof prev !== 'number') return 0;
+    return this.stats[key] - prev;
+  }
+
+  getDeltaLabel(key: KpiMetricKey): string | null {
+    const delta = this.getDelta(key);
+    if (delta === 0) return null;
+    const sign = delta > 0 ? '+' : '';
+    return `${sign}${delta} vs ${this.baselineLabel}`;
   }
 
   getLocalityBarPercent(count: number): number {

@@ -189,16 +189,16 @@ export function NewsCard({
           ]}
           numberOfLines={1}
         >
-          {article.publisherSnapshot.name || article.sourceName}
+          {article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}
         </Text>
-        {article.publisherSnapshot.isVerified ? (
+        {article.publisherSnapshot?.isVerified ? (
           <VerificationBadge kind="publisher" compact />
         ) : null}
         <Text
           style={[typography.caption, { color: colors.textSecondary, flexShrink: 1 }]}
           numberOfLines={1}
         >
-          · {article.localitySnapshot.name} · {formatRelativeTime(article.sourcePublishedAt)}
+          · {article.localitySnapshot?.name || 'Goa'} · {formatRelativeTime(article.sourcePublishedAt)}
         </Text>
       </View>
 

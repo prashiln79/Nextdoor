@@ -69,7 +69,7 @@ export async function fetchBusinessesForExploreScope(
 
   if (scope === 'all_goa' || localityId === 'loc_in_ga') {
     const snap = await getDocs(
-      query(col, where('status', '==', 'active'), limit(Math.min(maxItems, 60)))
+      query(col, where('status', '==', 'active'), limit(Math.min(Math.max(maxItems, 500), 500)))
     );
     return snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<BusinessProfile, 'id'>) }))

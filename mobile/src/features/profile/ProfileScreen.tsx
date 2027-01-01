@@ -130,14 +130,14 @@ export function ProfileScreen(): React.JSX.Element {
               </Text>
               <StatusPill
                 label={
-                  profile.badges.verifiedResident
+                  profile.badges?.verifiedResident
                     ? 'Verified'
                     : privateProfile?.verificationStatus === 'pending'
                       ? 'Pending'
                       : 'Optional'
                 }
                 tone={
-                  profile.badges.verifiedResident
+                  profile.badges?.verifiedResident
                     ? 'success'
                     : privateProfile?.verificationStatus === 'pending'
                       ? 'warning'

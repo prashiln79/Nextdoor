@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { Flag, Heart, MessageCircle, Trash2 } from 'lucide-react-native';
 import {
   formatINR,
@@ -121,8 +122,8 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
         <ErrorState
           title="Could not open listing"
           body={
-            listingQuery.error instanceof Error
-              ? listingQuery.error.message
+            listingQuery.error
+              ? getFriendlyErrorMessage(listingQuery.error, 'Could not load this listing.')
               : 'Unable to load listing details right now.'
           }
           onRetry={() => void listingQuery.refetch()}
@@ -176,7 +177,7 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
       navigation.navigate('MessagesCenter', { inquiryId: result.id });
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Unable to send message.');
+      setStatusMessage(getFriendlyErrorMessage(err, 'Unable to send message.'));
     } finally {
       setSending(false);
     }
@@ -193,7 +194,7 @@ export function MarketplaceListingDetailScreen(): React.JSX.Element {
       await Promise.all([messagesQuery.refetch(), sellerInquiriesQuery.refetch()]);
       void queryClient.invalidateQueries({ queryKey: ['marketplaceInquiries'] });
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Unable to send reply.');
+      setStatusMessage(getFriendlyErrorMessage(err, 'Unable to send reply.'));
     } finally {
       setSending(false);
     }

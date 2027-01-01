@@ -364,16 +364,16 @@ export function PostDetailScreen(): React.JSX.Element {
             style={styles.commentAuthor}
           >
             <UserAvatar
-              name={comment.authorSnapshot.displayName}
-              uri={comment.authorSnapshot.avatarUrl}
+              name={comment.authorSnapshot?.displayName || 'Neighbour'}
+              uri={comment.authorSnapshot?.avatarUrl ?? null}
               size="sm"
             />
             <View style={{ marginLeft: spacing.sm, flex: 1 }}>
               <View style={styles.nameRow}>
                 <Text style={[typography.label, { color: colors.textPrimary, fontWeight: '600' }]}>
-                  {comment.authorSnapshot.displayName}
+                  {comment.authorSnapshot?.displayName || 'Neighbour'}
                 </Text>
-                {comment.authorSnapshot.badges.verifiedResident ? (
+                {comment.authorSnapshot?.badges?.verifiedResident ? (
                   <VerificationBadge kind="resident" compact />
                 ) : null}
               </View>
@@ -481,16 +481,16 @@ export function PostDetailScreen(): React.JSX.Element {
               style={styles.authorLeft}
             >
               <UserAvatar
-                name={post.authorSnapshot.displayName}
-                uri={post.authorSnapshot.avatarUrl}
+                name={post.authorSnapshot?.displayName || 'Neighbour'}
+                uri={post.authorSnapshot?.avatarUrl ?? null}
                 size="md"
               />
               <View style={{ flex: 1, marginLeft: spacing.sm }}>
                 <View style={styles.nameRow}>
                   <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1}>
-                    {post.authorSnapshot.displayName}
+                    {post.authorSnapshot?.displayName || 'Neighbour'}
                   </Text>
-                  {post.authorSnapshot.badges.verifiedResident ? (
+                  {post.authorSnapshot?.badges?.verifiedResident ? (
                     <VerificationBadge kind="resident" compact />
                   ) : null}
                   {post.publisherIdentity ? (
@@ -498,7 +498,7 @@ export function PostDetailScreen(): React.JSX.Element {
                   ) : null}
                 </View>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  {post.localitySnapshot.name} · {formatIndianDateTime(post.createdAt)}
+                  {post.localitySnapshot?.name || 'Goa'} · {formatIndianDateTime(post.createdAt)}
                   {post.isEdited ? ' · Edited' : ''}
                 </Text>
               </View>

@@ -167,6 +167,7 @@ export function GroupsScreen(): React.JSX.Element {
       const uid = firebaseUser?.uid;
       if (!uid || isGuest) return;
       const wasJoined = joinedIds.has(groupId);
+      const prevGroups = groupsQuery.data ?? [];
       setJoiningId(groupId);
       setJoinedIds((prev) => {
         const next = new Set(prev);
@@ -174,6 +175,13 @@ export function GroupsScreen(): React.JSX.Element {
         else next.add(groupId);
         return next;
       });
+      queryClient.setQueryData(['groups', activeLocality.id], (old: typeof prevGroups = []) =>
+        old.map((g) =>
+          g.id === groupId
+            ? { ...g, memberCount: Math.max(1, (g.memberCount ?? 1) + (wasJoined ? -1 : 1)) }
+            : g
+        )
+      );
       try {
         if (wasJoined) {
           await leaveGroupMobile(groupId, uid);
@@ -187,12 +195,13 @@ export function GroupsScreen(): React.JSX.Element {
           else next.delete(groupId);
           return next;
         });
+        queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
         Alert.alert('Could not update membership', getFriendlyErrorMessage(err));
       } finally {
         setJoiningId(null);
       }
     },
-    [firebaseUser?.uid, guardAction, isGuest, joinedIds]
+    [activeLocality.id, firebaseUser?.uid, groupsQuery.data, guardAction, isGuest, joinedIds, queryClient]
   );
 
   if (!flags.groupsEnabled) {
@@ -279,7 +288,7 @@ export function GroupsScreen(): React.JSX.Element {
                 ) : null}
                 <View style={[styles.rowBetween, { marginTop: spacing.sm }]}>
                   <Text style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}>
-                    {group.localitySnapshot.name} · {group.visibility} · {group.memberCount} members
+                    {group.localitySnapshot?.name || 'Goa'} · {group.visibility} · {group.memberCount ?? 1} {(group.memberCount ?? 1) === 1 ? 'member' : 'members'}
                   </Text>
                   <AppButton
                     title={isJoined ? 'Joined · Leave' : 'Join'}

@@ -32,6 +32,7 @@ export function createAppQueryClient(): QueryClient {
         staleTime: CACHE_POLICIES.feed.staleTime,
         gcTime: CACHE_POLICIES.feed.gcTime,
         networkMode: 'offlineFirst',
+        refetchOnMount: true,
         refetchOnReconnect: true,
         refetchOnWindowFocus: true,
         retry: shouldRetryQuery,

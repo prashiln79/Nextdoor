@@ -61,7 +61,7 @@ export function NewsGraphicCard({ article, style }: NewsGraphicCardProps): React
         ]}
       >
         <View style={styles.logoWrap}>
-          {article.publisherSnapshot.logoUrl ? (
+          {article.publisherSnapshot?.logoUrl ? (
             <UserAvatar
               name={publisherName}
               uri={article.publisherSnapshot.logoUrl}
@@ -123,7 +123,7 @@ export function NewsGraphicCard({ article, style }: NewsGraphicCardProps): React
         {article.localitySnapshot?.name ? (
           <View style={styles.footerRow}>
             <Text style={[styles.localityLabel, { color: localityTextColor }]} numberOfLines={1}>
-              {article.localitySnapshot.name} · Goa Connect
+              {article.localitySnapshot?.name || 'Goa'} · Goa Connect
             </Text>
           </View>
         ) : null}

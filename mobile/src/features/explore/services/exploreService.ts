@@ -67,10 +67,19 @@ export async function fetchGroupsForLocality(
 ): Promise<Group[]> {
   const db = getFirebaseDb();
   const snap = await getDocs(
-    query(appCollection(db, 'groups'), where('status', '==', 'active'), limit(30))
-  ).catch(() => getDocs(query(appCollection(db, 'groups'), limit(30))));
+    query(
+      appCollection(db, 'groups'),
+      where('status', '==', 'active'),
+      where('visibility', '==', 'public'),
+      limit(40)
+    )
+  ).catch(() =>
+    getDocs(
+      query(appCollection(db, 'groups'), where('visibility', '==', 'public'), limit(40))
+    )
+  );
   const all = snap.docs
-    .map((d) => d.data() as Group)
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<Group, 'id'>) }))
     .filter((g) => g.status === 'active' && g.visibility === 'public');
   const local = all.filter((g) =>
     matchesLocalityScope(g.localityId, g.localityAncestors, localityId, ancestors)

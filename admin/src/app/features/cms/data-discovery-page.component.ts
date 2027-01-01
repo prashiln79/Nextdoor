@@ -1681,12 +1681,27 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const locMeta = this.goaLocalities.find((l) => l.id === this.aiLocalityId);
+      const ancestorNodes = (locMeta?.ancestors ?? [])
+        .map((id) => this.goaLocalities.find((l) => l.id === id))
+        .filter((l): l is NonNullable<typeof l> => Boolean(l));
+      const talukaNode =
+        locMeta?.level === 'taluka'
+          ? locMeta
+          : ancestorNodes.find((l) => l.level === 'taluka');
+      const districtNode =
+        locMeta?.level === 'district'
+          ? locMeta
+          : ancestorNodes.find((l) => l.level === 'district');
       const res = await this.cms.discoverWithAi({
         prompt: this.aiPrompt.trim(),
         targetCollector: this.aiCollector,
         useSearchGrounding: this.aiUseGrounding,
         localityMode: this.aiLocalityMode,
+        localityId: this.aiLocalityId,
         localityName: locMeta?.name,
+        talukaName: talukaNode?.name,
+        districtName: districtNode?.name,
+        recency: this.aiRecency,
         maxItems: this.aiItemCount,
         evidenceMode: this.aiEvidenceMode,
         minQualityScore: this.aiMinQualityScore,

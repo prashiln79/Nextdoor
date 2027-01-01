@@ -23,6 +23,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { CACHE_POLICIES } from '../../cache/cachePolicies';
 import { useFeatureFlags } from '../../config/useFeatureFlags';
+import { getFriendlyErrorMessage } from '../../services/errorHandler';
 import {
   estimateLocalityDistanceKm,
   filterAndSortMarketplaceListings,
@@ -276,7 +277,7 @@ export function MarketplaceScreen({
       setComposerOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['marketplaceListings'] });
     } catch (err) {
-      setComposerError(err instanceof Error ? err.message : 'Unable to publish listing.');
+      setComposerError(getFriendlyErrorMessage(err, 'Unable to publish listing.'));
     } finally {
       setSavingListing(false);
     }
@@ -514,8 +515,8 @@ export function MarketplaceScreen({
                 <ErrorState
                   title="Unable to load Marketplace"
                   body={
-                    listingsQuery.error instanceof Error
-                      ? listingsQuery.error.message
+                    listingsQuery.error
+                      ? getFriendlyErrorMessage(listingsQuery.error, 'Could not load listings.')
                       : 'Check your connection and retry.'
                   }
                   onRetry={() => void listingsQuery.refetch()}

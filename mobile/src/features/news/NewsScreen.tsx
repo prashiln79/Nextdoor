@@ -133,7 +133,7 @@ export function NewsScreen(): React.JSX.Element {
       setActiveYouTubeItem({
         videoId: ytId,
         title: item.headline,
-        subtitle: `${item.publisherSnapshot.name} · ${item.localitySnapshot.name}`,
+        subtitle: `${item.publisherSnapshot?.name || item.sourceName || 'Goa Connect'} · ${item.localitySnapshot?.name || 'Goa'}`,
         watchUrl: resolveYouTubeWatchUrl(item.sourceUrl),
       });
       return;
@@ -268,7 +268,7 @@ export function NewsScreen(): React.JSX.Element {
 
       {/* Main Feed Area (Standard scrollable NewsCard list) */}
       <View style={styles.feedArea}>
-        {newsQuery.isLoading ? (
+        {newsQuery.isLoading && articles.length === 0 ? (
           <View style={{ padding: spacing.lg, gap: spacing.md }}>
             <LoadingSkeleton count={3} />
           </View>

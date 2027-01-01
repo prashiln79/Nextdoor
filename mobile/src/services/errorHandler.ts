@@ -32,6 +32,8 @@ const FIRESTORE_ERROR_MESSAGES: Record<string, string> = {
   'firestore/unavailable': 'Service temporarily unavailable. Check your connection and retry.',
   'unavailable': 'Service temporarily unavailable. Check your connection and retry.',
   'firestore/not-found': 'The requested record could not be found.',
+  'firestore/resource-exhausted': 'Goa Connect is temporarily busy right now. Please try again in a little while.',
+  'resource-exhausted': 'Goa Connect is temporarily busy right now. Please try again in a little while.',
 };
 
 const GOOGLE_SIGN_IN_ERROR_MESSAGES: Record<string, string> = {
@@ -58,6 +60,9 @@ export function getFriendlyErrorMessage(error: unknown, fallback = 'Something we
   }
   if (code && FIRESTORE_ERROR_MESSAGES[code]) {
     return FIRESTORE_ERROR_MESSAGES[code];
+  }
+  if (/resource[_-]?exhausted|quota exceeded/i.test(trimmedMessage)) {
+    return 'Goa Connect is temporarily busy right now. Please try again in a little while.';
   }
   if (code && GOOGLE_SIGN_IN_ERROR_MESSAGES[code]) {
     reportNonFatalError(error, 'getFriendlyErrorMessage');

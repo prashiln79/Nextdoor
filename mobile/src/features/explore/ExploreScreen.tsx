@@ -410,11 +410,12 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
           <View style={styles.quickActionRow}>
             <View style={{ flex: 1 }}>
               <AppButton
-                title="Report civic issue"
+                title="Report issue"
                 variant="primary"
                 size="sm"
                 fullWidth
                 leftIcon={<Plus size={15} color={colors.onPrimary} />}
+                style={{ minHeight: 40, paddingHorizontal: 14 }}
                 onPress={() => {
                   if (!guardAction('create_citizen_report', 'Explore')) return;
                   navigation.navigate('CreateCitizenReport');
@@ -423,11 +424,12 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
             </View>
             <View style={{ flex: 1 }}>
               <AppButton
-                title="Browse localities"
+                title="Localities"
                 variant="secondary"
                 size="sm"
                 fullWidth
                 leftIcon={<MapPin size={15} color={colors.primary} />}
+                style={{ minHeight: 40, paddingHorizontal: 14 }}
                 onPress={() => onOpenLocalityPicker?.()}
               />
             </View>
@@ -718,10 +720,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   title={report.title}
                   description={report.description}
                   categoryLabel={CITIZEN_REPORT_CATEGORY_LABELS[report.category]}
-                  localityName={report.localitySnapshot.name}
+                  localityName={report.localitySnapshot?.name || 'Goa'}
                   timestampMs={report.createdAt}
-                  sourceLabel={report.reporterDisplay.displayName}
-                  isVerifiedResident={report.reporterDisplay.isVerifiedResident}
+                  sourceLabel={report.reporterDisplay?.displayName || 'Neighbour'}
+                  isVerifiedResident={Boolean(report.reporterDisplay?.isVerifiedResident)}
                   reportStatus={report.status}
                   severity={
                     report.category === 'public_safety' || report.category === 'electricity'
@@ -795,7 +797,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   >
                     @{neighbour.handle}
                   </Text>
-                  {neighbour.badges.verifiedResident ? (
+                  {neighbour.badges?.verifiedResident ? (
                     <View style={{ marginTop: 4 }}>
                       <VerificationBadge kind="resident" label="Verified" compact />
                     </View>
@@ -825,9 +827,15 @@ const styles = StyleSheet.create({
   bannerCard: { borderWidth: 1 },
   rowCenter: { flexDirection: 'row', alignItems: 'center' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  quickActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
   searchPill: {
-    height: 36,
+    height: 40,
+    width: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

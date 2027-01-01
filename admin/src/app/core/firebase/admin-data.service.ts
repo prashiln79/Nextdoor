@@ -89,6 +89,10 @@ export interface OverviewStats {
   queuedNewsCount: number;
   draftNewsCount: number;
   rejectedNewsCount: number;
+  totalLikesCount: number;
+  totalCommentsCount: number;
+  totalBookmarksCount: number;
+  activeUsers7dCount: number;
   recentLogs: ModerationLog[];
   localityUserCounts: LocalityUserCount[];
 }
@@ -215,7 +219,17 @@ export class AdminDataService {
     }
   }
 
-  async fetchOverviewStats(): Promise<OverviewStats> {
+  private overviewCache: { data: OverviewStats; cachedAt: number } | null = null;
+  private readonly overviewCacheTtlMs = 2 * 60 * 1000;
+
+  async fetchOverviewStats(forceRefresh = false): Promise<OverviewStats> {
+    if (
+      !forceRefresh &&
+      this.overviewCache &&
+      Date.now() - this.overviewCache.cachedAt < this.overviewCacheTtlMs
+    ) {
+      return this.overviewCache.data;
+    }
     const safeDocs = async (promise: Promise<{ docs: Array<{ data: () => unknown }>; size: number }>) => {
       try {
         return await this.withTimeout(promise, 'Firestore overview', 12_000);
@@ -330,11 +344,26 @@ export class AdminDataService {
     );
 
     const now = Date.now();
+    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const totalLikesCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.likeCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.likeCount ?? 0), 0);
+    const totalCommentsCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.commentCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.commentCount ?? 0), 0);
+    const totalBookmarksCount =
+      posts.reduce((sum, p) => sum + (p.engagement?.bookmarkCount ?? 0), 0) +
+      newsItems.reduce((sum, n) => sum + (n.engagement?.bookmarkCount ?? 0), 0);
+    const activeUsers7dCount = usersSnap.docs.filter((docSnap) => {
+      const u = docSnap.data() as Partial<UserPublic>;
+      return (u.lastActiveAt ?? u.updatedAt ?? 0) >= sevenDaysAgo;
+    }).length;
+
     const recentLogs = logsSnap.docs
       .map((d) => d.data() as ModerationLog)
       .sort((a, b) => b.createdAt - a.createdAt);
 
-    return {
+    const result: OverviewStats = {
       totalUsersLoaded: usersSnap.size,
       activeLocalitiesLoaded: localities.filter((l) => l.isActive !== false).length,
       activePostsCount: posts.filter((p) => p.moderationStatus === 'active').length,
@@ -354,9 +383,15 @@ export class AdminDataService {
       queuedNewsCount,
       draftNewsCount,
       rejectedNewsCount,
+      totalLikesCount,
+      totalCommentsCount,
+      totalBookmarksCount,
+      activeUsers7dCount,
       recentLogs,
       localityUserCounts,
     };
+    this.overviewCache = { data: result, cachedAt: Date.now() };
+    return result;
   }
 
   /**

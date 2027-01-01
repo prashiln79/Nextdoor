@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Award,
@@ -235,6 +236,8 @@ export function BusinessDetailScreen(): React.JSX.Element {
         avatarUrl: profile.avatarUrl,
         badges: profile.badges,
       },
+      localitySnapshot: myRec?.localitySnapshot ?? activeLocality,
+      status: 'active' as const,
       note: trimmedNote,
       rating: recRating,
       createdAt: myRec?.createdAt ?? now,
@@ -265,7 +268,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
       // Roll back optimistic state on failure
       queryClient.setQueryData(['businessRecommendations', businessId], prevRecs);
       queryClient.setQueryData(['business', businessId], prevBusiness);
-      setFeedback(err instanceof Error ? err.message : 'Unable to save recommendation.');
+      setFeedback(getFriendlyErrorMessage(err, 'Unable to save recommendation.'));
     } finally {
       setSavingRec(false);
     }
@@ -299,7 +302,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
     } catch (err) {
       queryClient.setQueryData(['businessRecommendations', businessId], prevRecs);
       queryClient.setQueryData(['business', businessId], prevBusiness);
-      setFeedback(err instanceof Error ? err.message : 'Unable to remove recommendation.');
+      setFeedback(getFriendlyErrorMessage(err, 'Unable to remove recommendation.'));
     }
   };
 
@@ -330,7 +333,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
       setFeedback('Ownership claim submitted for Admin review.');
       await businessQuery.refetch();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Claim submission failed.');
+      setFeedback(getFriendlyErrorMessage(err, 'Claim submission failed.'));
     } finally {
       setSubmittingClaim(false);
     }
@@ -779,7 +782,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 <View style={styles.recHeader}>
                   <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     <Text style={[typography.label, { color: colors.textPrimary }]}>
-                      {rec.userSnapshot.displayName} · {rec.localitySnapshot.name} ·{' '}
+                      {rec.userSnapshot?.displayName || 'Neighbour'} · {rec.localitySnapshot?.name || 'Goa'} ·{' '}
                       {formatRelativeTime(rec.updatedAt)}
                     </Text>
                     {rec.rating ? (
@@ -796,7 +799,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                     size="sm"
                     variant="ghost"
                     onPress={() =>
-                      void handleReportRecommendation(rec.userId, rec.userSnapshot.displayName)
+                      void handleReportRecommendation(rec.userId, rec.userSnapshot?.displayName || 'Neighbour')
                     }
                   />
                 </View>
