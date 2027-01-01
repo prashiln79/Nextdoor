@@ -1743,6 +1743,17 @@ export class AdminDataService {
     );
   }
 
+  async deleteCommunityPost(post: Post): Promise<void> {
+    await requireStaffContext(this.fb, { permission: 'moderate_community' });
+    await deleteDoc(adminDoc(this.fb.db, 'posts', post.id));
+    await this.writeAuditLog(
+      'post_deleted',
+      'post',
+      post.id,
+      `Deleted post by ${post.authorSnapshot?.displayName || post.authorId || 'unknown'}`
+    );
+  }
+
   async fetchCurrentStaffContext(): Promise<StaffActorContext | null> {
     try {
       return await requireStaffContext(this.fb);
