@@ -89,6 +89,15 @@ export interface OverviewStats {
   queuedNewsCount: number;
   draftNewsCount: number;
   rejectedNewsCount: number;
+  d1Overview?: {
+    businessesTotal: number;
+    businessesActive: number;
+    businessRecommendations: number;
+    newsArticlesTotal: number;
+    newsPublished: number;
+    cache: 'KV-HIT' | 'D1-FRESH';
+    generatedAt: number;
+  } | null;
   totalLikesCount: number;
   totalCommentsCount: number;
   totalBookmarksCount: number;
@@ -261,6 +270,7 @@ export class AdminDataService {
       queuedNewsCount,
       draftNewsCount,
       rejectedNewsCount,
+      d1OverviewStats,
     ] = await Promise.all([
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'users'), limit(100)))),
       safeDocs(getDocs(query(adminCollection(this.fb.db, 'localities'), limit(250)))),
@@ -290,6 +300,22 @@ export class AdminDataService {
       safeCount(
         query(adminCollection(this.fb.db, 'newsArticles'), where('publishingStatus', '==', 'rejected'))
       ),
+      this.fb
+        .callWorker<{
+          cache: 'KV-HIT' | 'D1-FRESH';
+          generatedAt: number;
+          d1Counts: {
+            businessesTotal: number;
+            businessesActive: number;
+            businessRecommendations: number;
+            newsArticlesTotal: number;
+            newsPublished: number;
+            newsQueued: number;
+            newsDraft: number;
+            newsRejected: number;
+          };
+        }>(`/v1/admin/overview/stats${forceRefresh ? '?refresh=true' : ''}`, undefined, 'GET')
+        .catch(() => null),
     ]);
 
     const posts = postsSnap.docs.map((d) => d.data() as Post);
@@ -380,9 +406,29 @@ export class AdminDataService {
       pendingBusinessClaimsCount,
       activeAlertsCount: alerts.filter((a) => a.active && !isExpiredTimestamp(a.expiresAt, now)).length,
       expiredActiveAlertsCount: alerts.filter((a) => a.active && isExpiredTimestamp(a.expiresAt, now)).length,
-      queuedNewsCount,
-      draftNewsCount,
-      rejectedNewsCount,
+      queuedNewsCount:
+        d1OverviewStats && d1OverviewStats.d1Counts.newsArticlesTotal > 0
+          ? d1OverviewStats.d1Counts.newsQueued
+          : queuedNewsCount,
+      draftNewsCount:
+        d1OverviewStats && d1OverviewStats.d1Counts.newsArticlesTotal > 0
+          ? d1OverviewStats.d1Counts.newsDraft
+          : draftNewsCount,
+      rejectedNewsCount:
+        d1OverviewStats && d1OverviewStats.d1Counts.newsArticlesTotal > 0
+          ? d1OverviewStats.d1Counts.newsRejected
+          : rejectedNewsCount,
+      d1Overview: d1OverviewStats
+        ? {
+            businessesTotal: d1OverviewStats.d1Counts.businessesTotal,
+            businessesActive: d1OverviewStats.d1Counts.businessesActive,
+            businessRecommendations: d1OverviewStats.d1Counts.businessRecommendations,
+            newsArticlesTotal: d1OverviewStats.d1Counts.newsArticlesTotal,
+            newsPublished: d1OverviewStats.d1Counts.newsPublished,
+            cache: d1OverviewStats.cache,
+            generatedAt: d1OverviewStats.generatedAt,
+          }
+        : null,
       totalLikesCount,
       totalCommentsCount,
       totalBookmarksCount,

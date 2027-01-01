@@ -673,24 +673,38 @@ export async function firestoreListCollection<T>(
   hooks?: FirestoreRequestHooks
 ): Promise<T[]> {
   const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
-  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?pageSize=${Math.min(Math.max(1, limitCount), 300)}`;
-  const res = await fetchWithFirestoreRetry(
-    url,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    },
-    `LIST ${collectionPath}`,
-    hooks
-  );
-  if (!res.ok) {
-    if (res.status === 404) return [];
-    const errText = await res.text();
-    throw new Error(`Firestore LIST ${collectionPath} failed (${res.status}): ${errText}`);
+  const target = Math.max(1, limitCount);
+  const collected: T[] = [];
+  let pageToken: string | undefined;
+
+  while (collected.length < target) {
+    const pageSize = Math.min(target - collected.length, 300);
+    const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/nextdoor/data/${collectionPath}?pageSize=${pageSize}${tokenParam}`;
+    const res = await fetchWithFirestoreRetry(
+      url,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+      `LIST ${collectionPath}`,
+      hooks
+    );
+    if (!res.ok) {
+      if (res.status === 404) return collected;
+      const errText = await res.text();
+      throw new Error(`Firestore LIST ${collectionPath} failed (${res.status}): ${errText}`);
+    }
+    const json = (await res.json()) as {
+      documents?: Array<{ fields?: Record<string, FirestoreRestValue> }>;
+      nextPageToken?: string;
+    };
+    const docs = (json.documents ?? []).map((d) => fromFirestoreFields<T>(d.fields));
+    collected.push(...docs);
+    if (!json.nextPageToken || docs.length === 0) break;
+    pageToken = json.nextPageToken;
   }
-  const json = (await res.json()) as {
-    documents?: Array<{ fields?: Record<string, FirestoreRestValue> }>;
-  };
-  return (json.documents ?? []).map((d) => fromFirestoreFields<T>(d.fields));
+
+  return collected.slice(0, target);
 }
 
 export async function firestoreQueryFieldOp<T>(

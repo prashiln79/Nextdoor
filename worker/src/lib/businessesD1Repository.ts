@@ -61,6 +61,33 @@ export async function upsertBusinessD1(
     .run();
 }
 
+export async function upsertBusinessRecommendationD1(
+  db: D1DatabaseBinding,
+  businessId: string,
+  recommendation: Record<string, unknown>
+): Promise<void> {
+  const userId = String(recommendation['userId'] ?? recommendation['id'] ?? '').trim();
+  if (!businessId || !userId) return;
+  const rating =
+    typeof recommendation['rating'] === 'number' ? recommendation['rating'] : null;
+  const status = String(recommendation['status'] ?? 'active').trim();
+  const updatedAt = Number(recommendation['updatedAt'] ?? Date.now()) || Date.now();
+
+  await db
+    .prepare(
+      `INSERT INTO business_recommendations (
+         business_id, user_id, rating, status, updated_at, data_json
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(business_id, user_id) DO UPDATE SET
+         rating = excluded.rating,
+         status = excluded.status,
+         updated_at = excluded.updated_at,
+         data_json = excluded.data_json`
+    )
+    .bind(businessId, userId, rating, status, updatedAt, JSON.stringify(recommendation))
+    .run();
+}
+
 export async function deleteBusinessD1(
   db: D1DatabaseBinding,
   businessId: string

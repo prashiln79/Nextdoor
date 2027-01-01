@@ -31,8 +31,10 @@ import {
   listAllBusinessesD1,
   rebuildBusinessesSnapshotR2,
   upsertBusinessD1,
+  upsertBusinessRecommendationD1,
   validateBusinessesSnapshotJson,
 } from './lib/businessesD1Repository';
+import { getAdminOverviewStats } from './lib/overviewD1';
 import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
@@ -616,6 +618,7 @@ export async function handleWorkerRequest(
       (normalizedPathname.startsWith('/v1/admin/news/') ||
         normalizedPathname.startsWith('/v1/admin/cms/') ||
         normalizedPathname.startsWith('/v1/admin/businesses/') ||
+        normalizedPathname.startsWith('/v1/admin/overview/') ||
         normalizedPathname.startsWith('/v1/community/') ||
         normalizedPathname === '/api/notifications' ||
         normalizedPathname.startsWith('/api/notifications/') ||
@@ -635,6 +638,25 @@ export async function handleWorkerRequest(
       return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
         'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
       });
+    }
+
+    if (normalizedPathname.startsWith('/v1/admin/overview/')) {
+      if (user.role !== 'admin' && user.role !== 'moderator') {
+        return jsonResponse(403, { error: 'Staff access required.' }, corsHeaders);
+      }
+      const d1 = getNewsD1(env);
+      if (!d1) {
+        return jsonResponse(503, { error: 'Overview D1 database is not bound.' }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/overview/stats') {
+        const forceRefresh = url.searchParams.get('refresh') === 'true';
+        const stats = await getAdminOverviewStats(env, d1, forceRefresh);
+        return jsonResponse(200, stats, corsHeaders, {
+          'Cache-Control': 'private, max-age=60',
+          'X-Cache': stats.cache,
+        });
+      }
+      return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }
 
     if (normalizedPathname.startsWith('/v1/admin/businesses/')) {
@@ -726,7 +748,7 @@ export async function handleWorkerRequest(
         const items = await firestoreListCollection<Record<string, unknown>>(
           env.FIREBASE_SERVICE_ACCOUNT_JSON,
           'businesses',
-          500
+          1000
         );
         let synced = 0;
         const errors: Array<{ id: string; error: string }> = [];
@@ -742,7 +764,47 @@ export async function handleWorkerRequest(
         const counts = await countBusinessesD1(d1);
         return jsonResponse(
           200,
-          { ok: errors.length === 0, sourceCount: items.length, synced, counts, snapshot, errors: errors.slice(0, 20) },
+          { ok: errors.length === 0, sourceCount: items.length, synced, counts, snapshot: { key: snapshot.key, count: snapshot.count, updatedAt: snapshot.updatedAt }, errors: errors.slice(0, 20) },
+          corsHeaders
+        );
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/businesses/d1/backfill-recommendations') {
+        if (user.role !== 'admin') {
+          return jsonResponse(403, { error: 'Admin access required.' }, corsHeaders);
+        }
+        if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+          return jsonResponse(503, { error: 'FIREBASE_SERVICE_ACCOUNT_JSON is not configured.' }, corsHeaders);
+        }
+        const businesses = await listAllBusinessesD1(d1, { maxItems: 1000 });
+        let sourceCount = 0;
+        let synced = 0;
+        const errors: Array<{ businessId: string; id: string; error: string }> = [];
+        for (const biz of businesses) {
+          const businessId = String(biz['id'] ?? '').trim();
+          if (!businessId) continue;
+          try {
+            const recs = await firestoreListCollection<Record<string, unknown>>(
+              env.FIREBASE_SERVICE_ACCOUNT_JSON,
+              `businesses/${businessId}/recommendations`,
+              300
+            );
+            sourceCount += recs.length;
+            for (const rec of recs) {
+              try {
+                await upsertBusinessRecommendationD1(d1, businessId, rec);
+                synced += 1;
+              } catch (err) {
+                errors.push({ businessId, id: String(rec['id'] ?? rec['userId'] ?? ''), error: String(err) });
+              }
+            }
+          } catch (err) {
+            errors.push({ businessId, id: '', error: String(err) });
+          }
+        }
+        const counts = await countBusinessesD1(d1);
+        return jsonResponse(
+          200,
+          { ok: errors.length === 0, businessesScanned: businesses.length, sourceCount, synced, counts, errors: errors.slice(0, 20) },
           corsHeaders
         );
       }
