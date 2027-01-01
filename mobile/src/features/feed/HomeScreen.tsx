@@ -471,7 +471,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 onPressReadOriginal={() =>
                   void handleOpenSourceUrl(article.sourceUrl, {
                     title: article.headline,
-                    subtitle: `${article.publisherSnapshot.name} · ${article.localitySnapshot.name}`,
+                    subtitle: `${article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'} · ${article.localitySnapshot?.name || 'Goa'}`,
                   })
                 }
                 onPressComment={() => navigation.navigate('NewsDetail', { newsId: article.id })}
@@ -716,7 +716,7 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                 if (mediaItem?.type === 'video' && extractYouTubeVideoId(candidateUrl)) {
                   void handleOpenSourceUrl(candidateUrl, {
                     title: cmsNews?.headline || item.body,
-                    subtitle: `${item.authorSnapshot.displayName} · ${item.localitySnapshot.name}`,
+                    subtitle: `${item.authorSnapshot?.displayName || 'Neighbour'} · ${item.localitySnapshot?.name || 'Goa'}`,
                   });
                   return;
                 }

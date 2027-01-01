@@ -235,6 +235,8 @@ export function BusinessDetailScreen(): React.JSX.Element {
         avatarUrl: profile.avatarUrl,
         badges: profile.badges,
       },
+      localitySnapshot: myRec?.localitySnapshot ?? activeLocality,
+      status: 'active' as const,
       note: trimmedNote,
       rating: recRating,
       createdAt: myRec?.createdAt ?? now,
@@ -779,7 +781,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 <View style={styles.recHeader}>
                   <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                     <Text style={[typography.label, { color: colors.textPrimary }]}>
-                      {rec.userSnapshot.displayName} · {rec.localitySnapshot.name} ·{' '}
+                      {rec.userSnapshot?.displayName || 'Neighbour'} · {rec.localitySnapshot?.name || 'Goa'} ·{' '}
                       {formatRelativeTime(rec.updatedAt)}
                     </Text>
                     {rec.rating ? (
@@ -796,7 +798,7 @@ export function BusinessDetailScreen(): React.JSX.Element {
                     size="sm"
                     variant="ghost"
                     onPress={() =>
-                      void handleReportRecommendation(rec.userId, rec.userSnapshot.displayName)
+                      void handleReportRecommendation(rec.userId, rec.userSnapshot?.displayName || 'Neighbour')
                     }
                   />
                 </View>

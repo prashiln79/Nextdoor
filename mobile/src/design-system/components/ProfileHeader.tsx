@@ -61,7 +61,7 @@ export function ProfileHeader({
             <Text style={[typography.h2, { color: colors.textPrimary, flexShrink: 1 }]}>
               {user.displayName}
             </Text>
-            {user.badges.verifiedResident ? (
+            {user.badges?.verifiedResident ? (
               <VerificationBadge kind="resident" compact />
             ) : null}
           </View>
@@ -77,12 +77,12 @@ export function ProfileHeader({
         </View>
       </View>
 
-      {user.badges.verifiedResident || user.badges.verifiedPublisher ? (
+      {user.badges?.verifiedResident || user.badges?.verifiedPublisher ? (
         <View style={[styles.badgeRow, { marginTop: spacing.md, gap: spacing.xs }]}>
-          {user.badges.verifiedResident ? (
+          {user.badges?.verifiedResident ? (
             <VerificationBadge kind="resident" compact={false} />
           ) : null}
-          {user.badges.verifiedPublisher ? (
+          {user.badges?.verifiedPublisher ? (
             <VerificationBadge kind="publisher" compact={false} />
           ) : null}
         </View>

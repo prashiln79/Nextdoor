@@ -279,7 +279,7 @@ export function GroupsScreen(): React.JSX.Element {
                 ) : null}
                 <View style={[styles.rowBetween, { marginTop: spacing.sm }]}>
                   <Text style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}>
-                    {group.localitySnapshot.name} · {group.visibility} · {group.memberCount} members
+                    {group.localitySnapshot?.name || 'Goa'} · {group.visibility} · {group.memberCount} members
                   </Text>
                   <AppButton
                     title={isJoined ? 'Joined · Leave' : 'Join'}

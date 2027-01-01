@@ -133,7 +133,7 @@ export function NewsScreen(): React.JSX.Element {
       setActiveYouTubeItem({
         videoId: ytId,
         title: item.headline,
-        subtitle: `${item.publisherSnapshot.name} · ${item.localitySnapshot.name}`,
+        subtitle: `${item.publisherSnapshot?.name || item.sourceName || 'Goa Connect'} · ${item.localitySnapshot?.name || 'Goa'}`,
         watchUrl: resolveYouTubeWatchUrl(item.sourceUrl),
       });
       return;

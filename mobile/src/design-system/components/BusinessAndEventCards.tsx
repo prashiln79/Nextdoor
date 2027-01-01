@@ -367,7 +367,7 @@ export function EventCard({
         <View style={[styles.row, { marginTop: 6 }]}>
           <MapPin size={14} color={colors.textSecondary} />
           <Text style={[typography.bodySmall, { color: colors.textSecondary, marginLeft: 4, flexShrink: 1 }]} numberOfLines={1}>
-            {event.venue} · {event.localitySnapshot.name}
+            {event.venue} · {event.localitySnapshot?.name || 'Goa'}
           </Text>
         </View>
 

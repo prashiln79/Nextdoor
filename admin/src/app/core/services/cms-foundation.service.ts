@@ -2225,9 +2225,11 @@ export class CmsFoundationService {
     targetCollector: string;
     useSearchGrounding: boolean;
     localityMode?: 'strict' | 'nearby' | 'district';
+    localityId?: string;
     localityName?: string;
     talukaName?: string;
     districtName?: string;
+    recency?: string;
     maxItems?: number;
     evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
     minQualityScore?: number;

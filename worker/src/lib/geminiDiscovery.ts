@@ -351,9 +351,11 @@ export async function runGeminiDataDiscovery(params: {
   targetCollector?: GeminiDiscoveryCollector;
   useSearchGrounding?: boolean;
   localityMode?: GeminiLocalityMode;
+  localityId?: string;
   localityName?: string;
   talukaName?: string;
   districtName?: string;
+  recency?: string;
   maxItems?: number;
   evidenceMode?: GeminiEvidenceMode;
   minQualityScore?: number;
@@ -391,9 +393,14 @@ export async function runGeminiDataDiscovery(params: {
     news: 'Return ONLY real news articles or YouTube news videos with original sourceUrl, sourceName, and sourcePublishedAt date. Do NOT return publisher homepages as articles.',
   };
 
+  const targetLocalityId = (params.localityId ?? '').trim() || 'loc_in_ga';
   const localityInstruction = params.localityName
-    ? `Target locality: ${params.localityName}${params.talukaName ? ` (Taluka: ${params.talukaName})` : ''}${params.districtName ? ` (District: ${params.districtName})` : ''}. Locality matching mode: ${localityMode.toUpperCase()}.`
-    : 'Target locality: Goa, India.';
+    ? `Target locality: ${params.localityName} (canonical localityId: "${targetLocalityId}")${params.talukaName ? ` (Taluka: ${params.talukaName})` : ''}${params.districtName ? ` (District: ${params.districtName})` : ''}. Locality matching mode: ${localityMode.toUpperCase()}. Always use localityId "${targetLocalityId}" unless a more specific valid canonical Goa localityId is known — never leave localityId blank.`
+    : `Target locality: Goa, India (canonical localityId: "${targetLocalityId}"). Never leave localityId blank.`;
+
+  const recencyInstruction = params.recency
+    ? `Timeframe / recency filter: ${params.recency}.`
+    : '';
 
   const evidenceInstruction =
     evidenceMode === 'original_required'
@@ -408,6 +415,7 @@ export async function runGeminiDataDiscovery(params: {
       : `Target collector: "${collector}". Return a JSON bundle with ONLY the "${collector}" key.`,
     `Maximum items: ${maxItems}. Return FEWER items if fewer than ${maxItems} genuinely qualify. NEVER pad or fabricate entries.`,
     localityInstruction,
+    ...(recencyInstruction ? [recencyInstruction] : []),
     evidenceInstruction,
     `Collector validation rule: ${collectorRules[collector]}`,
     '',
@@ -499,12 +507,71 @@ export async function runGeminiDataDiscovery(params: {
     if (groundingSources.length >= 10) break;
   }
 
+  // Normalize discovered items: fill blank localityId, normalize invalid local_faves categories & URLs
+  const LOCAL_FAVES_CATEGORY_MAP: Record<string, string> = {
+    tourist_attraction: 'parks_zoos',
+    attraction: 'parks_zoos',
+    beach: 'parks_zoos',
+    waterfall: 'parks_zoos',
+    park: 'parks_zoos',
+    zoo: 'parks_zoos',
+    wildlife: 'parks_zoos',
+    nature: 'parks_zoos',
+    restaurant: 'restaurants',
+    food: 'restaurants',
+    bakery: 'cafes',
+    cafe: 'cafes',
+    hotel: 'hotels',
+    resort: 'hotels',
+    homestay: 'hotels',
+    stay: 'hotels',
+    shop: 'shops',
+    store: 'shops',
+    market: 'shops',
+    clinic: 'healthcare',
+    hospital: 'healthcare',
+    pharmacy: 'healthcare',
+    fort: 'heritage',
+    church: 'heritage',
+    temple: 'heritage',
+    monument: 'heritage',
+    museum: 'museums',
+    electrician: 'electricians',
+    plumber: 'plumbers',
+    mechanic: 'mechanics',
+  };
+  const VALID_LOCAL_FAVES_CATEGORIES = new Set([
+    'restaurants', 'cafes', 'hotels', 'shops', 'electricians', 'plumbers',
+    'mechanics', 'healthcare', 'professionals', 'heritage', 'parks_zoos',
+    'museums', 'travel', 'public_services',
+  ]);
+  const normalizeItem = (key: string, raw: Record<string, unknown>) => {
+    if (!raw.collector || typeof raw.collector !== 'string') {
+      raw.collector = key;
+    }
+    const existingLoc = typeof raw.localityId === 'string' ? raw.localityId.trim() : '';
+    if (!existingLoc || !existingLoc.startsWith('loc_in_ga')) {
+      raw.localityId = targetLocalityId;
+    }
+    if (key === 'local_faves') {
+      const cat = typeof raw.category === 'string' ? raw.category.trim().toLowerCase() : '';
+      if (!VALID_LOCAL_FAVES_CATEGORIES.has(cat)) {
+        raw.category = LOCAL_FAVES_CATEGORY_MAP[cat] ?? 'parks_zoos';
+      }
+      if (!raw.websiteUrl && typeof raw.sourceUrl === 'string' && raw.sourceUrl.trim()) {
+        raw.websiteUrl = raw.sourceUrl.trim();
+      }
+    }
+  };
+
   // Stage 2: Independent source verification & evidence-based accuracy scoring (max 12 candidates)
   const candidates: Array<{ collector: string; item: Record<string, unknown> }> = [];
   if (Array.isArray(parsed)) {
     for (const raw of parsed.slice(0, 12)) {
       if (raw && typeof raw === 'object') {
-        candidates.push({ collector, item: raw as Record<string, unknown> });
+        const rec = raw as Record<string, unknown>;
+        normalizeItem(collector, rec);
+        candidates.push({ collector, item: rec });
       }
     }
   } else if (parsed && typeof parsed === 'object') {
@@ -512,7 +579,9 @@ export async function runGeminiDataDiscovery(params: {
       if (Array.isArray(val)) {
         for (const raw of val) {
           if (raw && typeof raw === 'object' && candidates.length < 12) {
-            candidates.push({ collector: key, item: raw as Record<string, unknown> });
+            const rec = raw as Record<string, unknown>;
+            normalizeItem(key, rec);
+            candidates.push({ collector: key, item: rec });
           }
         }
       }

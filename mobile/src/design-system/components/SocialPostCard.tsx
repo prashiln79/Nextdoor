@@ -82,7 +82,7 @@ export function SocialPostCard({
     !expanded && isLongBody ? buildWordSafeExcerpt(summaryText, 210) : summaryText;
 
   const isOfficialOrAnnouncement = post.type === 'announcement';
-  const showVerifiedResident = post.authorSnapshot.badges.verifiedResident;
+  const showVerifiedResident = Boolean(post.authorSnapshot?.badges?.verifiedResident);
   const isYouTube = Boolean(
     post.externalLinks?.some((link) => Boolean(extractYouTubeVideoId(link)))
   );
@@ -108,11 +108,11 @@ export function SocialPostCard({
           disabled={Boolean(post.publisherIdentity) || !onPressAuthor}
           style={styles.authorArea}
           accessibilityRole={onPressAuthor && !post.publisherIdentity ? 'button' : 'text'}
-          accessibilityLabel={`View profile of ${post.authorSnapshot.displayName}`}
+          accessibilityLabel={`View profile of ${post.authorSnapshot?.displayName || 'Neighbour'}`}
         >
           <UserAvatar
-            name={post.authorSnapshot.displayName}
-            uri={post.authorSnapshot.avatarUrl}
+            name={post.authorSnapshot?.displayName || 'Neighbour'}
+            uri={post.authorSnapshot?.avatarUrl ?? null}
             size="md"
           />
           <View style={{ flex: 1, marginLeft: spacing.sm }}>
@@ -121,7 +121,7 @@ export function SocialPostCard({
                 style={[typography.h3, { color: colors.textPrimary, fontWeight: '600', flexShrink: 1 }]}
                 numberOfLines={1}
               >
-                {post.authorSnapshot.displayName}
+                {post.authorSnapshot?.displayName || 'Neighbour'}
               </Text>
               {showVerifiedResident ? <VerificationBadge kind="resident" compact /> : null}
               {post.publisherIdentity ? (
@@ -132,7 +132,7 @@ export function SocialPostCard({
               ) : null}
             </View>
             <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-              {post.localitySnapshot.name} · {formatRelativeTime(post.createdAt)}
+              {post.localitySnapshot?.name || 'Goa'} · {formatRelativeTime(post.createdAt)}
               {post.isEdited ? ' · Edited' : ''}
             </Text>
           </View>

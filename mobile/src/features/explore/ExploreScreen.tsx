@@ -720,10 +720,10 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   title={report.title}
                   description={report.description}
                   categoryLabel={CITIZEN_REPORT_CATEGORY_LABELS[report.category]}
-                  localityName={report.localitySnapshot.name}
+                  localityName={report.localitySnapshot?.name || 'Goa'}
                   timestampMs={report.createdAt}
-                  sourceLabel={report.reporterDisplay.displayName}
-                  isVerifiedResident={report.reporterDisplay.isVerifiedResident}
+                  sourceLabel={report.reporterDisplay?.displayName || 'Neighbour'}
+                  isVerifiedResident={Boolean(report.reporterDisplay?.isVerifiedResident)}
                   reportStatus={report.status}
                   severity={
                     report.category === 'public_safety' || report.category === 'electricity'
@@ -797,7 +797,7 @@ export function ExploreScreen({ onOpenLocalityPicker }: ExploreScreenProps): Rea
                   >
                     @{neighbour.handle}
                   </Text>
-                  {neighbour.badges.verifiedResident ? (
+                  {neighbour.badges?.verifiedResident ? (
                     <View style={{ marginTop: 4 }}>
                       <VerificationBadge kind="resident" label="Verified" compact />
                     </View>

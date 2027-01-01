@@ -1032,9 +1032,11 @@ export async function handleCmsFoundationRoutes(params: {
       targetCollector?: GeminiDiscoveryCollector;
       useSearchGrounding?: boolean;
       localityMode?: GeminiLocalityMode;
+      localityId?: string;
       localityName?: string;
       talukaName?: string;
       districtName?: string;
+      recency?: string;
       maxItems?: number;
       evidenceMode?: GeminiEvidenceMode;
       minQualityScore?: number;
@@ -1045,9 +1047,11 @@ export async function handleCmsFoundationRoutes(params: {
       targetCollector: body.targetCollector ?? 'auto',
       useSearchGrounding: body.useSearchGrounding !== false,
       localityMode: body.localityMode,
+      localityId: body.localityId,
       localityName: body.localityName,
       talukaName: body.talukaName,
       districtName: body.districtName,
+      recency: body.recency,
       maxItems: body.maxItems,
       evidenceMode: body.evidenceMode,
       minQualityScore: body.minQualityScore,

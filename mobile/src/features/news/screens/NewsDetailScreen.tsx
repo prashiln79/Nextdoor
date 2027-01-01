@@ -149,7 +149,7 @@ export function NewsDetailScreen(): React.JSX.Element {
           badges: profile.badges,
         },
         tokenBadges: resolveTokenSafeBadges(claims?.badges, profile.badges),
-        body: replyTo ? `@${replyTo.authorSnapshot.displayName} ${commentText.trim()}` : commentText,
+        body: replyTo ? `@${replyTo.authorSnapshot?.displayName || 'Neighbour'} ${commentText.trim()}` : commentText,
         parentCommentId: replyTo?.id ?? null,
       });
     },
@@ -272,7 +272,7 @@ export function NewsDetailScreen(): React.JSX.Element {
               </View>
             ) : null}
             <StatusPill label={NEWS_CATEGORY_LABELS[article.category]} tone="neutral" />
-            <StatusPill label={article.localitySnapshot.name} tone="brand" />
+            <StatusPill label={article.localitySnapshot?.name || 'Goa'} tone="brand" />
           </View>
 
           {labelMeta.requiresEditorialDisclaimer ? (
@@ -364,24 +364,24 @@ export function NewsDetailScreen(): React.JSX.Element {
                   article.publisherId
                     ? navigation.navigate('PublisherProfile', {
                         publisherId: article.publisherId,
-                        publisherName: article.publisherSnapshot.name,
-                        logoUrl: article.publisherSnapshot.logoUrl,
-                        isVerified: article.publisherSnapshot.isVerified,
+                        publisherName: article.publisherSnapshot?.name || article.sourceName || 'Goa Connect',
+                        logoUrl: article.publisherSnapshot?.logoUrl ?? null,
+                        isVerified: Boolean(article.publisherSnapshot?.isVerified),
                       })
                     : undefined
                 }
               >
                 <UserAvatar
-                  name={article.publisherSnapshot.name}
-                  uri={article.publisherSnapshot.logoUrl}
+                  name={article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}
+                  uri={article.publisherSnapshot?.logoUrl ?? null}
                   size="md"
                 />
                 <View style={{ flex: 1, marginLeft: spacing.sm }}>
                   <View style={styles.rowCenter}>
                     <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}>
-                      {article.publisherSnapshot.name}
+                      {article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}
                     </Text>
-                    {article.publisherSnapshot.isVerified ? (
+                    {article.publisherSnapshot?.isVerified ? (
                       <VerificationBadge kind="publisher" compact />
                     ) : null}
                   </View>
@@ -416,8 +416,8 @@ export function NewsDetailScreen(): React.JSX.Element {
               <AppButton
                 title={
                   ytVideoId
-                    ? `Watch Video on YouTube · ${article.publisherSnapshot.name}`
-                    : `Read full article on ${article.publisherSnapshot.name}`
+                    ? `Watch Video on YouTube · ${article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}`
+                    : `Read full article on ${article.publisherSnapshot?.name || article.sourceName || 'Goa Connect'}`
                 }
                 variant="outline"
                 fullWidth
@@ -575,7 +575,7 @@ export function NewsDetailScreen(): React.JSX.Element {
 
           {comments.length === 0 ? (
             <Text style={[typography.bodySmall, { color: colors.textSecondary }]}>
-              Be the first neighbour in {article.localitySnapshot.name} to comment.
+              Be the first neighbour in {article.localitySnapshot?.name || 'Goa'} to comment.
             </Text>
           ) : (
             comments.map((c) => (
@@ -591,13 +591,13 @@ export function NewsDetailScreen(): React.JSX.Element {
               >
                 <View style={styles.rowCenter}>
                   <UserAvatar
-                    name={c.authorSnapshot.displayName}
-                    uri={c.authorSnapshot.avatarUrl}
+                    name={c.authorSnapshot?.displayName || 'Neighbour'}
+                    uri={c.authorSnapshot?.avatarUrl ?? null}
                     size="sm"
                   />
                   <View style={{ flex: 1, marginLeft: spacing.sm }}>
                     <Text style={[typography.label, { color: colors.textPrimary }]}>
-                      {c.authorSnapshot.displayName}
+                      {c.authorSnapshot?.displayName || 'Neighbour'}
                     </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {formatRelativeTime(c.createdAt)}
@@ -637,7 +637,7 @@ export function NewsDetailScreen(): React.JSX.Element {
         {replyTo ? (
           <View style={styles.replyBanner}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Replying to {replyTo.authorSnapshot.displayName}
+              Replying to {replyTo.authorSnapshot?.displayName || 'Neighbour'}
             </Text>
             <Pressable onPress={() => setReplyTo(null)}>
               <Text style={[typography.caption, { color: colors.error }]}>Cancel</Text>
