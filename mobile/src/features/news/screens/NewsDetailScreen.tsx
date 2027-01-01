@@ -50,7 +50,7 @@ import {
 } from '../../../design-system';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { enqueueOfflineNewsComment } from '../../../cache/offlineOutbox';
-import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
+import { runWithOfflineQueue } from '../../../cache/offlineSyncService';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -155,43 +155,46 @@ export function NewsDetailScreen(): React.JSX.Element {
       };
       const parentCommentId = replyTo?.id ?? null;
 
-      try {
-        const created = await addNewsComment({
-          clientCommentId,
-          newsId,
-          authorId: firebaseUser.uid,
-          authorSnapshot,
-          tokenBadges,
-          body,
-          parentCommentId,
-        });
-        return { created, queued: false as const };
-      } catch (err) {
-        if (!isLikelyNetworkOutageError(err)) {
-          throw err;
-        }
-        await enqueueOfflineNewsComment(firebaseUser.uid, {
-          clientCommentId,
-          newsId,
-          authorId: firebaseUser.uid,
-          authorSnapshot,
-          tokenBadges,
-          body,
-          parentCommentId,
-        });
-        const optimistic: Comment = {
-          id: clientCommentId,
-          authorId: firebaseUser.uid,
-          authorSnapshot,
-          body,
-          parentCommentId,
-          replyCount: 0,
-          moderationStatus: 'active',
-          createdAt: now,
-          updatedAt: now,
-        };
-        return { created: optimistic, queued: true as const };
-      }
+      const optimistic: Comment = {
+        id: clientCommentId,
+        authorId: firebaseUser.uid,
+        authorSnapshot,
+        body,
+        parentCommentId,
+        replyCount: 0,
+        moderationStatus: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+      const outcome = await runWithOfflineQueue({
+        remote: () =>
+          addNewsComment({
+            clientCommentId,
+            newsId,
+            authorId: firebaseUser.uid,
+            authorSnapshot,
+            tokenBadges,
+            body,
+            parentCommentId,
+          }),
+        optimisticValue: optimistic,
+        enqueue: (meta) =>
+          enqueueOfflineNewsComment(
+            firebaseUser.uid,
+            {
+              clientCommentId,
+              newsId,
+              authorId: firebaseUser.uid,
+              authorSnapshot,
+              tokenBadges,
+              body,
+              parentCommentId,
+            },
+            meta
+          ),
+        itemLabel: 'Your comment',
+      });
+      return { created: outcome.value, queued: outcome.queued };
     },
     onSuccess: ({ created, queued }) => {
       setCommentText('');
@@ -205,13 +208,7 @@ export function NewsDetailScreen(): React.JSX.Element {
           ? { ...prev, commentCount: (typeof prev.commentCount === 'number' ? prev.commentCount : 0) + 1 }
           : prev
       );
-      if (queued) {
-        Alert.alert(
-          'Saved locally',
-          'Your comment is saved on this device and will sync automatically when Goa Connect quota resets.'
-        );
-        return;
-      }
+      if (queued) return;
       queryClient.invalidateQueries({ queryKey: ['newsDetail', newsId] });
       queryClient.invalidateQueries({ queryKey: ['newsFeed'] });
     },

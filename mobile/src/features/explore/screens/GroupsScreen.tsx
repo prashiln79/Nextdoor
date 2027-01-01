@@ -19,7 +19,7 @@ import {
   enqueueOfflineCreateGroup,
   enqueueOfflineDeleteGroup,
 } from '../../../cache/offlineOutbox';
-import { isLikelyNetworkOutageError } from '../../../cache/outboxCore';
+import { runWithOfflineQueue } from '../../../cache/offlineSyncService';
 import type { Group } from '../../../shared';
 import { useFeatureFlags } from '../../../config/useFeatureFlags';
 import {
@@ -153,35 +153,39 @@ export function GroupsScreen(): React.JSX.Element {
       updatedAt: now,
     };
     try {
-      let queued = false;
-      let created = optimisticGroup;
-      try {
-        created = await createGroupMobile({
-          clientGroupId,
-          name: trimmedName,
-          description: groupDescription,
-          category: groupCategory,
-          visibility: groupVisibility,
-          locality: localitySnapshot,
-          ancestors,
-          createdBy: firebaseUser.uid,
-        });
-      } catch (err) {
-        if (!isLikelyNetworkOutageError(err)) {
-          throw err;
-        }
-        await enqueueOfflineCreateGroup(firebaseUser.uid, {
-          clientGroupId,
-          name: trimmedName,
-          description: groupDescription.trim(),
-          category: groupCategory,
-          visibility: groupVisibility,
-          locality: localitySnapshot,
-          ancestors: Array.from(new Set([...ancestors.filter(Boolean), localitySnapshot.id])).slice(0, 6),
-          createdBy: firebaseUser.uid,
-        });
-        queued = true;
-      }
+      const cleanAncestors = Array.from(
+        new Set([...ancestors.filter(Boolean), localitySnapshot.id])
+      ).slice(0, 6);
+      const { value: created, queued } = await runWithOfflineQueue({
+        remote: () =>
+          createGroupMobile({
+            clientGroupId,
+            name: trimmedName,
+            description: groupDescription,
+            category: groupCategory,
+            visibility: groupVisibility,
+            locality: localitySnapshot,
+            ancestors,
+            createdBy: firebaseUser.uid,
+          }),
+        optimisticValue: optimisticGroup,
+        enqueue: (meta) =>
+          enqueueOfflineCreateGroup(
+            firebaseUser.uid,
+            {
+              clientGroupId,
+              name: trimmedName,
+              description: groupDescription.trim(),
+              category: groupCategory,
+              visibility: groupVisibility,
+              locality: localitySnapshot,
+              ancestors: cleanAncestors,
+              createdBy: firebaseUser.uid,
+            },
+            meta
+          ),
+        itemLabel: 'Your group',
+      });
       setGroupName('');
       setGroupDescription('');
       setGroupCategory('community');
@@ -192,12 +196,7 @@ export function GroupsScreen(): React.JSX.Element {
         created,
         ...old.filter((g) => g.id !== created.id),
       ]);
-      if (queued) {
-        Alert.alert(
-          'Saved locally',
-          'Your group is saved on this device and will sync automatically when Goa Connect quota resets.'
-        );
-      } else {
+      if (!queued) {
         await queryClient.invalidateQueries({ queryKey: ['groups'] });
       }
     } catch (err) {
@@ -239,19 +238,18 @@ export function GroupsScreen(): React.JSX.Element {
                   old.filter((g) => g.id !== group.id)
                 );
                 try {
-                  await deleteGroupMobile(group.id);
-                  await queryClient.invalidateQueries({ queryKey: ['groups'] });
-                } catch (err) {
-                  if (isLikelyNetworkOutageError(err)) {
-                    await enqueueOfflineDeleteGroup(uid, { groupId: group.id });
-                    Alert.alert(
-                      'Saved locally',
-                      'Deletion is saved on this device and will sync automatically when Goa Connect quota resets.'
-                    );
-                  } else {
-                    queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
-                    Alert.alert('Could not delete group', getFriendlyErrorMessage(err));
+                  const { queued } = await runWithOfflineQueue({
+                    remote: () => deleteGroupMobile(group.id),
+                    optimisticValue: undefined,
+                    enqueue: (meta) => enqueueOfflineDeleteGroup(uid, { groupId: group.id }, meta),
+                    itemLabel: 'Group deletion',
+                  });
+                  if (!queued) {
+                    await queryClient.invalidateQueries({ queryKey: ['groups'] });
                   }
+                } catch (err) {
+                  queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
+                  Alert.alert('Could not delete group', getFriendlyErrorMessage(err));
                 } finally {
                   setDeletingId(null);
                 }

@@ -125,7 +125,8 @@ export async function enqueueOfflineComment(
 
 export async function enqueueOfflineNewsComment(
   uid: string,
-  payload: OutboxAddNewsCommentPayload
+  payload: OutboxAddNewsCommentPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
 ): Promise<OutboxItem> {
   const now = Date.now();
   const item: OutboxItem = {
@@ -135,7 +136,8 @@ export async function enqueueOfflineNewsComment(
     payload,
     status: 'pending',
     retryCount: 0,
-    lastError: null,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -191,7 +193,8 @@ export async function enqueueOfflineFollow(
 
 export async function enqueueOfflineCreateGroup(
   uid: string,
-  payload: OutboxCreateGroupPayload
+  payload: OutboxCreateGroupPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
 ): Promise<OutboxItem> {
   const now = Date.now();
   const item: OutboxItem = {
@@ -201,7 +204,8 @@ export async function enqueueOfflineCreateGroup(
     payload,
     status: 'pending',
     retryCount: 0,
-    lastError: null,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -213,7 +217,8 @@ export async function enqueueOfflineCreateGroup(
 
 export async function enqueueOfflineDeleteGroup(
   uid: string,
-  payload: OutboxDeleteGroupPayload
+  payload: OutboxDeleteGroupPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
 ): Promise<OutboxItem> {
   const now = Date.now();
   const item: OutboxItem = {
@@ -223,7 +228,8 @@ export async function enqueueOfflineDeleteGroup(
     payload,
     status: 'pending',
     retryCount: 0,
-    lastError: null,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
     createdAt: now,
     updatedAt: now,
   };
