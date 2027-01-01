@@ -2256,4 +2256,41 @@ export class CmsFoundationService {
   }> {
     return this.fb.callWorker('/v1/admin/cms/ai-discover', input, 'POST');
   }
+
+  async verifyJsonWithAi(input: {
+    jsonText: string;
+    targetCollector: string;
+  }): Promise<{
+    overallStatus: 'verified' | 'needs_review' | 'issues_found';
+    summary: string;
+    issues: Array<{
+      severity: 'error' | 'warning' | 'info';
+      collector: string;
+      itemTitle: string;
+      field: string;
+      message: string;
+      suggestion?: string;
+    }>;
+    fixedJsonText: string | null;
+    model: string;
+    verification: Array<{
+      title: string;
+      collector: string;
+      url: string | null;
+      score: number;
+      status: 'verified' | 'needs_review' | 'low_confidence' | 'rejected';
+      reasons: string[];
+      sourceReachable: boolean | null;
+      localityConfirmed: boolean | null;
+    }>;
+    verificationSummary: {
+      total: number;
+      verified: number;
+      needsReview: number;
+      lowConfidence: number;
+      rejected: number;
+    };
+  }> {
+    return this.fb.callWorker('/v1/admin/cms/ai-verify', input, 'POST');
+  }
 }

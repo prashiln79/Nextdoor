@@ -13,6 +13,7 @@ import {
 import { extractBearerToken, type CmsRole, type VerifiedFirebaseUser } from './firebaseAuth';
 import {
   runGeminiDataDiscovery,
+  runGeminiJsonVerification,
   type GeminiDiscoveryCollector,
   type GeminiEvidenceMode,
   type GeminiLocalityMode,
@@ -1050,6 +1051,21 @@ export async function handleCmsFoundationRoutes(params: {
       maxItems: body.maxItems,
       evidenceMode: body.evidenceMode,
       minQualityScore: body.minQualityScore,
+    });
+    return respond(200, result);
+  }
+
+  // 9c. AI Verification of pasted/uploaded JSON (Google Gemini + live URL check)
+  if (request.method === 'POST' && pathname === '/v1/admin/cms/ai-verify') {
+    assertCmsPermission(user, 'create_editorial_content');
+    const body = await parseJson<{
+      jsonText?: string;
+      targetCollector?: GeminiDiscoveryCollector;
+    }>(request);
+    const result = await runGeminiJsonVerification({
+      apiKey: env.GEMINI_API_KEY,
+      jsonText: String(body.jsonText ?? ''),
+      targetCollector: body.targetCollector ?? 'auto',
     });
     return respond(200, result);
   }
