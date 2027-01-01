@@ -1887,10 +1887,24 @@ export class AdminDataService {
           updatedAt: now,
         }).catch(() => undefined);
       } else if (params.report.targetType === 'business') {
-        await updateDoc(adminDoc(this.fb.db, 'businesses', params.report.targetId), {
+        const bizRef = adminDoc(this.fb.db, 'businesses', params.report.targetId);
+        await updateDoc(bizRef, {
           status: 'suspended',
           updatedAt: now,
         }).catch(() => undefined);
+        // Keep Phase 3 D1 & R2 public snapshot in sync when moderating a business
+        try {
+          const freshBiz = await getDoc(bizRef);
+          if (freshBiz.exists()) {
+            await this.fb.callWorker(
+              '/v1/admin/businesses/d1/upsert',
+              { business: { id: params.report.targetId, ...freshBiz.data() }, rebuild: true },
+              'POST'
+            );
+          }
+        } catch (err) {
+          console.warn('[d1-sync] moderated business sync failed:', params.report.targetId, err);
+        }
       } else if (params.report.targetType === 'businessRecommendation') {
         const parts = params.report.targetPath.split('/');
         const businessId = parts[3];
