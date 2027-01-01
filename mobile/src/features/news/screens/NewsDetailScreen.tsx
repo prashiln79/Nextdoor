@@ -49,6 +49,7 @@ import {
   useTheme,
 } from '../../../design-system';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { useEngagementStore, usePostEngagement } from '../../../store/engagementStore';
 import { enqueueOfflineNewsComment } from '../../../cache/offlineOutbox';
 import { runWithOfflineQueue } from '../../../cache/offlineSyncService';
 import type { RootStackParamList } from '../../../navigation/types';
@@ -102,7 +103,7 @@ export function NewsDetailScreen(): React.JSX.Element {
     queryFn: () => fetchNewsById(newsId),
   });
 
-  const { data: liked = false } = useQuery({
+  const { data: likedFromQuery = false } = useQuery({
     queryKey: ['newsLiked', newsId],
     staleTime: CACHE_POLICIES.postDetail.staleTime,
     enabled: Boolean(firebaseUser?.uid),
@@ -127,7 +128,9 @@ export function NewsDetailScreen(): React.JSX.Element {
 
   const { data: followedPublisherIds = [] } = useFollowedPublishersQuery();
   const bookmarkMap = useNewsBookmarkIds();
-  const bookmarked = Boolean(bookmarkMap[newsId]);
+  const storeEng = usePostEngagement(newsId);
+  const liked = storeEng?.isLikedByMe ?? likedFromQuery;
+  const bookmarked = storeEng?.isBookmarkedByMe ?? Boolean(bookmarkMap[newsId]);
 
   const {
     toggleLike,
@@ -208,6 +211,10 @@ export function NewsDetailScreen(): React.JSX.Element {
           ? { ...prev, commentCount: (typeof prev.commentCount === 'number' ? prev.commentCount : 0) + 1 }
           : prev
       );
+      useEngagementStore.getState().updateCommentCount(newsId, 1, 'delta', {
+        likeCount: article?.engagement?.likeCount ?? 0,
+        commentCount: Math.max(comments.length, article?.engagement?.commentCount ?? 0),
+      });
       if (queued) return;
       queryClient.invalidateQueries({ queryKey: ['newsDetail', newsId] });
       queryClient.invalidateQueries({ queryKey: ['newsFeed'] });
@@ -491,7 +498,7 @@ export function NewsDetailScreen(): React.JSX.Element {
                 fill={liked ? colors.primary : 'transparent'}
               />
               <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
-                {article.engagement.likeCount}
+                {storeEng?.likeCount ?? article.engagement.likeCount}
               </Text>
             </Pressable>
 
@@ -503,7 +510,7 @@ export function NewsDetailScreen(): React.JSX.Element {
             >
               <MessageCircle size={16} color={colors.textPrimary} />
               <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}>
-                {comments.length}
+                {Math.max(storeEng?.commentCount ?? 0, comments.length)}
               </Text>
             </View>
 

@@ -65,6 +65,7 @@ import {
 } from '../../../cache/outboxCore';
 import { queryKeys } from '../../../cache/queryKeys';
 import { useUiPrefsStore } from '../../../store/uiPrefsStore';
+import { useEngagementStore, usePostEngagement } from '../../../store/engagementStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import { resolveTokenSafeBadges } from '../services/feedHelpers';
 import { ContentReportModal } from '../../moderation/ContentReportModal';
@@ -99,6 +100,7 @@ export function PostDetailScreen(): React.JSX.Element {
   const { firebaseUser, profile, claims, guardAction } = useAuth();
   const myUid = firebaseUser?.uid ?? profile?.id ?? null;
   const { postId } = route.params;
+  const storeEng = usePostEngagement(postId);
 
   const { bookmarkedPostIds } = useUserBookmarksSet();
   const { toggleLike, toggleBookmark, deletePost, sharePost } =
@@ -277,9 +279,16 @@ export function PostDetailScreen(): React.JSX.Element {
       }
     },
     onSuccess: () => {
+      const wasEditing = Boolean(editingComment);
       setCommentText('');
       setReplyTarget(null);
       setEditingComment(null);
+      if (!wasEditing) {
+        useEngagementStore.getState().updateCommentCount(postId, 1, 'delta', {
+          likeCount: post?.engagement.likeCount ?? 0,
+          commentCount: post?.engagement.commentCount ?? 0,
+        });
+      }
       if (!useUiPrefsStore.getState().isOffline) {
         invalidateOnCommentChanged(queryClient, postId);
       }
@@ -292,6 +301,10 @@ export function PostDetailScreen(): React.JSX.Element {
   const deleteCommentMutation = useMutation({
     mutationFn: (comment: Comment) => deletePostComment(postId, comment.id),
     onSuccess: () => {
+      useEngagementStore.getState().updateCommentCount(postId, -1, 'delta', {
+        likeCount: post?.engagement.likeCount ?? 0,
+        commentCount: post?.engagement.commentCount ?? 0,
+      });
       invalidateOnCommentChanged(queryClient, postId, -1);
     },
     onError: (err) => {
@@ -336,10 +349,11 @@ export function PostDetailScreen(): React.JSX.Element {
   }
 
   const isOwnPost = Boolean(myUid && post.authorId === myUid && !post.publisherIdentity);
-  const isLiked = Boolean(likedQuery.data);
-  const isBookmarked = bookmarkedPostIds.has(post.id);
+  const isLiked = storeEng?.isLikedByMe ?? Boolean(likedQuery.data);
+  const isBookmarked = storeEng?.isBookmarkedByMe ?? bookmarkedPostIds.has(post.id);
+  const resolvedLikeCount = storeEng?.likeCount ?? post.engagement.likeCount;
   const totalCommentCount = Math.max(
-    post.engagement.commentCount,
+    storeEng?.commentCount ?? post.engagement.commentCount,
     commentsQuery.data?.length ?? 0
   );
 
@@ -617,7 +631,7 @@ export function PostDetailScreen(): React.JSX.Element {
                     { color: isLiked ? colors.primaryDark : colors.textPrimary, marginLeft: 6 },
                   ]}
                 >
-                  {post.engagement.likeCount}
+                  {resolvedLikeCount}
                 </Text>
               </Pressable>
 

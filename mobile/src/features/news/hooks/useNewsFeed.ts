@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { Alert, Share } from 'react-native';
 import {
   useInfiniteQuery,
@@ -12,6 +12,7 @@ import type { Bookmark, NewsCategory, NewsItem } from '../../../shared';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import { isQuotaExceededError } from '../../../cache/outboxCore';
 import { queryKeys } from '../../../cache/queryKeys';
+import { useEngagementStore } from '../../../store/engagementStore';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -248,6 +249,7 @@ export function useNewsBookmarkIds() {
 export function useNewsEngagementActions() {
   const { firebaseUser, guardAction } = useAuth();
   const queryClient = useQueryClient();
+  const inFlightNewsLikesRef = useRef<Set<string>>(new Set());
 
   const likeMutation = useMutation({
     mutationFn: async (params: { article: NewsItem; currentlyLiked: boolean }) => {
@@ -262,6 +264,17 @@ export function useNewsEngagementActions() {
     onMutate: async ({ article, currentlyLiked }) => {
       const nextLiked = !currentlyLiked;
       const delta = nextLiked ? 1 : -1;
+      const store = useEngagementStore.getState();
+      const base = {
+        likeCount: article.engagement.likeCount,
+        commentCount: article.engagement.commentCount,
+        isLikedByMe: currentlyLiked,
+      };
+      if (nextLiked) {
+        store.optimisticLike(article.id, base);
+      } else {
+        store.optimisticUnlike(article.id, base);
+      }
       patchNewsLikedCaches(queryClient, article.id, nextLiked);
       patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
         ...prev,
@@ -272,10 +285,18 @@ export function useNewsEngagementActions() {
       }));
       return { article, currentlyLiked };
     },
-    onError: (err, _vars, ctx) => {
+    onSuccess: (nextLiked, { article }) => {
+      useEngagementStore.getState().confirmLike(article.id, { isLikedByMe: nextLiked });
+    },
+    onSettled: (_data, _err, { article }) => {
+      inFlightNewsLikesRef.current.delete(article.id);
+    },
+    onError: (err, { article }, ctx) => {
       if (isQuotaExceededError(err)) {
+        useEngagementStore.getState().markLikeQueued(article.id);
         return;
       }
+      useEngagementStore.getState().rollbackMutation(article.id);
       if (ctx) {
         patchNewsLikedCaches(queryClient, ctx.article.id, ctx.currentlyLiked);
         patchNewsAcrossCaches(queryClient, ctx.article.id, () => ctx.article);
@@ -300,6 +321,10 @@ export function useNewsEngagementActions() {
       const prevBookmarks = queryClient.getQueryData<Bookmark[]>(bmKey);
       const nextBookmarked = !currentlyBookmarked;
       const delta = nextBookmarked ? 1 : -1;
+      useEngagementStore.getState().setBookmark(article.id, nextBookmarked, {
+        likeCount: article.engagement.likeCount,
+        commentCount: article.engagement.commentCount,
+      });
 
       if (uid) {
         queryClient.setQueryData<Bookmark[]>(bmKey, (old = []) => {
@@ -343,6 +368,7 @@ export function useNewsEngagementActions() {
         return;
       }
       if (ctx) {
+        useEngagementStore.getState().setBookmark(ctx.article.id, ctx.article.engagement ? Boolean(ctx.prevBookmarks?.some((b) => b.targetType === 'news' && b.targetId === ctx.article.id)) : false);
         if (ctx.prevBookmarks !== undefined) {
           queryClient.setQueryData(
             queryKeys.profiles.bookmarks(firebaseUser?.uid),
@@ -393,6 +419,8 @@ export function useNewsEngagementActions() {
   const safeToggleLike = useCallback(
     (vars: { article: NewsItem; currentlyLiked: boolean }) => {
       if (!guardAction('like', 'News')) return;
+      if (inFlightNewsLikesRef.current.has(vars.article.id)) return;
+      inFlightNewsLikesRef.current.add(vars.article.id);
       likeMutation.mutate(vars);
     },
     [guardAction, likeMutation]

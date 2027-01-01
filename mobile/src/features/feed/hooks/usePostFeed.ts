@@ -25,6 +25,7 @@ import { queryKeys } from '../../../cache/queryKeys';
 import type { Bookmark, Post } from '../../../shared';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useLocalityStore } from '../../../store/localityStore';
+import { useEngagementStore } from '../../../store/engagementStore';
 import { useUiPrefsStore } from '../../../store/uiPrefsStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import {
@@ -201,7 +202,18 @@ export function useLiveHomeFeedSync(currentFeedPosts: readonly Post[]): void {
             existing.engagement.commentCount !== livePost.engagement.commentCount ||
             existing.body !== livePost.body
           ) {
-            patchPostAcrossAllFeedCaches(queryClient, livePost.id, () => livePost);
+            const accepted = useEngagementStore.getState().syncEngagement(livePost.id, {
+              likeCount: livePost.engagement.likeCount,
+              commentCount: livePost.engagement.commentCount,
+              updatedAt: livePost.updatedAt,
+            });
+            if (accepted || existing.body !== livePost.body) {
+              patchPostAcrossAllFeedCaches(queryClient, livePost.id, (prev) =>
+                accepted
+                  ? livePost
+                  : { ...livePost, engagement: prev.engagement }
+              );
+            }
           }
         }
 
@@ -376,7 +388,18 @@ export function usePostEngagementActions() {
       }
     },
     onMutate: async ({ post, currentlyLiked }) => {
+      const store = useEngagementStore.getState();
+      const base = {
+        likeCount: post.engagement.likeCount,
+        commentCount: post.engagement.commentCount,
+        isLikedByMe: currentlyLiked,
+      };
       const nextLiked = !currentlyLiked;
+      if (nextLiked) {
+        store.optimisticLike(post.id, base);
+      } else {
+        store.optimisticUnlike(post.id, base);
+      }
       patchLikedInFeedCaches(queryClient, uid, post.id, nextLiked);
       patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
         ...p,
@@ -387,10 +410,19 @@ export function usePostEngagementActions() {
       }));
       return { postId: post.id, prevLiked: currentlyLiked };
     },
+    onSuccess: (result, { post }) => {
+      const store = useEngagementStore.getState();
+      if (result.queuedOffline) {
+        store.markLikeQueued(post.id);
+      } else {
+        store.confirmLike(post.id, { isLikedByMe: result.nextLiked });
+      }
+    },
     onSettled: (_data, _err, { post }) => {
       inFlightLikesRef.current.delete(post.id);
     },
     onError: (err, { post }, context) => {
+      useEngagementStore.getState().rollbackMutation(post.id);
       if (context) {
         patchLikedInFeedCaches(queryClient, uid, context.postId, context.prevLiked);
         patchPostAcrossAllFeedCaches(queryClient, context.postId, (p) => ({
@@ -454,6 +486,10 @@ export function usePostEngagementActions() {
     onMutate: async ({ post, currentlyBookmarked }) => {
       if (!uid) return { postId: post.id, prevBookmarked: currentlyBookmarked };
       const nextBookmarked = !currentlyBookmarked;
+      useEngagementStore.getState().setBookmark(post.id, nextBookmarked, {
+        likeCount: post.engagement.likeCount,
+        commentCount: post.engagement.commentCount,
+      });
       const bmId = `post_${post.id}`;
 
       queryClient.setQueryData<Bookmark[]>(queryKeys.profiles.bookmarks(uid), (old = []) => {
@@ -487,6 +523,7 @@ export function usePostEngagementActions() {
     },
     onError: (err, { post }, context) => {
       if (uid && context) {
+        useEngagementStore.getState().setBookmark(post.id, context.prevBookmarked);
         void queryClient.invalidateQueries({ queryKey: queryKeys.profiles.bookmarks(uid) });
         patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
           ...p,

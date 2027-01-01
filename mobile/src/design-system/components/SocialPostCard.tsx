@@ -8,6 +8,7 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { extractYouTubeVideoId, formatRelativeTime, type Post } from "../../shared";
+import { usePostEngagement } from '../../store/engagementStore';
 import { useTheme } from '../ThemeContext';
 import { hitSlop } from '../tokens';
 import {
@@ -57,6 +58,11 @@ export function SocialPostCard({
 }: SocialPostCardProps): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const storeEng = usePostEngagement(post.id);
+  const resolvedLiked = storeEng?.isLikedByMe ?? liked;
+  const resolvedBookmarked = storeEng?.isBookmarkedByMe ?? bookmarked;
+  const resolvedLikeCount = storeEng?.likeCount ?? post.engagement.likeCount;
+  const resolvedCommentCount = storeEng?.commentCount ?? post.engagement.commentCount;
 
   const isLongBody = post.body.length > 210 || post.body.includes('\n\n');
   const buildWordSafeExcerpt = (raw: string, maxLen = 210): string => {
@@ -350,31 +356,31 @@ export function SocialPostCard({
             onPress={onPressLike}
             hitSlop={hitSlop}
             accessibilityRole="button"
-            accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+            accessibilityLabel={resolvedLiked ? 'Unlike post' : 'Like post'}
             style={[
               styles.pillAction,
               {
-                backgroundColor: liked ? colors.primaryLight : colors.surfaceMuted,
+                backgroundColor: resolvedLiked ? colors.primaryLight : colors.surfaceMuted,
                 borderRadius: radii.pill,
               },
             ]}
           >
             <Heart
               size={16}
-              color={liked ? colors.primary : colors.textPrimary}
-              fill={liked ? colors.primary : 'transparent'}
+              color={resolvedLiked ? colors.primary : colors.textPrimary}
+              fill={resolvedLiked ? colors.primary : 'transparent'}
               strokeWidth={1.85}
             />
             <Text
               style={[
                 typography.label,
                 {
-                  color: liked ? colors.primaryDark : colors.textPrimary,
+                  color: resolvedLiked ? colors.primaryDark : colors.textPrimary,
                   marginLeft: 5,
                 },
               ]}
             >
-              {post.engagement.likeCount}
+              {resolvedLikeCount}
             </Text>
           </Pressable>
 
@@ -390,7 +396,7 @@ export function SocialPostCard({
           >
             <MessageCircle size={16} color={colors.textPrimary} strokeWidth={1.85} />
             <Text style={[typography.label, { color: colors.textPrimary, marginLeft: 5 }]}>
-              {post.engagement.commentCount}
+              {resolvedCommentCount}
             </Text>
           </Pressable>
         </View>
@@ -400,16 +406,16 @@ export function SocialPostCard({
             onPress={onPressBookmark}
             hitSlop={hitSlop}
             accessibilityRole="button"
-            accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Bookmark post'}
+            accessibilityLabel={resolvedBookmarked ? 'Remove bookmark' : 'Bookmark post'}
             style={[
               styles.circleAction,
-              { backgroundColor: bookmarked ? colors.primaryLight : colors.surfaceMuted },
+              { backgroundColor: resolvedBookmarked ? colors.primaryLight : colors.surfaceMuted },
             ]}
           >
             <Bookmark
               size={16}
-              color={bookmarked ? colors.primary : colors.textPrimary}
-              fill={bookmarked ? colors.primary : 'transparent'}
+              color={resolvedBookmarked ? colors.primary : colors.textPrimary}
+              fill={resolvedBookmarked ? colors.primary : 'transparent'}
               strokeWidth={1.85}
             />
           </Pressable>

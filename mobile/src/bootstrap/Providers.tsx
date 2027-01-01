@@ -6,6 +6,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { CACHE_POLICIES } from '../cache/cachePolicies';
+import {
+  clearPersistedEngagementForUser,
+  hydrateEngagementForUser,
+} from '../cache/engagementPersistence';
 import { initConnectivityAndFocusSync } from '../cache/networkMonitor';
 import { clearOutboxForUser, useOutboxAutoSync } from '../cache/offlineOutbox';
 import { createOutboxHandlers } from '../cache/outboxHandlers';
@@ -21,6 +25,7 @@ import { ThemeProvider, useTheme } from '../design-system';
 import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
 import { unregisterCurrentDeviceFromWorker } from '../features/notifications/services/notificationService';
 import i18n from '../i18n';
+import { useEngagementStore } from '../store/engagementStore';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
 function ThemedStatusBar(): React.JSX.Element {
@@ -57,16 +62,20 @@ function PersistedQueryShell({
     const prevUid = previousUidRef.current;
     if (prevUid !== uid) {
       if (prevUid) {
+        void clearPersistedEngagementForUser(prevUid);
         void clearUserSessionCaches({ queryClient, previousUid: prevUid });
         void clearOutboxForUser(prevUid);
       } else {
+        useEngagementStore.getState().clearUserEngagement();
         queryClient.clear();
       }
       previousUidRef.current = uid;
     }
+    void hydrateEngagementForUser(uid);
   }, [queryClient, uid]);
 
   const handleBeforeLogout = useCallback(async (loggingOutUid: string | null) => {
+    await clearPersistedEngagementForUser(loggingOutUid);
     await clearUserSessionCaches({
       queryClient,
       previousUid: loggingOutUid,

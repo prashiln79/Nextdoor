@@ -43,7 +43,7 @@
 
 - [x] Persistent TanStack Query cache (`gcTime: 24h`, `networkMode: 'offlineFirst'`) expanded to 14 additional prefixes (`homeCmsFeed`, `businesses`, `exploreBusinesses`, `business`, `businessRecommendations`, `exploreEvents`, `events`, `groups`, `localNeighbours`, `marketplaceListings`, `searchBusinessesBase`, `publisherProfile`, `publisherNews`, `myAppIssues`).
 - [x] Offline outbox quota backoff (`30 min` retry, 48 retries / ~24h window) for `RESOURCE_EXHAUSTED`.
-- [x] Bidirectional `likeCount` / `commentCount` / `bookmarkCount` in-memory cache sync.
+- [x] Mobile-only central Zustand engagement store (`mobile/src/store/engagementStore.ts`) unifying likes, comments, bookmarks, in-flight locks, rollback snapshots, stale-listener rejection, and logout/account-switch cleanup across `SocialPostCard`, `NewsStorySlide`, `PostDetailScreen`, `NewsDetailScreen`, `usePostFeed`, and `useNewsFeed`. Angular Web/Admin untouched; Firestore remains authoritative; Phase 6 D1 not started.
 - [x] Data Discovery `existingIndex` 5-minute TTL cache & Worker snapshot rebuild 30s cooldown.
 - [x] Admin Overview `fetchOverviewStats()` 2-minute in-memory TTL cache (bypassed on manual **Refresh** button).
 - [x] Local Faves Quality Check (`Duplicates` / `Incomplete Data`) runs 100% client-side on already-loaded rows (0 extra reads).

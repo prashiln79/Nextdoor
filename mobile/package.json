@@ -1,6 +1,6 @@
 {
   "name": "@goa-connect/mobile",
-  "version": "2.1.39",
+  "version": "2.1.41",
   "private": true,
   "main": "index.js",
   "scripts": {
