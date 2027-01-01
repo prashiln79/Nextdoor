@@ -1210,7 +1210,7 @@ export class OverviewComponent implements OnInit {
     this.cdr.detectChanges();
     try {
       const [stats, sources] = await Promise.all([
-        this.adminData.fetchOverviewStats(),
+        this.adminData.fetchOverviewStats(forceRefresh),
         this.newsService.fetchSources({ forceRefresh }).catch(() => [] as PublisherSource[]),
       ]);
       this.stats = stats;

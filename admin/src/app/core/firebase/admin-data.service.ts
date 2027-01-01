@@ -219,7 +219,17 @@ export class AdminDataService {
     }
   }
 
-  async fetchOverviewStats(): Promise<OverviewStats> {
+  private overviewCache: { data: OverviewStats; cachedAt: number } | null = null;
+  private readonly overviewCacheTtlMs = 2 * 60 * 1000;
+
+  async fetchOverviewStats(forceRefresh = false): Promise<OverviewStats> {
+    if (
+      !forceRefresh &&
+      this.overviewCache &&
+      Date.now() - this.overviewCache.cachedAt < this.overviewCacheTtlMs
+    ) {
+      return this.overviewCache.data;
+    }
     const safeDocs = async (promise: Promise<{ docs: Array<{ data: () => unknown }>; size: number }>) => {
       try {
         return await this.withTimeout(promise, 'Firestore overview', 12_000);
@@ -353,7 +363,7 @@ export class AdminDataService {
       .map((d) => d.data() as ModerationLog)
       .sort((a, b) => b.createdAt - a.createdAt);
 
-    return {
+    const result: OverviewStats = {
       totalUsersLoaded: usersSnap.size,
       activeLocalitiesLoaded: localities.filter((l) => l.isActive !== false).length,
       activePostsCount: posts.filter((p) => p.moderationStatus === 'active').length,
@@ -380,6 +390,8 @@ export class AdminDataService {
       recentLogs,
       localityUserCounts,
     };
+    this.overviewCache = { data: result, cachedAt: Date.now() };
+    return result;
   }
 
   /**
