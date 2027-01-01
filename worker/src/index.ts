@@ -56,6 +56,10 @@ import {
 import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
+  handleOwnerMutationRoutes,
+  reconcileDirtySnapshots,
+} from './lib/ownerMutationRoutes';
+import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
   handleNotificationRoutes,
@@ -1060,6 +1064,18 @@ export async function handleWorkerRequest(
     }
 
     if (normalizedPathname.startsWith('/v1/community/')) {
+      const ownerD1 = getNewsD1(env);
+      if (ownerD1) {
+        const ownerHandled = await handleOwnerMutationRoutes({
+          request,
+          env,
+          db: ownerD1,
+          user,
+          pathname: normalizedPathname,
+          corsHeaders,
+        });
+        if (ownerHandled) return ownerHandled;
+      }
       const handled = await handleCommunityCommerceRoutes({
         request,
         env,
@@ -1319,6 +1335,20 @@ export default {
           }));
         })
     );
+    const reconD1 = getNewsD1(env);
+    if (reconD1) {
+      tasks.push(
+        reconcileDirtySnapshots(env, reconD1)
+          .then((result) => {
+            if (result.businessesRebuilt || result.marketplaceRebuilt || result.errors.length > 0) {
+              console.log(JSON.stringify({ event: 'snapshot_reconciliation', cron: controller.cron, ...result }));
+            }
+          })
+          .catch((err) => {
+            console.error(JSON.stringify({ event: 'snapshot_reconciliation_failed', error: String(err) }));
+          })
+      );
+    }
     ctx.waitUntil(Promise.all(tasks));
   },
   async queue(
