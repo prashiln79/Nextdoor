@@ -93,6 +93,48 @@ export async function fetchBusinessesForExploreScope(
   scope: 'my_locality' | 'nearby' | 'all_goa',
   maxItems = 40
 ): Promise<BusinessProfile[]> {
+  // Fast path: reuse in-memory cache or R2/D1 public snapshot (0 Firestore reads when populated)
+  const filterByScope = (active: BusinessProfile[]) => {
+    if (scope === 'all_goa' || localityId === 'loc_in_ga') {
+      return active.slice(0, Math.min(Math.max(maxItems, 500), 500));
+    }
+    const targetId =
+      scope === 'nearby'
+        ? ancestors[3] || ancestors[2] || localityId
+        : localityId;
+    return active
+      .filter(
+        (b) =>
+          b.localityId === targetId ||
+          (Array.isArray(b.localityAncestors) && b.localityAncestors.includes(targetId))
+      )
+      .slice(0, maxItems);
+  };
+
+  if (
+    bizSnapshotMemCache &&
+    Date.now() - bizSnapshotMemCache.cachedAt < BIZ_SNAPSHOT_MEM_TTL_MS &&
+    bizSnapshotMemCache.items.length > 0
+  ) {
+    return filterByScope(bizSnapshotMemCache.items);
+  }
+
+  try {
+    const cachedRes = await fetch(`${R2_WORKER_URL}/v1/public/businesses`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (cachedRes.ok) {
+      const payload = (await cachedRes.json()) as { items?: BusinessProfile[] };
+      if (Array.isArray(payload.items) && payload.items.length > 0) {
+        const active = payload.items.filter((b) => b.status === 'active');
+        bizSnapshotMemCache = { items: active, cachedAt: Date.now() };
+        return filterByScope(active);
+      }
+    }
+  } catch {
+    // Fall through to Firestore if snapshot endpoint is unreachable or empty
+  }
+
   const db = getFirebaseDb();
   const col = appCollection(db, 'businesses');
 

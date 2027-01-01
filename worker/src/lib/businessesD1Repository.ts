@@ -64,15 +64,44 @@ export async function upsertBusinessD1(
 export async function deleteBusinessD1(
   db: D1DatabaseBinding,
   businessId: string
-): Promise<void> {
+): Promise<{ deleted: boolean }> {
+  const existing = await db
+    .prepare(`SELECT id FROM businesses WHERE id = ?`)
+    .bind(businessId)
+    .first<{ id: string }>();
+  if (!existing) {
+    return { deleted: false };
+  }
+  await db
+    .prepare(`DELETE FROM business_recommendations WHERE business_id = ?`)
+    .bind(businessId)
+    .run();
   await db.prepare(`DELETE FROM businesses WHERE id = ?`).bind(businessId).run();
+  return { deleted: true };
+}
+
+export async function listAllBusinessesD1(
+  db: D1DatabaseBinding,
+  opts?: { maxItems?: number }
+): Promise<Record<string, unknown>[]> {
+  const limit = Math.min(1000, Math.max(1, opts?.maxItems ?? 500));
+  const res = await db
+    .prepare(`SELECT data_json FROM businesses ORDER BY updated_at DESC LIMIT ?`)
+    .bind(limit)
+    .all<{ data_json: string }>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParse<Record<string, unknown>>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
 }
 
 export async function listActiveBusinessesD1(
   db: D1DatabaseBinding,
   opts?: { localityId?: string; category?: string; maxItems?: number }
 ): Promise<Record<string, unknown>[]> {
-  const limit = Math.min(500, Math.max(1, opts?.maxItems ?? 500));
+  const limit = Math.min(1000, Math.max(1, opts?.maxItems ?? 1000));
   const where: string[] = [`status = 'active'`];
   const binds: unknown[] = [];
   if (opts?.localityId && opts.localityId !== 'loc_in_ga') {
@@ -112,11 +141,33 @@ export async function countBusinessesD1(
   };
 }
 
+export function validateBusinessesSnapshotJson(
+  raw: string
+): { valid: boolean; etag?: string } {
+  const parsed = safeParse<{
+    version?: number;
+    source?: string;
+    updatedAt?: number;
+    count?: number;
+    items?: unknown;
+  }>(raw);
+  if (
+    !parsed ||
+    parsed.source !== 'd1' ||
+    typeof parsed.updatedAt !== 'number' ||
+    !Array.isArray(parsed.items)
+  ) {
+    return { valid: false };
+  }
+  const count = typeof parsed.count === 'number' ? parsed.count : parsed.items.length;
+  return { valid: true, etag: `W/"biz-${parsed.updatedAt}-${count}"` };
+}
+
 export async function rebuildBusinessesSnapshotR2(
   env: WorkerEnv,
   db: D1DatabaseBinding
-): Promise<{ key: string; count: number; updatedAt: number }> {
-  const items = await listActiveBusinessesD1(db, { maxItems: 500 });
+): Promise<{ key: string; count: number; updatedAt: number; payload: string; etag: string }> {
+  const items = await listActiveBusinessesD1(db, { maxItems: 1000 });
   const updatedAt = Date.now();
   const payload = JSON.stringify({
     version: 1,
@@ -125,6 +176,7 @@ export async function rebuildBusinessesSnapshotR2(
     count: items.length,
     items,
   });
+  const etag = `W/"biz-${updatedAt}-${items.length}"`;
   if (env.R2_PUBLIC?.put) {
     await env.R2_PUBLIC.put(BUSINESSES_SNAPSHOT_R2_KEY, payload, {
       httpMetadata: {
@@ -133,5 +185,5 @@ export async function rebuildBusinessesSnapshotR2(
       },
     });
   }
-  return { key: BUSINESSES_SNAPSHOT_R2_KEY, count: items.length, updatedAt };
+  return { key: BUSINESSES_SNAPSHOT_R2_KEY, count: items.length, updatedAt, payload, etag };
 }

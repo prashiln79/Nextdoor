@@ -1163,6 +1163,21 @@ export class CmsFoundationService {
 
   async fetchBusinessesForCms(maxItems = 200): Promise<BusinessProfile[]> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    // Fast path: D1-backed list (all statuses, 0 Firestore reads after backfill)
+    try {
+      const res = await this.fb.callWorker<{ items?: BusinessProfile[] }>(
+        `/v1/admin/businesses/d1/list?maxItems=${Math.min(1000, Math.max(1, maxItems))}`,
+        undefined,
+        'GET'
+      );
+      if (Array.isArray(res.items) && res.items.length > 0) {
+        return res.items
+          .slice(0, maxItems)
+          .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      }
+    } catch {
+      // Fall through to Firestore if D1 endpoint is unavailable or empty
+    }
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'businesses'), orderBy('updatedAt', 'desc'), limit(maxItems))
     ).catch(() => getDocs(query(adminCollection(this.fb.db, 'businesses'), limit(maxItems))));
@@ -1221,6 +1236,10 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.syncBusinessToD1(
+      initialRecord.id,
+      initialRecord as unknown as Record<string, unknown>
+    );
     return initialRecord;
   }
 
@@ -1250,6 +1269,7 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.syncBusinessToD1(businessId);
   }
 
   /**
@@ -1286,6 +1306,7 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.bulkDeleteBusinessesFromD1(unique);
     return unique.length;
   }
 
@@ -1326,7 +1347,93 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.bulkSyncBusinessesToD1(unique);
     return unique.length;
+  }
+
+  private async syncBusinessToD1(
+    businessId: string,
+    fullRecord?: Record<string, unknown>,
+    rebuild = true
+  ): Promise<void> {
+    try {
+      let business = fullRecord;
+      if (!business) {
+        const snap = await getDoc(adminDoc(this.fb.db, 'businesses', businessId));
+        if (!snap.exists()) {
+          throw new Error(`Business ${businessId} missing in Firestore during D1 sync.`);
+        }
+        business = { id: businessId, ...snap.data() };
+      }
+      await this.fb.callWorker(
+        '/v1/admin/businesses/d1/upsert',
+        { business, rebuild },
+        'POST'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Saved in Firestore, but Cloudflare D1 sync failed for ${businessId}: ${msg}`
+      );
+    }
+  }
+
+  private async deleteBusinessFromD1(businessId: string, rebuild = true): Promise<void> {
+    try {
+      const qs = rebuild ? '' : '?rebuild=false';
+      await this.fb.callWorker(
+        `/v1/admin/businesses/d1/${encodeURIComponent(businessId)}${qs}`,
+        undefined,
+        'DELETE'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Deleted in Firestore, but Cloudflare D1 delete failed for ${businessId}: ${msg}`
+      );
+    }
+  }
+
+  private async bulkSyncBusinessesToD1(businessIds: readonly string[]): Promise<void> {
+    const failures: string[] = [];
+    for (const id of businessIds) {
+      try {
+        await this.syncBusinessToD1(id, undefined, false);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    try {
+      await this.fb.callWorker('/v1/admin/businesses/snapshot/rebuild', {}, 'POST');
+    } catch (err) {
+      failures.push(`Snapshot rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (failures.length > 0) {
+      throw new Error(
+        `Bulk Firestore update succeeded, but D1/R2 sync had ${failures.length} error(s): ${failures[0]}`
+      );
+    }
+  }
+
+  private async bulkDeleteBusinessesFromD1(businessIds: readonly string[]): Promise<void> {
+    const failures: string[] = [];
+    for (const id of businessIds) {
+      try {
+        await this.deleteBusinessFromD1(id, false);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    try {
+      await this.fb.callWorker('/v1/admin/businesses/snapshot/rebuild', {}, 'POST');
+    } catch (err) {
+      failures.push(`Snapshot rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (failures.length > 0) {
+      throw new Error(
+        `Bulk Firestore delete succeeded, but D1/R2 sync had ${failures.length} error(s): ${failures[0]}`
+      );
+    }
   }
 
   async updateBusinessDetails(
@@ -1378,6 +1485,7 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.syncBusinessToD1(businessId);
   }
 
   async updateCmsEventDetails(
@@ -1582,6 +1690,7 @@ export class CmsFoundationService {
     });
     await auditBatch.commit();
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+    await this.deleteBusinessFromD1(businessId);
   }
 
   async deleteCmsContent(contentId: string): Promise<void> {
@@ -1715,6 +1824,7 @@ export class CmsFoundationService {
 
     const now = Date.now();
     const ops: Array<(batch: WriteBatch) => void> = [];
+    const createdRecords: Array<Record<string, unknown>> = [];
     const errors: string[] = [];
     let createdCount = 0;
 
@@ -1741,6 +1851,7 @@ export class CmsFoundationService {
           nowMs: now + idx,
         });
         ops.push((batch) => batch.set(adminDoc(this.fb.db, 'businesses', record.id), record));
+        createdRecords.push(record as unknown as Record<string, unknown>);
         createdCount += 1;
       } catch (err) {
         errors.push(
@@ -1767,6 +1878,24 @@ export class CmsFoundationService {
         await batch.commit();
       }
       this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+      const syncFailures: string[] = [];
+      for (const rec of createdRecords) {
+        try {
+          await this.syncBusinessToD1(String(rec['id'] ?? ''), rec, false);
+        } catch (err) {
+          syncFailures.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      try {
+        await this.fb.callWorker('/v1/admin/businesses/snapshot/rebuild', {}, 'POST');
+      } catch (err) {
+        syncFailures.push(
+          `Snapshot rebuild failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      for (const msg of syncFailures) {
+        errors.push(`[D1 sync] ${msg}`);
+      }
     }
 
     return { createdCount, failedCount: errors.length, errors };

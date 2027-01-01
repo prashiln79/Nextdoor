@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|
 | Firebase Auth / Claims | Firebase Auth | **Retained (Firebase)** | — | Retained | N/A |
 | `news`, `newsArticles`, `publishers`, `publisherSources` | **Cloudflare D1 (`NEWS_DB`) + R2** *(old Firestore archived)* | **Cloudflare D1 + R2** | Phase 2 | **Revised Phase 2 LIVE**: new/updated News writes go to D1 (`goa-connect-news`, APAC); read endpoints & snapshot rebuild use D1-first; historical Firestore backfill skipped (kept as archive) | Disable `NEWS_DB` binding or restore previous Worker version |
-| `businesses`, `businesses/*/recommendations` | Firestore + **D1 + R2 Snapshot Ready** | **Cloudflare D1 + R2** | Phase 3 | **Schema live (`0002_businesses_d1.sql`), repo & R2 snapshot endpoints deployed (`/v1/public/businesses`, `/v1/admin/businesses/*`)** — ready to backfill/switch reads | Keep Firestore authoritative; switch reads back to Firestore |
+| `businesses`, `businesses/*/recommendations` | Firestore + **D1 + R2 Snapshot (Backfill Pending)** | **Cloudflare D1 + R2** | Phase 3 | **Code complete & deployed**: schema live (`0002_businesses_d1.sql`), `/v1/public/businesses` & `/v1/admin/businesses/d1/{status,upsert,backfill,:id}` live, Mobile & Web read R2 snapshot first (Firestore fallback), Admin mutations (`saveLocalFav`, `updateBusinessStatus`, `updateBusinessDetails`, `deleteBusiness`, bulk update/delete/import) sync to D1 + R2. **Decision: keep & backfill existing businesses** after Firestore quota resets | Keep Firestore authoritative; reads fall back automatically |
 | Admin Overview aggregates | Firestore (9 parallel scans) | **D1 aggregate endpoint + cache** | Phase 4 | Phase 1 2-min memory cache added | Revert to `fetchOverviewStats(true)` |
 | `cmsContent`, `cmsEvents`, `cmsEventOccurrences`, `cmsSources`, `cmsModerationCases`, `cmsLocationAliases` | Firestore | **Cloudflare D1** | Phase 5 | Not started | Per-domain backup + Worker version rollback |
 | `marketplaceListings`, `users/*/savedListings` | Firestore | **Cloudflare D1** | Phase 5 | Not started | Separate from Local Faves; revert independently |
@@ -51,8 +51,26 @@
 
 ---
 
-## 4. Next Recommended Gate (Phase 2 — News D1 Cutover)
-1. Provision & attach `NEWS_DB` D1 binding in `worker/wrangler.toml`.
-2. Run `worker/migrations/0001_news_d1.sql` migration.
-3. Backfill existing Firestore `publishers`, `publisherSources`, `newsArticles`, and `news` into D1 using an idempotent script.
-4. Reconcile counts/IDs/statuses before switching Worker writes to D1.
+## 4. Phase 3 QA Verification Snapshot (Read-Only, 2027-01-01)
+
+- **Live Worker Version ID:** `1dcaaa25-79be-4f0d-8d64-aac3f6feb297` (updated after `e3db734e-cbc9-4194-9902-214ec2ffaba7` to include bulk `rebuild: false`).
+- **Endpoint & Cache:** `GET /v1/public/businesses` → `200 OK`, `X-Cache: R2-HIT`, `Cache-Control: public, max-age=120, s-maxage=300`, `source: "d1"`, `count: 0` (awaiting backfill). No `ETag` / `If-None-Match` (`304`) support yet. All 5 `/v1/admin/businesses/*` endpoints return `401` unauthenticated.
+- **D1 Schema (`0002_businesses_d1.sql`):** Isolated SQLite verification **PASS** for upsert, duplicate-ID idempotency, active filter, nullable `rating_average`, composite PK on `business_recommendations`, and index usage (`idx_biz_status_locality`, `idx_biz_status_category`). Gaps: no `FOREIGN KEY ... ON DELETE CASCADE` on `business_recommendations`, and no covering index for unfiltered `ORDER BY recommendation_count DESC, updated_at DESC`.
+- **Key Pre-Backfill Findings:**
+  1. `POST /v1/admin/businesses/d1/backfill` caps `firestoreListCollection` at `500` docs (safe for current ~377, risky if collection grows >500) and does not backfill `business_recommendations`.
+  2. `rebuildBusinessesSnapshotR2` caps `listActiveBusinessesD1` at `500` items.
+  3. `GET /v1/public/businesses` returns raw `obj.text()` without JSON validation; when `R2_PUBLIC` is missing, fallback returns `{ items: [], count }` without `version`/`source`/`updatedAt`.
+  4. `POST /v1/public/businesses` returns `401` instead of `405`.
+  5. `POST /v1/admin/businesses/d1/upsert` accepts blank `id` silently (returns `200`) and allows `moderator` role; `DELETE` does not check row existence.
+  6. Mobile still reads Firestore directly in `fetchBusinessesForExploreScope` (`businessesService.ts:97`), `fetchBusinessesForLocality` (`exploreService.ts:219`), `fetchBusinessByIdMobile`, recommendations, updates, and `submit/removeBusinessRecommendationMobile` fallback.
+  7. Admin `fetchBusinesses` still reads Firestore (`cms-foundation.service.ts:1167`). All 7 Admin mutation sites now best-effort sync to D1 + R2.
+- **Remediation Pass (Local, Awaiting Deploy Approval):**
+  - **Worker ([index.ts](file:///Users/prashilwadkar/Documents/Project/Nextdoor/worker/src/index.ts), [businessesD1Repository.ts](file:///Users/prashilwadkar/Documents/Project/Nextdoor/worker/src/lib/businessesD1Repository.ts)):** Non-GET `/v1/public/businesses` → `405`; R2 JSON validation + auto-rebuild on corrupt payload; `ETag` + `If-None-Match` (`304`); full payload returned when `R2_PUBLIC` is missing; `upsert` returns `400` on invalid JSON or blank `business.id`; `deleteBusinessD1` checks existence (`404`) and cascades deletion to `business_recommendations`; added `GET /v1/admin/businesses/d1/list` (all statuses); raised snapshot limit from `500` → `1000`.
+  - **Admin ([cms-foundation.service.ts](file:///Users/prashilwadkar/Documents/Project/Nextdoor/admin/src/app/core/services/cms-foundation.service.ts)):** `fetchBusinessesForCms` uses `/v1/admin/businesses/d1/list` first (Firestore fallback); all single/bulk mutations now `await` D1 sync and surface explicit errors instead of failing silently.
+  - **Mobile ([businessesService.ts](file:///Users/prashilwadkar/Documents/Project/Nextdoor/mobile/src/features/explore/services/businessesService.ts), [exploreService.ts](file:///Users/prashilwadkar/Documents/Project/Nextdoor/mobile/src/features/explore/services/exploreService.ts)):** `fetchBusinessesForExploreScope` and `fetchBusinessesForLocality` now reuse the in-memory / R2 snapshot cache first before falling back to Firestore.
+  - **Verified locally:** `worker`, `mobile`, `admin` `ts:check` + 9 Worker test suites + 10 Mobile test suites passed. **Not deployed yet; production backfill not run.**
+- **Next Gate:**
+  1. Approve deploying the remediated Worker (and rebuilt Admin/Mobile).
+  2. **Backfill existing businesses** (after Firestore quota reset ~1:30 PM IST): `POST /v1/admin/businesses/d1/backfill` with Admin bearer token.
+  3. Reconcile `sourceCount === counts.total` and `errors: []`, and confirm `X-Cache: R2-HIT` + `ETag` / `304` with non-zero `count`.
+  4. Migrate `business_recommendations` in a separate approved step before removing Firestore fallbacks.
