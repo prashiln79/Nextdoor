@@ -727,7 +727,7 @@ export async function handleWorkerRequest(
         const items = await firestoreListCollection<Record<string, unknown>>(
           env.FIREBASE_SERVICE_ACCOUNT_JSON,
           'businesses',
-          500
+          1000
         );
         let synced = 0;
         const errors: Array<{ id: string; error: string }> = [];
