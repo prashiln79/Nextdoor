@@ -23,6 +23,7 @@ import {
 import { initFirebaseServices } from '../config/firebase';
 import { ThemeProvider, useTheme } from '../design-system';
 import { AuthProvider, useAuth } from '../features/auth/context/AuthContext';
+import { InAppUpdateChecker } from './InAppUpdateChecker';
 import { unregisterCurrentDeviceFromWorker } from '../features/notifications/services/notificationService';
 import i18n from '../i18n';
 import { useEngagementStore } from '../store/engagementStore';
@@ -156,6 +157,7 @@ export function AppProviders({
             <AuthProvider onBeforeLogout={runRegisteredSessionCacheClear}>
               <PersistedQueryShell>
                 <ThemedStatusBar />
+                <InAppUpdateChecker />
                 {children}
               </PersistedQueryShell>
             </AuthProvider>

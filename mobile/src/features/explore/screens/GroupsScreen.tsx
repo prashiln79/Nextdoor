@@ -443,8 +443,8 @@ export function GroupsScreen(): React.JSX.Element {
             accessibilityLabel="Dismiss create group modal"
           />
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={{ width: '100%' }}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.keyboardWrap}
           >
             <View
               style={[
@@ -457,7 +457,6 @@ export function GroupsScreen(): React.JSX.Element {
                   borderTopRightRadius: radii.sheet,
                   paddingHorizontal: spacing.lg,
                   paddingTop: spacing.sm,
-                  paddingBottom: Math.max(insets.bottom, spacing.lg),
                 },
               ]}
             >
@@ -500,8 +499,10 @@ export function GroupsScreen(): React.JSX.Element {
               </View>
 
               <ScrollView
+                style={styles.modalScroll}
+                showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.sm }}
+                contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.md }}
               >
                 <AppInput
                   label="Group name"
@@ -554,9 +555,23 @@ export function GroupsScreen(): React.JSX.Element {
                   numberOfLines={3}
                   maxLength={1000}
                 />
+              </ScrollView>
 
+              <View
+                style={[
+                  styles.modalFooter,
+                  {
+                    borderTopColor: colors.border,
+                    backgroundColor: colors.surface,
+                    paddingTop: spacing.sm,
+                    paddingBottom: Math.max(insets.bottom, spacing.md),
+                  },
+                ]}
+              >
                 {formError ? (
-                  <Text style={[typography.caption, { color: colors.error }]}>{formError}</Text>
+                  <Text style={[typography.caption, { color: colors.error, marginBottom: spacing.xs }]}>
+                    {formError}
+                  </Text>
                 ) : null}
 
                 <View style={styles.modalActions}>
@@ -579,7 +594,7 @@ export function GroupsScreen(): React.JSX.Element {
                     />
                   </View>
                 </View>
-              </ScrollView>
+              </View>
             </View>
           </KeyboardAvoidingView>
         </View>
@@ -598,11 +613,21 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'flex-end',
   },
+  keyboardWrap: {
+    width: '100%',
+    maxHeight: '90%',
+  },
   modalSheet: {
-    maxHeight: '88%',
+    maxHeight: '100%',
     borderTopWidth: 1,
     borderLeftWidth: 1,
     borderRightWidth: 1,
+  },
+  modalScroll: {
+    flexShrink: 1,
+  },
+  modalFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   sheetHandle: {
     width: 38,

@@ -814,16 +814,17 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
       {/* Recommend Modal */}
       <Modal visible={recOpen} animationType="slide" onRequestClose={() => setRecOpen(false)}>
-        <ScrollView
-          style={[styles.container, { backgroundColor: colors.background }]}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
-            paddingTop: Math.max(insets.top, spacing.lg),
-            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            gap: spacing.md,
-          }}
-        >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
+              paddingBottom: spacing.xl,
+              gap: spacing.md,
+            }}
+          >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             Recommend {business.name}
           </Text>
@@ -864,40 +865,65 @@ export function BusinessDetailScreen(): React.JSX.Element {
             placeholder="Share your genuine experience with neighbours..."
             multiline
           />
-          {!canSubmitRec ? (
-            <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Add a star rating or write a short note to save your recommendation.
-            </Text>
-          ) : null}
-          <AppButton
-            title={savingRec ? 'Saving...' : 'Save Fave'}
-            loading={savingRec}
-            disabled={!canSubmitRec || savingRec}
-            onPress={() => void handleSaveRec()}
-          />
-          {myRec ? (
-            <AppButton
-              title="Remove my Fave"
-              variant="destructive"
-              onPress={() => void handleRemoveRec()}
-            />
-          ) : null}
-          <AppButton title="Cancel" variant="ghost" onPress={() => setRecOpen(false)} />
-        </ScrollView>
+          </ScrollView>
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              },
+            ]}
+          >
+            {!canSubmitRec ? (
+              <Text style={[typography.caption, { color: colors.textSecondary, marginBottom: spacing.xs }]}>
+                Add a star rating or write a short note to save your recommendation.
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton title="Cancel" variant="outline" fullWidth onPress={() => setRecOpen(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title={savingRec ? 'Saving...' : 'Save Fave'}
+                  loading={savingRec}
+                  disabled={!canSubmitRec || savingRec}
+                  fullWidth
+                  onPress={() => void handleSaveRec()}
+                />
+              </View>
+            </View>
+            {myRec ? (
+              <View style={{ marginTop: spacing.xs }}>
+                <AppButton
+                  title="Remove my Fave"
+                  variant="destructive"
+                  fullWidth
+                  onPress={() => void handleRemoveRec()}
+                />
+              </View>
+            ) : null}
+          </View>
+        </View>
       </Modal>
 
       {/* Claim Business Modal */}
       <Modal visible={claimOpen} animationType="slide" onRequestClose={() => setClaimOpen(false)}>
-        <ScrollView
-          style={[styles.container, { backgroundColor: colors.background }]}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
-            paddingTop: Math.max(insets.top, spacing.lg),
-            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            gap: spacing.md,
-          }}
-        >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
+              paddingBottom: spacing.xl,
+              gap: spacing.md,
+            }}
+          >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             Claim {business.name}
           </Text>
@@ -927,27 +953,49 @@ export function BusinessDetailScreen(): React.JSX.Element {
             variant="outline"
             onPress={() => void handlePickProof()}
           />
-          <AppButton
-            title={submittingClaim ? 'Submitting...' : 'Submit Claim'}
-            loading={submittingClaim}
-            onPress={() => void handleSubmitClaim()}
-          />
-          <AppButton title="Cancel" variant="ghost" onPress={() => setClaimOpen(false)} />
-        </ScrollView>
+          </ScrollView>
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton title="Cancel" variant="outline" fullWidth onPress={() => setClaimOpen(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title={submittingClaim ? 'Submitting...' : 'Submit Claim'}
+                  loading={submittingClaim}
+                  fullWidth
+                  onPress={() => void handleSubmitClaim()}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
       </Modal>
 
       {/* Manage Business Modal */}
       <Modal visible={editOpen} animationType="slide" onRequestClose={() => setEditOpen(false)}>
-        <ScrollView
-          style={[styles.container, { backgroundColor: colors.background }]}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
-            paddingTop: Math.max(insets.top, spacing.lg),
-            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            gap: spacing.md,
-          }}
-        >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
+              paddingBottom: spacing.xl,
+              gap: spacing.md,
+            }}
+          >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>Manage Business Profile</Text>
           <AppInput label="Name" value={editName} onChangeText={setEditName} />
           <AppInput label="Address" value={editAddress} onChangeText={setEditAddress} />
@@ -975,9 +1023,29 @@ export function BusinessDetailScreen(): React.JSX.Element {
               })
             }
           />
-          <AppButton title="Save Changes" onPress={() => void handleSaveEdits()} />
-          <AppButton title="Cancel" variant="ghost" onPress={() => setEditOpen(false)} />
-        </ScrollView>
+          </ScrollView>
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton title="Cancel" variant="outline" fullWidth onPress={() => setEditOpen(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppButton title="Save Changes" fullWidth onPress={() => void handleSaveEdits()} />
+              </View>
+            </View>
+          </View>
+        </View>
       </Modal>
 
       {/* Report Business / Recommendation Modal */}
@@ -988,16 +1056,17 @@ export function BusinessDetailScreen(): React.JSX.Element {
           if (!submittingReport) setReportTarget(null);
         }}
       >
-        <ScrollView
-          style={[styles.container, { backgroundColor: colors.background }]}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: spacing.lg,
-            paddingTop: Math.max(insets.top, spacing.lg),
-            paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            gap: spacing.md,
-          }}
-        >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.lg),
+              paddingBottom: spacing.xl,
+              gap: spacing.md,
+            }}
+          >
           <Text style={[typography.h2, { color: colors.textPrimary }]}>
             {reportTarget?.targetType === 'businessRecommendation'
               ? 'Report Recommendation'
@@ -1030,23 +1099,45 @@ export function BusinessDetailScreen(): React.JSX.Element {
             multiline
             maxLength={500}
           />
-          {reportError ? (
-            <Text style={[typography.caption, { color: '#B91C1C' }]}>
-              {reportError}
-            </Text>
-          ) : null}
-          <AppButton
-            title={submittingReport ? 'Submitting...' : 'Submit Report'}
-            loading={submittingReport}
-            onPress={() => void handleSubmitReport()}
-          />
-          <AppButton
-            title="Cancel"
-            variant="ghost"
-            disabled={submittingReport}
-            onPress={() => setReportTarget(null)}
-          />
-        </ScrollView>
+          </ScrollView>
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              },
+            ]}
+          >
+            {reportError ? (
+              <Text style={[typography.caption, { color: '#B91C1C', marginBottom: spacing.xs }]}>
+                {reportError}
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title="Cancel"
+                  variant="outline"
+                  fullWidth
+                  disabled={submittingReport}
+                  onPress={() => setReportTarget(null)}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title={submittingReport ? 'Submitting...' : 'Submit Report'}
+                  loading={submittingReport}
+                  fullWidth
+                  onPress={() => void handleSubmitReport()}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
       </Modal>
     </>
   );
@@ -1054,6 +1145,9 @@ export function BusinessDetailScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  modalFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   coverWrap: {
     position: 'relative',
     width: '100%',

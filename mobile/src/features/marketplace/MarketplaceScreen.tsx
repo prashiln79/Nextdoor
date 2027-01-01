@@ -596,16 +596,17 @@ export function MarketplaceScreen({
         </ScrollView>
 
         <Modal visible={composerOpen} animationType="slide" onRequestClose={() => setComposerOpen(false)}>
-          <ScrollView
-            style={[styles.container, { backgroundColor: colors.background }]}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{
-              paddingHorizontal: spacing.lg,
-              paddingTop: Math.max(insets.top, spacing.lg),
-              gap: spacing.md,
-              paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.xxl,
-            }}
-          >
+          <View style={[styles.container, { backgroundColor: colors.background }]}>
+            <ScrollView
+              style={styles.container}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{
+                paddingHorizontal: spacing.lg,
+                paddingTop: Math.max(insets.top, spacing.lg),
+                gap: spacing.md,
+                paddingBottom: spacing.xl,
+              }}
+            >
             <View style={styles.headerRow}>
               <Text style={[typography.h2, { color: colors.textPrimary }]}>
                 {editingListing ? 'Edit Listing' : 'Create Marketplace Listing'}
@@ -688,17 +689,30 @@ export function MarketplaceScreen({
               onPress={() => void handlePickPhotos()}
             />
 
-            {composerError ? (
-              <Text style={[typography.bodySmall, { color: colors.error }]}>{composerError}</Text>
-            ) : null}
-
-            <AppButton
-              title={savingListing ? 'Saving...' : editingListing ? 'Save Changes' : 'Publish Listing'}
-              loading={savingListing}
-              fullWidth
-              onPress={() => void handleSaveListing()}
-            />
-          </ScrollView>
+            </ScrollView>
+            <View
+              style={{
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingHorizontal: spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: Math.max(insets.bottom, spacing.md),
+              }}
+            >
+              {composerError ? (
+                <Text style={[typography.bodySmall, { color: colors.error, marginBottom: spacing.xs }]}>
+                  {composerError}
+                </Text>
+              ) : null}
+              <AppButton
+                title={savingListing ? 'Saving...' : editingListing ? 'Save Changes' : 'Publish Listing'}
+                loading={savingListing}
+                fullWidth
+                onPress={() => void handleSaveListing()}
+              />
+            </View>
+          </View>
         </Modal>
       </>
     );
