@@ -47,6 +47,12 @@ import {
   upsertCmsOccurrenceD1,
   upsertMarketplaceListingD1,
 } from './lib/cmsEventsMarketD1';
+import {
+  POSTS_SNAPSHOT_R2_KEY,
+  countPhase6D1,
+  rebuildPostsSnapshotR2,
+  upsertCommunityPostD1,
+} from './lib/communityD1';
 import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
@@ -586,6 +592,45 @@ export async function handleWorkerRequest(
     });
   }
 
+  // Public CDN-cached snapshot of recent community posts (Phase 6, 0 Firestore reads)
+  if (normalizedPathname === '/v1/public/posts') {
+    if (request.method !== 'GET') {
+      return jsonResponse(405, { error: 'Method not allowed.' }, corsHeaders, {
+        Allow: 'GET, OPTIONS',
+      });
+    }
+    const obj = env.R2_PUBLIC?.get
+      ? await env.R2_PUBLIC.get(POSTS_SNAPSHOT_R2_KEY).catch(() => null)
+      : null;
+    if (obj) {
+      const text = await obj.text();
+      return new Response(text, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'X-Cache': 'R2-HIT',
+        },
+      });
+    }
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      return jsonResponse(503, { error: 'Phase 6 D1 database is not bound.' }, corsHeaders);
+    }
+    const built = await rebuildPostsSnapshotR2(env, d1);
+    return new Response(built.payload, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=60, s-maxage=120',
+        ETag: built.etag,
+        'X-Cache': 'R2-MISS-BUILT',
+      },
+    });
+  }
+
   // Public CDN-cached snapshots for Events & Marketplace (Phase 5, 0 Firestore reads)
   if (
     normalizedPathname === '/v1/public/events' ||
@@ -676,6 +721,7 @@ export async function handleWorkerRequest(
         normalizedPathname.startsWith('/v1/admin/businesses/') ||
         normalizedPathname.startsWith('/v1/admin/overview/') ||
         normalizedPathname.startsWith('/v1/admin/phase5/') ||
+        normalizedPathname.startsWith('/v1/admin/phase6/') ||
         normalizedPathname.startsWith('/v1/community/') ||
         normalizedPathname === '/api/notifications' ||
         normalizedPathname.startsWith('/api/notifications/') ||
@@ -695,6 +741,66 @@ export async function handleWorkerRequest(
       return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
         'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
       });
+    }
+
+    if (normalizedPathname.startsWith('/v1/admin/phase6/')) {
+      if (user.role !== 'admin' && user.role !== 'moderator') {
+        return jsonResponse(403, { error: 'Staff access required.' }, corsHeaders);
+      }
+      const d1 = getNewsD1(env);
+      if (!d1) {
+        return jsonResponse(503, { error: 'Phase 6 D1 database is not bound.' }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/phase6/d1/status') {
+        const counts = await countPhase6D1(d1);
+        return jsonResponse(200, { bound: true, counts }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase6/snapshots/rebuild') {
+        const snapshot = await rebuildPostsSnapshotR2(env, d1);
+        return jsonResponse(
+          200,
+          { ok: true, snapshot: { key: snapshot.key, count: snapshot.count, updatedAt: snapshot.updatedAt } },
+          corsHeaders
+        );
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase6/d1/backfill') {
+        if (user.role !== 'admin') {
+          return jsonResponse(403, { error: 'Admin access required.' }, corsHeaders);
+        }
+        if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+          return jsonResponse(503, { error: 'FIREBASE_SERVICE_ACCOUNT_JSON is not configured.' }, corsHeaders);
+        }
+        const docs = await firestoreListCollection<Record<string, unknown>>(
+          env.FIREBASE_SERVICE_ACCOUNT_JSON,
+          'posts',
+          1000
+        );
+        let synced = 0;
+        const errors: Array<{ id: string; error: string }> = [];
+        for (const p of docs) {
+          try {
+            await upsertCommunityPostD1(d1, p);
+            synced += 1;
+          } catch (err) {
+            errors.push({ id: String(p['id'] ?? ''), error: String(err) });
+          }
+        }
+        const snapshot = await rebuildPostsSnapshotR2(env, d1);
+        const counts = await countPhase6D1(d1);
+        return jsonResponse(
+          200,
+          {
+            ok: errors.length === 0,
+            sourceCount: docs.length,
+            synced,
+            counts,
+            snapshot: { key: snapshot.key, count: snapshot.count, updatedAt: snapshot.updatedAt },
+            errors: errors.slice(0, 20),
+          },
+          corsHeaders
+        );
+      }
+      return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }
 
     if (normalizedPathname.startsWith('/v1/admin/phase5/')) {
