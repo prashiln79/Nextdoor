@@ -2357,6 +2357,7 @@ export class CmsFoundationService {
     prompt: string;
     targetCollector: string;
     useSearchGrounding: boolean;
+    sourceUrls?: string[];
     localityMode?: 'strict' | 'nearby' | 'district';
     localityId?: string;
     localityName?: string;

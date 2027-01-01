@@ -1031,6 +1031,7 @@ export async function handleCmsFoundationRoutes(params: {
       prompt?: string;
       targetCollector?: GeminiDiscoveryCollector;
       useSearchGrounding?: boolean;
+      sourceUrls?: string[];
       localityMode?: GeminiLocalityMode;
       localityId?: string;
       localityName?: string;
@@ -1046,6 +1047,7 @@ export async function handleCmsFoundationRoutes(params: {
       prompt: String(body.prompt ?? ''),
       targetCollector: body.targetCollector ?? 'auto',
       useSearchGrounding: body.useSearchGrounding !== false,
+      sourceUrls: Array.isArray(body.sourceUrls) ? body.sourceUrls : undefined,
       localityMode: body.localityMode,
       localityId: body.localityId,
       localityName: body.localityName,
