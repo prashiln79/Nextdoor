@@ -10,12 +10,14 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatExpansionModule } from '@angular/material/expansion';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatTabsModule } from '@angular/material/tabs';
 import { RouterLink } from '@angular/router';
 import { AgGridAngular } from 'ag-grid-angular';
 import type { ColDef, GridApi, GridReadyEvent, RowSelectionOptions } from 'ag-grid-community';
@@ -75,12 +77,14 @@ interface ImportExecutionSummary {
     MatButtonModule,
     MatCardModule,
     MatCheckboxModule,
+    MatExpansionModule,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
     MatProgressBarModule,
     MatSelectModule,
     MatSnackBarModule,
+    MatTabsModule,
     AgGridAngular,
     AdminAutoGridHeightDirective,
   ],
@@ -280,105 +284,28 @@ interface ImportExecutionSummary {
         }
       </mat-card>
 
-      <!-- Simple Locality Data Gaps (User Count + Missing Content) -->
-      <mat-card class="gaps-card">
-        <div class="gaps-head">
-          <div>
-            <strong>Locality Data Gaps</strong>
-            <span class="muted" style="margin-left:8px;">
-              Prioritised by registered user count + missing categories
-              @if (localityGapsLoaded) {
-                · {{ localityGapsTotalUsers }} users across {{ localityGapsList.length }} localities
-              }
-            </span>
-          </div>
-          <div style="display:flex; gap:8px; align-items:center;">
-            <button mat-button type="button" (click)="showLocalityGaps = !showLocalityGaps">
-              {{ showLocalityGaps ? 'Hide' : 'Show' }}
-            </button>
-            <button
-              mat-stroked-button
-              type="button"
-              [disabled]="localityGapsLoading"
-              (click)="loadLocalityGaps(true)"
-            >
-              <mat-icon>{{ localityGapsLoading ? 'hourglass_top' : 'refresh' }}</mat-icon>
-              {{ localityGapsLoading ? 'Loading…' : 'Refresh Gaps' }}
-            </button>
-          </div>
-        </div>
-
-        @if (showLocalityGaps) {
-          @if (localityGapsError) {
-            <div class="muted" style="color:#991b1b; margin-top:8px;">{{ localityGapsError }}</div>
-          } @else if (localityGapsLoading && localityGapsList.length === 0) {
-            <div class="muted" style="margin-top:8px;">Loading locality user counts &amp; D1 coverage gaps…</div>
-          } @else if (localityGapsList.length === 0) {
-            <div class="muted" style="margin-top:8px;">No locality gaps found yet. Click Refresh Gaps to load.</div>
-          } @else {
-            <div class="gaps-list">
-              @for (loc of localityGapsList.slice(0, 12); track loc.localityId) {
-                <div class="gap-row">
-                  <div class="gap-loc">
-                    <strong>{{ getLocalityName(loc.localityId) }}</strong>
-                    <span class="pill" [class.ok]="loc.userCount > 0">
-                      {{ loc.userCountBand === 'low' ? 'Small user group' : loc.userCount + ' users' }}
-                    </span>
-                    <span class="muted" style="font-size:12px;">
-                      {{ loc.missingCount }} gap{{ loc.missingCount === 1 ? '' : 's' }}
-                    </span>
-                  </div>
-                  <div class="gap-chips">
-                    @for (gap of loc.gaps; track gap.key) {
-                      <button
-                        type="button"
-                        class="gap-chip"
-                        (click)="openAiModalForGap(loc, gap)"
-                        [title]="'Discover ' + gap.label + ' for ' + getLocalityName(loc.localityId)"
-                      >
-                        {{ gap.label }} ({{ gap.current }}/{{ gap.target }})
-                      </button>
-                    } @empty {
-                      <span class="pill ok">Covered</span>
-                    }
-                  </div>
-                </div>
-              }
-            </div>
-          }
-        }
-      </mat-card>
-
       <!-- Unified AG Grid Preview -->
       <mat-card class="grid-card" id="discovery-preview-grid">
-        @if (aiLastRun) {
-          <div class="ai-run-banner">
-            <div class="ai-run-head">
-              <strong>AI Check · {{ aiLastRun.model }}</strong>
-              @if (aiLastRun.grounded) {
-                <span class="pill ok">Google Search grounded</span>
-              } @else if (aiLastRun.fallbackFromGrounded) {
-                <span class="pill err">Search grounding unavailable — fell back to non-grounded mode (verify sources carefully)</span>
-              } @else {
-                <span class="pill">Non-grounded</span>
-              }
-              @if (aiLastRun.verificationSummary; as vs) {
-                <span class="pill ok">{{ vs.verified }} verified</span>
-                @if (vs.needsReview > 0) { <span class="pill warn">{{ vs.needsReview }} review</span> }
-                @if (vs.lowConfidence > 0) { <span class="pill warn">{{ vs.lowConfidence }} low conf</span> }
-                @if (vs.rejected > 0) { <span class="pill err">{{ vs.rejected }} rejected</span> }
-                @if ((vs.duplicate ?? 0) > 0) { <span class="pill warn">{{ vs.duplicate }} D1 dup</span> }
-              }
-            </div>
-            @if (aiLastRun.groundingSources.length > 0) {
-              <div class="grounding-links">
-                <span class="muted">Sources:</span>
-                @for (src of aiLastRun.groundingSources; track src.url) {
-                  <a [href]="src.url" target="_blank" rel="noopener noreferrer" class="grounding-link">
-                    {{ src.title }}
-                  </a>
-                }
-              </div>
+        @if (aiStageCounts; as sc) {
+          <div class="ai-funnel-bar">
+            <span class="ai-funnel-title">AI Discovery Funnel</span>
+            <span class="ai-funnel-pill">Returned <strong>{{ sc.returned }}</strong></span>
+            <span class="ai-funnel-arrow">→</span>
+            <span class="ai-funnel-pill">Parsed <strong>{{ sc.parsed }}</strong></span>
+            <span class="ai-funnel-arrow">→</span>
+            <span class="ai-funnel-pill">Valid URL <strong>{{ sc.validUrl }}</strong></span>
+            <span class="ai-funnel-arrow">→</span>
+            <span class="ai-funnel-pill ok">Passed score <strong>{{ sc.passedScore }}</strong></span>
+            @if (aiNeedsReviewCount > 0) {
+              <span class="ai-funnel-pill warn">Needs review <strong>{{ aiNeedsReviewCount }}</strong></span>
+            }
+            <span class="ai-funnel-arrow">→</span>
+            <span class="ai-funnel-pill ok">Not duplicate <strong>{{ sc.notDuplicate }}</strong></span>
+            @if (aiGroundingSourcesCount > 0) {
+              <span class="ai-funnel-meta">{{ aiGroundingSourcesCount }} grounding source(s)</span>
+            }
+            @if (aiFallbackFromGrounded) {
+              <span class="ai-funnel-pill warn">Search grounding fell back to ungrounded</span>
             }
           </div>
         }
@@ -521,7 +448,7 @@ interface ImportExecutionSummary {
               <div>
                 <h2 class="ai-modal-title">Discover with AI (Gemini)</h2>
                 <p class="ai-modal-subtitle">
-                  Use the structured builder or paste raw text to generate accurate, schema-validated Goa Connect JSON.
+                  Pick a category and Goa locality to generate verified, schema-validated JSON.
                 </p>
               </div>
             </div>
@@ -530,86 +457,33 @@ interface ImportExecutionSummary {
             </button>
           </div>
 
-          <!-- Scrollable Body: 2-column split (options left, Final Prompt right) -->
-          <div class="ai-modal-body">
-            <div class="ai-two-col">
-              <!-- Left Column: Quick Presets + Accuracy & Prompt Builder -->
-              <div class="ai-col-left">
-                <div class="ai-section">
-                  <div class="ai-section-label">Quick Presets</div>
-                  <div class="ai-chip-row">
-                    <button
-                      mat-stroked-button
-                      type="button"
-                      class="ai-preset-btn"
-                      [class.ai-preset-tab-active]="aiActivePresetGroup === 'Featured'"
-                      [disabled]="aiLoading"
-                      (click)="aiActivePresetGroup = 'Featured'"
-                    >
-                      Featured
-                    </button>
-                    @for (group of aiPresetGroups; track group.name) {
-                      <button
-                        mat-stroked-button
-                        type="button"
-                        class="ai-preset-btn"
-                        [class.ai-preset-tab-active]="aiActivePresetGroup === group.name"
-                        [disabled]="aiLoading"
-                        (click)="aiActivePresetGroup = group.name"
-                      >
-                        {{ group.name }}
-                      </button>
-                    }
-                  </div>
-                  <div class="ai-preset-panel">
+          <!-- Tabs: Discover vs Convert Raw Text -->
+          <div class="ai-modal-body ai-modal-body-tabbed">
+            <mat-tab-group [(selectedIndex)]="aiModalTabIndex" animationDuration="120ms">
+              <!-- Tab 1: Simplified Discovery -->
+              <mat-tab label="Discover">
+                <div class="ai-tab-content">
+                  <div class="ai-section">
+                    <div class="ai-section-label">Category</div>
                     <div class="ai-chip-row">
-                      @for (chip of activePresetList; track chip.label) {
+                      @for (chip of aiCategoryChips; track chip.value) {
                         <button
                           mat-stroked-button
                           type="button"
                           class="ai-preset-btn"
+                          [class.ai-preset-tab-active]="aiCollector === chip.value"
                           [disabled]="aiLoading"
-                          (click)="applyAiQuickPrompt(chip)"
+                          (click)="selectAiCollector(chip.value)"
                         >
                           {{ chip.label }}
                         </button>
                       }
                     </div>
                   </div>
-                </div>
 
-                <div class="ai-builder-box">
-                  <div class="ai-builder-head">
-                    <span class="ai-section-label" style="margin:0;">Accuracy &amp; Prompt Builder</span>
-                    <button
-                      mat-stroked-button
-                      color="primary"
-                      type="button"
-                      class="ai-build-btn"
-                      [disabled]="aiLoading"
-                      (click)="buildStructuredAiPrompt()"
-                    >
-                      <mat-icon>auto_fix_high</mat-icon>
-                      Rebuild
-                    </button>
-                  </div>
-
-                  <div class="ai-form-grid">
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Target Collector</mat-label>
-                      <mat-select [(ngModel)]="aiCollector" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option value="auto">Auto-detect (Multi-collector)</mat-option>
-                        <mat-option value="local_faves">Local Faves &amp; Places</mat-option>
-                        <mat-option value="events">Goa Events &amp; Festivals</mat-option>
-                        <mat-option value="public_info">Public Info &amp; Notices</mat-option>
-                        <mat-option value="cms_content">Guides &amp; Editorial Stories</mat-option>
-                        <mat-option value="news">News &amp; YouTube Videos</mat-option>
-                        <mat-option value="marketplace">Marketplace Listings</mat-option>
-                      </mat-select>
-                    </mat-form-field>
-
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Target Goa Locality</mat-label>
+                  <div class="ai-simple-row">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ai-locality-field">
+                      <mat-label>Goa Locality</mat-label>
                       <mat-select [(ngModel)]="aiLocalityId" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
                         @for (loc of goaLocalities; track loc.id) {
                           <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
@@ -617,98 +491,235 @@ interface ImportExecutionSummary {
                       </mat-select>
                     </mat-form-field>
 
+                    <div class="ai-nearby-wrap">
+                      <mat-checkbox
+                        [checked]="aiLocalityMode !== 'strict'"
+                        (change)="onIncludeNearbyChange($event.checked)"
+                        [disabled]="aiLoading"
+                      >
+                        Include nearby areas
+                      </mat-checkbox>
+                      <span class="ai-helper-text">
+                        @if (aiLocalityMode === 'district') {
+                          District-wide (preferred locality)
+                        } @else if (aiLocalityMode === 'nearby') {
+                          Preferred locality + surrounding areas
+                        } @else {
+                          Strict — selected locality only
+                        }
+                      </span>
+                    </div>
+                  </div>
+
+                  <mat-expansion-panel
+                    class="ai-advanced-panel"
+                    [expanded]="aiAdvancedOpen"
+                    (opened)="aiAdvancedOpen = true"
+                    (closed)="aiAdvancedOpen = false"
+                  >
+                    <mat-expansion-panel-header>
+                      <mat-panel-title>Advanced</mat-panel-title>
+                      <mat-panel-description>
+                        Up to {{ aiItemCount }} items · {{ aiRecency === 'any' ? 'No recency limit' : aiRecency.replace('_', ' ') }}
+                      </mat-panel-description>
+                    </mat-expansion-panel-header>
+
+                    <div class="ai-advanced-body">
+                      <div class="ai-section">
+                        <div class="ai-section-label">Quick Presets</div>
+                        <div class="ai-chip-row">
+                          <button
+                            mat-stroked-button
+                            type="button"
+                            class="ai-preset-btn"
+                            [class.ai-preset-tab-active]="aiActivePresetGroup === 'Featured'"
+                            [disabled]="aiLoading"
+                            (click)="aiActivePresetGroup = 'Featured'"
+                          >
+                            Featured
+                          </button>
+                          @for (group of aiPresetGroups; track group.name) {
+                            <button
+                              mat-stroked-button
+                              type="button"
+                              class="ai-preset-btn"
+                              [class.ai-preset-tab-active]="aiActivePresetGroup === group.name"
+                              [disabled]="aiLoading"
+                              (click)="aiActivePresetGroup = group.name"
+                            >
+                              {{ group.name }}
+                            </button>
+                          }
+                        </div>
+                        <div class="ai-preset-panel">
+                          <div class="ai-chip-row">
+                            @for (chip of activePresetList; track chip.label) {
+                              <button
+                                mat-stroked-button
+                                type="button"
+                                class="ai-preset-btn"
+                                [disabled]="aiLoading"
+                                (click)="applyAiQuickPrompt(chip)"
+                              >
+                                {{ chip.label }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="ai-builder-box">
+                        <div class="ai-builder-head">
+                          <span class="ai-section-label" style="margin:0;">Discovery Settings</span>
+                          <button
+                            mat-stroked-button
+                            color="primary"
+                            type="button"
+                            class="ai-build-btn"
+                            [disabled]="aiLoading"
+                            (click)="buildStructuredAiPrompt()"
+                          >
+                            <mat-icon>auto_fix_high</mat-icon>
+                            Rebuild Prompt
+                          </button>
+                        </div>
+
+                        <div class="ai-form-grid">
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Maximum Items</mat-label>
+                            <mat-select [(ngModel)]="aiItemCount" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                              <mat-option [value]="3">Up to 3 items</mat-option>
+                              <mat-option [value]="5">Up to 5 items</mat-option>
+                              <mat-option [value]="8">Up to 8 items</mat-option>
+                              <mat-option [value]="12">Up to 12 items</mat-option>
+                            </mat-select>
+                          </mat-form-field>
+
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Recency / Timeframe</mat-label>
+                            <mat-select [(ngModel)]="aiRecency" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                              <mat-option value="any">No limit / Evergreen</mat-option>
+                              <mat-option value="last_24h">Last 24 hours</mat-option>
+                              <mat-option value="last_7d">Last 7 days</mat-option>
+                              <mat-option value="last_30d">Last 30 days</mat-option>
+                              <mat-option value="last_90d">Last 90 days</mat-option>
+                              <mat-option value="upcoming">Upcoming only</mat-option>
+                            </mat-select>
+                          </mat-form-field>
+
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Locality Matching</mat-label>
+                            <mat-select [(ngModel)]="aiLocalityMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                              <mat-option value="nearby">Preferred — include nearby areas</mat-option>
+                              <mat-option value="strict">Strict — selected locality only</mat-option>
+                              <mat-option value="district">District-wide</mat-option>
+                            </mat-select>
+                          </mat-form-field>
+
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Evidence Requirement</mat-label>
+                            <mat-select [(ngModel)]="aiEvidenceMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                              <mat-option value="original_required">Original source page required</mat-option>
+                              <mat-option value="official_preferred">Official / primary preferred</mat-option>
+                              <mat-option value="allow_secondary">Allow credible secondary</mat-option>
+                            </mat-select>
+                          </mat-form-field>
+
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Min Quality Score</mat-label>
+                            <mat-select [(ngModel)]="aiMinQualityScore" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                              <mat-option [value]="60">60 / 100 (Broad)</mat-option>
+                              <mat-option [value]="70">70 / 100 (Balanced)</mat-option>
+                              <mat-option [value]="75">75 / 100 (Recommended)</mat-option>
+                              <mat-option [value]="85">85 / 100 (Strict)</mat-option>
+                            </mat-select>
+                          </mat-form-field>
+                        </div>
+
+                        <div class="ai-checks-row">
+                          <mat-checkbox [(ngModel)]="aiUseGrounding" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                            Live Google Search grounding
+                          </mat-checkbox>
+                          <mat-checkbox [checked]="true" [disabled]="true">
+                            Verifiable source URLs (mandatory)
+                          </mat-checkbox>
+                          <mat-checkbox [(ngModel)]="aiSkipExisting" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
+                            URL + content similarity dedupe
+                          </mat-checkbox>
+                        </div>
+                      </div>
+
+                      <div class="ai-section">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                          <label class="ai-section-label" style="margin:0;">Final Prompt</label>
+                          <span class="muted" style="font-size:12px;">{{ aiPrompt.length }} / 4000 chars</span>
+                        </div>
+                        <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
+                          <textarea
+                            matInput
+                            rows="8"
+                            [(ngModel)]="aiPrompt"
+                            [disabled]="aiLoading"
+                            placeholder="Your discovery prompt updates here automatically. You can customize it before running."
+                          ></textarea>
+                        </mat-form-field>
+                      </div>
+                    </div>
+                  </mat-expansion-panel>
+                </div>
+              </mat-tab>
+
+              <!-- Tab 2: Raw Text Conversion -->
+              <mat-tab label="Convert Raw Text">
+                <div class="ai-tab-content">
+                  <div class="ai-simple-row">
                     <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Maximum Items</mat-label>
-                      <mat-select [(ngModel)]="aiItemCount" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option [value]="3">Up to 3 items</mat-option>
-                        <mat-option [value]="5">Up to 5 items</mat-option>
-                        <mat-option [value]="8">Up to 8 items</mat-option>
-                        <mat-option [value]="12">Up to 12 items</mat-option>
+                      <mat-label>Target Category</mat-label>
+                      <mat-select [(ngModel)]="aiCollector" [disabled]="aiLoading">
+                        @for (chip of aiCategoryChips; track chip.value) {
+                          <mat-option [value]="chip.value">{{ chip.label }}</mat-option>
+                        }
                       </mat-select>
                     </mat-form-field>
 
                     <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Recency / Timeframe</mat-label>
-                      <mat-select [(ngModel)]="aiRecency" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option value="last_24h">Last 24 hours</mat-option>
-                        <mat-option value="last_7d">Last 7 days</mat-option>
-                        <mat-option value="last_30d">Last 30 days</mat-option>
-                        <mat-option value="last_90d">Last 90 days</mat-option>
-                        <mat-option value="upcoming">Upcoming only</mat-option>
-                        <mat-option value="any">Any / Evergreen</mat-option>
-                      </mat-select>
-                    </mat-form-field>
-
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Locality Matching</mat-label>
-                      <mat-select [(ngModel)]="aiLocalityMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option value="strict">Strict — selected locality only</mat-option>
-                        <mat-option value="nearby">Nearby — surrounding areas</mat-option>
-                        <mat-option value="district">District-wide</mat-option>
-                      </mat-select>
-                    </mat-form-field>
-
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Evidence Requirement</mat-label>
-                      <mat-select [(ngModel)]="aiEvidenceMode" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option value="original_required">Original source page required</mat-option>
-                        <mat-option value="official_preferred">Official / primary preferred</mat-option>
-                        <mat-option value="allow_secondary">Allow credible secondary</mat-option>
-                      </mat-select>
-                    </mat-form-field>
-
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Min Quality Score</mat-label>
-                      <mat-select [(ngModel)]="aiMinQualityScore" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                        <mat-option [value]="60">60 / 100 (Broad)</mat-option>
-                        <mat-option [value]="70">70 / 100 (Balanced)</mat-option>
-                        <mat-option [value]="75">75 / 100 (Recommended)</mat-option>
-                        <mat-option [value]="85">85 / 100 (Strict)</mat-option>
+                      <mat-label>Default Goa Locality</mat-label>
+                      <mat-select [(ngModel)]="aiLocalityId" [disabled]="aiLoading">
+                        @for (loc of goaLocalities; track loc.id) {
+                          <mat-option [value]="loc.id">{{ loc.name }}</mat-option>
+                        }
                       </mat-select>
                     </mat-form-field>
                   </div>
 
-                  <div class="ai-checks-row">
-                    <mat-checkbox [(ngModel)]="aiUseGrounding" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                      Live Google Search grounding
-                    </mat-checkbox>
-                    <mat-checkbox [checked]="true" [disabled]="true">
-                      Verifiable source URLs (mandatory)
-                    </mat-checkbox>
-                    <mat-checkbox [(ngModel)]="aiSkipExisting" (ngModelChange)="buildStructuredAiPrompt()" [disabled]="aiLoading">
-                      URL + content similarity dedupe
-                    </mat-checkbox>
+                  <div class="ai-section">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <label class="ai-section-label" style="margin:0;">Paste Raw Text / Notes / Article</label>
+                      <span class="muted" style="font-size:12px;">{{ aiRawText.length }} / 4000 chars</span>
+                    </div>
+                    <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
+                      <textarea
+                        matInput
+                        rows="10"
+                        [(ngModel)]="aiRawText"
+                        [disabled]="aiLoading"
+                        placeholder="Paste raw text, a WhatsApp forward, directory listing, notice, or article excerpt here to convert it into structured Goa Connect JSON..."
+                      ></textarea>
+                    </mat-form-field>
                   </div>
                 </div>
-              </div>
+              </mat-tab>
+            </mat-tab-group>
 
-              <!-- Right Column: Final Prompt -->
-              <div class="ai-col-right">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <label class="ai-section-label" style="margin:0;">Final Prompt / Topic / Raw Text</label>
-                  <span class="muted" style="font-size:12px;">{{ aiPrompt.length }} / 4000 chars</span>
-                </div>
-                <mat-form-field appearance="outline" class="ai-prompt-field" subscriptSizing="dynamic">
-                  <textarea
-                    matInput
-                    rows="14"
-                    [(ngModel)]="aiPrompt"
-                    [disabled]="aiLoading"
-                    placeholder="Pick a quick preset or adjust the options on the left — your high-accuracy prompt updates here live. You can also paste raw text to convert into JSON."
-                  ></textarea>
-                </mat-form-field>
-
-                @if (aiLoading) {
-                  <div class="ai-status-bar">
-                    <mat-progress-bar mode="indeterminate" />
-                    <span class="muted" style="font-size:12px;">Querying Gemini 3.5 Flash-Lite{{ aiUseGrounding ? ' with Google Search' : '' }}…</span>
-                  </div>
-                }
-                @if (aiError) {
-                  <div class="error-box">{{ aiError }}</div>
-                }
+            @if (aiLoading) {
+              <div class="ai-status-bar">
+                <mat-progress-bar mode="indeterminate" />
+                <span class="muted" style="font-size:12px;">Querying Gemini 3.5 Flash-Lite{{ aiModalTabIndex === 0 && aiUseGrounding ? ' with Google Search' : '' }}…</span>
               </div>
-            </div>
+            }
+            @if (aiError) {
+              <div class="error-box">{{ aiError }}</div>
+            }
           </div>
 
           <!-- Fixed Footer -->
@@ -725,11 +736,17 @@ interface ImportExecutionSummary {
                 mat-flat-button
                 color="primary"
                 type="button"
-                [disabled]="aiLoading || aiPrompt.trim().length < 5"
-                (click)="runAiDiscovery()"
+                [disabled]="aiLoading || (aiModalTabIndex === 1 && aiRawText.trim().length < 5)"
+                (click)="aiModalTabIndex === 1 ? convertRawTextWithAi() : runAiDiscovery()"
               >
                 <mat-icon>{{ aiLoading ? 'hourglass_top' : 'psychology' }}</mat-icon>
-                {{ aiLoading ? 'Generating JSON…' : 'Generate & Preview' }}
+                {{
+                  aiLoading
+                    ? 'Generating JSON…'
+                    : aiModalTabIndex === 1
+                      ? 'Convert & Preview'
+                      : 'Generate & Preview'
+                }}
               </button>
             </div>
           </div>
@@ -833,7 +850,7 @@ interface ImportExecutionSummary {
         gap: 16px;
       }
       .ai-modal-shell {
-        width: min(1060px, 95vw);
+        width: min(720px, 95vw);
         max-height: 90vh;
         background: #ffffff;
         border-radius: 16px;
@@ -842,6 +859,94 @@ interface ImportExecutionSummary {
         display: flex;
         flex-direction: column;
         overflow: hidden;
+      }
+      .ai-modal-body-tabbed {
+        padding: 8px 24px 20px;
+      }
+      .ai-tab-content {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding-top: 16px;
+      }
+      .ai-simple-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 14px;
+        align-items: center;
+      }
+      @media (max-width: 600px) {
+        .ai-simple-row {
+          grid-template-columns: 1fr;
+        }
+      }
+      .ai-locality-field {
+        width: 100%;
+      }
+      .ai-nearby-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .ai-helper-text {
+        font-size: 12px;
+        color: #6b7280;
+        padding-left: 32px;
+      }
+      .ai-advanced-panel {
+        border: 1px solid #e5e7eb;
+        border-radius: 12px !important;
+        box-shadow: none !important;
+        background: #ffffff;
+      }
+      .ai-advanced-body {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding-top: 6px;
+      }
+      .ai-funnel-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #f8faf8;
+        border: 1px solid #dbe4de;
+        font-size: 13px;
+      }
+      .ai-funnel-title {
+        font-weight: 700;
+        color: #14532d;
+        margin-right: 4px;
+      }
+      .ai-funnel-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: #eef2ee;
+        color: #1e293b;
+        font-size: 12.5px;
+      }
+      .ai-funnel-pill.ok {
+        background: #dcfce7;
+        color: #14532d;
+      }
+      .ai-funnel-pill.warn {
+        background: #fff3e0;
+        color: #a15500;
+      }
+      .ai-funnel-arrow {
+        color: #94a3b8;
+        font-weight: 600;
+      }
+      .ai-funnel-meta {
+        margin-left: auto;
+        font-size: 12px;
+        color: #64748b;
       }
       .ai-two-col {
         display: grid;
@@ -1275,91 +1380,6 @@ interface ImportExecutionSummary {
         width: 100%;
         min-height: 360px;
       }
-      .gaps-card {
-        padding: 14px 16px;
-        border: 1px solid #dbe4de;
-        border-radius: 12px;
-      }
-      .gaps-head {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        align-items: center;
-        gap: 10px;
-      }
-      .gaps-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        margin-top: 12px;
-      }
-      .gap-row {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 8px 10px;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        background: #f8fafc;
-      }
-      .gap-loc {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 220px;
-      }
-      .gap-chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-      .gap-chip {
-        border: 1px solid #bbf7d0;
-        background: #f0fdf4;
-        color: #166534;
-        border-radius: 999px;
-        padding: 4px 10px;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      .gap-chip:hover {
-        background: #dcfce7;
-        border-color: #16834a;
-      }
-      .ai-run-banner {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding: 10px 12px;
-        margin-bottom: 10px;
-        border: 1px solid #dbe4de;
-        border-radius: 8px;
-        background: #f8faf9;
-      }
-      .ai-run-head {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-      }
-      .grounding-links {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-        font-size: 12px;
-      }
-      .grounding-link {
-        color: #166534;
-        text-decoration: underline;
-        max-width: 240px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
       .pill {
         display: inline-flex;
         align-items: center;
@@ -1536,6 +1556,16 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiModalOpen = false;
   aiLoading = false;
   aiError: string | null = null;
+  aiStageCounts: {
+    returned: number;
+    parsed: number;
+    validUrl: number;
+    passedScore: number;
+    notDuplicate: number;
+  } | null = null;
+  aiNeedsReviewCount = 0;
+  aiGroundingSourcesCount = 0;
+  aiFallbackFromGrounded = false;
 
   verifyingWithAi = false;
   aiVerifyModalOpen = false;
@@ -1573,77 +1603,29 @@ export class DataDiscoveryPageComponent implements OnInit {
   } | null = null;
   aiCollector: DataCollectorMode = 'auto';
   aiLocalityId = 'loc_in_ga';
-  aiItemCount = 5;
-  aiRecency: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any' = 'last_30d';
-  aiLocalityMode: 'strict' | 'nearby' | 'district' = 'strict';
+  aiItemCount = 12;
+  aiRecency: 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any' = 'any';
+  aiLocalityMode: 'strict' | 'nearby' | 'district' = 'nearby';
   aiEvidenceMode: 'original_required' | 'official_preferred' | 'allow_secondary' = 'original_required';
   aiMinQualityScore = 75;
   aiPrompt = '';
+  aiRawText = '';
+  aiModalTabIndex = 0;
+  aiAdvancedOpen = false;
   private aiCustomFocus = '';
-  private aiMissingCategories: string[] = [];
-  private aiUserDemandBand: 'none' | 'low' | 'normal' | undefined;
   aiUseGrounding = true;
   aiSkipExisting = true;
   aiActivePresetGroup = 'Featured';
 
-  showLocalityGaps = true;
-  localityGapsLoading = false;
-  localityGapsLoaded = false;
-  localityGapsError: string | null = null;
-  localityGapsTotalUsers = 0;
-  localityGapsList: Array<{
-    localityId: string;
-    userCount: number;
-    userCountBand: 'none' | 'low' | 'normal';
-    counts: {
-      businesses: number;
-      healthcare: number;
-      events: number;
-      publicInfo: number;
-      heritage: number;
-      news: number;
-      marketplace: number;
-    };
-    gaps: Array<{
-      key: string;
-      label: string;
-      collector: 'local_faves' | 'events' | 'public_info' | 'news' | 'marketplace';
-      current: number;
-      target: number;
-      needed: number;
-    }>;
-    missingCount: number;
-    priorityScore: number;
-  }> = [];
-
-  aiLastRun: {
-    model: string;
-    grounded: boolean;
-    fallbackFromGrounded?: boolean;
-    groundingSources: Array<{ title: string; url: string }>;
-    verificationSummary?: {
-      total: number;
-      verified: number;
-      needsReview: number;
-      lowConfidence: number;
-      rejected: number;
-      duplicate?: number;
-    };
-  } | null = null;
-  private aiVerificationByTitle = new Map<
-    string,
-    {
-      title: string;
-      collector: string;
-      url: string | null;
-      score: number;
-      status: 'verified' | 'needs_review' | 'low_confidence' | 'rejected';
-      reasons: string[];
-      sourceReachable: boolean | null;
-      localityConfirmed: boolean | null;
-      duplicate?: boolean;
-    }
-  >();
+  readonly aiCategoryChips: ReadonlyArray<{ value: DataCollectorMode; label: string }> = [
+    { value: 'auto', label: 'Auto-detect' },
+    { value: 'local_faves', label: 'Local Faves' },
+    { value: 'events', label: 'Events' },
+    { value: 'public_info', label: 'Public Info' },
+    { value: 'cms_content', label: 'Guides' },
+    { value: 'news', label: 'News & Video' },
+    { value: 'marketplace', label: 'Marketplace' },
+  ];
 
   get activePresetList() {
     if (this.aiActivePresetGroup === 'Featured') return this.aiFeaturedPresets;
@@ -1802,61 +1784,39 @@ export class DataDiscoveryPageComponent implements OnInit {
     },
   ];
 
+  private defaultRecencyForCollector(
+    collector: DataCollectorMode
+  ): 'last_24h' | 'last_7d' | 'last_30d' | 'last_90d' | 'upcoming' | 'any' {
+    if (collector === 'local_faves' || collector === 'cms_content' || collector === 'auto') {
+      return 'any';
+    }
+    if (collector === 'events') return 'upcoming';
+    if (collector === 'news') return 'last_7d';
+    return 'last_30d';
+  }
+
+  selectAiCollector(collector: DataCollectorMode): void {
+    this.aiCollector = collector;
+    this.aiRecency = this.defaultRecencyForCollector(collector);
+    this.aiCustomFocus = '';
+    this.buildStructuredAiPrompt();
+  }
+
+  onIncludeNearbyChange(checked: boolean): void {
+    this.aiLocalityMode = checked ? 'nearby' : 'strict';
+    this.buildStructuredAiPrompt();
+  }
+
   openAiModal(): void {
     this.aiError = null;
+    this.aiModalTabIndex = 0;
+    this.aiAdvancedOpen = false;
     this.aiCollector = this.collectorMode;
     this.aiLocalityId = this.defaultLocalityId || 'loc_in_ga';
-    this.aiMissingCategories = [];
-    this.aiUserDemandBand = undefined;
-    this.aiModalOpen = true;
-    this.cdr.detectChanges();
-  }
-
-  getLocalityName(localityId: string): string {
-    return this.goaLocalities.find((l) => l.id === localityId)?.name ?? localityId;
-  }
-
-  async loadLocalityGaps(forceRefresh = false): Promise<void> {
-    if (this.localityGapsLoading) return;
-    this.localityGapsLoading = true;
-    this.localityGapsError = null;
-    this.cdr.detectChanges();
-    try {
-      const res = await this.cms.fetchLocalityGaps(forceRefresh);
-      this.localityGapsList = res.localities ?? [];
-      this.localityGapsTotalUsers = Number(res.totalUsers ?? 0);
-      this.localityGapsLoaded = true;
-    } catch (err) {
-      this.localityGapsError =
-        err instanceof Error ? err.message : 'Could not load locality data gaps.';
-    } finally {
-      this.localityGapsLoading = false;
-      this.cdr.detectChanges();
-    }
-  }
-
-  openAiModalForGap(
-    loc: {
-      localityId: string;
-      userCountBand: 'none' | 'low' | 'normal';
-      gaps: Array<{ label: string; needed: number }>;
-    },
-    gap: {
-      key: string;
-      label: string;
-      collector: 'local_faves' | 'events' | 'public_info' | 'news' | 'marketplace';
-      needed: number;
-    }
-  ): void {
-    const locName = this.getLocalityName(loc.localityId);
-    this.aiError = null;
-    this.aiCollector = gap.collector;
-    this.aiLocalityId = loc.localityId;
-    this.aiLocalityMode = 'strict';
-    this.aiRecency = gap.collector === 'events' ? 'upcoming' : gap.collector === 'news' ? 'last_7d' : 'any';
-    this.aiMissingCategories = [gap.label];
-    this.aiUserDemandBand = loc.userCountBand;
-    this.aiCustomFocus = `Focus specifically on real, verified ${gap.label} listings in ${locName}, Goa (need at least ${gap.needed} more). Do not invent fictional entries.`;
+    this.aiItemCount = 12;
+    this.aiLocalityMode = 'nearby';
+    this.aiRecency = this.defaultRecencyForCollector(this.aiCollector);
+    this.aiCustomFocus = '';
     this.buildStructuredAiPrompt();
     this.aiModalOpen = true;
     this.cdr.detectChanges();
@@ -1973,7 +1933,11 @@ export class DataDiscoveryPageComponent implements OnInit {
   }
 
   async runAiDiscovery(): Promise<void> {
-    if (this.aiLoading || this.aiPrompt.trim().length < 5) return;
+    if (this.aiLoading) return;
+    if (this.aiPrompt.trim().length < 5) {
+      this.buildStructuredAiPrompt();
+    }
+    if (this.aiPrompt.trim().length < 5) return;
     this.aiLoading = true;
     this.aiError = null;
     this.cdr.detectChanges();
@@ -1999,41 +1963,102 @@ export class DataDiscoveryPageComponent implements OnInit {
         localityName: locMeta?.name,
         talukaName: talukaNode?.name,
         districtName: districtNode?.name,
-        recency: this.aiRecency,
+        recency: this.aiRecency === 'any' ? undefined : this.aiRecency,
         maxItems: this.aiItemCount,
         evidenceMode: this.aiEvidenceMode,
         minQualityScore: this.aiMinQualityScore,
-        missingCategories: this.aiMissingCategories.length > 0 ? this.aiMissingCategories : undefined,
-        userDemandBand: this.aiUserDemandBand,
       });
       this.rawJson = res.jsonText;
       this.collectorMode = this.aiCollector;
+      this.aiStageCounts = res.stageCounts ?? null;
+      this.aiNeedsReviewCount =
+        (res.verificationSummary?.needsReview ?? 0) +
+        (res.verificationSummary?.lowConfidence ?? 0);
+      this.aiGroundingSourcesCount = res.groundingSources?.length ?? 0;
+      this.aiFallbackFromGrounded = Boolean(res.fallbackFromGrounded);
       this.aiModalOpen = false;
-      this.aiLastRun = {
-        model: res.model,
-        grounded: res.grounded,
-        fallbackFromGrounded: res.fallbackFromGrounded,
-        groundingSources: res.groundingSources ?? [],
-        verificationSummary: res.verificationSummary,
-      };
-      this.aiVerificationByTitle.clear();
-      for (const v of res.verification ?? []) {
-        const key = String(v.title ?? '').trim().toLowerCase();
-        if (key) this.aiVerificationByTitle.set(key, v);
-      }
       const vs = res.verificationSummary;
       const verText = vs
-        ? ` · ${vs.verified} verified, ${vs.needsReview} review, ${vs.rejected} rejected${vs.duplicate ? `, ${vs.duplicate} dup` : ''}`
+        ? ` · ${vs.verified} verified, ${vs.needsReview} needs review, ${vs.rejected} rejected`
         : '';
       this.snack.open(
-        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : res.fallbackFromGrounded ? ' · search fallback' : ''})${verText}`,
+        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : ''})${verText}`,
         'OK',
         { duration: 5500 }
       );
       await this.previewItems();
+      if (this.aiStageCounts) {
+        this.aiStageCounts = {
+          ...this.aiStageCounts,
+          notDuplicate: Math.max(0, this.parseSummary.totalParsed - this.parseSummary.duplicateCount),
+        };
+      }
     } catch (err) {
       this.aiError =
         err instanceof Error ? err.message : 'AI discovery failed. Please try again.';
+    } finally {
+      this.aiLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async convertRawTextWithAi(): Promise<void> {
+    if (this.aiLoading || this.aiRawText.trim().length < 5) return;
+    this.aiLoading = true;
+    this.aiError = null;
+    this.cdr.detectChanges();
+    try {
+      const locMeta = this.goaLocalities.find((l) => l.id === this.aiLocalityId);
+      const ancestorNodes = (locMeta?.ancestors ?? [])
+        .map((id) => this.goaLocalities.find((l) => l.id === id))
+        .filter((l): l is NonNullable<typeof l> => Boolean(l));
+      const talukaNode =
+        locMeta?.level === 'taluka'
+          ? locMeta
+          : ancestorNodes.find((l) => l.level === 'taluka');
+      const districtNode =
+        locMeta?.level === 'district'
+          ? locMeta
+          : ancestorNodes.find((l) => l.level === 'district');
+      const res = await this.cms.discoverWithAi({
+        prompt: `Convert the following raw text into strict Goa Connect JSON for "${this.aiCollector}" (default localityId: "${this.aiLocalityId}", ${locMeta?.name ?? 'Goa'}):\n\n${this.aiRawText.trim()}`.slice(0, 4000),
+        targetCollector: this.aiCollector,
+        useSearchGrounding: false,
+        localityMode: this.aiLocalityMode,
+        localityId: this.aiLocalityId,
+        localityName: locMeta?.name,
+        talukaName: talukaNode?.name,
+        districtName: districtNode?.name,
+        maxItems: this.aiItemCount,
+        evidenceMode: this.aiEvidenceMode,
+        minQualityScore: this.aiMinQualityScore,
+      });
+      this.rawJson = res.jsonText;
+      this.collectorMode = this.aiCollector;
+      this.aiStageCounts = res.stageCounts ?? null;
+      this.aiNeedsReviewCount =
+        (res.verificationSummary?.needsReview ?? 0) +
+        (res.verificationSummary?.lowConfidence ?? 0);
+      this.aiGroundingSourcesCount = res.groundingSources?.length ?? 0;
+      this.aiFallbackFromGrounded = Boolean(res.fallbackFromGrounded);
+      this.aiModalOpen = false;
+      const vs = res.verificationSummary;
+      const verText = vs
+        ? ` · ${vs.verified} verified, ${vs.needsReview} needs review, ${vs.rejected} rejected`
+        : '';
+      this.snack.open(`Converted raw text to JSON (${res.model})${verText}`, 'OK', {
+        duration: 5500,
+      });
+      await this.previewItems();
+      if (this.aiStageCounts) {
+        this.aiStageCounts = {
+          ...this.aiStageCounts,
+          notDuplicate: Math.max(0, this.parseSummary.totalParsed - this.parseSummary.duplicateCount),
+        };
+      }
+    } catch (err) {
+      this.aiError =
+        err instanceof Error ? err.message : 'Raw text conversion failed. Please try again.';
     } finally {
       this.aiLoading = false;
       this.cdr.detectChanges();
@@ -2135,34 +2160,6 @@ export class DataDiscoveryPageComponent implements OnInit {
       },
     },
     {
-      headerName: 'AI Check',
-      width: 170,
-      minWidth: 145,
-      valueGetter: (p) => {
-        const key = String(p.data?.title ?? '').trim().toLowerCase();
-        const v = key ? this.aiVerificationByTitle.get(key) : undefined;
-        if (!v) return '';
-        if (v.duplicate) return 'Duplicate (D1)';
-        return `${v.status.replace('_', ' ')} · ${v.score}`;
-      },
-      cellRenderer: (p: { data?: DiscoveryPreviewRow }) => {
-        const key = String(p.data?.title ?? '').trim().toLowerCase();
-        const v = key ? this.aiVerificationByTitle.get(key) : undefined;
-        if (!v) return '';
-        const label = v.duplicate ? 'D1 Duplicate' : `${v.status.replace('_', ' ')} (${v.score})`;
-        const tone = v.duplicate
-          ? 'warn'
-          : v.status === 'verified'
-            ? 'ok'
-            : v.status === 'rejected'
-              ? 'err'
-              : 'warn';
-        const pill = createGridPill(label, tone);
-        if (v.reasons?.length) pill.title = v.reasons.join(' · ');
-        return pill;
-      },
-    },
-    {
       headerName: 'Actions',
       colId: 'actions',
       width: 220,
@@ -2212,7 +2209,6 @@ export class DataDiscoveryPageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.reloadExistingIndex();
-    void this.loadLocalityGaps(false);
   }
 
   onGridReady(event: GridReadyEvent<DiscoveryPreviewRow>): void {
