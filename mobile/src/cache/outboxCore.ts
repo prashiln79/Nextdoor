@@ -1,4 +1,5 @@
 import type {
+  AuthorSnapshot,
   LocalitySnapshot,
   Post,
   PostType,
@@ -33,6 +34,16 @@ export interface OutboxAddCommentPayload {
   parentCommentAuthorId: string | null;
 }
 
+export interface OutboxAddNewsCommentPayload {
+  clientCommentId: string;
+  newsId: string;
+  authorId: string;
+  authorSnapshot: AuthorSnapshot;
+  tokenBadges?: UserBadges | null;
+  body: string;
+  parentCommentId: string | null;
+}
+
 export interface OutboxToggleLikePayload {
   postId: string;
   userId: string;
@@ -46,6 +57,21 @@ export interface OutboxToggleFollowPayload {
   me: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl'>;
   target: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl' | 'followerCount'>;
   desiredFollowing: boolean;
+}
+
+export interface OutboxCreateGroupPayload {
+  clientGroupId: string;
+  name: string;
+  description: string;
+  category: string;
+  visibility: 'public' | 'private';
+  locality: LocalitySnapshot;
+  ancestors: string[];
+  createdBy: string;
+}
+
+export interface OutboxDeleteGroupPayload {
+  groupId: string;
 }
 
 export type OutboxItem =
@@ -76,6 +102,18 @@ export type OutboxItem =
   | {
       id: string;
       userId: string;
+      type: 'add_news_comment';
+      payload: OutboxAddNewsCommentPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      retryAt?: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
       type: 'toggle_like';
       payload: OutboxToggleLikePayload;
       status: OutboxItemStatus;
@@ -96,13 +134,40 @@ export type OutboxItem =
       lastError: string | null;
       createdAt: number;
       updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
+      type: 'create_group';
+      payload: OutboxCreateGroupPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      retryAt?: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      userId: string;
+      type: 'delete_group';
+      payload: OutboxDeleteGroupPayload;
+      status: OutboxItemStatus;
+      retryCount: number;
+      retryAt?: number;
+      lastError: string | null;
+      createdAt: number;
+      updatedAt: number;
     };
 
 export interface OutboxHandlers {
   createPost: (payload: OutboxCreatePostPayload) => Promise<Post | void>;
   addComment: (payload: OutboxAddCommentPayload) => Promise<void>;
+  addNewsComment?: (payload: OutboxAddNewsCommentPayload) => Promise<void>;
   toggleLike: (payload: OutboxToggleLikePayload) => Promise<void>;
   toggleFollow: (payload: OutboxToggleFollowPayload) => Promise<void>;
+  createGroup?: (payload: OutboxCreateGroupPayload) => Promise<void>;
+  deleteGroup?: (payload: OutboxDeleteGroupPayload) => Promise<void>;
 }
 
 export function isQuotaExceededError(error: unknown): boolean {
@@ -218,11 +283,29 @@ export async function processOutboxQueue(params: {
         case 'add_comment':
           await params.handlers.addComment(item.payload);
           break;
+        case 'add_news_comment':
+          if (!params.handlers.addNewsComment) {
+            throw new Error('News comment sync handler is not configured.');
+          }
+          await params.handlers.addNewsComment(item.payload);
+          break;
         case 'toggle_like':
           await params.handlers.toggleLike(item.payload);
           break;
         case 'toggle_follow':
           await params.handlers.toggleFollow(item.payload);
+          break;
+        case 'create_group':
+          if (!params.handlers.createGroup) {
+            throw new Error('Group creation sync handler is not configured.');
+          }
+          await params.handlers.createGroup(item.payload);
+          break;
+        case 'delete_group':
+          if (!params.handlers.deleteGroup) {
+            throw new Error('Group deletion sync handler is not configured.');
+          }
+          await params.handlers.deleteGroup(item.payload);
           break;
       }
       syncedItems.push(item);

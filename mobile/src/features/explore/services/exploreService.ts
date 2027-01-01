@@ -115,7 +115,13 @@ export async function leaveGroupMobile(groupId: string, userId: string): Promise
   await deleteDoc(appDoc(db, 'groups', groupId, 'members', userId));
 }
 
+export async function deleteGroupMobile(groupId: string): Promise<void> {
+  const db = getFirebaseDb();
+  await deleteDoc(appDoc(db, 'groups', groupId));
+}
+
 export async function createGroupMobile(input: {
+  clientGroupId?: string;
   name: string;
   description: string;
   category: string;
@@ -125,7 +131,9 @@ export async function createGroupMobile(input: {
   createdBy: string;
 }): Promise<Group> {
   const db = getFirebaseDb();
-  const groupRef = doc(appCollection(db, 'groups'));
+  const groupRef = input.clientGroupId?.trim()
+    ? appDoc(db, 'groups', input.clientGroupId.trim())
+    : doc(appCollection(db, 'groups'));
   const now = Date.now();
   const cleanAncestors = Array.from(
     new Set([...input.ancestors.filter(Boolean), input.locality.id])
