@@ -20,6 +20,10 @@ import {
   shouldDehydrateCacheQuery,
 } from '../src/cache/cachePolicies';
 import {
+  QUOTA_INITIAL_RETRY_DELAY_MS,
+  runWithOfflineQueueCore,
+} from '../src/cache/offlineSyncCore';
+import {
   computeOutboxBackoffMs,
   enqueueOutboxItem,
   processOutboxQueue,
@@ -469,6 +473,222 @@ async function runOutboxTests(): Promise<void> {
   assert.equal(readyRun.syncedPostsByItemId[postItem.id]?.id, 'p_offline_1');
 
   console.log('PASS 6: Cross-feed visibility sync, invalidation & outbox backoff verified');
+
+  // === PASS 7: Shared offline/quota write service QC tests ===
+  let enqueued = 0;
+  let cached = 0;
+  let notified: Array<{ title: string; message: string }> = [];
+  const onlineRes = await runWithOfflineQueueCore({
+    remote: async () => 'server-ok',
+    optimisticValue: 'optimistic',
+    enqueue: async () => {
+      enqueued += 1;
+    },
+    applyLocalCache: () => {
+      cached += 1;
+    },
+    onNotify: (t, m) => notified.push({ title: t, message: m }),
+    itemLabel: 'Your comment',
+  });
+  assert.equal(onlineRes.value, 'server-ok');
+  assert.equal(onlineRes.queued, false);
+  assert.equal(onlineRes.reason, 'online');
+  assert.equal(enqueued, 0);
+  assert.equal(cached, 0);
+  assert.equal(notified.length, 0);
+
+  let capturedMeta: { reason: string; retryAt: number | undefined; lastError: string } | null = null;
+  const fixedNow = 1_700_000_000_000;
+  const quotaRes = await runWithOfflineQueueCore({
+    remote: async () => {
+      throw new Error('RESOURCE_EXHAUSTED: Quota exceeded.');
+    },
+    optimisticValue: 'optimistic-comment',
+    enqueue: async (meta) => {
+      enqueued += 1;
+      capturedMeta = meta;
+    },
+    applyLocalCache: (v) => {
+      assert.equal(v, 'optimistic-comment');
+      cached += 1;
+    },
+    onNotify: (t, m) => notified.push({ title: t, message: m }),
+    itemLabel: 'Your comment',
+    now: () => fixedNow,
+  });
+  assert.equal(quotaRes.value, 'optimistic-comment');
+  assert.equal(quotaRes.queued, true);
+  assert.equal(quotaRes.reason, 'quota');
+  assert.equal(enqueued, 1);
+  assert.equal(cached, 1);
+  assert.equal(capturedMeta!.reason, 'quota');
+  assert.equal(capturedMeta!.retryAt, fixedNow + QUOTA_INITIAL_RETRY_DELAY_MS);
+  assert.equal(notified.length, 1);
+  assert.match(notified[0]!.message, /quota resets/i);
+
+  notified = [];
+  capturedMeta = null;
+  const offlineRes = await runWithOfflineQueueCore({
+    remote: async () => {
+      throw Object.assign(new Error('Failed to fetch'), { code: 'unavailable' });
+    },
+    optimisticValue: 'optimistic-group',
+    enqueue: async (meta) => {
+      capturedMeta = meta;
+    },
+    applyLocalCache: () => {
+      cached += 1;
+    },
+    onNotify: (t, m) => notified.push({ title: t, message: m }),
+    itemLabel: 'Your group',
+  });
+  assert.equal(offlineRes.queued, true);
+  assert.equal(offlineRes.reason, 'offline');
+  assert.equal(capturedMeta!.retryAt, undefined);
+  assert.match(notified[0]!.message, /back online/i);
+
+  notified = [];
+  const beforeEnq = enqueued;
+  const beforeCache = cached;
+  await assert.rejects(
+    () =>
+      runWithOfflineQueueCore({
+        remote: async () => {
+          throw Object.assign(new Error('Permission denied'), { code: 'permission-denied' });
+        },
+        optimisticValue: 'nope',
+        enqueue: async () => {
+          enqueued += 1;
+        },
+        applyLocalCache: () => {
+          cached += 1;
+        },
+        onNotify: (t, m) => notified.push({ title: t, message: m }),
+      }),
+    /Permission denied/
+  );
+  assert.equal(enqueued, beforeEnq);
+  assert.equal(cached, beforeCache);
+  assert.equal(notified.length, 0);
+
+  notified = [];
+  const silentRes = await runWithOfflineQueueCore({
+    remote: async () => {
+      throw new Error('Quota exceeded');
+    },
+    optimisticValue: 'silent',
+    enqueue: async () => {
+      enqueued += 1;
+    },
+    applyLocalCache: () => {
+      cached += 1;
+    },
+    notifyUser: false,
+    onNotify: (t, m) => notified.push({ title: t, message: m }),
+  });
+  assert.equal(silentRes.queued, true);
+  assert.equal(notified.length, 0);
+
+  await assert.rejects(
+    () =>
+      runWithOfflineQueueCore({
+        remote: async () => {
+          throw new Error('Quota exceeded');
+        },
+        optimisticValue: 'x',
+        enqueue: async () => {
+          throw new Error('AsyncStorage disk full');
+        },
+        applyLocalCache: () => {
+          cached += 1;
+        },
+        onNotify: (t, m) => notified.push({ title: t, message: m }),
+      }),
+    /AsyncStorage disk full/
+  );
+  assert.equal(notified.length, 0);
+
+  let grpQueue: OutboxItem[] = [];
+  const newsCommentItem: OutboxItem = {
+    id: 'ncmt:ncmt_1',
+    userId: sampleUser.id,
+    type: 'add_news_comment',
+    payload: {
+      clientCommentId: 'ncmt_1',
+      newsId: 'news_1',
+      authorId: sampleUser.id,
+      authorSnapshot: {
+        displayName: sampleUser.displayName,
+        avatarUrl: null,
+        badges: sampleUser.badges,
+      },
+      body: 'Saved news comment',
+      parentCommentId: null,
+    },
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: 100,
+    updatedAt: 100,
+  };
+  const createGroupItem: OutboxItem = {
+    id: 'grp_create:grp_1',
+    userId: sampleUser.id,
+    type: 'create_group',
+    payload: {
+      clientGroupId: 'grp_1',
+      name: 'Agonda Residents',
+      description: 'Local updates',
+      category: 'community',
+      visibility: 'public',
+      locality: panaji,
+      ancestors: ['loc_in_ga', panaji.id],
+      createdBy: sampleUser.id,
+    },
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: 200,
+    updatedAt: 200,
+  };
+  const deleteGroupItem: OutboxItem = {
+    id: 'grp_del:grp_1',
+    userId: sampleUser.id,
+    type: 'delete_group',
+    payload: { groupId: 'grp_1' },
+    status: 'pending',
+    retryCount: 0,
+    lastError: null,
+    createdAt: 300,
+    updatedAt: 300,
+  };
+  grpQueue = enqueueOutboxItem(grpQueue, newsCommentItem);
+  grpQueue = enqueueOutboxItem(grpQueue, newsCommentItem);
+  grpQueue = enqueueOutboxItem(grpQueue, createGroupItem);
+  grpQueue = enqueueOutboxItem(grpQueue, deleteGroupItem);
+  assert.equal(grpQueue.length, 3);
+
+  const calls: string[] = [];
+  const replayOk = await processOutboxQueue({
+    queue: grpQueue,
+    handlers: {
+      ...successHandlers,
+      addNewsComment: async (p) => {
+        calls.push(`ncmt:${p.clientCommentId}`);
+      },
+      createGroup: async (p) => {
+        calls.push(`grp_create:${p.clientGroupId}`);
+      },
+      deleteGroup: async (p) => {
+        calls.push(`grp_del:${p.groupId}`);
+      },
+    },
+  });
+  assert.equal(replayOk.remaining.length, 0);
+  assert.equal(replayOk.syncedItems.length, 3);
+  assert.deepEqual(calls, ['ncmt:ncmt_1', 'grp_create:grp_1', 'grp_del:grp_1']);
+
+  console.log('PASS 7: Shared offlineSyncCore & news/group outbox replay QC tests verified');
 }
 
 void runOutboxTests();

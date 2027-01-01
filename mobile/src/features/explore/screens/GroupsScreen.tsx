@@ -12,9 +12,15 @@ import {
   View,
 } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Users, X } from 'lucide-react-native';
+import { Plus, Trash2, Users, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import {
+  enqueueOfflineCreateGroup,
+  enqueueOfflineDeleteGroup,
+} from '../../../cache/offlineOutbox';
+import { runWithOfflineQueue } from '../../../cache/offlineSyncService';
+import type { Group } from '../../../shared';
 import { useFeatureFlags } from '../../../config/useFeatureFlags';
 import {
   AppButton,
@@ -31,6 +37,7 @@ import { useAuth } from '../../auth/context/AuthContext';
 import { getSeedLocalityAncestors } from '../../localities/services/localityService';
 import {
   createGroupMobile,
+  deleteGroupMobile,
   fetchGroupsForLocality,
   isGroupMemberMobile,
   joinGroupMobile,
@@ -66,6 +73,7 @@ export function GroupsScreen(): React.JSX.Element {
   const [groupDescription, setGroupDescription] = useState('');
   const [joinedIds, setJoinedIds] = useState<Set<string>>(new Set());
   const [joiningId, setJoiningId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const groupsQuery = useQuery({
     queryKey: ['groups', activeLocality.id],
@@ -121,19 +129,62 @@ export function GroupsScreen(): React.JSX.Element {
     }
     setFormError(null);
     setCreating(true);
+    const now = Date.now();
+    const clientGroupId = `grp_${firebaseUser.uid.slice(0, 8)}_${now}`;
+    const localitySnapshot = {
+      id: activeLocality.id,
+      name: activeLocality.name,
+      level: activeLocality.level,
+    };
+    const optimisticGroup: Group = {
+      id: clientGroupId,
+      name: trimmedName,
+      description: groupDescription.trim(),
+      coverUrl: null,
+      localityId: localitySnapshot.id,
+      localityAncestors: Array.from(new Set([...ancestors.filter(Boolean), localitySnapshot.id])).slice(0, 6),
+      localitySnapshot,
+      visibility: groupVisibility,
+      category: groupCategory,
+      memberCount: 1,
+      status: 'active',
+      createdBy: firebaseUser.uid,
+      createdAt: now,
+      updatedAt: now,
+    };
     try {
-      const created = await createGroupMobile({
-        name: trimmedName,
-        description: groupDescription,
-        category: groupCategory,
-        visibility: groupVisibility,
-        locality: {
-          id: activeLocality.id,
-          name: activeLocality.name,
-          level: activeLocality.level,
-        },
-        ancestors,
-        createdBy: firebaseUser.uid,
+      const cleanAncestors = Array.from(
+        new Set([...ancestors.filter(Boolean), localitySnapshot.id])
+      ).slice(0, 6);
+      const { value: created, queued } = await runWithOfflineQueue({
+        remote: () =>
+          createGroupMobile({
+            clientGroupId,
+            name: trimmedName,
+            description: groupDescription,
+            category: groupCategory,
+            visibility: groupVisibility,
+            locality: localitySnapshot,
+            ancestors,
+            createdBy: firebaseUser.uid,
+          }),
+        optimisticValue: optimisticGroup,
+        enqueue: (meta) =>
+          enqueueOfflineCreateGroup(
+            firebaseUser.uid,
+            {
+              clientGroupId,
+              name: trimmedName,
+              description: groupDescription.trim(),
+              category: groupCategory,
+              visibility: groupVisibility,
+              locality: localitySnapshot,
+              ancestors: cleanAncestors,
+              createdBy: firebaseUser.uid,
+            },
+            meta
+          ),
+        itemLabel: 'Your group',
       });
       setGroupName('');
       setGroupDescription('');
@@ -141,7 +192,13 @@ export function GroupsScreen(): React.JSX.Element {
       setGroupVisibility('public');
       setCreateOpen(false);
       setJoinedIds((prev) => new Set(prev).add(created.id));
-      await queryClient.invalidateQueries({ queryKey: ['groups'] });
+      queryClient.setQueryData<Group[]>(['groups', activeLocality.id], (old = []) => [
+        created,
+        ...old.filter((g) => g.id !== created.id),
+      ]);
+      if (!queued) {
+        await queryClient.invalidateQueries({ queryKey: ['groups'] });
+      }
     } catch (err) {
       setFormError(getFriendlyErrorMessage(err, 'Could not create group. Please try again.'));
     } finally {
@@ -160,6 +217,50 @@ export function GroupsScreen(): React.JSX.Element {
     isGuest,
     queryClient,
   ]);
+
+  const handleDeleteGroup = useCallback(
+    (group: Group) => {
+      const uid = firebaseUser?.uid;
+      if (!uid || isGuest || group.createdBy !== uid) return;
+      Alert.alert(
+        'Delete group?',
+        `Are you sure you want to delete "${group.name}"?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              void (async () => {
+                setDeletingId(group.id);
+                const prevGroups = groupsQuery.data ?? [];
+                queryClient.setQueryData<Group[]>(['groups', activeLocality.id], (old = []) =>
+                  old.filter((g) => g.id !== group.id)
+                );
+                try {
+                  const { queued } = await runWithOfflineQueue({
+                    remote: () => deleteGroupMobile(group.id),
+                    optimisticValue: undefined,
+                    enqueue: (meta) => enqueueOfflineDeleteGroup(uid, { groupId: group.id }, meta),
+                    itemLabel: 'Group deletion',
+                  });
+                  if (!queued) {
+                    await queryClient.invalidateQueries({ queryKey: ['groups'] });
+                  }
+                } catch (err) {
+                  queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
+                  Alert.alert('Could not delete group', getFriendlyErrorMessage(err));
+                } finally {
+                  setDeletingId(null);
+                }
+              })();
+            },
+          },
+        ]
+      );
+    },
+    [activeLocality.id, firebaseUser?.uid, groupsQuery.data, isGuest, queryClient]
+  );
 
   const handleToggleJoin = useCallback(
     async (groupId: string) => {
@@ -290,14 +391,36 @@ export function GroupsScreen(): React.JSX.Element {
                   <Text style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}>
                     {group.localitySnapshot?.name || 'Goa'} · {group.visibility} · {group.memberCount ?? 1} {(group.memberCount ?? 1) === 1 ? 'member' : 'members'}
                   </Text>
-                  <AppButton
-                    title={isJoined ? 'Joined · Leave' : 'Join'}
-                    size="sm"
-                    variant={isJoined ? 'outline' : 'secondary'}
-                    loading={joiningId === group.id}
-                    disabled={joiningId !== null && joiningId !== group.id}
-                    onPress={() => void handleToggleJoin(group.id)}
-                  />
+                  <View style={styles.cardActions}>
+                    {firebaseUser?.uid && group.createdBy === firebaseUser.uid ? (
+                      <Pressable
+                        onPress={() => handleDeleteGroup(group)}
+                        disabled={deletingId === group.id}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete ${group.name}`}
+                        style={[
+                          styles.deleteIconBtn,
+                          {
+                            borderColor: colors.border,
+                            backgroundColor: colors.surfaceMuted,
+                            borderRadius: radii.sm,
+                            opacity: deletingId === group.id ? 0.5 : 1,
+                          },
+                        ]}
+                      >
+                        <Trash2 size={15} color={colors.error} />
+                      </Pressable>
+                    ) : null}
+                    <AppButton
+                      title={isJoined ? 'Joined · Leave' : 'Join'}
+                      size="sm"
+                      variant={isJoined ? 'outline' : 'secondary'}
+                      loading={joiningId === group.id}
+                      disabled={joiningId !== null && joiningId !== group.id}
+                      onPress={() => void handleToggleJoin(group.id)}
+                    />
+                  </View>
                 </View>
               </View>
             );
@@ -312,6 +435,13 @@ export function GroupsScreen(): React.JSX.Element {
         onRequestClose={() => setCreateOpen(false)}
       >
         <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!creating) setCreateOpen(false);
+            }}
+            accessibilityLabel="Dismiss create group modal"
+          />
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={{ width: '100%' }}
@@ -319,27 +449,53 @@ export function GroupsScreen(): React.JSX.Element {
             <View
               style={[
                 styles.modalSheet,
+                shadows.floating,
                 {
                   backgroundColor: colors.surface,
+                  borderColor: colors.border,
                   borderTopLeftRadius: radii.sheet,
                   borderTopRightRadius: radii.sheet,
                   paddingHorizontal: spacing.lg,
-                  paddingTop: spacing.lg,
+                  paddingTop: spacing.sm,
                   paddingBottom: Math.max(insets.bottom, spacing.lg),
                 },
               ]}
             >
-              <View style={[styles.rowBetween, { marginBottom: spacing.md }]}>
-                <Text style={[typography.h3, { color: colors.textPrimary }]}>
-                  Create Neighbourhood Group
-                </Text>
+              <View
+                style={[
+                  styles.sheetHandle,
+                  { backgroundColor: colors.border },
+                ]}
+              />
+              <View
+                style={[
+                  styles.sheetHeader,
+                  {
+                    borderBottomColor: colors.border,
+                    paddingBottom: spacing.sm,
+                    marginBottom: spacing.md,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[typography.h3, { color: colors.textPrimary }]}>
+                    Create Neighbourhood Group
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary, marginTop: 2 }]}>
+                    Connect neighbours in {activeLocality.name}
+                  </Text>
+                </View>
                 <Pressable
                   onPress={() => setCreateOpen(false)}
                   hitSlop={8}
                   accessibilityRole="button"
                   accessibilityLabel="Close create group modal"
+                  style={[
+                    styles.closeIconBtn,
+                    { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill },
+                  ]}
                 >
-                  <X size={20} color={colors.textSecondary} />
+                  <X size={18} color={colors.textSecondary} />
                 </Pressable>
               </View>
 
@@ -444,6 +600,41 @@ const styles = StyleSheet.create({
   },
   modalSheet: {
     maxHeight: '88%',
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  closeIconBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deleteIconBtn: {
+    width: 36,
+    height: 36,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   visibilityRow: {
     flexDirection: 'row',

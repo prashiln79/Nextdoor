@@ -3,6 +3,11 @@ import {
   createPost,
   togglePostLike,
 } from '../features/feed/services/postService';
+import { addNewsComment } from '../features/news/services/newsService';
+import {
+  createGroupMobile,
+  deleteGroupMobile,
+} from '../features/explore/services/exploreService';
 import { toggleFollowUser } from '../features/profile/services/profileService';
 import type { OutboxHandlers } from './outboxCore';
 
@@ -36,6 +41,17 @@ export function createOutboxHandlers(): OutboxHandlers {
         parentCommentAuthorId: payload.parentCommentAuthorId,
       });
     },
+    addNewsComment: async (payload) => {
+      await addNewsComment({
+        clientCommentId: payload.clientCommentId,
+        newsId: payload.newsId,
+        authorId: payload.authorId,
+        authorSnapshot: payload.authorSnapshot,
+        tokenBadges: payload.tokenBadges,
+        body: payload.body,
+        parentCommentId: payload.parentCommentId,
+      });
+    },
     toggleLike: async (payload) => {
       await togglePostLike({
         postId: payload.postId,
@@ -52,6 +68,21 @@ export function createOutboxHandlers(): OutboxHandlers {
         target: payload.target,
         desiredFollowing: payload.desiredFollowing,
       });
+    },
+    createGroup: async (payload) => {
+      await createGroupMobile({
+        clientGroupId: payload.clientGroupId,
+        name: payload.name,
+        description: payload.description,
+        category: payload.category,
+        visibility: payload.visibility,
+        locality: payload.locality,
+        ancestors: payload.ancestors,
+        createdBy: payload.createdBy,
+      });
+    },
+    deleteGroup: async (payload) => {
+      await deleteGroupMobile(payload.groupId);
     },
   };
 }

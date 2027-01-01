@@ -49,6 +49,8 @@ import {
   useTheme,
 } from '../../../design-system';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
+import { enqueueOfflineNewsComment } from '../../../cache/offlineOutbox';
+import { runWithOfflineQueue } from '../../../cache/offlineSyncService';
 import type { RootStackParamList } from '../../../navigation/types';
 import { getFriendlyErrorMessage } from '../../../services/errorHandler';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -140,26 +142,73 @@ export function NewsDetailScreen(): React.JSX.Element {
       if (!firebaseUser || !profile) {
         throw new Error('Please sign in to post a comment.');
       }
-      return addNewsComment({
-        newsId,
+      const now = Date.now();
+      const clientCommentId = `ncmt_${firebaseUser.uid.slice(0, 8)}_${now}`;
+      const body = replyTo
+        ? `@${replyTo.authorSnapshot?.displayName || 'Neighbour'} ${commentText.trim()}`
+        : commentText.trim();
+      const tokenBadges = resolveTokenSafeBadges(claims?.badges, profile.badges);
+      const authorSnapshot = {
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+        badges: tokenBadges,
+      };
+      const parentCommentId = replyTo?.id ?? null;
+
+      const optimistic: Comment = {
+        id: clientCommentId,
         authorId: firebaseUser.uid,
-        authorSnapshot: {
-          displayName: profile.displayName,
-          avatarUrl: profile.avatarUrl,
-          badges: profile.badges,
-        },
-        tokenBadges: resolveTokenSafeBadges(claims?.badges, profile.badges),
-        body: replyTo ? `@${replyTo.authorSnapshot?.displayName || 'Neighbour'} ${commentText.trim()}` : commentText,
-        parentCommentId: replyTo?.id ?? null,
+        authorSnapshot,
+        body,
+        parentCommentId,
+        replyCount: 0,
+        moderationStatus: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+      const outcome = await runWithOfflineQueue({
+        remote: () =>
+          addNewsComment({
+            clientCommentId,
+            newsId,
+            authorId: firebaseUser.uid,
+            authorSnapshot,
+            tokenBadges,
+            body,
+            parentCommentId,
+          }),
+        optimisticValue: optimistic,
+        enqueue: (meta) =>
+          enqueueOfflineNewsComment(
+            firebaseUser.uid,
+            {
+              clientCommentId,
+              newsId,
+              authorId: firebaseUser.uid,
+              authorSnapshot,
+              tokenBadges,
+              body,
+              parentCommentId,
+            },
+            meta
+          ),
+        itemLabel: 'Your comment',
       });
+      return { created: outcome.value, queued: outcome.queued };
     },
-    onSuccess: (created) => {
+    onSuccess: ({ created, queued }) => {
       setCommentText('');
       setReplyTo(null);
       queryClient.setQueryData<Comment[]>(['newsComments', newsId], (prev) => [
         ...(prev ?? []),
         created,
       ]);
+      queryClient.setQueryData(['newsDetail', newsId], (prev: any) =>
+        prev
+          ? { ...prev, commentCount: (typeof prev.commentCount === 'number' ? prev.commentCount : 0) + 1 }
+          : prev
+      );
+      if (queued) return;
       queryClient.invalidateQueries({ queryKey: ['newsDetail', newsId] });
       queryClient.invalidateQueries({ queryKey: ['newsFeed'] });
     },

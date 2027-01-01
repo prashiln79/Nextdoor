@@ -14,7 +14,10 @@ import {
   processOutboxQueue,
   removeOutboxItemById,
   type OutboxAddCommentPayload,
+  type OutboxAddNewsCommentPayload,
+  type OutboxCreateGroupPayload,
   type OutboxCreatePostPayload,
+  type OutboxDeleteGroupPayload,
   type OutboxHandlers,
   type OutboxItem,
   type OutboxToggleFollowPayload,
@@ -120,6 +123,30 @@ export async function enqueueOfflineComment(
   return item;
 }
 
+export async function enqueueOfflineNewsComment(
+  uid: string,
+  payload: OutboxAddNewsCommentPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `ncmt:${payload.clientCommentId}`,
+    userId: uid,
+    type: 'add_news_comment',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
 export async function enqueueOfflineLike(
   uid: string,
   payload: OutboxToggleLikePayload
@@ -155,6 +182,54 @@ export async function enqueueOfflineFollow(
     status: 'pending',
     retryCount: 0,
     lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function enqueueOfflineCreateGroup(
+  uid: string,
+  payload: OutboxCreateGroupPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `grp_create:${payload.clientGroupId}`,
+    userId: uid,
+    type: 'create_group',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = enqueueOutboxItem(useOutboxStore.getState().items, item);
+  useOutboxStore.getState().setActiveUserQueue(uid, next);
+  await persistQueue(uid, next);
+  return item;
+}
+
+export async function enqueueOfflineDeleteGroup(
+  uid: string,
+  payload: OutboxDeleteGroupPayload,
+  meta?: { retryAt?: number; lastError?: string | null }
+): Promise<OutboxItem> {
+  const now = Date.now();
+  const item: OutboxItem = {
+    id: `grp_del:${payload.groupId}`,
+    userId: uid,
+    type: 'delete_group',
+    payload,
+    status: 'pending',
+    retryCount: 0,
+    ...(typeof meta?.retryAt === 'number' ? { retryAt: meta.retryAt } : {}),
+    lastError: meta?.lastError ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -205,6 +280,16 @@ export async function flushUserOutbox(params: {
         );
       } else if (item.type === 'add_comment') {
         invalidateOnCommentChanged(params.queryClient, item.payload.postId);
+      } else if (item.type === 'add_news_comment') {
+        void params.queryClient.invalidateQueries({
+          queryKey: ['newsComments', item.payload.newsId],
+        });
+        void params.queryClient.invalidateQueries({
+          queryKey: ['newsDetail', item.payload.newsId],
+        });
+        void params.queryClient.invalidateQueries({
+          queryKey: ['newsFeed'],
+        });
       } else if (item.type === 'toggle_like') {
         void params.queryClient.invalidateQueries({
           queryKey: ['postDetail', item.payload.postId],
@@ -215,6 +300,8 @@ export async function flushUserOutbox(params: {
           item.payload.me.id,
           item.payload.target.id
         );
+      } else if (item.type === 'create_group' || item.type === 'delete_group') {
+        void params.queryClient.invalidateQueries({ queryKey: ['groups'] });
       }
     }
   } finally {

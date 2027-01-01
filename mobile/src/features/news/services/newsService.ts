@@ -388,6 +388,7 @@ export async function fetchNewsComments(newsId: string): Promise<Comment[]> {
 }
 
 export async function addNewsComment(params: {
+  clientCommentId?: string;
   newsId: string;
   authorId: string;
   authorSnapshot: AuthorSnapshot;
@@ -411,7 +412,7 @@ export async function addNewsComment(params: {
   }
 
   const now = Date.now();
-  const commentId = `ncmt_${params.authorId.slice(0, 8)}_${now}`;
+  const commentId = params.clientCommentId?.trim() || `ncmt_${params.authorId.slice(0, 8)}_${now}`;
   const commentRef = appDoc(db, 'news', params.newsId, 'comments', commentId);
   const safeAuthorSnapshot: AuthorSnapshot = {
     displayName: params.authorSnapshot.displayName,
