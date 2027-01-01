@@ -253,7 +253,7 @@ export async function createBusinessSubmissionMobile(input: {
     });
   }
 
-  await setDoc(ref, {
+  const businessPayload = {
     id: ref.id,
     ownerId: input.owner.id,
     name: input.name.trim(),
@@ -285,7 +285,9 @@ export async function createBusinessSubmissionMobile(input: {
     status: 'pending',
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  await setDoc(ref, businessPayload);
 
   if (input.ownerEmail?.trim() || input.ownerPhone?.trim()) {
     await setDoc(appDoc(db, 'businesses', ref.id, 'private', 'contact'), {
@@ -296,6 +298,13 @@ export async function createBusinessSubmissionMobile(input: {
       updatedAt: now,
     } satisfies BusinessPrivateContact).catch(() => undefined);
   }
+
+  // Mirror to D1/R2 via authenticated owner route (best-effort; cron reconciles dirty R2)
+  await callCommunityWorker('/v1/community/businesses/sync', {
+    business: businessPayload,
+  }).catch((err) => {
+    console.warn('[d1-sync] createBusinessSubmissionMobile:', err);
+  });
 
   return ref.id;
 }
@@ -365,7 +374,7 @@ export async function updateBusinessProfileMobile(
     });
   }
 
-  await updateDoc(appDoc(getFirebaseDb(), 'businesses', businessId), {
+  const patch = {
     name: input.name.trim(),
     description: input.description.trim(),
     address: input.address?.trim() || null,
@@ -377,6 +386,14 @@ export async function updateBusinessProfileMobile(
     coverUrl,
     gallery,
     updatedAt: Date.now(),
+  };
+
+  await updateDoc(appDoc(getFirebaseDb(), 'businesses', businessId), patch);
+
+  await callCommunityWorker('/v1/community/businesses/sync', {
+    business: { id: businessId, ownerId, ...patch },
+  }).catch((err) => {
+    console.warn('[d1-sync] updateBusinessProfileMobile:', err);
   });
 }
 

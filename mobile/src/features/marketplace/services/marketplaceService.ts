@@ -31,7 +31,7 @@ import {
   type UserPublic,
 } from '../../../shared';
 import { getFirebaseAuth } from '../../../config/firebase';
-import { uploadCompressedImageToR2 } from '../../../services/r2MediaClient';
+import { callCommunityWorker, uploadCompressedImageToR2 } from '../../../services/r2MediaClient';
 import { triggerDomainEventPushNotification } from '../../notifications/services/notificationService';
 import { resolveTokenSafeBadges } from '../../feed/services/feedHelpers';
 
@@ -258,6 +258,12 @@ export async function createMarketplaceListingMobile(input: {
     }
   }
 
+  await callCommunityWorker('/v1/community/marketplace/sync', {
+    listing: extendedPayload,
+  }).catch((err) => {
+    console.warn('[d1-sync] createMarketplaceListingMobile:', err);
+  });
+
   return listingRef.id;
 }
 
@@ -311,13 +317,14 @@ export async function updateMarketplaceListingMobile(
     updatedAt: Date.now(),
   };
 
+  const extendedUpdate = {
+    ...baseUpdate,
+    originalPriceInr,
+    condition: input.condition ?? null,
+    contactPreference: input.contactPreference ?? 'in_app_inquiry',
+  };
   try {
-    await updateDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId), {
-      ...baseUpdate,
-      originalPriceInr,
-      condition: input.condition ?? null,
-      contactPreference: input.contactPreference ?? 'in_app_inquiry',
-    });
+    await updateDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId), extendedUpdate);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/permission|insufficient/i.test(msg)) {
@@ -326,6 +333,11 @@ export async function updateMarketplaceListingMobile(
       throw err;
     }
   }
+  await callCommunityWorker('/v1/community/marketplace/sync', {
+    listing: { id: listingId, ...extendedUpdate },
+  }).catch((err) => {
+    console.warn('[d1-sync] updateMarketplaceListingMobile:', err);
+  });
 }
 
 export async function updateMarketplaceListingStatusMobile(
@@ -336,6 +348,14 @@ export async function updateMarketplaceListingStatusMobile(
     status,
     updatedAt: Date.now(),
   });
+  const snap = await getDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId)).catch(() => null);
+  if (snap?.exists()) {
+    await callCommunityWorker('/v1/community/marketplace/sync', {
+      listing: { id: listingId, ...snap.data() },
+    }).catch((err) => {
+      console.warn('[d1-sync] updateMarketplaceListingStatusMobile:', err);
+    });
+  }
 }
 
 export async function renewMarketplaceListingMobile(listingId: string): Promise<number> {
@@ -346,11 +366,26 @@ export async function renewMarketplaceListingMobile(listingId: string): Promise<
     expiresAt,
     updatedAt: now,
   });
+  const snap = await getDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId)).catch(() => null);
+  if (snap?.exists()) {
+    await callCommunityWorker('/v1/community/marketplace/sync', {
+      listing: { id: listingId, ...snap.data() },
+    }).catch((err) => {
+      console.warn('[d1-sync] renewMarketplaceListingMobile:', err);
+    });
+  }
   return expiresAt;
 }
 
 export async function deleteMarketplaceListingMobile(listingId: string): Promise<void> {
   await deleteDoc(appDoc(getFirebaseDb(), 'marketplaceListings', listingId));
+  await callCommunityWorker(
+    `/v1/community/marketplace/${encodeURIComponent(listingId)}`,
+    undefined,
+    'DELETE'
+  ).catch((err) => {
+    console.warn('[d1-sync] deleteMarketplaceListingMobile:', err);
+  });
 }
 
 export async function fetchSavedListingIdsMobile(userId: string): Promise<string[]> {
