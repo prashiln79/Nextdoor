@@ -23,6 +23,14 @@ import {
   type PresignUploadRequest,
 } from './lib/mediaPolicy';
 import { handleNewsAdminRoutes } from './lib/newsRoutes';
+import {
+  BUSINESSES_SNAPSHOT_R2_KEY,
+  countBusinessesD1,
+  deleteBusinessD1,
+  rebuildBusinessesSnapshotR2,
+  upsertBusinessD1,
+} from './lib/businessesD1Repository';
+import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
   dispatchNotificationToRecipients,
@@ -506,6 +514,38 @@ export async function handleWorkerRequest(
     );
   }
 
+  // Public CDN-cached snapshot of active businesses / Local Faves (0 Firestore reads)
+  if (request.method === 'GET' && normalizedPathname === '/v1/public/businesses') {
+    const obj = env.R2_PUBLIC?.get ? await env.R2_PUBLIC.get(BUSINESSES_SNAPSHOT_R2_KEY) : null;
+    if (obj) {
+      const text = await obj.text();
+      return new Response(text, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=120, s-maxage=300',
+          'X-Cache': 'R2-HIT',
+        },
+      });
+    }
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      return jsonResponse(503, { error: 'Businesses D1 database is not bound.' }, corsHeaders);
+    }
+    const built = await rebuildBusinessesSnapshotR2(env, d1);
+    const fresh = env.R2_PUBLIC?.get ? await env.R2_PUBLIC.get(BUSINESSES_SNAPSHOT_R2_KEY) : null;
+    return new Response(fresh ? await fresh.text() : JSON.stringify({ items: [], count: built.count }), {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        'X-Cache': 'R2-MISS-BUILT',
+      },
+    });
+  }
+
   // Public CDN-cached snapshot of published news articles (0 Firestore reads on cache hit)
   if (request.method === 'GET' && normalizedPathname === '/v1/news/published-snapshot') {
     const cached = await getPublishedNewsSnapshot(env);
@@ -549,6 +589,7 @@ export async function handleWorkerRequest(
     ((request.method === 'GET' || request.method === 'PATCH' || request.method === 'DELETE') &&
       (normalizedPathname.startsWith('/v1/admin/news/') ||
         normalizedPathname.startsWith('/v1/admin/cms/') ||
+        normalizedPathname.startsWith('/v1/admin/businesses/') ||
         normalizedPathname.startsWith('/v1/community/') ||
         normalizedPathname === '/api/notifications' ||
         normalizedPathname.startsWith('/api/notifications/') ||
@@ -568,6 +609,45 @@ export async function handleWorkerRequest(
       return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
         'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
       });
+    }
+
+    if (normalizedPathname.startsWith('/v1/admin/businesses/')) {
+      if (user.role !== 'admin' && user.role !== 'moderator') {
+        return jsonResponse(403, { error: 'Staff access required.' }, corsHeaders);
+      }
+      const d1 = getNewsD1(env);
+      if (!d1) {
+        return jsonResponse(503, { error: 'Businesses D1 database is not bound.' }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/businesses/d1/status') {
+        const counts = await countBusinessesD1(d1);
+        return jsonResponse(200, { bound: true, counts }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/businesses/d1/upsert') {
+        const body = (await request.json()) as { business?: Record<string, unknown> };
+        if (!body.business || typeof body.business !== 'object') {
+          return jsonResponse(400, { error: 'business object is required.' }, corsHeaders);
+        }
+        await upsertBusinessD1(d1, body.business);
+        const snap = await rebuildBusinessesSnapshotR2(env, d1);
+        return jsonResponse(200, { ok: true, snapshot: snap }, corsHeaders);
+      }
+      if (request.method === 'DELETE' && normalizedPathname.startsWith('/v1/admin/businesses/d1/')) {
+        const businessId = decodeURIComponent(
+          normalizedPathname.slice('/v1/admin/businesses/d1/'.length)
+        ).trim();
+        if (!businessId) {
+          return jsonResponse(400, { error: 'businessId is required.' }, corsHeaders);
+        }
+        await deleteBusinessD1(d1, businessId);
+        const snap = await rebuildBusinessesSnapshotR2(env, d1);
+        return jsonResponse(200, { ok: true, deletedId: businessId, snapshot: snap }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/businesses/snapshot/rebuild') {
+        const snap = await rebuildBusinessesSnapshotR2(env, d1);
+        return jsonResponse(200, { ok: true, snapshot: snap }, corsHeaders);
+      }
+      return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }
 
     if (normalizedPathname.startsWith('/v1/admin/cms/')) {

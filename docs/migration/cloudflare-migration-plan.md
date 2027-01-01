@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|
 | Firebase Auth / Claims | Firebase Auth | **Retained (Firebase)** | — | Retained | N/A |
 | `news`, `newsArticles`, `publishers`, `publisherSources` | **Cloudflare D1 (`NEWS_DB`) + R2** *(old Firestore archived)* | **Cloudflare D1 + R2** | Phase 2 | **Revised Phase 2 LIVE**: new/updated News writes go to D1 (`goa-connect-news`, APAC); read endpoints & snapshot rebuild use D1-first; historical Firestore backfill skipped (kept as archive) | Disable `NEWS_DB` binding or restore previous Worker version |
-| `businesses`, `businesses/*/recommendations` | Firestore | **Cloudflare D1 + R2** | Phase 3 | Not started | Keep Firestore authoritative; switch reads back to Firestore |
+| `businesses`, `businesses/*/recommendations` | Firestore + **D1 + R2 Snapshot Ready** | **Cloudflare D1 + R2** | Phase 3 | **Schema live (`0002_businesses_d1.sql`), repo & R2 snapshot endpoints deployed (`/v1/public/businesses`, `/v1/admin/businesses/*`)** — ready to backfill/switch reads | Keep Firestore authoritative; switch reads back to Firestore |
 | Admin Overview aggregates | Firestore (9 parallel scans) | **D1 aggregate endpoint + cache** | Phase 4 | Phase 1 2-min memory cache added | Revert to `fetchOverviewStats(true)` |
 | `cmsContent`, `cmsEvents`, `cmsEventOccurrences`, `cmsSources`, `cmsModerationCases`, `cmsLocationAliases` | Firestore | **Cloudflare D1** | Phase 5 | Not started | Per-domain backup + Worker version rollback |
 | `marketplaceListings`, `users/*/savedListings` | Firestore | **Cloudflare D1** | Phase 5 | Not started | Separate from Local Faves; revert independently |
