@@ -369,14 +369,16 @@ export class WebCommunityService {
       updatedAt: now,
     };
 
+    const fullPayload = {
+      ...basePayload,
+      ...(originalPrice !== null ? { originalPriceInr: originalPrice } : {}),
+      ...(input.condition ? { condition: input.condition } : {}),
+      ...(input.contactPreference ? { contactPreference: input.contactPreference } : {}),
+      expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
+    };
+
     try {
-      await setDoc(listingRef, {
-        ...basePayload,
-        ...(originalPrice !== null ? { originalPriceInr: originalPrice } : {}),
-        ...(input.condition ? { condition: input.condition } : {}),
-        ...(input.contactPreference ? { contactPreference: input.contactPreference } : {}),
-        expiresAt: computeDefaultListingExpiry(now, input.expiresInDays),
-      });
+      await setDoc(listingRef, fullPayload);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/permission|insufficient/i.test(msg)) {
@@ -385,6 +387,12 @@ export class WebCommunityService {
         throw err;
       }
     }
+    await this.syncOwnerWorker(
+      '/v1/community/marketplace/sync',
+      { listing: fullPayload },
+      'POST',
+      'createMarketplaceListing'
+    );
     return listingRef.id;
   }
 
@@ -432,7 +440,7 @@ export class WebCommunityService {
         ? Math.round(input.originalPriceInr)
         : null;
 
-    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), {
+    const patch = {
       title: cleanTitle,
       description: cleanDesc,
       category: input.isFree ? 'free_items' : input.category,
@@ -446,7 +454,14 @@ export class WebCommunityService {
       localityAncestors: ancestors,
       localitySnapshot: snapshot,
       updatedAt: Date.now(),
-    });
+    };
+    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), patch);
+    await this.syncOwnerWorker(
+      '/v1/community/marketplace/sync',
+      { listing: { id: listingId, ...patch } },
+      'POST',
+      'updateMarketplaceListing'
+    );
   }
 
   async renewMarketplaceListing(listingId: string): Promise<number> {
@@ -454,11 +469,21 @@ export class WebCommunityService {
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
     const now = Date.now();
     const nextExpiry = computeDefaultListingExpiry(now);
-    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), {
+    const ref = adminDoc(this.firebase.db, 'marketplaceListings', listingId);
+    await updateDoc(ref, {
       status: 'active',
       expiresAt: nextExpiry,
       updatedAt: now,
     });
+    const fresh = await getDoc(ref).catch(() => null);
+    if (fresh?.exists()) {
+      await this.syncOwnerWorker(
+        '/v1/community/marketplace/sync',
+        { listing: { id: listingId, ...fresh.data() } },
+        'POST',
+        'renewMarketplaceListing'
+      );
+    }
     return nextExpiry;
   }
 
@@ -466,6 +491,12 @@ export class WebCommunityService {
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
     await deleteDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId));
+    await this.syncOwnerWorker(
+      `/v1/community/marketplace/${encodeURIComponent(listingId)}`,
+      undefined,
+      'DELETE',
+      'deleteMarketplaceListing'
+    );
   }
 
   async updateListingStatus(
@@ -474,10 +505,40 @@ export class WebCommunityService {
   ): Promise<void> {
     const user = this.auth.user();
     if (!user || user.isAnonymous) throw new Error('Sign in required.');
-    await updateDoc(adminDoc(this.firebase.db, 'marketplaceListings', listingId), {
+    const ref = adminDoc(this.firebase.db, 'marketplaceListings', listingId);
+    await updateDoc(ref, {
       status,
       updatedAt: Date.now(),
     });
+    const fresh = await getDoc(ref).catch(() => null);
+    if (fresh?.exists()) {
+      await this.syncOwnerWorker(
+        '/v1/community/marketplace/sync',
+        { listing: { id: listingId, ...fresh.data() } },
+        'POST',
+        'updateListingStatus'
+      );
+    }
+  }
+
+  private async syncOwnerWorker(
+    path: string,
+    body: unknown,
+    method: 'POST' | 'DELETE',
+    label: string
+  ): Promise<void> {
+    try {
+      const res = await this.firebase.callWorker<{ snapshotRebuilt?: boolean }>(
+        path,
+        body,
+        method
+      );
+      if (res?.snapshotRebuilt === false) {
+        console.warn(`[d1-sync] ${label}: D1 updated; R2 snapshot queued for cron reconciliation.`);
+      }
+    } catch (err) {
+      console.warn(`[d1-sync] ${label} failed:`, err);
+    }
   }
 
   private normalizeNullableHttpUrl(raw: unknown): string | null {
@@ -811,7 +872,7 @@ export class WebCommunityService {
       gallery.push(await this.uploadImageToR2(file, 'business_image', ref.id));
     }
 
-    await setDoc(ref, {
+    const businessPayload = {
       id: ref.id,
       ownerId: user.uid,
       name: input.name.trim(),
@@ -843,7 +904,9 @@ export class WebCommunityService {
       status: 'pending',
       createdAt: now,
       updatedAt: now,
-    });
+    };
+
+    await setDoc(ref, businessPayload);
 
     if (input.ownerEmail?.trim() || input.ownerPhone?.trim()) {
       await setDoc(adminDoc(this.firebase.db, 'businesses', ref.id, 'private', 'contact'), {
@@ -854,6 +917,13 @@ export class WebCommunityService {
         updatedAt: now,
       } satisfies BusinessPrivateContact).catch(() => undefined);
     }
+
+    await this.syncOwnerWorker(
+      '/v1/community/businesses/sync',
+      { business: businessPayload },
+      'POST',
+      'createBusiness'
+    );
 
     return ref.id;
   }
@@ -902,7 +972,7 @@ export class WebCommunityService {
       gallery.push(await this.uploadImageToR2(file, 'business_image', businessId));
     }
 
-    await updateDoc(adminDoc(this.firebase.db, 'businesses', businessId), {
+    const patch = {
       name: input.name.trim(),
       description: input.description.trim(),
       serviceAreaText: input.serviceAreaText.trim(),
@@ -915,7 +985,16 @@ export class WebCommunityService {
       coverUrl,
       gallery,
       updatedAt: Date.now(),
-    });
+    };
+
+    await updateDoc(adminDoc(this.firebase.db, 'businesses', businessId), patch);
+
+    await this.syncOwnerWorker(
+      '/v1/community/businesses/sync',
+      { business: { id: businessId, ...patch } },
+      'POST',
+      'updateBusinessProfile'
+    );
 
     return { logoUrl, coverUrl, gallery };
   }
