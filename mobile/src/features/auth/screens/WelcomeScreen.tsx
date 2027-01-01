@@ -4,7 +4,6 @@ import {
   Image,
   Linking,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -110,15 +109,13 @@ export function WelcomeScreen(): React.JSX.Element {
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: colors.surface }]}>
-      <ScrollView
-        contentContainerStyle={[
+      <View
+        style={[
           styles.scrollContent,
-          { paddingHorizontal: spacing.xl, paddingVertical: spacing.xxl },
+          { paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
         ]}
-        bounces={false}
-        showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.body, { gap: spacing.xxxl }]}>
+        <View style={[styles.body, { gap: spacing.lg }]}>
           <View style={styles.brandBlock}>
             <View
               style={[
@@ -140,7 +137,7 @@ export function WelcomeScreen(): React.JSX.Element {
               style={[
                 typography.display,
                 styles.brandTitle,
-                { color: colors.textPrimary, marginTop: spacing.xl },
+                { color: colors.textPrimary, marginTop: spacing.md },
               ]}
             >
               {APP_DISPLAY_NAME}
@@ -150,7 +147,7 @@ export function WelcomeScreen(): React.JSX.Element {
               style={[
                 typography.body,
                 styles.brandSubtitle,
-                { color: colors.textSecondary, marginTop: spacing.sm },
+                { color: colors.textSecondary, marginTop: spacing.xs },
               ]}
             >
               Everything happening around your village and neighbourhood, in one trusted place.
@@ -162,10 +159,10 @@ export function WelcomeScreen(): React.JSX.Element {
               styles.highlightCard,
               {
                 backgroundColor: isDark ? colors.surfaceMuted : '#F7F9F7',
-                borderRadius: 20,
-                paddingHorizontal: spacing.lg,
-                paddingVertical: spacing.xl,
-                gap: spacing.xl,
+                borderRadius: 18,
+                paddingHorizontal: spacing.md,
+                paddingVertical: 14,
+                gap: 12,
               },
             ]}
           >
@@ -204,7 +201,7 @@ export function WelcomeScreen(): React.JSX.Element {
           </View>
         </View>
 
-        <View style={[styles.footer, { marginTop: spacing.xxl, gap: spacing.md }]}>
+        <View style={[styles.footer, { marginTop: spacing.md, gap: 10 }]}>
           {errorMsg ? (
             <View
               style={[
@@ -229,7 +226,7 @@ export function WelcomeScreen(): React.JSX.Element {
             </View>
           ) : null}
 
-          <View style={{ gap: spacing.md }}>
+          <View style={{ gap: 10 }}>
             <Pressable
               onPress={() => void handleContinueWithGoogle()}
               disabled={isAnyBusy}
@@ -358,7 +355,7 @@ export function WelcomeScreen(): React.JSX.Element {
             .
           </Text>
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -368,7 +365,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    flexGrow: 1,
+    flex: 1,
     justifyContent: 'space-between',
   },
   body: {
@@ -379,28 +376,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logoWrapper: {
-    borderRadius: 22,
+    borderRadius: 18,
     elevation: 4,
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 14,
   },
   logoImage: {
-    width: 82,
-    height: 82,
-    borderRadius: 22,
+    width: 68,
+    height: 68,
+    borderRadius: 18,
   },
   brandTitle: {
-    fontSize: 30,
-    lineHeight: 36,
+    fontSize: 28,
+    lineHeight: 33,
     fontWeight: '800',
     letterSpacing: -0.5,
     textAlign: 'center',
   },
   brandSubtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
     textAlign: 'center',
-    maxWidth: 310,
+    maxWidth: 300,
   },
   highlightCard: {
     width: '100%',
@@ -408,12 +405,12 @@ const styles = StyleSheet.create({
   highlightRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 14,
+    gap: 12,
   },
   iconBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
@@ -422,14 +419,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   highlightTitle: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '700',
   },
   highlightDesc: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    marginTop: 2,
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginTop: 1,
   },
   footer: {
     width: '100%',
@@ -438,7 +435,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   ctaButton: {
-    minHeight: 54,
+    minHeight: 48,
     paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
@@ -454,15 +451,15 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   ctaText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15.5,
+    lineHeight: 20,
     fontWeight: '700',
   },
   legalText: {
-    fontSize: 12.5,
-    lineHeight: 19,
+    fontSize: 11.5,
+    lineHeight: 16,
     textAlign: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
   },
   legalLink: {
     textDecorationLine: 'underline',
