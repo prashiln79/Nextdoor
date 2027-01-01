@@ -447,6 +447,31 @@ export async function addNewsComment(params: {
   });
 }
 
+export async function deleteNewsComment(
+  newsId: string,
+  commentId: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  const newsRef = appDoc(db, 'news', newsId);
+  const commentRef = appDoc(db, 'news', newsId, 'comments', commentId);
+
+  await runTransaction(db, async (tx) => {
+    const [newsSnap, commentSnap] = await Promise.all([
+      tx.get(newsRef),
+      tx.get(commentRef),
+    ]);
+    if (!commentSnap.exists()) return;
+    tx.delete(commentRef);
+    if (newsSnap.exists()) {
+      const freshNews = newsSnap.data() as NewsItem;
+      const prevCount = Math.max(0, freshNews.engagement?.commentCount ?? 0);
+      tx.update(newsRef, {
+        'engagement.commentCount': Math.max(0, prevCount - 1),
+      });
+    }
+  });
+}
+
 export async function toggleNewsLike(params: {
   newsId: string;
   userId: string;

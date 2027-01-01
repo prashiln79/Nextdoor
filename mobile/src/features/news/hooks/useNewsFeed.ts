@@ -262,27 +262,6 @@ export function useNewsEngagementActions() {
       });
     },
     onMutate: async ({ article, currentlyLiked }) => {
-      const nextLiked = !currentlyLiked;
-      const delta = nextLiked ? 1 : -1;
-      const store = useEngagementStore.getState();
-      const base = {
-        likeCount: article.engagement.likeCount,
-        commentCount: article.engagement.commentCount,
-        isLikedByMe: currentlyLiked,
-      };
-      if (nextLiked) {
-        store.optimisticLike(article.id, base);
-      } else {
-        store.optimisticUnlike(article.id, base);
-      }
-      patchNewsLikedCaches(queryClient, article.id, nextLiked);
-      patchNewsAcrossCaches(queryClient, article.id, (prev) => ({
-        ...prev,
-        engagement: {
-          ...prev.engagement,
-          likeCount: Math.max(0, prev.engagement.likeCount + delta),
-        },
-      }));
       return { article, currentlyLiked };
     },
     onSuccess: (nextLiked, { article }) => {
@@ -419,11 +398,33 @@ export function useNewsEngagementActions() {
   const safeToggleLike = useCallback(
     (vars: { article: NewsItem; currentlyLiked: boolean }) => {
       if (!guardAction('like', 'News')) return;
+      const store = useEngagementStore.getState();
+      const currentEntry = store.entities[vars.article.id];
+      const liveCurrentlyLiked = currentEntry?.isLikedByMe ?? vars.currentlyLiked;
+      const nextLiked = !liveCurrentlyLiked;
+      const base = {
+        likeCount: vars.article.engagement.likeCount,
+        commentCount: vars.article.engagement.commentCount,
+        isLikedByMe: liveCurrentlyLiked,
+      };
+      if (nextLiked) {
+        store.optimisticLike(vars.article.id, base);
+      } else {
+        store.optimisticUnlike(vars.article.id, base);
+      }
+      patchNewsLikedCaches(queryClient, vars.article.id, nextLiked);
+      patchNewsAcrossCaches(queryClient, vars.article.id, (prev) => ({
+        ...prev,
+        engagement: {
+          ...prev.engagement,
+          likeCount: Math.max(0, prev.engagement.likeCount + (nextLiked ? 1 : -1)),
+        },
+      }));
       if (inFlightNewsLikesRef.current.has(vars.article.id)) return;
       inFlightNewsLikesRef.current.add(vars.article.id);
-      likeMutation.mutate(vars);
+      likeMutation.mutate({ article: vars.article, currentlyLiked: liveCurrentlyLiked });
     },
-    [guardAction, likeMutation]
+    [guardAction, likeMutation, queryClient]
   );
 
   const safeToggleBookmark = useCallback(

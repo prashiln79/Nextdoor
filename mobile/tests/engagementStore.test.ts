@@ -20,9 +20,14 @@ function run(): void {
   assert.equal(selectEngagement('p1')?.isLikedByMe, true);
   assert.equal(selectEngagement('p1')?.syncStatus, 'syncing');
 
-  // 2. Duplicate tap blocked while in-flight
+  // 2. Duplicate same-state like blocked, while fast unlike -> like toggles immediately
   assert.equal(store.optimisticLike('p1'), false);
-  assert.equal(store.optimisticUnlike('p1'), false);
+  assert.equal(selectEngagement('p1')?.likeCount, 4);
+  assert.equal(store.optimisticUnlike('p1'), true);
+  assert.equal(selectEngagement('p1')?.isLikedByMe, false);
+  assert.equal(selectEngagement('p1')?.likeCount, 3);
+  assert.equal(store.optimisticLike('p1'), true);
+  assert.equal(selectEngagement('p1')?.isLikedByMe, true);
   assert.equal(selectEngagement('p1')?.likeCount, 4);
 
   // 3. Concurrent like on a different post is isolated

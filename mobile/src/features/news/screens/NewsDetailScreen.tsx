@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Linking,
@@ -22,6 +23,7 @@ import {
   MessageCircle,
   Send,
   Share2,
+  Trash2,
 } from 'lucide-react-native';
 import {
   buildYouTubeThumbnailUrl,
@@ -36,6 +38,7 @@ import {
   AppInput,
   CachedVideoPoster,
   CategoryImage,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
   InAppYouTubePlayer,
@@ -69,6 +72,7 @@ import {
 } from '../services/newsHelpers';
 import {
   addNewsComment,
+  deleteNewsComment,
   fetchLikedNewsIds,
   fetchNewsById,
   fetchNewsComments,
@@ -87,6 +91,7 @@ export function NewsDetailScreen(): React.JSX.Element {
 
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState<Comment | null>(null);
   const [reportVisible, setReportVisible] = useState(false);
   const [heroImageFailed, setHeroImageFailed] = useState(false);
   const [playingInlineVideo, setPlayingInlineVideo] = useState(false);
@@ -221,6 +226,35 @@ export function NewsDetailScreen(): React.JSX.Element {
     },
     onError: (err) => {
       Alert.alert('Comment failed', getFriendlyErrorMessage(err));
+    },
+  });
+
+  const deleteCommentMutation = useMutation({
+    mutationFn: (commentId: string) => deleteNewsComment(newsId, commentId),
+    onMutate: async (commentId) => {
+      const prevComments = queryClient.getQueryData<Comment[]>(['newsComments', newsId]) ?? [];
+      queryClient.setQueryData<Comment[]>(['newsComments', newsId], (old = []) =>
+        old.filter((c) => c.id !== commentId)
+      );
+      useEngagementStore.getState().updateCommentCount(newsId, -1, 'delta', {
+        likeCount: article?.engagement?.likeCount ?? 0,
+        commentCount: Math.max(prevComments.length, article?.engagement?.commentCount ?? 0),
+      });
+      return { prevComments };
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['newsDetail', newsId] });
+      void queryClient.invalidateQueries({ queryKey: ['newsFeed'] });
+    },
+    onError: (err, _commentId, ctx) => {
+      if (ctx?.prevComments) {
+        queryClient.setQueryData(['newsComments', newsId], ctx.prevComments);
+      }
+      useEngagementStore.getState().updateCommentCount(newsId, 1, 'delta', {
+        likeCount: article?.engagement?.likeCount ?? 0,
+        commentCount: ctx?.prevComments?.length ?? 0,
+      });
+      Alert.alert('Delete failed', getFriendlyErrorMessage(err));
     },
   });
 
@@ -659,14 +693,27 @@ export function NewsDetailScreen(): React.JSX.Element {
                       {formatRelativeTime(c.createdAt)}
                     </Text>
                   </View>
-                  <Pressable
-                    onPress={() => {
-                      if (!guardAction('comment', 'NewsDetail')) return;
-                      setReplyTo(c);
-                    }}
-                  >
-                    <Text style={[typography.caption, { color: colors.primary }]}>Reply</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                    {firebaseUser?.uid && c.authorId === firebaseUser.uid ? (
+                      <Pressable
+                        onPress={() => setConfirmDeleteComment(c)}
+                        disabled={deleteCommentMutation.isPending}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete comment"
+                      >
+                        <Trash2 size={15} color={colors.error} />
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      onPress={() => {
+                        if (!guardAction('comment', 'NewsDetail')) return;
+                        setReplyTo(c);
+                      }}
+                    >
+                      <Text style={[typography.caption, { color: colors.primary }]}>Reply</Text>
+                    </Pressable>
+                  </View>
                 </View>
                 <Text style={[typography.bodySmall, { color: colors.textPrimary, marginTop: 6 }]}>
                   {c.body}
@@ -706,6 +753,7 @@ export function NewsDetailScreen(): React.JSX.Element {
               placeholder="Add a local perspective..."
               value={commentText}
               onChangeText={setCommentText}
+              editable={!commentMutation.isPending}
               multiline
             />
           </View>
@@ -715,13 +763,48 @@ export function NewsDetailScreen(): React.JSX.Element {
               if (!commentText.trim() || commentMutation.isPending) return;
               commentMutation.mutate();
             }}
-            style={[styles.sendBtn, { backgroundColor: colors.primary }]}
+            disabled={!commentText.trim() || commentMutation.isPending}
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor:
+                  commentText.trim() && !commentMutation.isPending
+                    ? colors.primary
+                    : colors.surfaceMuted,
+                opacity: commentMutation.isPending ? 0.8 : 1,
+              },
+            ]}
             accessibilityLabel="Post comment"
+            accessibilityState={{
+              disabled: !commentText.trim() || commentMutation.isPending,
+              busy: commentMutation.isPending,
+            }}
           >
-            <Send size={18} color={colors.onPrimary} />
+            {commentMutation.isPending ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <Send
+                size={18}
+                color={commentText.trim() ? colors.onPrimary : colors.textSecondary}
+              />
+            )}
           </Pressable>
         </View>
       </View>
+
+      <ConfirmDialog
+        visible={Boolean(confirmDeleteComment)}
+        title="Delete comment?"
+        body="This will remove your comment from this news story."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteComment(null)}
+        onConfirm={() => {
+          const target = confirmDeleteComment;
+          setConfirmDeleteComment(null);
+          if (target) deleteCommentMutation.mutate(target.id);
+        }}
+      />
 
       <ContentReportModal
         visible={reportVisible}

@@ -160,9 +160,6 @@ export const useEngagementStore = create<EngagementStoreState>((set, get) => ({
   optimisticLike: (postId, base) => {
     if (!postId) return false;
     const state = get();
-    if (state.inFlightLikes[postId]) {
-      return false;
-    }
     const existing = buildEntry(state.entities[postId], base);
     if (existing.isLikedByMe) {
       return false;
@@ -176,9 +173,10 @@ export const useEngagementStore = create<EngagementStoreState>((set, get) => ({
       version: existing.version + 1,
       syncStatus: 'syncing',
     };
+    const snapshotToKeep = state.snapshots[postId] ?? existing;
     set((prev) => ({
       entities: { ...prev.entities, [postId]: next },
-      snapshots: { ...prev.snapshots, [postId]: existing },
+      snapshots: { ...prev.snapshots, [postId]: snapshotToKeep },
       inFlightLikes: { ...prev.inFlightLikes, [postId]: true },
     }));
     return true;
@@ -187,9 +185,6 @@ export const useEngagementStore = create<EngagementStoreState>((set, get) => ({
   optimisticUnlike: (postId, base) => {
     if (!postId) return false;
     const state = get();
-    if (state.inFlightLikes[postId]) {
-      return false;
-    }
     const existing = buildEntry(state.entities[postId], base);
     if (!existing.isLikedByMe) {
       return false;
@@ -203,9 +198,10 @@ export const useEngagementStore = create<EngagementStoreState>((set, get) => ({
       version: existing.version + 1,
       syncStatus: 'syncing',
     };
+    const snapshotToKeep = state.snapshots[postId] ?? existing;
     set((prev) => ({
       entities: { ...prev.entities, [postId]: next },
-      snapshots: { ...prev.snapshots, [postId]: existing },
+      snapshots: { ...prev.snapshots, [postId]: snapshotToKeep },
       inFlightLikes: { ...prev.inFlightLikes, [postId]: true },
     }));
     return true;

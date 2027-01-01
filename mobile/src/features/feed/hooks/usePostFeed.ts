@@ -388,26 +388,6 @@ export function usePostEngagementActions() {
       }
     },
     onMutate: async ({ post, currentlyLiked }) => {
-      const store = useEngagementStore.getState();
-      const base = {
-        likeCount: post.engagement.likeCount,
-        commentCount: post.engagement.commentCount,
-        isLikedByMe: currentlyLiked,
-      };
-      const nextLiked = !currentlyLiked;
-      if (nextLiked) {
-        store.optimisticLike(post.id, base);
-      } else {
-        store.optimisticUnlike(post.id, base);
-      }
-      patchLikedInFeedCaches(queryClient, uid, post.id, nextLiked);
-      patchPostAcrossAllFeedCaches(queryClient, post.id, (p) => ({
-        ...p,
-        engagement: {
-          ...p.engagement,
-          likeCount: Math.max(0, p.engagement.likeCount + (nextLiked ? 1 : -1)),
-        },
-      }));
       return { postId: post.id, prevLiked: currentlyLiked };
     },
     onSuccess: (result, { post }) => {
@@ -446,13 +426,36 @@ export function usePostEngagementActions() {
       if (!guardAction('like', 'Feed')) {
         return;
       }
+      // Read the freshest state from Zustand so rapid like/unlike taps never use a stale prop
+      const currentEntry = useEngagementStore.getState().entities[vars.post.id];
+      const liveCurrentlyLiked = currentEntry?.isLikedByMe ?? vars.currentlyLiked;
+      const nextLiked = !liveCurrentlyLiked;
+      const store = useEngagementStore.getState();
+      const base = {
+        likeCount: vars.post.engagement.likeCount,
+        commentCount: vars.post.engagement.commentCount,
+        isLikedByMe: liveCurrentlyLiked,
+      };
+      if (nextLiked) {
+        store.optimisticLike(vars.post.id, base);
+      } else {
+        store.optimisticUnlike(vars.post.id, base);
+      }
+      patchLikedInFeedCaches(queryClient, uid, vars.post.id, nextLiked);
+      patchPostAcrossAllFeedCaches(queryClient, vars.post.id, (p) => ({
+        ...p,
+        engagement: {
+          ...p.engagement,
+          likeCount: Math.max(0, p.engagement.likeCount + (nextLiked ? 1 : -1)),
+        },
+      }));
       if (inFlightLikesRef.current.has(vars.post.id)) {
         return;
       }
       inFlightLikesRef.current.add(vars.post.id);
-      toggleLikeMutation.mutate(vars);
+      toggleLikeMutation.mutate({ post: vars.post, currentlyLiked: liveCurrentlyLiked });
     },
-    [guardAction, toggleLikeMutation]
+    [guardAction, queryClient, toggleLikeMutation, uid]
   );
 
   const toggleBookmarkMutation = useMutation({
