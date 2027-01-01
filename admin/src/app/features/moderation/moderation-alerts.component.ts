@@ -81,7 +81,7 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               type="button"
               class="kpi-chip"
               [class.active]="reportStatusFilter === 'all'"
-              (click)="reportStatusFilter = 'all'"
+              (click)="setReportStatusFilter('all')"
             >
               All <strong>{{ contentReports.length }}</strong>
             </button>
@@ -89,7 +89,7 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               type="button"
               class="kpi-chip warn"
               [class.active]="reportStatusFilter === 'open'"
-              (click)="reportStatusFilter = 'open'"
+              (click)="setReportStatusFilter('open')"
             >
               Pending / Reviewing <strong>{{ pendingReportsCount }}</strong>
             </button>
@@ -97,7 +97,7 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               type="button"
               class="kpi-chip ok"
               [class.active]="reportStatusFilter === 'action_taken'"
-              (click)="reportStatusFilter = 'action_taken'"
+              (click)="setReportStatusFilter('action_taken')"
             >
               Action Taken <strong>{{ actionTakenReportsCount }}</strong>
             </button>
@@ -105,7 +105,7 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               type="button"
               class="kpi-chip"
               [class.active]="reportStatusFilter === 'dismissed'"
-              (click)="reportStatusFilter = 'dismissed'"
+              (click)="setReportStatusFilter('dismissed')"
             >
               Dismissed <strong>{{ dismissedReportsCount }}</strong>
             </button>
@@ -115,7 +115,7 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               <mat-label>Search reporter, status, reason, target path, or details</mat-label>
               <input matInput [(ngModel)]="quickFilters.reports" (ngModelChange)="applyQuickFilter('reports')" placeholder="Quick filter..." />
             </mat-form-field>
-            <button mat-stroked-button type="button" (click)="resetFilter('reports'); reportStatusFilter = 'all'">Reset Filters</button>
+            <button mat-stroked-button type="button" (click)="resetFilter('reports'); setReportStatusFilter('all')">Reset Filters</button>
             <button mat-stroked-button color="primary" type="button" [disabled]="loadingQueue" (click)="refreshQueue()">
               {{ loadingQueue ? 'Refreshing…' : 'Refresh Queue' }}
             </button>
@@ -307,18 +307,44 @@ import { CommunityGroupsTabComponent } from './community-groups-tab.component';
               </div>
             </mat-card>
           }
+          <div class="kpi-chip-row">
+            <button
+              type="button"
+              class="kpi-chip"
+              [class.active]="postsSourceFilter === 'all'"
+              (click)="setPostsSourceFilter('all')"
+            >
+              All Posts <strong>{{ posts.length }}</strong>
+            </button>
+            <button
+              type="button"
+              class="kpi-chip ok"
+              [class.active]="postsSourceFilter === 'users'"
+              (click)="setPostsSourceFilter('users')"
+            >
+              Actual Users <strong>{{ userPostsCount }}</strong>
+            </button>
+            <button
+              type="button"
+              class="kpi-chip"
+              [class.active]="postsSourceFilter === 'system'"
+              (click)="setPostsSourceFilter('system')"
+            >
+              CMS / Publisher <strong>{{ systemPostsCount }}</strong>
+            </button>
+          </div>
           <div class="table-toolbar">
             <mat-form-field appearance="outline" class="quick-filter">
               <mat-label>Search post body, author, locality, type, or status</mat-label>
               <input matInput [(ngModel)]="quickFilters.posts" (ngModelChange)="applyQuickFilter('posts')" placeholder="Quick filter..." />
             </mat-form-field>
-            <button mat-stroked-button type="button" (click)="resetFilter('posts')">Reset Filters</button>
+            <button mat-stroked-button type="button" (click)="resetFilter('posts'); setPostsSourceFilter('all')">Reset Filters</button>
           </div>
           <ag-grid-angular
             class="mod-ag-grid"
             appAutoGridHeight
             [theme]="gridTheme"
-            [rowData]="posts"
+            [rowData]="filteredPosts"
             [columnDefs]="postColDefs"
             [defaultColDef]="defaultColDef"
             [pagination]="true"
@@ -1009,18 +1035,33 @@ export class ModerationAlertsComponent implements OnInit {
   private readonly gridApis: Partial<Record<'reports' | 'questions' | 'posts' | 'alerts' | 'logs', GridApi>> = {};
   quickFilters = { reports: '', questions: '', posts: '', alerts: '', logs: '' };
   reportStatusFilter: 'all' | 'open' | 'action_taken' | 'dismissed' = 'all';
+  postsSourceFilter: 'all' | 'users' | 'system' = 'all';
+  filteredContentReports: ContentReport[] = [];
+  filteredPosts: Post[] = [];
   loadingQueue = false;
   resolvingReportId: string | null = null;
+  deletingPostId: string | null = null;
   selectedReport: ContentReport | null = null;
   selectedReplyPost: Post | null = null;
   reporterNameById: Record<string, string> = {};
 
-  get filteredContentReports(): ContentReport[] {
-    if (this.reportStatusFilter === 'all') return this.contentReports;
-    if (this.reportStatusFilter === 'open') {
-      return this.contentReports.filter((r) => r.status === 'pending' || r.status === 'reviewing');
+  setReportStatusFilter(filter: 'all' | 'open' | 'action_taken' | 'dismissed'): void {
+    this.reportStatusFilter = filter;
+    this.rebuildFilteredReports();
+  }
+
+  private rebuildFilteredReports(): void {
+    if (this.reportStatusFilter === 'all') {
+      this.filteredContentReports = this.contentReports;
+    } else if (this.reportStatusFilter === 'open') {
+      this.filteredContentReports = this.contentReports.filter(
+        (r) => r.status === 'pending' || r.status === 'reviewing'
+      );
+    } else {
+      this.filteredContentReports = this.contentReports.filter(
+        (r) => r.status === this.reportStatusFilter
+      );
     }
-    return this.contentReports.filter((r) => r.status === this.reportStatusFilter);
   }
 
   get actionTakenReportsCount(): number {
@@ -1029,6 +1070,40 @@ export class ModerationAlertsComponent implements OnInit {
 
   get dismissedReportsCount(): number {
     return this.contentReports.filter((r) => r.status === 'dismissed').length;
+  }
+
+  isActualUserPost(post: Post): boolean {
+    if (!post) return false;
+    if (post.id?.startsWith('cms_')) return false;
+    if (post.publisherIdentity) return false;
+    if (post.authorId?.startsWith('pub_') || post.authorId?.startsWith('system:') || post.authorId?.startsWith('cms_')) {
+      return false;
+    }
+    if (post.authorSnapshot?.badges?.verifiedPublisher) return false;
+    return true;
+  }
+
+  setPostsSourceFilter(filter: 'all' | 'users' | 'system'): void {
+    this.postsSourceFilter = filter;
+    this.rebuildFilteredPosts();
+  }
+
+  private rebuildFilteredPosts(): void {
+    if (this.postsSourceFilter === 'users') {
+      this.filteredPosts = this.posts.filter((p) => this.isActualUserPost(p));
+    } else if (this.postsSourceFilter === 'system') {
+      this.filteredPosts = this.posts.filter((p) => !this.isActualUserPost(p));
+    } else {
+      this.filteredPosts = this.posts;
+    }
+  }
+
+  get userPostsCount(): number {
+    return this.posts.filter((p) => this.isActualUserPost(p)).length;
+  }
+
+  get systemPostsCount(): number {
+    return this.posts.length - this.userPostsCount;
   }
 
   editingAlert: LocalityAlert | null = null;
@@ -1417,20 +1492,73 @@ export class ModerationAlertsComponent implements OnInit {
   ];
 
   readonly postColDefs: ColDef<Post>[] = [
-    { headerName: 'Post Body', field: 'body', width: 340, minWidth: 240 },
-    { headerName: 'Author', width: 180, valueGetter: (p) => p.data?.authorSnapshot?.displayName || '' },
-    { headerName: 'Type', field: 'type', width: 135 },
+    {
+      headerName: 'Actions',
+      colId: 'actions',
+      width: 345,
+      minWidth: 320,
+      pinned: 'left',
+      sortable: false,
+      filter: false,
+      floatingFilter: false,
+      cellRenderer: AdminActionButtonsCellComponent,
+      cellRendererParams: {
+        getActions: (post: Post): AdminGridAction[] => {
+          const isDeleting = this.deletingPostId === post.id;
+          const actions: AdminGridAction[] = [
+            {
+              label: `Replies (${post.engagement?.commentCount ?? 0})`,
+              disabled: isDeleting,
+              onClick: () => this.openRepliesModal(post),
+            },
+          ];
+          if (post.publisherIdentity && post.workflowState !== 'archived') {
+            actions.push({
+              label: 'Edit',
+              disabled: isDeleting,
+              onClick: () => this.editCommunityPost(post),
+            });
+          }
+          if (post.moderationStatus === 'active') {
+            actions.push({
+              label: 'Hide',
+              tone: 'warn',
+              disabled: isDeleting,
+              onClick: () => void this.setPostStatus(post, 'hidden'),
+            });
+          } else {
+            actions.push({
+              label: 'Restore',
+              tone: 'primary',
+              disabled: isDeleting,
+              onClick: () => void this.setPostStatus(post, 'active'),
+            });
+          }
+          actions.push({
+            label: isDeleting ? 'Deleting…' : 'Delete',
+            tone: 'warn',
+            loading: isDeleting,
+            disabled: isDeleting,
+            onClick: () => void this.deletePost(post),
+          });
+          return actions;
+        },
+      },
+    },
+    { headerName: 'Post Body', field: 'body', width: 320, minWidth: 220 },
+    { headerName: 'Author', width: 155, minWidth: 130, valueGetter: (p) => p.data?.authorSnapshot?.displayName || '' },
+    { headerName: 'Type', field: 'type', width: 105 },
     {
       headerName: 'Status',
       field: 'moderationStatus',
-      width: 125,
+      width: 105,
       cellRenderer: (p: { value?: string }) =>
         createGridPill(p.value ?? '', p.value === 'active' ? 'ok' : 'warn'),
     },
-    { headerName: 'Locality', width: 170, valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '' },
+    { headerName: 'Locality', width: 135, valueGetter: (p) => p.data?.localitySnapshot?.name || p.data?.localityId || '' },
     {
       headerName: 'Engagement',
-      width: 145,
+      width: 140,
       valueGetter: (p) => `${p.data?.engagement?.likeCount ?? 0} likes · ${p.data?.engagement?.commentCount ?? 0} cmt`,
     },
     {
@@ -1440,35 +1568,6 @@ export class ModerationAlertsComponent implements OnInit {
       filter: 'agDateColumnFilter',
       filterParams: GOA_DATE_FILTER_PARAMS,
       valueFormatter: (p) => this.formatTime(Number(p.value ?? 0)),
-    },
-    {
-      headerName: 'Actions',
-      colId: 'actions',
-      width: 340,
-      minWidth: 300,
-      sortable: false,
-      filter: false,
-      floatingFilter: false,
-      cellRenderer: AdminActionButtonsCellComponent,
-      cellRendererParams: {
-        getActions: (post: Post): AdminGridAction[] => {
-          const actions: AdminGridAction[] = [
-            {
-              label: `Replies (${post.engagement?.commentCount ?? 0})`,
-              onClick: () => this.openRepliesModal(post),
-            },
-          ];
-          if (post.publisherIdentity && post.workflowState !== 'archived') {
-            actions.push({ label: 'Edit', onClick: () => this.editCommunityPost(post) });
-          }
-          if (post.moderationStatus === 'active') {
-            actions.push({ label: 'Hide', tone: 'warn', onClick: () => void this.setPostStatus(post, 'hidden') });
-          } else {
-            actions.push({ label: 'Restore', tone: 'primary', onClick: () => void this.setPostStatus(post, 'active') });
-          }
-          return actions;
-        },
-      },
     },
   ];
 
@@ -1717,7 +1816,9 @@ export class ModerationAlertsComponent implements OnInit {
       }
       this.reporterNameById = nameMap;
       this.contentReports = cr;
+      this.rebuildFilteredReports();
       this.posts = rp;
+      this.rebuildFilteredPosts();
       this.rebuildQuestionPosts();
       this.alerts = al;
       this.logs = overview.recentLogs;
@@ -1756,6 +1857,7 @@ export class ModerationAlertsComponent implements OnInit {
         }
         const managedById = new Map(managedPosts.map((post) => [post.id, post]));
         this.posts = [...managedById.values(), ...this.posts.filter((post) => !managedById.has(post.id))];
+        this.rebuildFilteredPosts();
         this.cdr.detectChanges();
       }).catch((err) => this.snack.open(err instanceof Error ? err.message : 'Could not load authorized publishing accounts.', 'Close', { duration: 4500 }));
   }
@@ -1947,7 +2049,10 @@ export class ModerationAlertsComponent implements OnInit {
       this.snack.open(this.communityWorkflowState === 'published' ? 'Community post published.' : this.communityWorkflowState === 'scheduled' ? 'Community post scheduled.' : 'Community post saved.', 'OK', { duration: 3000 });
       this.closeCommunityComposer();
       await this.load();
-      if (!this.posts.some((item) => item.id === post.id)) this.posts = [post, ...this.posts];
+      if (!this.posts.some((item) => item.id === post.id)) {
+        this.posts = [post, ...this.posts];
+        this.rebuildFilteredPosts();
+      }
     } catch (err) {
       this.snack.open(err instanceof Error ? err.message : 'Could not save community post.', 'Close', { duration: 5000 });
     } finally {
@@ -1974,6 +2079,37 @@ export class ModerationAlertsComponent implements OnInit {
     });
     this.snack.open(`Post marked ${moderationStatus}`, 'OK', { duration: 2500 });
     await this.load();
+  }
+
+  async deletePost(post: Post): Promise<void> {
+    if (this.deletingPostId) return;
+    const preview = (post.body ?? '').trim().slice(0, 60);
+    const label = preview ? `"${preview}${(post.body ?? '').trim().length > 60 ? '…' : ''}"` : 'this post';
+    if (!window.confirm(`Permanently delete ${label}? This cannot be undone.`)) {
+      return;
+    }
+    this.deletingPostId = post.id;
+    this.cdr.detectChanges();
+    try {
+      await this.adminData.deleteCommunityPost(post);
+      this.posts = this.posts.filter((item) => item.id !== post.id);
+      this.dedicatedQuestions = this.dedicatedQuestions.filter((item) => item.id !== post.id);
+      this.rebuildFilteredPosts();
+      this.rebuildQuestionPosts();
+      if (this.selectedReplyPost?.id === post.id) {
+        this.selectedReplyPost = null;
+      }
+      this.snack.open('Post deleted.', 'OK', { duration: 2500 });
+    } catch (err) {
+      this.snack.open(
+        err instanceof Error ? err.message : 'Could not delete post.',
+        'Close',
+        { duration: 4000 }
+      );
+    } finally {
+      this.deletingPostId = null;
+      this.cdr.detectChanges();
+    }
   }
 
   async togglePostComments(post: Post): Promise<void> {
@@ -2033,6 +2169,7 @@ export class ModerationAlertsComponent implements OnInit {
             }
           : item
       );
+      this.rebuildFilteredPosts();
       this.dedicatedQuestions = this.dedicatedQuestions.map((item) =>
         item.id === post.id
           ? {

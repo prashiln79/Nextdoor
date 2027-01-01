@@ -261,8 +261,31 @@ export function BusinessDetailScreen(): React.JSX.Element {
     setFeedback('Local Fave & rating saved!');
 
     try {
-      await submitBusinessRecommendationMobile(business, profile, activeLocality, trimmedNote, recRating);
-      void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      const saved = await submitBusinessRecommendationMobile(business, profile, activeLocality, trimmedNote, recRating);
+      queryClient.setQueryData(['business', businessId], (old: typeof business | undefined) =>
+        old
+          ? {
+              ...old,
+              recommendationCount: saved.recommendationCount,
+              ratingAverage: saved.ratingAverage,
+              ratingCount: saved.ratingCount,
+            }
+          : old
+      );
+      queryClient.setQueriesData<Array<typeof business>>({ queryKey: ['businesses'] }, (old) =>
+        Array.isArray(old)
+          ? old.map((b) =>
+              b.id === businessId
+                ? {
+                    ...b,
+                    recommendationCount: saved.recommendationCount,
+                    ratingAverage: saved.ratingAverage,
+                    ratingCount: saved.ratingCount,
+                  }
+                : b
+            )
+          : old
+      );
       void queryClient.invalidateQueries({ queryKey: ['business', businessId] });
       void queryClient.invalidateQueries({ queryKey: ['businessRecommendations', businessId] });
     } catch (err) {
@@ -296,8 +319,31 @@ export function BusinessDetailScreen(): React.JSX.Element {
     setFeedback('Recommendation removed.');
 
     try {
-      await removeBusinessRecommendationMobile(business, profile.id);
-      void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      const removed = await removeBusinessRecommendationMobile(business, profile.id);
+      queryClient.setQueryData(['business', businessId], (old: typeof business | undefined) =>
+        old
+          ? {
+              ...old,
+              recommendationCount: removed.recommendationCount,
+              ratingAverage: removed.ratingAverage,
+              ratingCount: removed.ratingCount,
+            }
+          : old
+      );
+      queryClient.setQueriesData<Array<typeof business>>({ queryKey: ['businesses'] }, (old) =>
+        Array.isArray(old)
+          ? old.map((b) =>
+              b.id === businessId
+                ? {
+                    ...b,
+                    recommendationCount: removed.recommendationCount,
+                    ratingAverage: removed.ratingAverage,
+                    ratingCount: removed.ratingCount,
+                  }
+                : b
+            )
+          : old
+      );
       void queryClient.invalidateQueries({ queryKey: ['business', businessId] });
       void queryClient.invalidateQueries({ queryKey: ['businessRecommendations', businessId] });
     } catch (err) {

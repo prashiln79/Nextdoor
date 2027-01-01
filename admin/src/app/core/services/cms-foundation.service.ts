@@ -2353,6 +2353,40 @@ export class CmsFoundationService {
     return { targetCollection: colName, targetId };
   }
 
+  async fetchLocalityGaps(forceRefresh = false): Promise<{
+    source: string;
+    cache: 'KV-HIT' | 'FRESH';
+    generatedAt: number;
+    totalUsers: number;
+    localities: Array<{
+      localityId: string;
+      userCount: number;
+      userCountBand: 'none' | 'low' | 'normal';
+      counts: {
+        businesses: number;
+        healthcare: number;
+        events: number;
+        publicInfo: number;
+        heritage: number;
+        news: number;
+        marketplace: number;
+      };
+      gaps: Array<{
+        key: string;
+        label: string;
+        collector: 'local_faves' | 'events' | 'public_info' | 'news' | 'marketplace';
+        current: number;
+        target: number;
+        needed: number;
+      }>;
+      missingCount: number;
+      priorityScore: number;
+    }>;
+  }> {
+    const qs = forceRefresh ? '?refresh=1' : '';
+    return this.fb.callWorker(`/v1/admin/cms/locality-gaps${qs}`, undefined, 'GET');
+  }
+
   async discoverWithAi(input: {
     prompt: string;
     targetCollector: string;
@@ -2366,10 +2400,13 @@ export class CmsFoundationService {
     maxItems?: number;
     evidenceMode?: 'original_required' | 'official_preferred' | 'allow_secondary';
     minQualityScore?: number;
+    missingCategories?: string[];
+    userDemandBand?: 'none' | 'low' | 'normal';
   }): Promise<{
     jsonText: string;
     model: string;
     grounded: boolean;
+    fallbackFromGrounded?: boolean;
     groundingSources: Array<{ title: string; url: string }>;
     verification?: Array<{
       title: string;
@@ -2380,6 +2417,7 @@ export class CmsFoundationService {
       reasons: string[];
       sourceReachable: boolean | null;
       localityConfirmed: boolean | null;
+      duplicate?: boolean;
     }>;
     verificationSummary?: {
       total: number;
@@ -2387,6 +2425,7 @@ export class CmsFoundationService {
       needsReview: number;
       lowConfidence: number;
       rejected: number;
+      duplicate?: number;
     };
   }> {
     return this.fb.callWorker('/v1/admin/cms/ai-discover', input, 'POST');

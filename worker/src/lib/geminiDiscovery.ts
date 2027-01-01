@@ -1,4 +1,5 @@
 import { PolicyError } from './mediaPolicy';
+import { assertSafeExternalUrl } from './urlSecurity';
 
 export type GeminiDiscoveryCollector =
   | 'auto'
@@ -29,6 +30,7 @@ export interface CandidateVerification {
   reasons: string[];
   sourceReachable: boolean | null;
   localityConfirmed: boolean | null;
+  duplicate?: boolean;
 }
 
 export interface GeminiDiscoveryResult {
@@ -36,6 +38,7 @@ export interface GeminiDiscoveryResult {
   parsed: unknown;
   model: string;
   grounded: boolean;
+  fallbackFromGrounded?: boolean;
   groundingSources: Array<{ title: string; url: string }>;
   verification: CandidateVerification[];
   verificationSummary: {
@@ -44,6 +47,7 @@ export interface GeminiDiscoveryResult {
     needsReview: number;
     lowConfidence: number;
     rejected: number;
+    duplicate?: number;
   };
 }
 
@@ -81,7 +85,7 @@ Rules:
 - Include "thumbnailUrl" (or "coverUrl" for local_faves) ONLY if a real verified http(s) image URL is present.
 - Keep descriptions accurate, concise, and useful for Goa residents.
 - Default "isBreaking" to false unless explicitly verified urgent breaking news.
-- Return at most 15 items total per request.`;
+- Return at most 12 items total per request.`;
 
 function stripJsonCodeFence(raw: string): string {
   const trimmed = raw.trim();
@@ -105,24 +109,120 @@ function stripJsonCodeFence(raw: string): string {
 
 function isPublicHttpUrl(raw: string): boolean {
   try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
-    const h = u.hostname.toLowerCase();
-    if (
-      h === 'localhost' ||
-      h === '127.0.0.1' ||
-      h === '0.0.0.0' ||
-      h.endsWith('.local') ||
-      /^10\./.test(h) ||
-      /^192\.168\./.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-    ) {
-      return false;
-    }
+    assertSafeExternalUrl(raw);
     return true;
   } catch {
     return false;
   }
+}
+
+function isOfficialDomain(rawUrl: string): boolean {
+  try {
+    const h = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      h.endsWith('.gov.in') ||
+      h.endsWith('.nic.in') ||
+      h.endsWith('.gov') ||
+      h.endsWith('.edu.in') ||
+      h.endsWith('.ac.in')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function normalizeTitleKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+async function fetchWithSafeRedirects(
+  rawUrl: string,
+  timeoutMs = 3500,
+  maxHops = 3
+): Promise<Response> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    assertSafeExternalUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'GoaConnectVerifier/1.0' },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxHops) {
+        return res;
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Too many redirects');
+}
+
+export const LOCAL_FAVES_CATEGORY_MAP: Record<string, string> = {
+  tourist_attraction: 'parks_zoos',
+  nature_attraction: 'parks_zoos',
+  nature_attractions: 'parks_zoos',
+  scenic_spot: 'parks_zoos',
+  viewpoint: 'parks_zoos',
+  attraction: 'parks_zoos',
+  beach: 'beaches',
+  beaches: 'beaches',
+  coast: 'beaches',
+  coastline: 'beaches',
+  waterfall: 'parks_zoos',
+  park: 'parks_zoos',
+  zoo: 'parks_zoos',
+  wildlife: 'parks_zoos',
+  nature: 'parks_zoos',
+  restaurant: 'restaurants',
+  food: 'restaurants',
+  bakery: 'restaurants',
+  cafe: 'restaurants',
+  cafes: 'restaurants',
+  hotel: 'hotels',
+  resort: 'hotels',
+  homestay: 'hotels',
+  stay: 'hotels',
+  shop: 'shops',
+  store: 'shops',
+  market: 'shops',
+  clinic: 'healthcare',
+  hospital: 'healthcare',
+  pharmacy: 'healthcare',
+  fort: 'heritage_landmarks',
+  church: 'heritage_landmarks',
+  temple: 'heritage_landmarks',
+  monument: 'heritage_landmarks',
+  heritage: 'heritage_landmarks',
+  museum: 'museums_culture',
+  museums: 'museums_culture',
+  electrician: 'electricians',
+  plumber: 'plumbers',
+  mechanic: 'mechanics',
+};
+
+export const VALID_LOCAL_FAVES_CATEGORIES = new Set([
+  'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
+  'mechanics', 'healthcare', 'travel_operators', 'local_professionals',
+  'home_services', 'beaches', 'parks_zoos', 'heritage_landmarks',
+  'museums_culture', 'public_services',
+]);
+
+export function normalizeLocalFavesCategory(rawCat: unknown): string {
+  const cat = typeof rawCat === 'string' ? rawCat.trim().toLowerCase() : '';
+  if (VALID_LOCAL_FAVES_CATEGORIES.has(cat)) return cat;
+  return LOCAL_FAVES_CATEGORY_MAP[cat] ?? 'parks_zoos';
 }
 
 function extractOgImageUrl(html: string, baseUrl: string): string | null {
@@ -186,7 +286,12 @@ async function verifyCandidateSource(
   item: Record<string, unknown>,
   collector: string,
   localityHints: string[],
-  minScore: number
+  minScore: number,
+  options?: {
+    evidenceMode?: GeminiEvidenceMode;
+    existingUrls?: Set<string>;
+    existingTitles?: Set<string>;
+  }
 ): Promise<CandidateVerification> {
   const title = String(item.headline ?? item.title ?? item.name ?? 'Untitled').trim();
   const rawUrl = String(
@@ -194,6 +299,28 @@ async function verifyCandidateSource(
   ).trim();
   const validUrl = rawUrl && isPublicHttpUrl(rawUrl) ? rawUrl : null;
   const reasons: string[] = [];
+  const evidenceMode = options?.evidenceMode ?? 'original_required';
+
+  // D1 pre-dedupe: skip expensive external fetches for already-known records
+  const normUrl = validUrl ? validUrl.toLowerCase().replace(/\/+$/, '') : '';
+  const normTitle = normalizeTitleKey(title);
+  const isDuplicate =
+    Boolean(normUrl && options?.existingUrls?.has(normUrl)) ||
+    Boolean(normTitle.length >= 4 && options?.existingTitles?.has(normTitle));
+
+  if (isDuplicate) {
+    return {
+      title,
+      collector,
+      url: validUrl,
+      score: 0,
+      status: 'rejected',
+      reasons: ['Already exists in Goa Connect D1 (duplicate skipped)'],
+      sourceReachable: null,
+      localityConfirmed: null,
+      duplicate: true,
+    };
+  }
 
   let sourceScore = 0;
   let sourceReachable: boolean | null = null;
@@ -203,23 +330,22 @@ async function verifyCandidateSource(
   if (!validUrl) {
     if (collector === 'news' || collector === 'public_info') {
       reasons.push('Missing valid original source URL (mandatory)');
+    } else if (evidenceMode === 'original_required') {
+      sourceScore = 5;
+      reasons.push('No original source URL provided (needs review)');
     } else {
       sourceScore = 10;
       reasons.push('No external URL provided');
     }
   } else {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(validUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        headers: { 'User-Agent': 'GoaConnectVerifier/1.0' },
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
+      const res = await fetchWithSafeRedirects(validUrl, 3500, 3);
       sourceReachable = res.ok;
       if (res.ok) {
-        sourceScore = 30;
+        sourceScore = evidenceMode === 'official_preferred' && isOfficialDomain(validUrl) ? 35 : 30;
+        if (evidenceMode === 'official_preferred' && isOfficialDomain(validUrl)) {
+          reasons.push('Official domain source verified');
+        }
         const snippet = await res.text().catch(() => '');
         const rawHtml = snippet.slice(0, 60_000);
         pageText = rawHtml.toLowerCase();
@@ -359,6 +485,11 @@ export async function runGeminiDataDiscovery(params: {
   maxItems?: number;
   evidenceMode?: GeminiEvidenceMode;
   minQualityScore?: number;
+  missingCategories?: string[];
+  userDemandContext?: string;
+  existingUrls?: Set<string>;
+  existingTitles?: Set<string>;
+  modelOverride?: string;
 }): Promise<GeminiDiscoveryResult> {
   const apiKey = params.apiKey?.trim();
   if (!apiKey) {
@@ -376,7 +507,7 @@ export async function runGeminiDataDiscovery(params: {
     throw new PolicyError(400, 'Prompt is too long (maximum 4000 characters).');
   }
 
-  const model = 'gemini-3.5-flash-lite';
+  const model = params.modelOverride?.trim() || 'gemini-3.5-flash-lite';
   const collector = params.targetCollector ?? 'auto';
   const maxItems = Math.min(12, Math.max(1, Number(params.maxItems ?? 5)));
   const localityMode = params.localityMode ?? 'strict';
@@ -409,12 +540,22 @@ export async function runGeminiDataDiscovery(params: {
         ? 'Prefer official government or primary source URLs over third-party blogs.'
         : 'Credible secondary sources are allowed when primary URLs are unavailable.';
 
+  const gapInstruction =
+    params.missingCategories && params.missingCategories.length > 0
+      ? `Priority data gaps to fill (real, source-backed items only): ${params.missingCategories.join(', ')}.`
+      : '';
+  const demandInstruction = params.userDemandContext
+    ? `Locality context: ${params.userDemandContext} (User demand is for prioritisation only — NEVER assume an entity exists or fabricate records.)`
+    : '';
+
   const userContent = [
     collector === 'auto'
       ? 'Target collector: "auto" — include every collector key requested (single collector or multi-collector JSON bundle).'
       : `Target collector: "${collector}". Return a JSON bundle with ONLY the "${collector}" key.`,
     `Maximum items: ${maxItems}. Return FEWER items if fewer than ${maxItems} genuinely qualify. NEVER pad or fabricate entries.`,
     localityInstruction,
+    ...(demandInstruction ? [demandInstruction] : []),
+    ...(gapInstruction ? [gapInstruction] : []),
     ...(recencyInstruction ? [recencyInstruction] : []),
     evidenceInstruction,
     `Collector validation rule: ${collectorRules[collector]}`,
@@ -437,11 +578,14 @@ export async function runGeminiDataDiscovery(params: {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
       apiKey
     )}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw new Error(`Gemini API failed (${res.status}): ${errText.slice(0, 240)}`);
@@ -457,6 +601,7 @@ export async function runGeminiDataDiscovery(params: {
   };
 
   let grounded = Boolean(params.useSearchGrounding);
+  let fallbackFromGrounded = false;
   let payload;
   try {
     payload = await invokeGemini(grounded);
@@ -464,6 +609,7 @@ export async function runGeminiDataDiscovery(params: {
     // Graceful fallback if grounding tool is unavailable on the key/tier
     if (grounded) {
       grounded = false;
+      fallbackFromGrounded = true;
       payload = await invokeGemini(false);
     } else {
       throw new PolicyError(
@@ -508,51 +654,6 @@ export async function runGeminiDataDiscovery(params: {
   }
 
   // Normalize discovered items: fill blank localityId, normalize invalid local_faves categories & URLs
-  const LOCAL_FAVES_CATEGORY_MAP: Record<string, string> = {
-    tourist_attraction: 'parks_zoos',
-    nature_attraction: 'parks_zoos',
-    nature_attractions: 'parks_zoos',
-    scenic_spot: 'parks_zoos',
-    viewpoint: 'parks_zoos',
-    attraction: 'parks_zoos',
-    beach: 'beaches',
-    beaches: 'beaches',
-    coast: 'beaches',
-    coastline: 'beaches',
-    waterfall: 'parks_zoos',
-    park: 'parks_zoos',
-    zoo: 'parks_zoos',
-    wildlife: 'parks_zoos',
-    nature: 'parks_zoos',
-    restaurant: 'restaurants',
-    food: 'restaurants',
-    bakery: 'cafes',
-    cafe: 'cafes',
-    hotel: 'hotels',
-    resort: 'hotels',
-    homestay: 'hotels',
-    stay: 'hotels',
-    shop: 'shops',
-    store: 'shops',
-    market: 'shops',
-    clinic: 'healthcare',
-    hospital: 'healthcare',
-    pharmacy: 'healthcare',
-    fort: 'heritage',
-    church: 'heritage',
-    temple: 'heritage',
-    monument: 'heritage',
-    museum: 'museums',
-    electrician: 'electricians',
-    plumber: 'plumbers',
-    mechanic: 'mechanics',
-  };
-  const VALID_LOCAL_FAVES_CATEGORIES = new Set([
-    'restaurants', 'hotels', 'shops', 'electricians', 'plumbers',
-    'mechanics', 'healthcare', 'travel_operators', 'local_professionals',
-    'home_services', 'beaches', 'parks_zoos', 'heritage_landmarks',
-    'museums_culture', 'public_services',
-  ]);
   const normalizeItem = (key: string, raw: Record<string, unknown>) => {
     if (!raw.collector || typeof raw.collector !== 'string') {
       raw.collector = key;
@@ -562,10 +663,7 @@ export async function runGeminiDataDiscovery(params: {
       raw.localityId = targetLocalityId;
     }
     if (key === 'local_faves') {
-      const cat = typeof raw.category === 'string' ? raw.category.trim().toLowerCase() : '';
-      if (!VALID_LOCAL_FAVES_CATEGORIES.has(cat)) {
-        raw.category = LOCAL_FAVES_CATEGORY_MAP[cat] ?? 'parks_zoos';
-      }
+      raw.category = normalizeLocalFavesCategory(raw.category);
       if (!raw.websiteUrl && typeof raw.sourceUrl === 'string' && raw.sourceUrl.trim()) {
         raw.websiteUrl = raw.sourceUrl.trim();
       }
@@ -603,7 +701,13 @@ export async function runGeminiDataDiscovery(params: {
   ].filter(Boolean);
 
   const verification = await Promise.all(
-    candidates.map((c) => verifyCandidateSource(c.item, c.collector, localityHints, minScore))
+    candidates.map((c) =>
+      verifyCandidateSource(c.item, c.collector, localityHints, minScore, {
+        evidenceMode,
+        existingUrls: params.existingUrls,
+        existingTitles: params.existingTitles,
+      })
+    )
   );
   const verificationSummary = {
     total: verification.length,
@@ -611,6 +715,7 @@ export async function runGeminiDataDiscovery(params: {
     needsReview: verification.filter((v) => v.status === 'needs_review').length,
     lowConfidence: verification.filter((v) => v.status === 'low_confidence').length,
     rejected: verification.filter((v) => v.status === 'rejected').length,
+    duplicate: verification.filter((v) => v.duplicate).length,
   };
 
   return {
@@ -618,6 +723,7 @@ export async function runGeminiDataDiscovery(params: {
     parsed,
     model,
     grounded,
+    fallbackFromGrounded,
     groundingSources,
     verification,
     verificationSummary,
@@ -653,6 +759,7 @@ export async function runGeminiJsonVerification(params: {
   apiKey?: string;
   jsonText: string;
   targetCollector?: GeminiDiscoveryCollector;
+  modelOverride?: string;
 }): Promise<GeminiJsonVerificationResult> {
   const apiKey = (params.apiKey ?? '').trim();
   if (!apiKey) {
@@ -710,7 +817,7 @@ export async function runGeminiJsonVerification(params: {
     rejected: verification.filter((v) => v.status === 'rejected').length,
   };
 
-  const model = 'gemini-3.5-flash-lite';
+  const model = params.modelOverride?.trim() || 'gemini-3.5-flash-lite';
   const verifySystemPrompt = `You are a strict data QA & verification reviewer for Goa Connect (Goa, India).
 Review the provided JSON import bundle AND the live URL verification results.
 Check every item for:

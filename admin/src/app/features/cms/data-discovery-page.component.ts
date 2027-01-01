@@ -280,8 +280,108 @@ interface ImportExecutionSummary {
         }
       </mat-card>
 
+      <!-- Simple Locality Data Gaps (User Count + Missing Content) -->
+      <mat-card class="gaps-card">
+        <div class="gaps-head">
+          <div>
+            <strong>Locality Data Gaps</strong>
+            <span class="muted" style="margin-left:8px;">
+              Prioritised by registered user count + missing categories
+              @if (localityGapsLoaded) {
+                · {{ localityGapsTotalUsers }} users across {{ localityGapsList.length }} localities
+              }
+            </span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button mat-button type="button" (click)="showLocalityGaps = !showLocalityGaps">
+              {{ showLocalityGaps ? 'Hide' : 'Show' }}
+            </button>
+            <button
+              mat-stroked-button
+              type="button"
+              [disabled]="localityGapsLoading"
+              (click)="loadLocalityGaps(true)"
+            >
+              <mat-icon>{{ localityGapsLoading ? 'hourglass_top' : 'refresh' }}</mat-icon>
+              {{ localityGapsLoading ? 'Loading…' : 'Refresh Gaps' }}
+            </button>
+          </div>
+        </div>
+
+        @if (showLocalityGaps) {
+          @if (localityGapsError) {
+            <div class="muted" style="color:#991b1b; margin-top:8px;">{{ localityGapsError }}</div>
+          } @else if (localityGapsLoading && localityGapsList.length === 0) {
+            <div class="muted" style="margin-top:8px;">Loading locality user counts &amp; D1 coverage gaps…</div>
+          } @else if (localityGapsList.length === 0) {
+            <div class="muted" style="margin-top:8px;">No locality gaps found yet. Click Refresh Gaps to load.</div>
+          } @else {
+            <div class="gaps-list">
+              @for (loc of localityGapsList.slice(0, 12); track loc.localityId) {
+                <div class="gap-row">
+                  <div class="gap-loc">
+                    <strong>{{ getLocalityName(loc.localityId) }}</strong>
+                    <span class="pill" [class.ok]="loc.userCount > 0">
+                      {{ loc.userCountBand === 'low' ? 'Small user group' : loc.userCount + ' users' }}
+                    </span>
+                    <span class="muted" style="font-size:12px;">
+                      {{ loc.missingCount }} gap{{ loc.missingCount === 1 ? '' : 's' }}
+                    </span>
+                  </div>
+                  <div class="gap-chips">
+                    @for (gap of loc.gaps; track gap.key) {
+                      <button
+                        type="button"
+                        class="gap-chip"
+                        (click)="openAiModalForGap(loc, gap)"
+                        [title]="'Discover ' + gap.label + ' for ' + getLocalityName(loc.localityId)"
+                      >
+                        {{ gap.label }} ({{ gap.current }}/{{ gap.target }})
+                      </button>
+                    } @empty {
+                      <span class="pill ok">Covered</span>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        }
+      </mat-card>
+
       <!-- Unified AG Grid Preview -->
       <mat-card class="grid-card" id="discovery-preview-grid">
+        @if (aiLastRun) {
+          <div class="ai-run-banner">
+            <div class="ai-run-head">
+              <strong>AI Check · {{ aiLastRun.model }}</strong>
+              @if (aiLastRun.grounded) {
+                <span class="pill ok">Google Search grounded</span>
+              } @else if (aiLastRun.fallbackFromGrounded) {
+                <span class="pill err">Search grounding unavailable — fell back to non-grounded mode (verify sources carefully)</span>
+              } @else {
+                <span class="pill">Non-grounded</span>
+              }
+              @if (aiLastRun.verificationSummary; as vs) {
+                <span class="pill ok">{{ vs.verified }} verified</span>
+                @if (vs.needsReview > 0) { <span class="pill warn">{{ vs.needsReview }} review</span> }
+                @if (vs.lowConfidence > 0) { <span class="pill warn">{{ vs.lowConfidence }} low conf</span> }
+                @if (vs.rejected > 0) { <span class="pill err">{{ vs.rejected }} rejected</span> }
+                @if ((vs.duplicate ?? 0) > 0) { <span class="pill warn">{{ vs.duplicate }} D1 dup</span> }
+              }
+            </div>
+            @if (aiLastRun.groundingSources.length > 0) {
+              <div class="grounding-links">
+                <span class="muted">Sources:</span>
+                @for (src of aiLastRun.groundingSources; track src.url) {
+                  <a [href]="src.url" target="_blank" rel="noopener noreferrer" class="grounding-link">
+                    {{ src.title }}
+                  </a>
+                }
+              </div>
+            }
+          </div>
+        }
         <div class="table-toolbar">
           <mat-form-field appearance="outline" class="quick-filter-field">
             <mat-label>Search discovered items, collectors, localities, or duplicate status</mat-label>
@@ -1175,6 +1275,91 @@ interface ImportExecutionSummary {
         width: 100%;
         min-height: 360px;
       }
+      .gaps-card {
+        padding: 14px 16px;
+        border: 1px solid #dbe4de;
+        border-radius: 12px;
+      }
+      .gaps-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+      }
+      .gaps-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .gap-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #f8fafc;
+      }
+      .gap-loc {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 220px;
+      }
+      .gap-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .gap-chip {
+        border: 1px solid #bbf7d0;
+        background: #f0fdf4;
+        color: #166534;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .gap-chip:hover {
+        background: #dcfce7;
+        border-color: #16834a;
+      }
+      .ai-run-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+        border: 1px solid #dbe4de;
+        border-radius: 8px;
+        background: #f8faf9;
+      }
+      .ai-run-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .grounding-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+      }
+      .grounding-link {
+        color: #166534;
+        text-decoration: underline;
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .pill {
         display: inline-flex;
         align-items: center;
@@ -1395,9 +1580,70 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiMinQualityScore = 75;
   aiPrompt = '';
   private aiCustomFocus = '';
+  private aiMissingCategories: string[] = [];
+  private aiUserDemandBand: 'none' | 'low' | 'normal' | undefined;
   aiUseGrounding = true;
   aiSkipExisting = true;
   aiActivePresetGroup = 'Featured';
+
+  showLocalityGaps = true;
+  localityGapsLoading = false;
+  localityGapsLoaded = false;
+  localityGapsError: string | null = null;
+  localityGapsTotalUsers = 0;
+  localityGapsList: Array<{
+    localityId: string;
+    userCount: number;
+    userCountBand: 'none' | 'low' | 'normal';
+    counts: {
+      businesses: number;
+      healthcare: number;
+      events: number;
+      publicInfo: number;
+      heritage: number;
+      news: number;
+      marketplace: number;
+    };
+    gaps: Array<{
+      key: string;
+      label: string;
+      collector: 'local_faves' | 'events' | 'public_info' | 'news' | 'marketplace';
+      current: number;
+      target: number;
+      needed: number;
+    }>;
+    missingCount: number;
+    priorityScore: number;
+  }> = [];
+
+  aiLastRun: {
+    model: string;
+    grounded: boolean;
+    fallbackFromGrounded?: boolean;
+    groundingSources: Array<{ title: string; url: string }>;
+    verificationSummary?: {
+      total: number;
+      verified: number;
+      needsReview: number;
+      lowConfidence: number;
+      rejected: number;
+      duplicate?: number;
+    };
+  } | null = null;
+  private aiVerificationByTitle = new Map<
+    string,
+    {
+      title: string;
+      collector: string;
+      url: string | null;
+      score: number;
+      status: 'verified' | 'needs_review' | 'low_confidence' | 'rejected';
+      reasons: string[];
+      sourceReachable: boolean | null;
+      localityConfirmed: boolean | null;
+      duplicate?: boolean;
+    }
+  >();
 
   get activePresetList() {
     if (this.aiActivePresetGroup === 'Featured') return this.aiFeaturedPresets;
@@ -1560,6 +1806,58 @@ export class DataDiscoveryPageComponent implements OnInit {
     this.aiError = null;
     this.aiCollector = this.collectorMode;
     this.aiLocalityId = this.defaultLocalityId || 'loc_in_ga';
+    this.aiMissingCategories = [];
+    this.aiUserDemandBand = undefined;
+    this.aiModalOpen = true;
+    this.cdr.detectChanges();
+  }
+
+  getLocalityName(localityId: string): string {
+    return this.goaLocalities.find((l) => l.id === localityId)?.name ?? localityId;
+  }
+
+  async loadLocalityGaps(forceRefresh = false): Promise<void> {
+    if (this.localityGapsLoading) return;
+    this.localityGapsLoading = true;
+    this.localityGapsError = null;
+    this.cdr.detectChanges();
+    try {
+      const res = await this.cms.fetchLocalityGaps(forceRefresh);
+      this.localityGapsList = res.localities ?? [];
+      this.localityGapsTotalUsers = Number(res.totalUsers ?? 0);
+      this.localityGapsLoaded = true;
+    } catch (err) {
+      this.localityGapsError =
+        err instanceof Error ? err.message : 'Could not load locality data gaps.';
+    } finally {
+      this.localityGapsLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  openAiModalForGap(
+    loc: {
+      localityId: string;
+      userCountBand: 'none' | 'low' | 'normal';
+      gaps: Array<{ label: string; needed: number }>;
+    },
+    gap: {
+      key: string;
+      label: string;
+      collector: 'local_faves' | 'events' | 'public_info' | 'news' | 'marketplace';
+      needed: number;
+    }
+  ): void {
+    const locName = this.getLocalityName(loc.localityId);
+    this.aiError = null;
+    this.aiCollector = gap.collector;
+    this.aiLocalityId = loc.localityId;
+    this.aiLocalityMode = 'strict';
+    this.aiRecency = gap.collector === 'events' ? 'upcoming' : gap.collector === 'news' ? 'last_7d' : 'any';
+    this.aiMissingCategories = [gap.label];
+    this.aiUserDemandBand = loc.userCountBand;
+    this.aiCustomFocus = `Focus specifically on real, verified ${gap.label} listings in ${locName}, Goa (need at least ${gap.needed} more). Do not invent fictional entries.`;
+    this.buildStructuredAiPrompt();
     this.aiModalOpen = true;
     this.cdr.detectChanges();
   }
@@ -1705,16 +2003,30 @@ export class DataDiscoveryPageComponent implements OnInit {
         maxItems: this.aiItemCount,
         evidenceMode: this.aiEvidenceMode,
         minQualityScore: this.aiMinQualityScore,
+        missingCategories: this.aiMissingCategories.length > 0 ? this.aiMissingCategories : undefined,
+        userDemandBand: this.aiUserDemandBand,
       });
       this.rawJson = res.jsonText;
       this.collectorMode = this.aiCollector;
       this.aiModalOpen = false;
+      this.aiLastRun = {
+        model: res.model,
+        grounded: res.grounded,
+        fallbackFromGrounded: res.fallbackFromGrounded,
+        groundingSources: res.groundingSources ?? [],
+        verificationSummary: res.verificationSummary,
+      };
+      this.aiVerificationByTitle.clear();
+      for (const v of res.verification ?? []) {
+        const key = String(v.title ?? '').trim().toLowerCase();
+        if (key) this.aiVerificationByTitle.set(key, v);
+      }
       const vs = res.verificationSummary;
       const verText = vs
-        ? ` · ${vs.verified} verified, ${vs.needsReview} review, ${vs.rejected} rejected`
+        ? ` · ${vs.verified} verified, ${vs.needsReview} review, ${vs.rejected} rejected${vs.duplicate ? `, ${vs.duplicate} dup` : ''}`
         : '';
       this.snack.open(
-        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : ''})${verText}`,
+        `AI generated JSON (${res.model}${res.grounded ? ' + web search' : res.fallbackFromGrounded ? ' · search fallback' : ''})${verText}`,
         'OK',
         { duration: 5500 }
       );
@@ -1823,6 +2135,34 @@ export class DataDiscoveryPageComponent implements OnInit {
       },
     },
     {
+      headerName: 'AI Check',
+      width: 170,
+      minWidth: 145,
+      valueGetter: (p) => {
+        const key = String(p.data?.title ?? '').trim().toLowerCase();
+        const v = key ? this.aiVerificationByTitle.get(key) : undefined;
+        if (!v) return '';
+        if (v.duplicate) return 'Duplicate (D1)';
+        return `${v.status.replace('_', ' ')} · ${v.score}`;
+      },
+      cellRenderer: (p: { data?: DiscoveryPreviewRow }) => {
+        const key = String(p.data?.title ?? '').trim().toLowerCase();
+        const v = key ? this.aiVerificationByTitle.get(key) : undefined;
+        if (!v) return '';
+        const label = v.duplicate ? 'D1 Duplicate' : `${v.status.replace('_', ' ')} (${v.score})`;
+        const tone = v.duplicate
+          ? 'warn'
+          : v.status === 'verified'
+            ? 'ok'
+            : v.status === 'rejected'
+              ? 'err'
+              : 'warn';
+        const pill = createGridPill(label, tone);
+        if (v.reasons?.length) pill.title = v.reasons.join(' · ');
+        return pill;
+      },
+    },
+    {
       headerName: 'Actions',
       colId: 'actions',
       width: 220,
@@ -1872,6 +2212,7 @@ export class DataDiscoveryPageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.reloadExistingIndex();
+    void this.loadLocalityGaps(false);
   }
 
   onGridReady(event: GridReadyEvent<DiscoveryPreviewRow>): void {
