@@ -34,6 +34,7 @@ import {
   upsertBusinessRecommendationD1,
   validateBusinessesSnapshotJson,
 } from './lib/businessesD1Repository';
+import { getAdminOverviewStats } from './lib/overviewD1';
 import { getNewsD1 } from './lib/newsD1Repository';
 import { handleCommunityCommerceRoutes } from './lib/communityCommerceRoutes';
 import {
@@ -617,6 +618,7 @@ export async function handleWorkerRequest(
       (normalizedPathname.startsWith('/v1/admin/news/') ||
         normalizedPathname.startsWith('/v1/admin/cms/') ||
         normalizedPathname.startsWith('/v1/admin/businesses/') ||
+        normalizedPathname.startsWith('/v1/admin/overview/') ||
         normalizedPathname.startsWith('/v1/community/') ||
         normalizedPathname === '/api/notifications' ||
         normalizedPathname.startsWith('/api/notifications/') ||
@@ -636,6 +638,25 @@ export async function handleWorkerRequest(
       return jsonResponse(429, { error: 'Request rate limit exceeded.' }, corsHeaders, {
         'Retry-After': String(Math.max(1, Math.ceil((requestRate.resetAtMs - Date.now()) / 1000))),
       });
+    }
+
+    if (normalizedPathname.startsWith('/v1/admin/overview/')) {
+      if (user.role !== 'admin' && user.role !== 'moderator') {
+        return jsonResponse(403, { error: 'Staff access required.' }, corsHeaders);
+      }
+      const d1 = getNewsD1(env);
+      if (!d1) {
+        return jsonResponse(503, { error: 'Overview D1 database is not bound.' }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/overview/stats') {
+        const forceRefresh = url.searchParams.get('refresh') === 'true';
+        const stats = await getAdminOverviewStats(env, d1, forceRefresh);
+        return jsonResponse(200, stats, corsHeaders, {
+          'Cache-Control': 'private, max-age=60',
+          'X-Cache': stats.cache,
+        });
+      }
+      return jsonResponse(404, { error: 'Route not found.' }, corsHeaders);
     }
 
     if (normalizedPathname.startsWith('/v1/admin/businesses/')) {
