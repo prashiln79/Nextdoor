@@ -21,6 +21,7 @@ import {
   type UserPublic,
 } from '../../../shared';
 import { mapCmsOccurrenceToEventItem, matchesLocalityScope } from './exploreHelpers';
+import { fetchAllActiveBusinesses } from './businessesService';
 export { mapCmsOccurrenceToEventItem, matchesLocalityScope };
 
 function isMissingIndexError(err: unknown): boolean {
@@ -214,13 +215,7 @@ export async function fetchBusinessesForLocality(
   localityId: string,
   ancestors: readonly string[]
 ): Promise<BusinessProfile[]> {
-  const db = getFirebaseDb();
-  const snap = await getDocs(
-    query(appCollection(db, 'businesses'), where('status', '==', 'active'), limit(60))
-  );
-  const all = snap.docs
-    .map((d) => d.data() as BusinessProfile)
-    .filter((b) => b.status === 'active');
+  const all = await fetchAllActiveBusinesses(500);
   const local = all.filter((b) =>
     matchesLocalityScope(b.localityId, b.localityAncestors, localityId, ancestors)
   );
