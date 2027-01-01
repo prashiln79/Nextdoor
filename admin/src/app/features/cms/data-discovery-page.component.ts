@@ -185,6 +185,16 @@ interface ImportExecutionSummary {
               <mat-icon>psychology</mat-icon>
               Discover with AI
             </button>
+            <button
+              mat-stroked-button
+              color="primary"
+              type="button"
+              (click)="verifyCurrentJsonWithAi()"
+              [disabled]="!rawJson.trim() || verifyingWithAi || loadingIndex || importing"
+            >
+              <mat-icon>{{ verifyingWithAi ? 'hourglass_top' : 'fact_check' }}</mat-icon>
+              {{ verifyingWithAi ? 'Verifying with AI...' : 'Verify with AI' }}
+            </button>
             <button mat-stroked-button color="primary" type="button" (click)="loadSample('auto')">
               <mat-icon>auto_awesome</mat-icon>
               Load Full Multi-Collector Goa Bundle
@@ -626,6 +636,94 @@ interface ImportExecutionSummary {
         </div>
       </div>
     }
+    @if (aiVerifyModalOpen) {
+      <div class="drawer-backdrop" (click)="closeAiVerifyModal()">
+        <div class="drawer-modal ai-verify-modal" (click)="$event.stopPropagation()">
+          <div class="ai-modal-header">
+            <div>
+              <h2>AI JSON Verification Report</h2>
+              @if (aiVerifyResult) {
+                <p class="ai-verify-sub">
+                  {{ aiVerifyResult.model }} · {{ aiVerifyResult.verificationSummary.total }} checked ·
+                  {{ aiVerifyResult.verificationSummary.verified }} verified ·
+                  {{ aiVerifyResult.verificationSummary.needsReview }} review ·
+                  {{ aiVerifyResult.verificationSummary.rejected }} rejected
+                </p>
+              }
+            </div>
+            <button mat-icon-button type="button" (click)="closeAiVerifyModal()" aria-label="Close">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div class="ai-verify-body">
+            @if (verifyingWithAi) {
+              <div class="ai-verify-loading">
+                <mat-icon>hourglass_top</mat-icon>
+                <span>Checking schema, categories, localities, and live URLs with Gemini...</span>
+              </div>
+            } @else if (aiVerifyError) {
+              <div class="ai-verify-error">{{ aiVerifyError }}</div>
+            } @else if (aiVerifyResult) {
+              <div class="ai-verify-summary" [class]="'ai-status-' + aiVerifyResult.overallStatus">
+                <strong>{{ aiVerifyResult.overallStatus.replace('_', ' ').toUpperCase() }}</strong>
+                <span>{{ aiVerifyResult.summary }}</span>
+              </div>
+
+              @if (aiVerifyResult.issues.length > 0) {
+                <div class="ai-verify-section">
+                  <h3>Findings ({{ aiVerifyResult.issues.length }})</h3>
+                  @for (iss of aiVerifyResult.issues; track $index) {
+                    <div class="ai-issue-row" [class]="'ai-sev-' + iss.severity">
+                      <div class="ai-issue-head">
+                        <span class="ai-sev-pill">{{ iss.severity.toUpperCase() }}</span>
+                        <strong>{{ iss.itemTitle || iss.collector }}</strong>
+                        <span class="ai-issue-field">{{ iss.field }}</span>
+                      </div>
+                      <div class="ai-issue-msg">{{ iss.message }}</div>
+                      @if (iss.suggestion) {
+                        <div class="ai-issue-sug">Suggestion: {{ iss.suggestion }}</div>
+                      }
+                    </div>
+                  }
+                </div>
+              } @else {
+                <div class="ai-verify-ok">No schema, category, or locality issues flagged by AI.</div>
+              }
+
+              @if (aiVerifyResult.verification.length > 0) {
+                <div class="ai-verify-section">
+                  <h3>Live URL Checks ({{ aiVerifyResult.verification.length }})</h3>
+                  @for (v of aiVerifyResult.verification; track $index) {
+                    <div class="ai-url-row">
+                      <div class="ai-url-main">
+                        <strong>{{ v.title }}</strong>
+                        <span class="ai-url-meta">{{ v.collector }} · Score {{ v.score }}/100 · {{ v.status }}</span>
+                        @if (v.url) {
+                          <div class="ai-url-link">{{ v.url }}</div>
+                        }
+                      </div>
+                      <span class="ai-sev-pill">{{ v.sourceReachable === true ? 'LIVE' : v.sourceReachable === false ? 'DOWN' : 'N/A' }}</span>
+                    </div>
+                  }
+                </div>
+              }
+            }
+          </div>
+
+          <div class="ai-modal-footer">
+            <button mat-stroked-button type="button" (click)="closeAiVerifyModal()">Close</button>
+            @if (aiVerifyResult?.fixedJsonText) {
+              <button mat-flat-button color="primary" type="button" (click)="applyAiFixedJson()">
+                <mat-icon>auto_fix_high</mat-icon>
+                Apply Fixed JSON
+              </button>
+            }
+          </div>
+        </div>
+      </div>
+    }
+
   `,
   styles: [
     `
@@ -745,6 +843,144 @@ interface ImportExecutionSummary {
         border: 1px solid #e5e7eb;
         border-radius: 10px;
         background: #ffffff;
+      }
+      .ai-verify-modal {
+        width: min(760px, 100%);
+        max-height: 86vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .ai-verify-sub {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: #64748b;
+      }
+      .ai-verify-body {
+        padding: 16px 20px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .ai-verify-loading {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 20px;
+        color: #475569;
+        font-size: 14px;
+      }
+      .ai-verify-error {
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        color: #991b1b;
+        font-size: 13px;
+      }
+      .ai-verify-summary {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid #e2e8f0;
+        font-size: 13px;
+      }
+      .ai-status-verified {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #166534;
+      }
+      .ai-status-needs_review {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+      }
+      .ai-status-issues_found {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #991b1b;
+      }
+      .ai-verify-section h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      .ai-issue-row {
+        padding: 10px 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 8px;
+        font-size: 13px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .ai-sev-error {
+        border-left: 3px solid #dc2626;
+      }
+      .ai-sev-warning {
+        border-left: 3px solid #d97706;
+      }
+      .ai-sev-info {
+        border-left: 3px solid #2563eb;
+      }
+      .ai-issue-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .ai-sev-pill {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #0f172a;
+      }
+      .ai-issue-field {
+        font-family: monospace;
+        font-size: 12px;
+        color: #475569;
+      }
+      .ai-issue-sug {
+        font-size: 12px;
+        color: #166534;
+      }
+      .ai-verify-ok {
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #f0fdf4;
+        color: #166534;
+        font-size: 13px;
+      }
+      .ai-url-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 8px;
+      }
+      .ai-url-main {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 13px;
+      }
+      .ai-url-meta {
+        font-size: 12px;
+        color: #64748b;
+      }
+      .ai-url-link {
+        font-size: 12px;
+        color: #2563eb;
+        word-break: break-all;
       }
       .ai-preset-btn {
         font-size: 12px;
@@ -1070,7 +1306,7 @@ interface ImportExecutionSummary {
         overflow-x: auto;
         margin: 0;
       }
-    `,
+  `,
   ],
 })
 export class DataDiscoveryPageComponent implements OnInit {
@@ -1115,6 +1351,41 @@ export class DataDiscoveryPageComponent implements OnInit {
   aiModalOpen = false;
   aiLoading = false;
   aiError: string | null = null;
+
+  verifyingWithAi = false;
+  aiVerifyModalOpen = false;
+  aiVerifyError: string | null = null;
+  aiVerifyResult: {
+    overallStatus: 'verified' | 'needs_review' | 'issues_found';
+    summary: string;
+    issues: Array<{
+      severity: 'error' | 'warning' | 'info';
+      collector: string;
+      itemTitle: string;
+      field: string;
+      message: string;
+      suggestion?: string;
+    }>;
+    fixedJsonText: string | null;
+    model: string;
+    verification: Array<{
+      title: string;
+      collector: string;
+      url: string | null;
+      score: number;
+      status: 'verified' | 'needs_review' | 'low_confidence' | 'rejected';
+      reasons: string[];
+      sourceReachable: boolean | null;
+      localityConfirmed: boolean | null;
+    }>;
+    verificationSummary: {
+      total: number;
+      verified: number;
+      needsReview: number;
+      lowConfidence: number;
+      rejected: number;
+    };
+  } | null = null;
   aiCollector: DataCollectorMode = 'auto';
   aiLocalityId = 'loc_in_ga';
   aiItemCount = 5;
@@ -1297,6 +1568,43 @@ export class DataDiscoveryPageComponent implements OnInit {
     if (this.aiLoading) return;
     this.aiModalOpen = false;
     this.aiError = null;
+    this.cdr.detectChanges();
+  }
+
+  async verifyCurrentJsonWithAi(): Promise<void> {
+    if (this.verifyingWithAi || !this.rawJson.trim()) return;
+    this.verifyingWithAi = true;
+    this.aiVerifyError = null;
+    this.aiVerifyResult = null;
+    this.aiVerifyModalOpen = true;
+    this.cdr.detectChanges();
+    try {
+      const res = await this.cms.verifyJsonWithAi({
+        jsonText: this.rawJson.trim(),
+        targetCollector: this.collectorMode,
+      });
+      this.aiVerifyResult = res;
+    } catch (err) {
+      this.aiVerifyError = err instanceof Error ? err.message : 'AI verification failed.';
+    } finally {
+      this.verifyingWithAi = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  closeAiVerifyModal(): void {
+    if (this.verifyingWithAi) return;
+    this.aiVerifyModalOpen = false;
+    this.cdr.detectChanges();
+  }
+
+  applyAiFixedJson(): void {
+    if (!this.aiVerifyResult?.fixedJsonText) return;
+    this.rawJson = this.aiVerifyResult.fixedJsonText;
+    this.aiVerifyModalOpen = false;
+    this.snack.open('Applied AI-fixed JSON. Click "Preview & Check Duplicates" to inspect.', 'OK', {
+      duration: 4000,
+    });
     this.cdr.detectChanges();
   }
 

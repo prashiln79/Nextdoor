@@ -546,3 +546,209 @@ export async function runGeminiDataDiscovery(params: {
     verificationSummary,
   };
 }
+
+export interface GeminiVerificationIssue {
+  severity: 'error' | 'warning' | 'info';
+  collector: string;
+  itemTitle: string;
+  field: string;
+  message: string;
+  suggestion?: string;
+}
+
+export interface GeminiJsonVerificationResult {
+  overallStatus: 'verified' | 'needs_review' | 'issues_found';
+  summary: string;
+  issues: GeminiVerificationIssue[];
+  fixedJsonText: string | null;
+  model: string;
+  verification: CandidateVerification[];
+  verificationSummary: {
+    total: number;
+    verified: number;
+    needsReview: number;
+    lowConfidence: number;
+    rejected: number;
+  };
+}
+
+export async function runGeminiJsonVerification(params: {
+  apiKey?: string;
+  jsonText: string;
+  targetCollector?: GeminiDiscoveryCollector;
+}): Promise<GeminiJsonVerificationResult> {
+  const apiKey = (params.apiKey ?? '').trim();
+  if (!apiKey) {
+    throw new PolicyError(
+      503,
+      'Gemini API key is not configured on the Worker. Run: npx wrangler secret put GEMINI_API_KEY'
+    );
+  }
+  const rawText = (params.jsonText ?? '').trim();
+  if (rawText.length < 2) {
+    throw new PolicyError(400, 'Please paste or upload valid JSON before verifying.');
+  }
+  if (rawText.length > 200_000) {
+    throw new PolicyError(400, 'JSON payload is too large to verify (max 200 KB).');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    throw new PolicyError(
+      400,
+      `Invalid JSON syntax: ${err instanceof Error ? err.message : 'parse error'}`
+    );
+  }
+
+  const defaultCollector = params.targetCollector ?? 'auto';
+  const candidates: Array<{ collector: string; item: Record<string, unknown> }> = [];
+  if (Array.isArray(parsed)) {
+    for (const raw of parsed.slice(0, 12)) {
+      if (raw && typeof raw === 'object') {
+        candidates.push({ collector: defaultCollector, item: raw as Record<string, unknown> });
+      }
+    }
+  } else if (parsed && typeof parsed === 'object') {
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        for (const raw of val) {
+          if (raw && typeof raw === 'object' && candidates.length < 12) {
+            candidates.push({ collector: key, item: raw as Record<string, unknown> });
+          }
+        }
+      }
+    }
+  }
+
+  const verification = await Promise.all(
+    candidates.map((c) => verifyCandidateSource(c.item, c.collector, [], 75))
+  );
+  const verificationSummary = {
+    total: verification.length,
+    verified: verification.filter((v) => v.status === 'verified').length,
+    needsReview: verification.filter((v) => v.status === 'needs_review').length,
+    lowConfidence: verification.filter((v) => v.status === 'low_confidence').length,
+    rejected: verification.filter((v) => v.status === 'rejected').length,
+  };
+
+  const model = 'gemini-3.5-flash-lite';
+  const verifySystemPrompt = `You are a strict data QA & verification reviewer for Goa Connect (Goa, India).
+Review the provided JSON import bundle AND the live URL verification results.
+Check every item for:
+1. Schema compliance & missing required fields for its collector ("local_faves", "events", "public_info", "cms_content", "marketplace", "news").
+2. Valid category values (note: normal health/hospital/clinic news uses "health", NOT "global_emergency"; only outbreaks/pandemics/emergencies use "global_emergency").
+3. Locality correctness: flag if localityId clearly contradicts the address, title, or description.
+4. URL validity / unreachable links (use the live verification results), suspicious or placeholder values, or expired past events.
+5. Output ONLY strict valid JSON with this shape:
+{
+  "overallStatus": "verified" | "needs_review" | "issues_found",
+  "summary": "1-2 sentence concise overview",
+  "issues": [
+    {
+      "severity": "error" | "warning" | "info",
+      "collector": string,
+      "itemTitle": string,
+      "field": string,
+      "message": string,
+      "suggestion": string
+    }
+  ],
+  "fixedBundle": { ...corrected copy of the input JSON fixing safe schema/category/locality issues, or null if no fixes needed... }
+}
+Do NOT invent fake URLs, phone numbers, or dates.`;
+
+  const userPayload = [
+    `Live URL/source verification results (${verification.length} checked):`,
+    JSON.stringify(
+      verification.map((v) => ({
+        title: v.title,
+        collector: v.collector,
+        url: v.url,
+        score: v.score,
+        status: v.status,
+        sourceReachable: v.sourceReachable,
+        reasons: v.reasons,
+      })),
+      null,
+      2
+    ),
+    '',
+    'Input JSON bundle to verify:',
+    rawText.slice(0, 45_000),
+  ].join('\n');
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: verifySystemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPayload }] }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new PolicyError(502, `Gemini API failed (${res.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const aiText = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? '')
+    .join('\n')
+    .trim();
+
+  let aiParsed: {
+    overallStatus?: 'verified' | 'needs_review' | 'issues_found';
+    summary?: string;
+    issues?: GeminiVerificationIssue[];
+    fixedBundle?: unknown;
+  } = {};
+  try {
+    aiParsed = JSON.parse(stripJsonCodeFence(aiText)) as typeof aiParsed;
+  } catch {
+    aiParsed = {
+      overallStatus: verificationSummary.rejected > 0 ? 'issues_found' : 'needs_review',
+      summary: 'AI response could not be parsed cleanly; live URL verification results are shown below.',
+      issues: [],
+      fixedBundle: null,
+    };
+  }
+
+  const overallStatus =
+    aiParsed.overallStatus === 'verified' ||
+    aiParsed.overallStatus === 'needs_review' ||
+    aiParsed.overallStatus === 'issues_found'
+      ? aiParsed.overallStatus
+      : verificationSummary.rejected > 0
+        ? 'issues_found'
+        : verificationSummary.needsReview > 0
+          ? 'needs_review'
+          : 'verified';
+
+  const fixedJsonText =
+    aiParsed.fixedBundle && typeof aiParsed.fixedBundle === 'object'
+      ? JSON.stringify(aiParsed.fixedBundle, null, 2)
+      : null;
+
+  return {
+    overallStatus,
+    summary:
+      typeof aiParsed.summary === 'string' && aiParsed.summary.trim()
+        ? aiParsed.summary.trim()
+        : `Checked ${verification.length} item(s).`,
+    issues: Array.isArray(aiParsed.issues) ? aiParsed.issues.slice(0, 40) : [],
+    fixedJsonText,
+    model,
+    verification,
+    verificationSummary,
+  };
+}
