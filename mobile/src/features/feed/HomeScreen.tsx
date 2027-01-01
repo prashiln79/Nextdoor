@@ -661,11 +661,71 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
                     }
                   : undefined
               }
-              onPressCard={() =>
-                cmsNews
-                  ? navigation.navigate('NewsDetail', { newsId: cmsNews.id })
-                  : navigation.navigate('PostDetail', { postId: item.id })
-              }
+              onPressCard={() => {
+                if (cmsNews) {
+                  queryClient.setQueryData(
+                    ['newsDetail', cmsNews.id],
+                    (old: typeof cmsNews | null | undefined) =>
+                      old
+                        ? {
+                            ...old,
+                            engagement: {
+                              ...old.engagement,
+                              likeCount: Math.max(
+                                old.engagement?.likeCount ?? 0,
+                                item.engagement?.likeCount ?? 0
+                              ),
+                              commentCount: Math.max(
+                                old.engagement?.commentCount ?? 0,
+                                item.engagement?.commentCount ?? 0
+                              ),
+                              bookmarkCount: Math.max(
+                                old.engagement?.bookmarkCount ?? 0,
+                                item.engagement?.bookmarkCount ?? 0
+                              ),
+                            },
+                          }
+                        : {
+                            ...cmsNews,
+                            engagement: {
+                              ...cmsNews.engagement,
+                              likeCount: item.engagement?.likeCount ?? cmsNews.engagement?.likeCount ?? 0,
+                              commentCount:
+                                item.engagement?.commentCount ?? cmsNews.engagement?.commentCount ?? 0,
+                              bookmarkCount:
+                                item.engagement?.bookmarkCount ?? cmsNews.engagement?.bookmarkCount ?? 0,
+                            },
+                          }
+                  );
+                  navigation.navigate('NewsDetail', { newsId: cmsNews.id });
+                } else {
+                  queryClient.setQueryData(
+                    ['postDetail', item.id],
+                    (old: typeof item | null | undefined) =>
+                      old
+                        ? {
+                            ...old,
+                            engagement: {
+                              ...old.engagement,
+                              likeCount: Math.max(
+                                old.engagement?.likeCount ?? 0,
+                                item.engagement?.likeCount ?? 0
+                              ),
+                              commentCount: Math.max(
+                                old.engagement?.commentCount ?? 0,
+                                item.engagement?.commentCount ?? 0
+                              ),
+                              bookmarkCount: Math.max(
+                                old.engagement?.bookmarkCount ?? 0,
+                                item.engagement?.bookmarkCount ?? 0
+                              ),
+                            },
+                          }
+                        : item
+                  );
+                  navigation.navigate('PostDetail', { postId: item.id });
+                }
+              }}
               onPressAuthor={
                 cmsNews
                   ? () => navigation.navigate('NewsDetail', { newsId: cmsNews.id })

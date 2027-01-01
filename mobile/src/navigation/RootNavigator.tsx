@@ -1,5 +1,6 @@
 import React, { useCallback } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import {
   DefaultTheme,
   NavigationContainer,
@@ -203,12 +204,35 @@ export function RootNavigator(): React.JSX.Element {
         <SuspendedAccountScreen onSignOut={logout} />
       ) : (
         <RootStack.Navigator
-          screenOptions={{
+          screenOptions={({ navigation }) => ({
             headerStyle: { backgroundColor: colors.surface },
             headerTintColor: colors.textPrimary,
             headerShadowVisible: false,
+            headerBackVisible: false,
+            headerLeft: () => (
+              <Pressable
+                onPress={() =>
+                  navigation.canGoBack()
+                    ? navigation.goBack()
+                    : navigation.navigate('MainTabs')
+                }
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Back"
+                style={{
+                  width: 40,
+                  height: 40,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginLeft: Platform.OS === 'web' ? 8 : -4,
+                  marginRight: 6,
+                }}
+              >
+                <ArrowLeft size={22} color={colors.textPrimary} />
+              </Pressable>
+            ),
             contentStyle: { backgroundColor: colors.background },
-          }}
+          })}
         >
           <RootStack.Screen
             name="MainTabs"
