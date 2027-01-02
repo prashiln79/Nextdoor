@@ -1,6 +1,12 @@
 export const DEFAULT_NEWS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-import type { KVNamespaceBinding } from '../types/env';
+import type { D1DatabaseBinding, KVNamespaceBinding } from '../types/env';
+import {
+  getPublishingSettingsD1,
+  insertPublisherAuditLogD1,
+  insertPublisherNotificationD1,
+  listLocationAliasesD1,
+} from './newsD1Repository';
 import {
   FirestoreQuotaError,
   firestoreGetDoc,
@@ -843,7 +849,8 @@ export async function recordPublisherAuditLog(
     publisherId: string | null;
     details: string;
   },
-  session?: FirestoreRequestSession
+  session?: FirestoreRequestSession,
+  db?: D1DatabaseBinding | null
 ): Promise<void> {
   const now = Date.now();
   const id = `paud_${now}_${Math.random().toString(36).slice(2, 7)}`;
@@ -853,6 +860,13 @@ export async function recordPublisherAuditLog(
     details: entry.details.slice(0, 500),
     createdAt: now,
   };
+  if (db) {
+    try {
+      await insertPublisherAuditLogD1(db, payload);
+    } catch (err) {
+      console.warn('[newsEngine] D1 publisher_audit_logs write failed:', err instanceof Error ? err.message : err);
+    }
+  }
   if (session) {
     await session.setDoc('publisherAuditLogs', id, payload);
   } else {
@@ -879,7 +893,8 @@ export async function createPublisherAdminAlert(
     title: string;
     message: string;
   },
-  session?: FirestoreRequestSession
+  session?: FirestoreRequestSession,
+  db?: D1DatabaseBinding | null
 ): Promise<void> {
   const now = Date.now();
   const id = `palert_${now}_${Math.random().toString(36).slice(2, 7)}`;
@@ -889,6 +904,13 @@ export async function createPublisherAdminAlert(
     isRead: false,
     createdAt: now,
   };
+  if (db) {
+    try {
+      await insertPublisherNotificationD1(db, payload);
+    } catch (err) {
+      console.warn('[newsEngine] D1 publisher_notifications write failed:', err instanceof Error ? err.message : err);
+    }
+  }
   if (session) {
     await session.setDoc('publisherNotifications', id, payload);
   } else {
@@ -909,7 +931,11 @@ export async function invalidateLocationAliasesCache(kv?: KVNamespaceBinding): P
 
 export async function getLocationAliasesCached(
   saJson: string,
-  options: { kv?: KVNamespaceBinding; session?: FirestoreRequestSession } = {}
+  options: {
+    kv?: KVNamespaceBinding;
+    session?: FirestoreRequestSession;
+    db?: D1DatabaseBinding | null;
+  } = {}
 ): Promise<LocationAliasHint[]> {
   return getCachedSharedReference<LocationAliasHint[]>({
     cacheKey: LOCATION_ALIASES_CACHE_KEY,
@@ -917,6 +943,14 @@ export async function getLocationAliasesCached(
     kv: options.kv,
     session: options.session,
     loader: async () => {
+      if (options.db) {
+        try {
+          const d1Rows = await listLocationAliasesD1<LocationAliasHint>(options.db, 200);
+          if (d1Rows.length > 0) return d1Rows;
+        } catch (err) {
+          console.warn('[newsEngine] D1 cms_location_aliases read failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+        }
+      }
       const rows = options.session
         ? await options.session.listCollection<LocationAliasHint>('cmsLocationAliases', 200)
         : await firestoreListCollection<LocationAliasHint>(saJson, 'cmsLocationAliases', 200);
@@ -927,17 +961,30 @@ export async function getLocationAliasesCached(
 
 export async function getPublishingSettings(
   saJson: string,
-  options: { kv?: KVNamespaceBinding; session?: FirestoreRequestSession } = {}
+  options: {
+    kv?: KVNamespaceBinding;
+    session?: FirestoreRequestSession;
+    db?: D1DatabaseBinding | null;
+  } = {}
 ): Promise<PublishingSettingsRecord> {
   const doc = await getCachedSharedReference<PublishingSettingsRecord | null>({
     cacheKey: PUBLISHING_SETTINGS_CACHE_KEY,
     ttlMs: 60_000,
     kv: options.kv,
     session: options.session,
-    loader: () =>
-      options.session
+    loader: async () => {
+      if (options.db) {
+        try {
+          const d1Doc = await getPublishingSettingsD1<PublishingSettingsRecord>(options.db);
+          if (d1Doc && d1Doc.id) return d1Doc;
+        } catch (err) {
+          console.warn('[newsEngine] D1 news_publishing_settings read failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+        }
+      }
+      return options.session
         ? options.session.getDoc<PublishingSettingsRecord>('newsPublishingSettings', 'global')
-        : firestoreGetDoc<PublishingSettingsRecord>(saJson, 'newsPublishingSettings', 'global'),
+        : firestoreGetDoc<PublishingSettingsRecord>(saJson, 'newsPublishingSettings', 'global');
+    },
   });
   if (!doc || !doc.id) {
     return { ...DEFAULT_PUBLISHING_SETTINGS, updatedAt: Date.now() };

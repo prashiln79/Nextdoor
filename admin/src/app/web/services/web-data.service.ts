@@ -442,6 +442,19 @@ export class WebDataService {
         const cat = params.category ?? 'all';
         const filtered = snapItems.filter((item) => {
           if (item.isWithdrawn || isExpiredTimestamp(item.expiresAt, now)) return false;
+          const lbl = String((item as { categoryLabel?: string }).categoryLabel ?? '')
+            .trim()
+            .toLowerCase()
+            .replace(/_/g, ' ');
+          if (
+            lbl === 'local guide' ||
+            lbl === 'guide' ||
+            lbl === 'editorial original' ||
+            lbl === 'community update' ||
+            lbl === 'event'
+          ) {
+            return false;
+          }
           if (cat === 'all') return true;
           if (cat === 'local_news') {
             return (
@@ -1039,13 +1052,14 @@ export class WebDataService {
     if (!user || user.isAnonymous) {
       throw new Error('Please sign in to like.');
     }
-    const likeRef = doc(this.firebase.db, 'nextdoor', 'data', 'news', newsId, 'likes', user.uid);
-    const existing = await getDoc(likeRef);
+    // Use canonical `reactions` subcollection to match Mobile & Firestore rules
+    const reactionRef = doc(this.firebase.db, 'nextdoor', 'data', 'news', newsId, 'reactions', user.uid);
+    const existing = await getDoc(reactionRef);
     if (existing.exists()) {
-      await deleteDoc(likeRef);
+      await deleteDoc(reactionRef);
       return false;
     }
-    await setDoc(likeRef, { userId: user.uid, type: 'like', createdAt: Date.now() });
+    await setDoc(reactionRef, { userId: user.uid, type: 'like', createdAt: Date.now() });
     return true;
   }
 

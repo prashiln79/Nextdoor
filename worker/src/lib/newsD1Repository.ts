@@ -293,3 +293,99 @@ export async function countAllNewsD1Tables(
     fetchLogs: Number(logs?.cnt ?? 0),
   };
 }
+
+export async function insertPublisherAuditLogD1(
+  db: D1DatabaseBinding,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const id = String(payload.id ?? '').trim();
+  if (!id) throw new Error('publisher_audit_logs.id is required');
+  await db
+    .prepare(
+      `INSERT INTO publisher_audit_logs (
+         id, action, actor_uid, publisher_id, source_id, created_at, data_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      String(payload.action ?? ''),
+      payload.actorId ? String(payload.actorId) : null,
+      payload.publisherId ? String(payload.publisherId) : null,
+      payload.targetType === 'source' && payload.targetId ? String(payload.targetId) : null,
+      Number(payload.createdAt ?? Date.now()),
+      JSON.stringify(payload)
+    )
+    .run();
+}
+
+export async function insertPublisherNotificationD1(
+  db: D1DatabaseBinding,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const id = String(payload.id ?? '').trim();
+  if (!id) throw new Error('publisher_notifications.id is required');
+  await db
+    .prepare(
+      `INSERT INTO publisher_notifications (
+         id, type, severity, publisher_id, source_id, is_read, created_at, data_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         is_read = excluded.is_read,
+         data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      String(payload.type ?? 'review_needed'),
+      String(payload.severity ?? 'info'),
+      payload.publisherId ? String(payload.publisherId) : null,
+      payload.sourceId ? String(payload.sourceId) : null,
+      payload.isRead === true ? 1 : 0,
+      Number(payload.createdAt ?? Date.now()),
+      JSON.stringify(payload)
+    )
+    .run();
+}
+
+export async function listLocationAliasesD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 200
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const res = await db
+    .prepare(`SELECT data_json FROM cms_location_aliases ORDER BY alias ASC LIMIT ?`)
+    .bind(limitVal)
+    .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function getPublishingSettingsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding
+): Promise<T | null> {
+  const row = await db
+    .prepare(`SELECT data_json FROM news_publishing_settings WHERE id = 'global' LIMIT 1`)
+    .first<{ data_json: string }>();
+  return row?.data_json ? safeParseJson<T>(row.data_json) : null;
+}
+
+export async function upsertPublishingSettingsD1(
+  db: D1DatabaseBinding,
+  doc: Record<string, unknown>
+): Promise<void> {
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO news_publishing_settings (id, updated_at, data_json)
+       VALUES ('global', ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         updated_at = excluded.updated_at,
+         data_json = excluded.data_json`
+    )
+    .bind(Number(doc.updatedAt ?? now), JSON.stringify(doc))
+    .run();
+}
