@@ -79,7 +79,11 @@ export async function fetchLikedNewsIds(
   return Object.fromEntries(entries);
 }
 
-let publishedSnapshotMemCache: { items: NewsItem[]; fetchedAt: number } | null = null;
+let publishedSnapshotMemCache: {
+  items: NewsItem[];
+  fetchedAt: number;
+  etag?: string;
+} | null = null;
 
 async function tryFetchPublishedNewsSnapshotMobile(): Promise<NewsItem[] | null> {
   if (
@@ -88,23 +92,35 @@ async function tryFetchPublishedNewsSnapshotMobile(): Promise<NewsItem[] | null>
   ) {
     return publishedSnapshotMemCache.items;
   }
-  if (!R2_WORKER_URL) return null;
+  if (!R2_WORKER_URL) return publishedSnapshotMemCache?.items ?? null;
   try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (publishedSnapshotMemCache?.etag) {
+      headers['If-None-Match'] = publishedSnapshotMemCache.etag;
+    }
     const res = await fetch(`${R2_WORKER_URL}/v1/news/published-snapshot`, {
-      headers: { Accept: 'application/json' },
+      headers,
     });
-    if (!res.ok) return null;
+    if (res.status === 304 && publishedSnapshotMemCache) {
+      publishedSnapshotMemCache = {
+        ...publishedSnapshotMemCache,
+        fetchedAt: Date.now(),
+      };
+      return publishedSnapshotMemCache.items;
+    }
+    if (!res.ok) return publishedSnapshotMemCache?.items ?? null;
     const body = (await res.json()) as { items?: NewsItem[] };
-    if (!Array.isArray(body?.items)) return null;
+    if (!Array.isArray(body?.items)) return publishedSnapshotMemCache?.items ?? null;
     const sanitized = body.items.map((raw) => ({
       ...raw,
       headline: sanitizeNewsDisplayText(raw.headline),
       excerpt: sanitizeNewsDisplayText(raw.excerpt),
     }));
-    publishedSnapshotMemCache = { items: sanitized, fetchedAt: Date.now() };
+    const etag = res.headers.get('etag') ?? undefined;
+    publishedSnapshotMemCache = { items: sanitized, fetchedAt: Date.now(), etag };
     return sanitized;
   } catch {
-    return null;
+    return publishedSnapshotMemCache?.items ?? null;
   }
 }
 
@@ -221,131 +237,12 @@ export async function fetchNewsFeedPage(params: {
     }
   }
 
-  const fetchLimit = Math.max(pageSize * 6, 120);
-  let combinedPool = [...(cursorObj?.queuedItems ?? [])];
-  const seenIds = new Set(combinedPool.map((item) => item.id));
-  let nextFirestoreCursor = cursorObj?.firestoreCursor ?? null;
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    let docs: QueryDocumentSnapshot<DocumentData>[] = [];
-    let hasMoreRemote = false;
-
-    try {
-      const constraints = [
-        where('status', 'in', ['published', 'corrected']),
-        ...(params.category !== 'all' && !isLocalNewsTab
-          ? [where('category', '==', params.category)]
-          : []),
-        orderBy('sourcePublishedAt', 'desc'),
-        ...(nextFirestoreCursor ? [startAfter(nextFirestoreCursor)] : []),
-        limit(fetchLimit),
-      ];
-      const snap = await getDocs(query(newsRef, ...constraints));
-      docs = snap.docs;
-      hasMoreRemote = docs.length >= fetchLimit;
-    } catch (err) {
-      if (!isMissingIndexError(err)) {
-        throw err;
-      }
-      const fallbackSnap = await getDocs(
-        query(newsRef, orderBy('sourcePublishedAt', 'desc'), limit(200))
-      );
-      docs = fallbackSnap.docs;
-      hasMoreRemote = false;
-    }
-
-    let filteredBatch = docs
-      .map((d) => {
-        const raw = d.data() as NewsItem;
-        return {
-          ...raw,
-          headline: sanitizeNewsDisplayText(raw.headline),
-          excerpt: sanitizeNewsDisplayText(raw.excerpt),
-        };
-      })
-      .filter((item) => !seenIds.has(item.id))
-      .filter((item) => shouldShowNewsInPublicFeed(item))
-      .filter((item) => {
-        const lbl = String(item.categoryLabel ?? '').trim().toLowerCase().replace(/_/g, ' ');
-        return (
-          lbl !== 'local guide' &&
-          lbl !== 'guide' &&
-          lbl !== 'editorial original' &&
-          lbl !== 'community update' &&
-          lbl !== 'event'
-        );
-      })
-      .filter((item) => {
-        if (params.category === 'all') return true;
-        if (isLocalNewsTab) {
-          return (
-            item.category === 'local_news' ||
-            (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
-          );
-        }
-        return item.category === params.category;
-      });
-
-    if (params.followedOnly) {
-      filteredBatch = filteredBatch.filter((item) =>
-        Boolean(item.publisherId && followedSet.has(item.publisherId))
-      );
-    } else if (isLocalNewsTab) {
-      const localMatches = filteredBatch.filter((item) =>
-        matchesLocalNewsFilter(item, params.localityId, params.localityAncestors)
-      );
-      if (localMatches.length > 0) {
-        filteredBatch = localMatches;
-      }
-    } else {
-      const localMatches = filteredBatch.filter((item) =>
-        isNewsRelevantToLocality(item, params.localityId, params.localityAncestors)
-      );
-      if (localMatches.length > 0) {
-        filteredBatch = localMatches;
-      }
-    }
-
-    const ignoreLocalityWeight =
-      params.followedOnly ||
-      (params.category !== 'all' && params.category !== 'local_news');
-    const orderedBatch = rankNewsArticles(dedupeNewsArticles(filteredBatch), {
-      sortMode: params.sortMode ?? 'for_you',
-      activeLocalityId: params.localityId,
-      activeAncestors: params.localityAncestors,
-      ignoreLocalityWeight,
-    });
-
-    for (const item of orderedBatch) {
-      if (!seenIds.has(item.id)) {
-        seenIds.add(item.id);
-        combinedPool.push(item);
-      }
-    }
-
-    nextFirestoreCursor =
-      hasMoreRemote && docs.length > 0 ? docs[docs.length - 1]! : null;
-    if (combinedPool.length >= pageSize || !nextFirestoreCursor) {
-      break;
-    }
-  }
-
-  const items = combinedPool.slice(0, pageSize);
-  const remaining = combinedPool.slice(pageSize);
-  const hasMore = remaining.length > 0 || nextFirestoreCursor !== null;
-
-  const likedByNewsId = await fetchLikedNewsIds(
-    params.userId,
-    items.map((item) => item.id)
-  );
-
+  // R2/D1-only feed path (Firestore fallback removed after production D1 sync verification)
   return {
-    items,
-    lastDoc: hasMore
-      ? { firestoreCursor: nextFirestoreCursor, queuedItems: remaining }
-      : null,
-    hasMore,
-    likedByNewsId,
+    items: [],
+    lastDoc: null,
+    hasMore: false,
+    likedByNewsId: {},
   };
 }
 
