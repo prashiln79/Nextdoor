@@ -10,6 +10,7 @@ import {
 } from './firebaseRestAdmin';
 import { extractBearerToken, type VerifiedFirebaseUser } from './firebaseAuth';
 import { PolicyError } from './mediaPolicy';
+import { enqueueNotificationJobOutboxD1 } from './notificationOutboxD1';
 import type { QueueMessageBatch, WorkerEnv } from '../types/env';
 
 export const NOTIFICATION_TYPES_LIST = [
@@ -863,6 +864,40 @@ export async function dispatchNotificationToRecipients(params: {
     channelId === 'goa-connect-emergency' ? 'high' : 'default';
 
   const chunks = chunkArray(uniqueRecipients, QUEUE_RECIPIENT_CHUNK_SIZE);
+
+  // Mac mini dedicated push server handoff: persist durably in D1 outbox.
+  // Never fall back to large inline fan-out when Mac mini is temporarily offline.
+  if (params.env.NOTIFICATION_DISPATCH_MODE === 'mac_mini') {
+    if (!params.env.NEWS_DB) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is required when NOTIFICATION_DISPATCH_MODE=mac_mini.');
+    }
+    let queued = 0;
+    for (let idx = 0; idx < chunks.length; idx += 1) {
+      const msg: NotificationQueueJobPayload = {
+        jobId,
+        batchIndex: idx,
+        dedupeKey: params.dedupeKey,
+        type: params.type,
+        actorId: params.actorId,
+        actorName: params.actorName,
+        actorAvatarUrl: params.actorAvatarUrl ?? null,
+        targetType: params.targetType,
+        targetId: params.targetId,
+        commentId: params.commentId ?? null,
+        deepLink,
+        title: params.title,
+        body: params.body,
+        channelId,
+        priority,
+        recipientUserIds: chunks[idx]!,
+        createdAt: now,
+      };
+      await enqueueNotificationJobOutboxD1(params.env.NEWS_DB, msg);
+      queued += chunks[idx]!.length;
+    }
+    return { queued, deliveredDirect: 0 };
+  }
+
   const shouldUseQueue =
     Boolean(params.env.NOTIFICATION_QUEUE) &&
     (params.preferQueue || uniqueRecipients.length > BULK_QUEUE_THRESHOLD);

@@ -67,6 +67,7 @@ import {
   reconcileDirtySnapshots,
 } from './lib/ownerMutationRoutes';
 import { handleGroupRoutes } from './lib/groupRoutes';
+import { handleInternalNotificationRoutes } from './lib/notificationOutboxD1';
 import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
@@ -739,6 +740,16 @@ export async function handleWorkerRequest(
         corsHeaders
       );
     }
+  }
+
+  if (normalizedPathname.startsWith('/v1/internal/notifications/')) {
+    const internalRes = await handleInternalNotificationRoutes({
+      request,
+      env,
+      pathname: normalizedPathname,
+      respond: (status, body) => jsonResponse(status, body, corsHeaders),
+    });
+    if (internalRes) return internalRes;
   }
 
   const supportedMethod =
