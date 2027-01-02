@@ -557,6 +557,54 @@ export async function firestoreBatchGetDocs<T>(
   return docIds.map((id) => byId.get(id) ?? null);
 }
 
+/**
+ * Batch-fetches arbitrary document paths relative to `nextdoor/data/` in chunks of 100
+ * so cross-group membership lookups use 1 HTTP call instead of N+1 subrequests.
+ */
+export async function firestoreBatchGetPaths<T>(
+  serviceAccountJson: string,
+  relativePaths: readonly string[],
+  hooks?: FirestoreRequestHooks
+): Promise<Array<T | null>> {
+  if (!relativePaths.length) return [];
+  const { accessToken, projectId } = await getServiceAccountAccessToken(serviceAccountJson);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:batchGet`;
+  const prefix = `projects/${projectId}/databases/(default)/documents/nextdoor/data/`;
+  const uniquePaths = Array.from(new Set(relativePaths.filter(Boolean)));
+  const byPath = new Map<string, T>();
+
+  for (let offset = 0; offset < uniquePaths.length; offset += 100) {
+    const chunk = uniquePaths.slice(offset, offset + 100);
+    const names = chunk.map((rel) => `${prefix}${rel}`);
+    const res = await fetchWithFirestoreRetry(
+      url,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documents: names }),
+      },
+      'batchGet paths',
+      hooks
+    );
+    if (!res.ok) {
+      const error = await res.text();
+      throw new Error(`Firestore batchGet paths failed (${res.status}): ${error}`);
+    }
+    const results = (await res.json()) as Array<{
+      found?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+    }>;
+    for (const result of results) {
+      if (!result.found?.name || !result.found.fields) continue;
+      const rel = result.found.name.startsWith(prefix)
+        ? result.found.name.slice(prefix.length)
+        : result.found.name;
+      byPath.set(rel, fromFirestoreFields<T>(result.found.fields));
+    }
+  }
+
+  return relativePaths.map((rel) => byPath.get(rel) ?? null);
+}
+
 export async function firestoreSetDoc(
   serviceAccountJson: string,
   collectionPath: string,

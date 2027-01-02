@@ -1,5 +1,6 @@
 import type { VerifiedFirebaseUser } from './firebaseAuth';
 import {
+  firestoreBatchGetPaths,
   firestoreDeleteDoc,
   firestoreGetDoc,
   firestoreListCollection,
@@ -135,18 +136,24 @@ export async function handleGroupRoutes(params: {
           )
         : activeGroups;
 
-    const previews = await Promise.all(
-      matching.slice(0, 60).map(async (g) => {
-        if (user.isAnonymous || g.createdBy === user.uid) {
-          return toPublicGroupPreview(g, user.uid, null);
-        }
-        const memberDoc = await firestoreGetDoc<GroupMemberDoc>(
-          saJson,
-          `groups/${g.id}/members`,
-          user.uid
-        ).catch(() => null);
-        return toPublicGroupPreview(g, user.uid, memberDoc);
-      })
+    const sliced = matching.slice(0, 60);
+    // Batch-fetch caller's membership docs in ONE :batchGet HTTP call (avoids N+1 subrequest limit)
+    const needLookup = !user.isAnonymous
+      ? sliced.filter((g) => g.createdBy !== user.uid)
+      : [];
+    const memberByGroupId = new Map<string, GroupMemberDoc | null>();
+    if (needLookup.length > 0) {
+      const relPaths = needLookup.map((g) => `groups/${g.id}/members/${user.uid}`);
+      const batchDocs = await firestoreBatchGetPaths<GroupMemberDoc>(saJson, relPaths).catch(
+        () => needLookup.map(() => null)
+      );
+      for (let i = 0; i < needLookup.length; i += 1) {
+        memberByGroupId.set(needLookup[i]!.id, batchDocs[i] ?? null);
+      }
+    }
+
+    const previews = sliced.map((g) =>
+      toPublicGroupPreview(g, user.uid, memberByGroupId.get(g.id) ?? null)
     );
 
     return respond(200, {
