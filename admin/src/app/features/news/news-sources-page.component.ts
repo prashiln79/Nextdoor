@@ -1453,6 +1453,25 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
       },
     },
     {
+      colId: 'syncFrequency',
+      headerName: 'Sync Frequency',
+      width: 145,
+      valueGetter: (params) => {
+        const s = params.data;
+        if (!s) return 0;
+        return Number(s.syncFrequencyMinutes ?? 0);
+      },
+      valueFormatter: (params) => {
+        const mins = Number(params.value ?? 0);
+        return mins > 0 ? `Every ${this.formatSyncFrequency(mins)}` : 'Not set';
+      },
+      filterValueGetter: (params) => {
+        const mins = Number(params.data?.syncFrequencyMinutes ?? 0);
+        return mins > 0 ? `Every ${this.formatSyncFrequency(mins)}` : 'Not set';
+      },
+      cellStyle: { fontWeight: '600', color: '#0f172a' },
+    },
+    {
       colId: 'schedule',
       headerName: 'Schedule & Cron',
       width: 195,
@@ -1461,7 +1480,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         if (!s) return '';
         return s.autoSyncEnabled
           ? `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)} · Auto Cron ON`
-          : 'Manual Only (Sync Now)';
+          : `Manual Only (Configured: ${this.formatSyncFrequency(s.syncFrequencyMinutes)})`;
       },
       cellRenderer: (params: { data?: PublisherSource }) => {
         const s = params.data;
@@ -1476,7 +1495,7 @@ export class NewsSourcesPageComponent implements OnInit, OnDestroy {
         freq.style.fontWeight = '600';
         freq.textContent = s.autoSyncEnabled
           ? `Every ${this.formatSyncFrequency(s.syncFrequencyMinutes)}`
-          : 'Manual Only';
+          : `Manual (${this.formatSyncFrequency(s.syncFrequencyMinutes)})`;
         wrap.appendChild(freq);
         wrap.appendChild(
           createGridPill(
