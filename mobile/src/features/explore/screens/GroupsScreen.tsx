@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,9 +12,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Users, X } from 'lucide-react-native';
+import { Globe, Lock, Plus, Search, Trash2, Users, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { RootStackParamList } from '../../../navigation/types';
 import { CACHE_POLICIES } from '../../../cache/cachePolicies';
 import {
   enqueueOfflineCreateGroup,
@@ -36,12 +40,17 @@ import { useLocalityStore } from '../../../store/localityStore';
 import { useAuth } from '../../auth/context/AuthContext';
 import { getSeedLocalityAncestors } from '../../localities/services/localityService';
 import {
+  filterGroupsForView,
+  getMembershipBadgeState,
+  type GroupsTab,
+} from '../services/groupsHelpers';
+import {
   createGroupMobile,
   deleteGroupMobile,
-  fetchGroupsForLocality,
-  isGroupMemberMobile,
+  discoverGroupsViaWorker,
   joinGroupMobile,
   leaveGroupMobile,
+  type GroupDiscoveryItem,
 } from '../services/exploreService';
 
 const GROUP_CATEGORIES = [
@@ -57,6 +66,7 @@ const GROUP_CATEGORIES = [
 export function GroupsScreen(): React.JSX.Element {
   const { colors, radii, shadows, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const queryClient = useQueryClient();
   const flags = useFeatureFlags();
   const { firebaseUser, isGuest, guardAction } = useAuth();
@@ -71,35 +81,67 @@ export function GroupsScreen(): React.JSX.Element {
   const [groupCategory, setGroupCategory] = useState<string>('community');
   const [groupVisibility, setGroupVisibility] = useState<'public' | 'private'>('public');
   const [groupDescription, setGroupDescription] = useState('');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const modalScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    if (!createOpen) {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [createOpen]);
   const [joinedIds, setJoinedIds] = useState<Set<string>>(new Set());
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<GroupsTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const groupsQuery = useQuery({
-    queryKey: ['groups', activeLocality.id],
+  const groupsQueryKey = ['groups', activeLocality.id, isGuest ? 'anon' : firebaseUser?.uid ?? 'anon'] as const;
+
+  const groupsQuery = useQuery<GroupDiscoveryItem[]>({
+    queryKey: groupsQueryKey,
     enabled: flags.groupsEnabled,
     staleTime: CACHE_POLICIES.feed.staleTime,
-    queryFn: () => fetchGroupsForLocality(activeLocality.id, ancestors),
+    queryFn: () =>
+      discoverGroupsViaWorker(
+        activeLocality.id,
+        ancestors,
+        isGuest ? null : firebaseUser?.uid ?? null
+      ),
   });
 
   useEffect(() => {
-    let cancelled = false;
     const uid = firebaseUser?.uid;
     const list = groupsQuery.data ?? [];
     if (!uid || isGuest || list.length === 0) {
       setJoinedIds(new Set());
+      setPendingIds(new Set());
       return;
     }
-    void Promise.all(
-      list.map(async (g) => ((await isGroupMemberMobile(g.id, uid)) ? g.id : null))
-    ).then((ids) => {
-      if (!cancelled) {
-        setJoinedIds(new Set(ids.filter((id): id is string => Boolean(id))));
+    const nextJoined = new Set<string>();
+    const nextPending = new Set<string>();
+    for (const g of list) {
+      if (g.membershipStatus === 'active' || g.membershipStatus === 'creator' || g.createdBy === uid) {
+        nextJoined.add(g.id);
+      } else if (g.membershipStatus === 'pending') {
+        nextPending.add(g.id);
       }
-    });
-    return () => {
-      cancelled = true;
-    };
+    }
+    setJoinedIds(nextJoined);
+    setPendingIds(nextPending);
   }, [firebaseUser?.uid, groupsQuery.data, isGuest]);
 
   const handleRefresh = useCallback(async () => {
@@ -192,7 +234,7 @@ export function GroupsScreen(): React.JSX.Element {
       setGroupVisibility('public');
       setCreateOpen(false);
       setJoinedIds((prev) => new Set(prev).add(created.id));
-      queryClient.setQueryData<Group[]>(['groups', activeLocality.id], (old = []) => [
+      queryClient.setQueryData<Group[]>(groupsQueryKey, (old = []) => [
         created,
         ...old.filter((g) => g.id !== created.id),
       ]);
@@ -234,7 +276,7 @@ export function GroupsScreen(): React.JSX.Element {
               void (async () => {
                 setDeletingId(group.id);
                 const prevGroups = groupsQuery.data ?? [];
-                queryClient.setQueryData<Group[]>(['groups', activeLocality.id], (old = []) =>
+                queryClient.setQueryData<Group[]>(groupsQueryKey, (old = []) =>
                   old.filter((g) => g.id !== group.id)
                 );
                 try {
@@ -248,7 +290,7 @@ export function GroupsScreen(): React.JSX.Element {
                     await queryClient.invalidateQueries({ queryKey: ['groups'] });
                   }
                 } catch (err) {
-                  queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
+                  queryClient.setQueryData(groupsQueryKey, prevGroups);
                   Alert.alert('Could not delete group', getFriendlyErrorMessage(err));
                 } finally {
                   setDeletingId(null);
@@ -268,41 +310,137 @@ export function GroupsScreen(): React.JSX.Element {
       const uid = firebaseUser?.uid;
       if (!uid || isGuest) return;
       const wasJoined = joinedIds.has(groupId);
+      const wasPending = pendingIds.has(groupId);
+      const isCancellingOrLeaving = wasJoined || wasPending;
+      const targetGroup = (groupsQuery.data ?? []).find((g) => g.id === groupId);
+      const isPrivate = targetGroup?.visibility === 'private';
       const prevGroups = groupsQuery.data ?? [];
       setJoiningId(groupId);
-      setJoinedIds((prev) => {
-        const next = new Set(prev);
-        if (wasJoined) next.delete(groupId);
-        else next.add(groupId);
-        return next;
-      });
-      queryClient.setQueryData(['groups', activeLocality.id], (old: typeof prevGroups = []) =>
-        old.map((g) =>
-          g.id === groupId
-            ? { ...g, memberCount: Math.max(1, (g.memberCount ?? 1) + (wasJoined ? -1 : 1)) }
-            : g
-        )
-      );
+
+      // Optimistic state update
+      if (isCancellingOrLeaving) {
+        setJoinedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(groupId);
+          return next;
+        });
+        setPendingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(groupId);
+          return next;
+        });
+      } else if (isPrivate) {
+        setPendingIds((prev) => new Set(prev).add(groupId));
+      } else {
+        setJoinedIds((prev) => new Set(prev).add(groupId));
+      }
+
       try {
-        if (wasJoined) {
-          await leaveGroupMobile(groupId, uid);
+        if (isCancellingOrLeaving) {
+          const res = await leaveGroupMobile(groupId, uid);
+          queryClient.setQueriesData<GroupDiscoveryItem[]>({ queryKey: ['groups'] }, (old) =>
+            old
+              ? old.map((g) =>
+                  g.id === groupId
+                    ? { ...g, memberCount: res.memberCount, membershipStatus: 'none' }
+                    : g
+                )
+              : old
+          );
         } else {
-          await joinGroupMobile(groupId, uid);
+          const res = await joinGroupMobile(groupId, uid);
+          if (res.status === 'pending') {
+            setPendingIds((prev) => new Set(prev).add(groupId));
+            setJoinedIds((prev) => {
+              const next = new Set(prev);
+              next.delete(groupId);
+              return next;
+            });
+          } else {
+            setJoinedIds((prev) => new Set(prev).add(groupId));
+            setPendingIds((prev) => {
+              const next = new Set(prev);
+              next.delete(groupId);
+              return next;
+            });
+          }
+          queryClient.setQueriesData<GroupDiscoveryItem[]>({ queryKey: ['groups'] }, (old) =>
+            old
+              ? old.map((g) =>
+                  g.id === groupId
+                    ? { ...g, memberCount: res.memberCount, membershipStatus: res.status }
+                    : g
+                )
+              : old
+          );
         }
       } catch (err) {
+        // Roll back optimistic state on Worker/network error
         setJoinedIds((prev) => {
           const next = new Set(prev);
           if (wasJoined) next.add(groupId);
           else next.delete(groupId);
           return next;
         });
-        queryClient.setQueryData(['groups', activeLocality.id], prevGroups);
+        setPendingIds((prev) => {
+          const next = new Set(prev);
+          if (wasPending) next.add(groupId);
+          else next.delete(groupId);
+          return next;
+        });
+        queryClient.setQueriesData<GroupDiscoveryItem[]>({ queryKey: ['groups'] }, prevGroups);
         Alert.alert('Could not update membership', getFriendlyErrorMessage(err));
       } finally {
         setJoiningId(null);
       }
     },
-    [activeLocality.id, firebaseUser?.uid, groupsQuery.data, guardAction, isGuest, joinedIds, queryClient]
+    [firebaseUser?.uid, groupsQuery.data, guardAction, isGuest, joinedIds, pendingIds, queryClient]
+  );
+
+  const allLoadedGroups = groupsQuery.data ?? [];
+  const currentUid = isGuest ? null : firebaseUser?.uid ?? null;
+
+  const visibleGroups = useMemo(
+    () =>
+      filterGroupsForView(allLoadedGroups, {
+        tab: activeTab,
+        query: searchQuery,
+        currentUserId: currentUid,
+        joinedIds,
+        pendingIds,
+        allowPrivatePreviews: true,
+      }),
+    [activeTab, allLoadedGroups, currentUid, joinedIds, pendingIds, searchQuery]
+  );
+
+  const tabCounts = useMemo(
+    () => ({
+      discover: filterGroupsForView(allLoadedGroups, {
+        tab: 'discover',
+        query: '',
+        currentUserId: currentUid,
+        joinedIds,
+        pendingIds,
+        allowPrivatePreviews: true,
+      }).length,
+      my_groups: filterGroupsForView(allLoadedGroups, {
+        tab: 'my_groups',
+        query: '',
+        currentUserId: currentUid,
+        joinedIds,
+        pendingIds,
+        allowPrivatePreviews: true,
+      }).length,
+      all: filterGroupsForView(allLoadedGroups, {
+        tab: 'all',
+        query: '',
+        currentUserId: currentUid,
+        joinedIds,
+        pendingIds,
+        allowPrivatePreviews: true,
+      }).length,
+    }),
+    [allLoadedGroups, currentUid, joinedIds, pendingIds]
   );
 
   if (!flags.groupsEnabled) {
@@ -348,23 +486,96 @@ export function GroupsScreen(): React.JSX.Element {
           />
         </View>
 
-        {groupsQuery.isLoading ? (
-          <LoadingSkeleton count={3} />
-        ) : (groupsQuery.data?.length ?? 0) === 0 ? (
+        <View
+          style={[
+            styles.searchBox,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.md,
+              paddingHorizontal: spacing.md,
+            },
+          ]}
+        >
+          <Search size={16} color={colors.textSecondary} />
+          <View style={{ flex: 1 }}>
+            <AppInput
+              placeholder="Search groups by name or description..."
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              containerStyle={{ marginBottom: 0 }}
+            />
+          </View>
+          {searchQuery ? (
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+              <X size={16} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.tabsRow}>
+          {(
+            [
+              { id: 'all', label: `All (${tabCounts.all})` },
+              { id: 'discover', label: `Discover (${tabCounts.discover})` },
+              { id: 'my_groups', label: `My Groups (${tabCounts.my_groups})` },
+            ] as const
+          ).map((t) => (
+            <CategoryChip
+              key={t.id}
+              label={t.label}
+              selected={activeTab === t.id}
+              onPress={() => setActiveTab(t.id)}
+            />
+          ))}
+        </View>
+
+        {groupsQuery.isError && allLoadedGroups.length === 0 ? (
           <EmptyState
-            title={`No active groups in ${activeLocality.name} yet`}
-            body="Start the first public or private neighbourhood group for your village, ward, or taluka."
+            title="Could not load groups"
+            body="Check your connection and pull down to retry."
             icon={<Users size={24} color={colors.primary} />}
-            actionLabel="Create first group"
-            onAction={openCreateModal}
+            actionLabel="Retry"
+            onAction={() => void handleRefresh()}
+          />
+        ) : groupsQuery.isLoading ? (
+          <LoadingSkeleton count={3} />
+        ) : visibleGroups.length === 0 ? (
+          <EmptyState
+            title={
+              searchQuery.trim()
+                ? 'No matching groups'
+                : activeTab === 'my_groups'
+                  ? 'You have not joined any groups yet'
+                  : `No active groups in ${activeLocality.name} yet`
+            }
+            body={
+              searchQuery.trim()
+                ? 'Try a different keyword or switch tabs.'
+                : activeTab === 'my_groups'
+                  ? 'Join a group from Discover or start your own neighbourhood group.'
+                  : 'Start the first public or private neighbourhood group for your village, ward, or taluka.'
+            }
+            icon={<Users size={24} color={colors.primary} />}
+            actionLabel={searchQuery.trim() ? 'Clear search' : 'Create Group'}
+            onAction={searchQuery.trim() ? () => setSearchQuery('') : openCreateModal}
           />
         ) : (
-          groupsQuery.data!.map((group) => {
-            const isJoined = joinedIds.has(group.id);
+          visibleGroups.map((group) => {
+            const badgeState = getMembershipBadgeState(group, currentUid, joinedIds, pendingIds);
+            const isJoined = badgeState === 'joined' || badgeState === 'creator';
             return (
-              <View
+              <Pressable
                 key={group.id}
-                style={[
+                onPress={() =>
+                  navigation.navigate('GroupDetail', {
+                    groupId: group.id,
+                    initialGroup: group,
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${group.name}`}
+                style={({ pressed }) => [
                   styles.card,
                   shadows.subtle,
                   {
@@ -373,6 +584,7 @@ export function GroupsScreen(): React.JSX.Element {
                     borderRadius: radii.card,
                     padding: spacing.lg,
                     gap: spacing.xs,
+                    opacity: pressed ? 0.92 : 1,
                   },
                 ]}
               >
@@ -383,46 +595,65 @@ export function GroupsScreen(): React.JSX.Element {
                   <StatusPill label={group.category} tone="brand" />
                 </View>
                 {group.description ? (
-                  <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 2 }]}>
+                  <Text style={[typography.bodySmall, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={2}>
                     {group.description}
                   </Text>
                 ) : null}
                 <View style={[styles.rowBetween, { marginTop: spacing.sm }]}>
-                  <Text style={[typography.caption, { color: colors.textSecondary, flex: 1 }]}>
-                    {group.localitySnapshot?.name || 'Goa'} · {group.visibility} · {group.memberCount ?? 1} {(group.memberCount ?? 1) === 1 ? 'member' : 'members'}
-                  </Text>
+                  <View style={[styles.visibilityMeta, { flex: 1 }]}>
+                    {group.visibility === 'private' ? (
+                      <Lock size={12} color={colors.textSecondary} />
+                    ) : (
+                      <Globe size={12} color={colors.textSecondary} />
+                    )}
+                    <Text style={[typography.caption, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>
+                      {group.localitySnapshot?.name || 'Goa'} · {group.visibility} · {group.memberCount ?? 1} {(group.memberCount ?? 1) === 1 ? 'member' : 'members'}
+                    </Text>
+                  </View>
                   <View style={styles.cardActions}>
-                    {firebaseUser?.uid && group.createdBy === firebaseUser.uid ? (
-                      <Pressable
-                        onPress={() => handleDeleteGroup(group)}
-                        disabled={deletingId === group.id}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Delete ${group.name}`}
-                        style={[
-                          styles.deleteIconBtn,
-                          {
-                            borderColor: colors.border,
-                            backgroundColor: colors.surfaceMuted,
-                            borderRadius: radii.sm,
-                            opacity: deletingId === group.id ? 0.5 : 1,
-                          },
-                        ]}
-                      >
-                        <Trash2 size={15} color={colors.error} />
-                      </Pressable>
-                    ) : null}
-                    <AppButton
-                      title={isJoined ? 'Joined · Leave' : 'Join'}
-                      size="sm"
-                      variant={isJoined ? 'outline' : 'secondary'}
-                      loading={joiningId === group.id}
-                      disabled={joiningId !== null && joiningId !== group.id}
-                      onPress={() => void handleToggleJoin(group.id)}
-                    />
+                    {badgeState === 'creator' ? (
+                      <>
+                        <StatusPill label="Creator" tone="neutral" />
+                        <Pressable
+                          onPress={() => handleDeleteGroup(group)}
+                          disabled={deletingId === group.id}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete ${group.name}`}
+                          style={[
+                            styles.deleteIconBtn,
+                            {
+                              borderColor: colors.border,
+                              backgroundColor: colors.surfaceMuted,
+                              borderRadius: radii.sm,
+                              opacity: deletingId === group.id ? 0.5 : 1,
+                            },
+                          ]}
+                        >
+                          <Trash2 size={15} color={colors.error} />
+                        </Pressable>
+                      </>
+                    ) : (
+                      <AppButton
+                        title={
+                          badgeState === 'joined'
+                            ? 'Joined · Leave'
+                            : badgeState === 'pending'
+                              ? 'Pending · Cancel'
+                              : badgeState === 'request'
+                                ? 'Request'
+                                : 'Join'
+                        }
+                        size="sm"
+                        variant={isJoined || badgeState === 'pending' ? 'outline' : 'secondary'}
+                        loading={joiningId === group.id}
+                        disabled={joiningId !== null && joiningId !== group.id}
+                        onPress={() => void handleToggleJoin(group.id)}
+                      />
+                    )}
                   </View>
                 </View>
-              </View>
+              </Pressable>
             );
           })
         )}
@@ -434,7 +665,14 @@ export function GroupsScreen(): React.JSX.Element {
         transparent
         onRequestClose={() => setCreateOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View
+          style={[
+            styles.modalBackdrop,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight }
+              : null,
+          ]}
+        >
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => {
@@ -443,7 +681,7 @@ export function GroupsScreen(): React.JSX.Element {
             accessibilityLabel="Dismiss create group modal"
           />
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={styles.keyboardWrap}
           >
             <View
@@ -499,6 +737,7 @@ export function GroupsScreen(): React.JSX.Element {
               </View>
 
               <ScrollView
+                ref={modalScrollRef}
                 style={styles.modalScroll}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -551,6 +790,11 @@ export function GroupsScreen(): React.JSX.Element {
                   placeholder="What is this group about?"
                   value={groupDescription}
                   onChangeText={setGroupDescription}
+                  onFocus={() => {
+                    setTimeout(() => {
+                      modalScrollRef.current?.scrollToEnd({ animated: true });
+                    }, 180);
+                  }}
                   multiline
                   numberOfLines={3}
                   maxLength={1000}
@@ -564,7 +808,12 @@ export function GroupsScreen(): React.JSX.Element {
                     borderTopColor: colors.border,
                     backgroundColor: colors.surface,
                     paddingTop: spacing.sm,
-                    paddingBottom: Math.max(insets.bottom, spacing.md),
+                    paddingBottom:
+                      keyboardHeight > 0
+                        ? spacing.sm
+                        : Platform.OS === 'android'
+                          ? Math.max(insets.bottom, 24) + spacing.md
+                          : Math.max(insets.bottom, spacing.md) + spacing.xs,
                   },
                 ]}
               >
@@ -664,6 +913,22 @@ const styles = StyleSheet.create({
   visibilityRow: {
     flexDirection: 'row',
     gap: 8,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  visibilityMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   modalActions: {
     flexDirection: 'row',

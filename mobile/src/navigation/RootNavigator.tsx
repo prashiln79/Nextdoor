@@ -34,6 +34,7 @@ import { BusinessesScreen } from '../features/explore/screens/BusinessesScreen';
 import { BusinessDetailScreen } from '../features/explore/screens/BusinessDetailScreen';
 import { EventsScreen } from '../features/explore/screens/EventsScreen';
 import { GroupsScreen } from '../features/explore/screens/GroupsScreen';
+import { GroupDetailScreen } from '../features/explore/screens/GroupDetailScreen';
 import { PublicAgenciesScreen } from '../features/explore/screens/PublicAgenciesScreen';
 import { MarketplaceListingDetailScreen } from '../features/marketplace/screens/MarketplaceListingDetailScreen';
 import { MessagesCenterScreen } from '../features/marketplace/screens/MessagesCenterScreen';
@@ -241,6 +242,7 @@ export function RootNavigator(): React.JSX.Element {
           />
           <RootStack.Screen name="Search" component={SearchScreen} options={{ title: 'Search' }} />
           <RootStack.Screen name="Groups" component={GroupsScreen} options={{ title: 'Neighbourhood Groups' }} />
+          <RootStack.Screen name="GroupDetail" component={GroupDetailScreen} options={{ title: 'Group Details' }} />
           <RootStack.Screen name="Events" component={EventsScreen} options={{ title: 'Local Events' }} />
           <RootStack.Screen name="Businesses" component={BusinessesScreen} options={{ title: 'Local Faves' }} />
           <RootStack.Screen name="PublicAgencies" component={PublicAgenciesScreen} options={{ title: 'Public Agencies' }} />

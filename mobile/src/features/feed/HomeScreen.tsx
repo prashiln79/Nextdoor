@@ -123,7 +123,6 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
   } = useNewsEngagementActions();
 
   const outboxItems = useOutboxStore((s) => s.items);
-  const outboxFlushing = useOutboxStore((s) => s.flushing);
   const flatListRef = useRef<FlatList<Post>>(null);
   const scrollKey = `${activeFeedFilter}:${activeLocality.id}`;
   const cacheHitRecordedRef = useRef<string>('');
@@ -594,31 +593,6 @@ export function HomeScreen({ onOpenCreate }: HomeScreenProps): React.JSX.Element
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {isOffline ? <OfflineBanner message={t('feed.offlineBanner')} /> : null}
 
-      {outboxItems.length > 0 ? (
-        <View
-          style={[
-            styles.outboxBar,
-            {
-              backgroundColor: colors.primaryLight,
-              borderBottomColor: colors.border,
-              paddingHorizontal: spacing.lg,
-              paddingVertical: spacing.xs,
-            },
-          ]}
-        >
-          <Text style={[typography.caption, { color: colors.primaryDark, flex: 1 }]}>
-            {outboxFlushing
-              ? `Syncing ${outboxItems.length} offline action${outboxItems.length > 1 ? 's' : ''}...`
-              : `${outboxItems.length} action${outboxItems.length > 1 ? 's' : ''} queued for sync`}
-          </Text>
-          {!isOffline && !outboxFlushing ? (
-            <Pressable onPress={triggerManualOutboxRetry}>
-              <Text style={[typography.label, { color: colors.primary }]}>Sync now</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-
       <FeedFilter selected={activeFeedFilter} onSelect={setActiveFeedFilter} />
 
       <FlatList
@@ -916,10 +890,5 @@ const styles = StyleSheet.create({
   feedMetaRow: {
     marginTop: 4,
     gap: 2,
-  },
-  outboxBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
   },
 });

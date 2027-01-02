@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -420,7 +421,10 @@ export function BusinessesScreen(): React.JSX.Element {
                 backgroundColor: colors.surface,
                 paddingHorizontal: spacing.lg,
                 paddingTop: spacing.sm,
-                paddingBottom: Math.max(insets.bottom, spacing.md),
+                paddingBottom:
+                  Platform.OS === 'android'
+                    ? Math.max(insets.bottom, 24) + spacing.md
+                    : Math.max(insets.bottom, spacing.md) + spacing.xs,
               },
             ]}
           >
