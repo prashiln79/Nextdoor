@@ -88,7 +88,7 @@ let publishedSnapshotMemCache: {
 async function tryFetchPublishedNewsSnapshotMobile(): Promise<NewsItem[] | null> {
   if (
     publishedSnapshotMemCache &&
-    Date.now() - publishedSnapshotMemCache.fetchedAt < 120_000
+    Date.now() - publishedSnapshotMemCache.fetchedAt < 30_000
   ) {
     return publishedSnapshotMemCache.items;
   }
