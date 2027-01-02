@@ -35,7 +35,7 @@ export interface WebCacheState {
 
 export const CACHE_STALE_MS = {
   feed: 2 * 60_000,
-  news: 5 * 60_000,
+  news: 30_000,
   events: 10 * 60_000,
   detail: 5 * 60_000,
 } as const;

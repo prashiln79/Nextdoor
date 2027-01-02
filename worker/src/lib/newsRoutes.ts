@@ -34,7 +34,12 @@ import {
   countAllNewsD1Tables,
   getNewsD1,
   listNewsArticlesD1,
+  listNewsFetchLogsD1,
   listPublishedNewsD1,
+  listPublisherAuditLogsD1,
+  listPublisherNotificationsD1,
+  listPublishersD1,
+  listSourcesD1,
   upsertLocationAliasD1,
   upsertNewsArticleD1,
   upsertPublishedNewsD1,
@@ -1856,9 +1861,17 @@ export async function handleNewsAdminRoutes(params: {
       throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
     }
     const url = new URL(request.url);
-    const maxItems = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
-    const items = await listPublishedNewsD1(d1, { maxItems });
-    return respond(200, { source: 'd1', count: items.length, items });
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const items = await listPublishedNewsD1(d1, { maxItems, offset });
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/d1/articles') {
@@ -1867,9 +1880,109 @@ export async function handleNewsAdminRoutes(params: {
       throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
     }
     const url = new URL(request.url);
-    const maxItems = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
-    const items = await listNewsArticlesD1(d1, { maxItems });
-    return respond(200, { source: 'd1', count: items.length, items });
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const statusFilter = (url.searchParams.get('status') ?? '').trim() || null;
+    const items = await listNewsArticlesD1(d1, {
+      maxItems,
+      offset,
+      publishingStatus: statusFilter,
+    });
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/publishers') {
+    const d1 = getNewsD1(env);
+    if (!d1) throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    const url = new URL(request.url);
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const items = await listPublishersD1(d1, maxItems, offset);
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/sources') {
+    const d1 = getNewsD1(env);
+    if (!d1) throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    const url = new URL(request.url);
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 300)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const publisherId = (url.searchParams.get('publisherId') ?? '').trim() || null;
+    const items = await listSourcesD1(d1, maxItems, offset, publisherId);
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/fetch-logs') {
+    const d1 = getNewsD1(env);
+    if (!d1) throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    const url = new URL(request.url);
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 120)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const items = await listNewsFetchLogsD1(d1, maxItems, offset);
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/audit-logs') {
+    const d1 = getNewsD1(env);
+    if (!d1) throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    const url = new URL(request.url);
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 120)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const items = await listPublisherAuditLogsD1(d1, maxItems, offset);
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/v1/admin/news/d1/notifications') {
+    const d1 = getNewsD1(env);
+    if (!d1) throw new PolicyError(503, 'NEWS_DB D1 binding is not configured.');
+    const url = new URL(request.url);
+    const maxItems = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 80)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0));
+    const unreadOnly = url.searchParams.get('unreadOnly') === '1';
+    const items = await listPublisherNotificationsD1(d1, { maxItems, offset, unreadOnly });
+    return respond(200, {
+      source: 'd1',
+      count: items.length,
+      limit: maxItems,
+      offset,
+      hasMore: items.length === maxItems,
+      items,
+    });
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/d1/backfill') {

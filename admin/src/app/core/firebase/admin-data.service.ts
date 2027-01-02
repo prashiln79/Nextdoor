@@ -1882,27 +1882,62 @@ export class AdminDataService {
     const now = Date.now();
 
     if (params.hideTargetContent) {
+      const ignoreNotFound = (err: unknown): void => {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'not-found') return;
+        throw err;
+      };
+
       if (params.report.targetType === 'post') {
         await updateDoc(adminDoc(this.fb.db, 'posts', params.report.targetId), {
           moderationStatus: 'removed',
           updatedAt: now,
-        }).catch(() => undefined);
+        }).catch(ignoreNotFound);
+      } else if (params.report.targetType === 'group') {
+        await updateDoc(adminDoc(this.fb.db, 'groups', params.report.targetId), {
+          status: 'removed',
+          updatedAt: now,
+        }).catch(ignoreNotFound);
+      } else if (params.report.targetType === 'comment') {
+        const segments = params.report.targetPath
+          .replace(/^\/?nextdoor\/data\//, '')
+          .split('/')
+          .filter(Boolean);
+        if (segments.length >= 4 && segments[2] === 'comments') {
+          await updateDoc(
+            adminDoc(this.fb.db, segments[0]!, segments[1]!, 'comments', segments[3]!),
+            { moderationStatus: 'removed', updatedAt: now }
+          ).catch(ignoreNotFound);
+        } else {
+          throw new Error(`Invalid comment targetPath: ${params.report.targetPath}`);
+        }
       } else if (params.report.targetType === 'news') {
         await updateDoc(adminDoc(this.fb.db, 'news', params.report.targetId), {
           status: 'removed',
+          isWithdrawn: true,
           updatedAt: now,
-        }).catch(() => undefined);
+        }).catch(ignoreNotFound);
+        try {
+          await this.fb.callWorker('/v1/admin/news/snapshots/rebuild', {}, 'POST');
+        } catch (err) {
+          console.warn('[d1-sync] news snapshot rebuild failed after removal:', params.report.targetId, err);
+        }
       } else if (params.report.targetType === 'marketplaceListing') {
         await updateDoc(adminDoc(this.fb.db, 'marketplaceListings', params.report.targetId), {
           status: 'removed',
           updatedAt: now,
-        }).catch(() => undefined);
+        }).catch(ignoreNotFound);
+        try {
+          await this.fb.callWorker('/v1/admin/phase5/snapshots/rebuild', {}, 'POST');
+        } catch (err) {
+          console.warn('[d1-sync] marketplace snapshot rebuild failed after removal:', params.report.targetId, err);
+        }
       } else if (params.report.targetType === 'business') {
         const bizRef = adminDoc(this.fb.db, 'businesses', params.report.targetId);
         await updateDoc(bizRef, {
           status: 'suspended',
           updatedAt: now,
-        }).catch(() => undefined);
+        }).catch(ignoreNotFound);
         // Keep Phase 3 D1 & R2 public snapshot in sync when moderating a business
         try {
           const freshBiz = await getDoc(bizRef);
@@ -1921,14 +1956,12 @@ export class AdminDataService {
         const businessId = parts[3];
         const recUserId = parts[5] ?? params.report.targetId;
         if (businessId && recUserId) {
-          await this.fb
-            .callWorker('/v1/community/admin/recommendations/moderate', {
-              businessId,
-              userId: recUserId,
-              status: 'removed',
-              note: params.note,
-            })
-            .catch(() => undefined);
+          await this.fb.callWorker('/v1/community/admin/recommendations/moderate', {
+            businessId,
+            userId: recUserId,
+            status: 'removed',
+            note: params.note,
+          });
         }
       }
     }

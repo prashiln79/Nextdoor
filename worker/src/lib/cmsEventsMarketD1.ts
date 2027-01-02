@@ -252,3 +252,129 @@ export async function rebuildPhase5SnapshotsR2(env: WorkerEnv, db: D1DatabaseBin
     marketplace: { key: marketplace.key, count: marketplace.count, updatedAt: marketplace.updatedAt },
   };
 }
+
+export async function listCmsContentAdminD1(
+  db: D1DatabaseBinding,
+  options: { maxItems?: number; offset?: number; workflowState?: string | null; contentType?: string | null } = {}
+): Promise<Record<string, unknown>[]> {
+  const limitVal = Math.min(Math.max(1, options.maxItems ?? 500), 500);
+  const offsetVal = Math.max(0, options.offset ?? 0);
+  const clauses: string[] = [];
+  const binds: unknown[] = [];
+  if (options.workflowState) {
+    clauses.push('workflow_state = ?');
+    binds.push(options.workflowState);
+  }
+  if (options.contentType) {
+    clauses.push('content_type = ?');
+    binds.push(options.contentType);
+  }
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const stmt = db.prepare(
+    `SELECT data_json FROM cms_content ${whereSql} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
+  );
+  const res = await stmt.bind(...binds, limitVal, offsetVal).all<{ data_json: string }>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of res.results ?? []) {
+    try {
+      out.push(JSON.parse(row.data_json) as Record<string, unknown>);
+    } catch {
+      // skip corrupt row
+    }
+  }
+  return out;
+}
+
+export async function listCmsEventsAdminD1(
+  db: D1DatabaseBinding,
+  options: { maxItems?: number; offset?: number; status?: string | null } = {}
+): Promise<Record<string, unknown>[]> {
+  const limitVal = Math.min(Math.max(1, options.maxItems ?? 500), 500);
+  const offsetVal = Math.max(0, options.offset ?? 0);
+  const res = options.status
+    ? await db
+        .prepare(`SELECT data_json FROM cms_events WHERE status = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .bind(options.status, limitVal, offsetVal)
+        .all<{ data_json: string }>()
+    : await db
+        .prepare(`SELECT data_json FROM cms_events ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .bind(limitVal, offsetVal)
+        .all<{ data_json: string }>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of res.results ?? []) {
+    try {
+      out.push(JSON.parse(row.data_json) as Record<string, unknown>);
+    } catch {
+      // skip corrupt row
+    }
+  }
+  return out;
+}
+
+export async function listCmsOccurrencesAdminD1(
+  db: D1DatabaseBinding,
+  options: { maxItems?: number; offset?: number } = {}
+): Promise<Record<string, unknown>[]> {
+  const limitVal = Math.min(Math.max(1, options.maxItems ?? 500), 500);
+  const offsetVal = Math.max(0, options.offset ?? 0);
+  const res = await db
+    .prepare(`SELECT data_json FROM cms_event_occurrences ORDER BY start_at DESC LIMIT ? OFFSET ?`)
+    .bind(limitVal, offsetVal)
+    .all<{ data_json: string }>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of res.results ?? []) {
+    try {
+      out.push(JSON.parse(row.data_json) as Record<string, unknown>);
+    } catch {
+      // skip corrupt row
+    }
+  }
+  return out;
+}
+
+export async function listMarketplaceListingsAdminD1(
+  db: D1DatabaseBinding,
+  options: { maxItems?: number; offset?: number; status?: string | null; category?: string | null } = {}
+): Promise<Record<string, unknown>[]> {
+  const limitVal = Math.min(Math.max(1, options.maxItems ?? 500), 500);
+  const offsetVal = Math.max(0, options.offset ?? 0);
+  const clauses: string[] = [];
+  const binds: unknown[] = [];
+  if (options.status) {
+    clauses.push('status = ?');
+    binds.push(options.status);
+  }
+  if (options.category) {
+    clauses.push('category = ?');
+    binds.push(options.category);
+  }
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const stmt = db.prepare(
+    `SELECT data_json FROM marketplace_listings ${whereSql} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
+  );
+  const res = await stmt.bind(...binds, limitVal, offsetVal).all<{ data_json: string }>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of res.results ?? []) {
+    try {
+      out.push(JSON.parse(row.data_json) as Record<string, unknown>);
+    } catch {
+      // skip corrupt row
+    }
+  }
+  return out;
+}
+
+export async function deleteCmsContentD1(
+  db: D1DatabaseBinding,
+  id: string
+): Promise<void> {
+  await db.prepare(`DELETE FROM cms_content WHERE id = ?`).bind(id).run();
+}
+
+export async function deleteCmsEventD1(
+  db: D1DatabaseBinding,
+  eventId: string
+): Promise<void> {
+  await db.prepare(`DELETE FROM cms_event_occurrences WHERE event_id = ?`).bind(eventId).run();
+  await db.prepare(`DELETE FROM cms_events WHERE id = ?`).bind(eventId).run();
+}

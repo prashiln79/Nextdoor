@@ -366,34 +366,50 @@ export class WebDataService {
     };
   }
 
-  private publishedSnapshotCache: { items: WebNewsItem[]; fetchedAt: number } | null = null;
+  private publishedSnapshotCache: {
+    items: WebNewsItem[];
+    fetchedAt: number;
+    etag?: string;
+  } | null = null;
 
   private async tryFetchPublishedNewsSnapshot(forceRefresh = false): Promise<WebNewsItem[] | null> {
     if (
       !forceRefresh &&
       this.publishedSnapshotCache &&
-      Date.now() - this.publishedSnapshotCache.fetchedAt < 120_000
+      Date.now() - this.publishedSnapshotCache.fetchedAt < 30_000
     ) {
       return this.publishedSnapshotCache.items;
     }
     const baseUrl = (environment.r2WorkerUrl || '').replace(/\/+$/, '');
-    if (!baseUrl) return null;
+    if (!baseUrl) return this.publishedSnapshotCache?.items ?? null;
     try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (!forceRefresh && this.publishedSnapshotCache?.etag) {
+        headers['If-None-Match'] = this.publishedSnapshotCache.etag;
+      }
       const res = await fetch(`${baseUrl}/v1/news/published-snapshot`, {
-        headers: { Accept: 'application/json' },
+        headers,
       });
-      if (!res.ok) return null;
+      if (res.status === 304 && this.publishedSnapshotCache) {
+        this.publishedSnapshotCache = {
+          ...this.publishedSnapshotCache,
+          fetchedAt: Date.now(),
+        };
+        return this.publishedSnapshotCache.items;
+      }
+      if (!res.ok) return this.publishedSnapshotCache?.items ?? null;
       const body = (await res.json()) as { items?: WebNewsItem[] };
-      if (!Array.isArray(body?.items)) return null;
+      if (!Array.isArray(body?.items)) return this.publishedSnapshotCache?.items ?? null;
       const sanitized = body.items.map((raw) => ({
         ...raw,
         headline: sanitizeNewsDisplayText(raw.headline),
         excerpt: sanitizeNewsDisplayText(raw.excerpt),
       }));
-      this.publishedSnapshotCache = { items: sanitized, fetchedAt: Date.now() };
+      const etag = res.headers.get('etag') ?? undefined;
+      this.publishedSnapshotCache = { items: sanitized, fetchedAt: Date.now(), etag };
       return sanitized;
     } catch {
-      return null;
+      return this.publishedSnapshotCache?.items ?? null;
     }
   }
 

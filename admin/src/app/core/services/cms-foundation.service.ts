@@ -44,6 +44,11 @@ import {
   VERIFIED_GOA_SOURCE_SEED_LIST,
 } from './cms-seed-constants';
 import {
+  formatPhase5PartialSyncError,
+  hasPhase5PartialSyncFailure,
+  runPhase5BulkSync,
+} from './phase5-bulk-sync.helper';
+import {
   CMS_ROLE_DESCRIPTIONS,
   CMS_ROLE_LABELS,
   CMS_ROLE_PERMISSIONS,
@@ -371,10 +376,28 @@ export class CmsFoundationService {
     search?: string;
   }): Promise<Record<string, unknown>[]> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
-    const snap = await getDocs(
-      query(adminCollection(this.fb.db, 'cmsContent'), orderBy('updatedAt', 'desc'), limit(500))
-    ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(500))));
-    let items = snap.docs.map((d) => d.data() as unknown as CmsContentDoc);
+    let items: CmsContentDoc[] = [];
+    try {
+      const qs = new URLSearchParams({ limit: '500' });
+      if (filters?.workflowState) qs.set('workflowState', filters.workflowState);
+      if (filters?.contentType) qs.set('contentType', filters.contentType);
+      const res = await this.fb.callWorker<{ source: string; count: number; items: CmsContentDoc[] }>(
+        `/v1/admin/phase5/d1/cms-content?${qs.toString()}`,
+        undefined,
+        'GET'
+      );
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        items = res.items;
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchContentList D1 read failed, falling back to Firestore:', err);
+    }
+    if (items.length === 0) {
+      const snap = await getDocs(
+        query(adminCollection(this.fb.db, 'cmsContent'), orderBy('updatedAt', 'desc'), limit(500))
+      ).catch(() => getDocs(query(adminCollection(this.fb.db, 'cmsContent'), limit(500))));
+      items = snap.docs.map((d) => d.data() as unknown as CmsContentDoc);
+    }
     if (filters?.contentType) {
       items = items.filter((i) => i.contentType === filters.contentType);
     }
@@ -458,6 +481,7 @@ export class CmsFoundationService {
       nowMs: nextDoc.updatedAt,
     });
     await batch.commit();
+    await this.syncPhase5ToD1('cms_content', nextDoc as unknown as Record<string, unknown>);
     return nextDoc as unknown as Record<string, unknown>;
   }
 
@@ -599,6 +623,7 @@ export class CmsFoundationService {
     });
 
     await batch.commit();
+    await this.syncPhase5ToD1('cms_content', updated as unknown as Record<string, unknown>);
     let syncWarning: string | undefined;
     if (postProjToSync) {
       try {
@@ -690,6 +715,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncPhase5ToD1('cms_content', updated as unknown as Record<string, unknown>);
 
     let syncWarning: string | undefined;
     if (postProjToSync) {
@@ -739,9 +765,24 @@ export class CmsFoundationService {
 
   async rebuildClusters(): Promise<{ count: number }> {
     const staff = await requireStaffContext(this.fb, { permission: 'approve_news_content' });
-    const snap = await getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(200)));
-    const candidates = snap.docs
-      .map((d) => d.data() as Record<string, unknown>)
+    let rawItems: Record<string, unknown>[] = [];
+    try {
+      const res = await this.fb.callWorker<{ source: string; count: number; items: Record<string, unknown>[] }>(
+        '/v1/admin/news/d1/articles?limit=200',
+        undefined,
+        'GET'
+      );
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        rawItems = res.items;
+      }
+    } catch (err) {
+      console.warn('[d1-read] rebuildClusters D1 read failed, falling back to Firestore:', err);
+    }
+    if (rawItems.length === 0) {
+      const snap = await getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(200)));
+      rawItems = snap.docs.map((d) => d.data() as Record<string, unknown>);
+    }
+    const candidates = rawItems
       .filter((a) => typeof a['id'] === 'string' && typeof a['title'] === 'string')
       .map((a) => ({
         id: String(a['id']),
@@ -772,6 +813,21 @@ export class CmsFoundationService {
     occurrences: Record<string, unknown>[];
   }> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    try {
+      const res = await this.fb.callWorker<{
+        source: string;
+        series: Record<string, unknown>[];
+        occurrences: Record<string, unknown>[];
+      }>('/v1/admin/phase5/d1/events?limit=500', undefined, 'GET');
+      if (Array.isArray(res?.series) && (res.series.length > 0 || (res.occurrences?.length ?? 0) > 0)) {
+        return {
+          series: res.series,
+          occurrences: res.occurrences ?? [],
+        };
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchEvents D1 read failed, falling back to Firestore:', err);
+    }
     const [seriesSnap, occSnap] = await Promise.all([
       getDocs(query(adminCollection(this.fb.db, 'cmsEvents'), limit(150))),
       getDocs(query(adminCollection(this.fb.db, 'cmsEventOccurrences'), limit(200))),
@@ -966,6 +1022,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncPhase5ToD1('cms_event', record as unknown as Record<string, unknown>, true);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { event: record };
   }
@@ -1000,6 +1057,8 @@ export class CmsFoundationService {
     const batchKeys = new Map<string, string>();
     const now = Date.now();
     const ops: Array<(batch: WriteBatch) => void> = [];
+    const createdEvents: Record<string, unknown>[] = [];
+    const createdOccurrences: Record<string, unknown>[] = [];
     let createdCount = 0;
     let occurrencesCreatedCount = 0;
     let skippedDuplicateCount = 0;
@@ -1029,6 +1088,7 @@ export class CmsFoundationService {
       ops.push((batch) =>
         batch.set(adminDoc(this.fb.db, 'cmsEvents', normalized.series.id), normalized.series)
       );
+      createdEvents.push(normalized.series as unknown as Record<string, unknown>);
       createdCount += 1;
 
       if (normalized.occurrence) {
@@ -1036,6 +1096,7 @@ export class CmsFoundationService {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'cmsEventOccurrences', occ.id), occ)
         );
+        createdOccurrences.push(occ as unknown as Record<string, unknown>);
         occurrencesCreatedCount += 1;
       }
     }
@@ -1061,6 +1122,20 @@ export class CmsFoundationService {
         await batch.commit();
       }
       this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+      const syncResult = await runPhase5BulkSync(
+        (path, body, method) => this.fb.callWorker(path, body, method),
+        [
+          { type: 'cms_event', records: createdEvents },
+          { type: 'cms_occurrence', records: createdOccurrences },
+        ],
+        { rebuildSnapshot: 'events' }
+      );
+      if (hasPhase5PartialSyncFailure(syncResult)) {
+        throw formatPhase5PartialSyncError(
+          syncResult,
+          `Events JSON import (${createdCount} event(s), ${occurrencesCreatedCount} occurrence(s))`
+        );
+      }
     }
 
     return { createdCount, occurrencesCreatedCount, skippedDuplicateCount };
@@ -1394,6 +1469,45 @@ export class CmsFoundationService {
     }
   }
 
+  private async syncPhase5ToD1(
+    type: 'cms_content' | 'cms_event' | 'cms_occurrence' | 'marketplace',
+    record: Record<string, unknown>,
+    rebuild = false
+  ): Promise<void> {
+    const id = String(record['id'] ?? '').trim();
+    if (!id) throw new Error(`Cannot sync ${type} to D1 without an id.`);
+    try {
+      await this.fb.callWorker(
+        '/v1/admin/phase5/d1/upsert',
+        { type, record: { ...record, id }, rebuild },
+        'POST'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Saved in Firestore, but Cloudflare D1 sync failed for ${type}/${id}: ${msg}`
+      );
+    }
+  }
+
+  private async deletePhase5FromD1(
+    type: 'cms_content' | 'cms_event' | 'marketplace',
+    id: string
+  ): Promise<void> {
+    try {
+      await this.fb.callWorker(
+        `/v1/admin/phase5/d1/${type}/${encodeURIComponent(id)}`,
+        undefined,
+        'DELETE'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Deleted in Firestore, but Cloudflare D1 delete failed for ${type}/${id}: ${msg}`
+      );
+    }
+  }
+
   private async bulkSyncBusinessesToD1(businessIds: readonly string[]): Promise<void> {
     const failures: string[] = [];
     for (const id of businessIds) {
@@ -1520,6 +1634,10 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await auditBatch.commit();
+    const freshEventSnap = await getDoc(adminDoc(this.fb.db, 'cmsEvents', eventId));
+    if (freshEventSnap.exists()) {
+      await this.syncPhase5ToD1('cms_event', { id: eventId, ...freshEventSnap.data() }, true);
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1556,6 +1674,10 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await auditBatch.commit();
+    const freshMktSnap = await getDoc(adminDoc(this.fb.db, 'marketplaceListings', listingId));
+    if (freshMktSnap.exists()) {
+      await this.syncPhase5ToD1('marketplace', { id: listingId, ...freshMktSnap.data() }, true);
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1567,8 +1689,20 @@ export class CmsFoundationService {
     return Boolean(raw.featureFlags?.marketplaceEnabled);
   }
 
-  async fetchMarketplaceListingsForCms(maxItems = 200): Promise<MarketplaceListing[]> {
+  async fetchMarketplaceListingsForCms(maxItems = 500): Promise<MarketplaceListing[]> {
     await requireStaffContext(this.fb, { permission: 'view_dashboard' });
+    try {
+      const res = await this.fb.callWorker<{ source: string; count: number; items: MarketplaceListing[] }>(
+        `/v1/admin/phase5/d1/marketplace?limit=${Math.min(500, maxItems)}`,
+        undefined,
+        'GET'
+      );
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        return res.items;
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchMarketplaceListingsForCms D1 read failed, falling back to Firestore:', err);
+    }
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'marketplaceListings'), orderBy('updatedAt', 'desc'), limit(maxItems))
     ).catch(() => getDocs(query(adminCollection(this.fb.db, 'marketplaceListings'), limit(maxItems))));
@@ -1626,6 +1760,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await auditBatch.commit();
+    await this.syncPhase5ToD1('marketplace', record as unknown as Record<string, unknown>, true);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return record;
   }
@@ -1653,6 +1788,14 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await auditBatch.commit();
+    const freshListingSnap = await getDoc(adminDoc(this.fb.db, 'marketplaceListings', listingId));
+    if (freshListingSnap.exists()) {
+      await this.syncPhase5ToD1(
+        'marketplace',
+        { id: listingId, ...freshListingSnap.data() },
+        true
+      );
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1671,6 +1814,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await auditBatch.commit();
+    await this.deletePhase5FromD1('marketplace', listingId);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1711,6 +1855,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    await this.deletePhase5FromD1('cms_content', contentId);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1783,6 +1928,10 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    const freshContentSnap = await getDoc(adminDoc(this.fb.db, 'cmsContent', id));
+    if (freshContentSnap.exists()) {
+      await this.syncPhase5ToD1('cms_content', { id, ...freshContentSnap.data() });
+    }
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
     return { alertId };
   }
@@ -1809,6 +1958,7 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    await this.deletePhase5FromD1('cms_event', eventId);
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
   }
 
@@ -1913,6 +2063,7 @@ export class CmsFoundationService {
 
     const now = Date.now();
     const ops: Array<(batch: WriteBatch) => void> = [];
+    const createdListings: Record<string, unknown>[] = [];
     const errors: string[] = [];
     let createdCount = 0;
 
@@ -1938,6 +2089,7 @@ export class CmsFoundationService {
           nowMs: now + idx,
         });
         ops.push((batch) => batch.set(adminDoc(this.fb.db, 'marketplaceListings', record.id), record));
+        createdListings.push(record as unknown as Record<string, unknown>);
         createdCount += 1;
       } catch (err) {
         errors.push(
@@ -1964,6 +2116,14 @@ export class CmsFoundationService {
         await batch.commit();
       }
       this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+      const syncResult = await runPhase5BulkSync(
+        (path, body, method) => this.fb.callWorker(path, body, method),
+        [{ type: 'marketplace', records: createdListings }],
+        { rebuildSnapshot: 'marketplace' }
+      );
+      if (hasPhase5PartialSyncFailure(syncResult)) {
+        errors.push(...syncResult.errors);
+      }
     }
 
     return { createdCount, failedCount: errors.length, errors };
@@ -1981,6 +2141,7 @@ export class CmsFoundationService {
 
     const now = Date.now();
     const ops: Array<(batch: WriteBatch) => void> = [];
+    const createdDocs: Record<string, unknown>[] = [];
     const errors: string[] = [];
     let createdCount = 0;
 
@@ -2012,6 +2173,7 @@ export class CmsFoundationService {
 
         const versionId = `${doc.id}_v${doc.currentVersion}`;
         ops.push((batch) => batch.set(adminDoc(this.fb.db, 'cmsContent', doc.id), doc));
+        createdDocs.push(doc as unknown as Record<string, unknown>);
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'cmsContentVersions', versionId), {
             id: versionId,
@@ -2090,12 +2252,31 @@ export class CmsFoundationService {
         await batch.commit();
       }
       this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+      const syncResult = await runPhase5BulkSync(
+        (path, body, method) => this.fb.callWorker(path, body, method),
+        [{ type: 'cms_content', records: createdDocs }]
+      );
+      if (hasPhase5PartialSyncFailure(syncResult)) {
+        errors.push(...syncResult.errors);
+      }
     }
 
     return { createdCount, failedCount: errors.length, errors };
   }
 
   async fetchExistingNewsForDedupe(maxItems = 300): Promise<Record<string, unknown>[]> {
+    try {
+      const res = await this.fb.callWorker<{ source: string; count: number; items: Record<string, unknown>[] }>(
+        `/v1/admin/news/d1/published?limit=${Math.min(200, maxItems)}`,
+        undefined,
+        'GET'
+      );
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        return res.items;
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchExistingNewsForDedupe D1 read failed, falling back to Firestore:', err);
+    }
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'news'), limit(maxItems))
     );

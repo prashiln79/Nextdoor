@@ -63,9 +63,10 @@ export async function upsertPublishedNewsD1(
 
 export async function listPublishedNewsD1(
   db: D1DatabaseBinding,
-  options: { maxItems?: number; nowMs?: number } = {}
+  options: { maxItems?: number; offset?: number; nowMs?: number } = {}
 ): Promise<Record<string, unknown>[]> {
   const maxItems = Math.min(Math.max(1, options.maxItems ?? 250), 500);
+  const offset = Math.max(0, options.offset ?? 0);
   const nowMs = options.nowMs ?? Date.now();
   const res = await db
     .prepare(
@@ -74,9 +75,9 @@ export async function listPublishedNewsD1(
          AND is_withdrawn = 0
          AND (expires_at IS NULL OR expires_at > ?)
        ORDER BY source_published_at DESC, id ASC
-       LIMIT ?`
+       LIMIT ? OFFSET ?`
     )
-    .bind(nowMs, maxItems)
+    .bind(nowMs, maxItems, offset)
     .all<{ data_json: string }>();
 
   const out: Record<string, unknown>[] = [];
@@ -140,26 +141,27 @@ export async function upsertNewsArticleD1(
 
 export async function listNewsArticlesD1(
   db: D1DatabaseBinding,
-  options: { publishingStatus?: string | null; maxItems?: number } = {}
+  options: { publishingStatus?: string | null; maxItems?: number; offset?: number } = {}
 ): Promise<Record<string, unknown>[]> {
   const maxItems = Math.min(Math.max(1, options.maxItems ?? 250), 500);
+  const offset = Math.max(0, options.offset ?? 0);
   const res = options.publishingStatus
     ? await db
         .prepare(
           `SELECT data_json FROM news_articles
            WHERE publishing_status = ?
            ORDER BY imported_at DESC, id ASC
-           LIMIT ?`
+           LIMIT ? OFFSET ?`
         )
-        .bind(options.publishingStatus, maxItems)
+        .bind(options.publishingStatus, maxItems, offset)
         .all<{ data_json: string }>()
     : await db
         .prepare(
           `SELECT data_json FROM news_articles
            ORDER BY imported_at DESC, id ASC
-           LIMIT ?`
+           LIMIT ? OFFSET ?`
         )
-        .bind(maxItems)
+        .bind(maxItems, offset)
         .all<{ data_json: string }>();
 
   const out: Record<string, unknown>[] = [];
@@ -418,13 +420,107 @@ export async function upsertPublishingSettingsD1(
 
 export async function listSourcesD1<T = Record<string, unknown>>(
   db: D1DatabaseBinding,
-  maxItems = 300
+  maxItems = 300,
+  offset = 0,
+  publisherId?: string | null
 ): Promise<T[]> {
   const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const offsetVal = Math.max(0, offset);
+  const res = publisherId
+    ? await db
+        .prepare(
+          `SELECT data_json FROM news_sources WHERE publisher_id = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?`
+        )
+        .bind(publisherId, limitVal, offsetVal)
+        .all<{ data_json: string }>()
+    : await db
+        .prepare(`SELECT data_json FROM news_sources ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .bind(limitVal, offsetVal)
+        .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function listPublishersD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 300,
+  offset = 0
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const offsetVal = Math.max(0, offset);
   const res = await db
-    .prepare(`SELECT data_json FROM news_sources ORDER BY updated_at DESC LIMIT ?`)
-    .bind(limitVal)
+    .prepare(`SELECT data_json FROM news_publishers ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+    .bind(limitVal, offsetVal)
     .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function listNewsFetchLogsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 120,
+  offset = 0
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const offsetVal = Math.max(0, offset);
+  const res = await db
+    .prepare(`SELECT data_json FROM news_fetch_logs ORDER BY started_at DESC LIMIT ? OFFSET ?`)
+    .bind(limitVal, offsetVal)
+    .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function listPublisherAuditLogsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 120,
+  offset = 0
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const offsetVal = Math.max(0, offset);
+  const res = await db
+    .prepare(`SELECT data_json FROM publisher_audit_logs ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+    .bind(limitVal, offsetVal)
+    .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function listPublisherNotificationsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  options: { maxItems?: number; offset?: number; unreadOnly?: boolean } = {}
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, options.maxItems ?? 80), 500);
+  const offsetVal = Math.max(0, options.offset ?? 0);
+  const res = options.unreadOnly
+    ? await db
+        .prepare(
+          `SELECT data_json FROM publisher_notifications WHERE is_read = 0 ORDER BY created_at DESC LIMIT ? OFFSET ?`
+        )
+        .bind(limitVal, offsetVal)
+        .all<{ data_json: string }>()
+    : await db
+        .prepare(
+          `SELECT data_json FROM publisher_notifications ORDER BY created_at DESC LIMIT ? OFFSET ?`
+        )
+        .bind(limitVal, offsetVal)
+        .all<{ data_json: string }>();
   const out: T[] = [];
   for (const row of res.results ?? []) {
     const parsed = safeParseJson<T>(row.data_json);
