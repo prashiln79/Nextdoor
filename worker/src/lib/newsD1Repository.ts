@@ -293,3 +293,124 @@ export async function countAllNewsD1Tables(
     fetchLogs: Number(logs?.cnt ?? 0),
   };
 }
+
+export async function getNewsSourceByIdD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  id: string
+): Promise<T | null> {
+  const row = await db
+    .prepare(`SELECT data_json FROM news_sources WHERE id = ? LIMIT 1`)
+    .bind(id)
+    .first<{ data_json: string }>();
+  return row ? safeParseJson<T>(row.data_json) : null;
+}
+
+export async function listNewsSourcesD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 300
+): Promise<T[]> {
+  const limit = Math.min(Math.max(1, maxItems), 500);
+  const res = await db
+    .prepare(`SELECT data_json FROM news_sources ORDER BY updated_at DESC LIMIT ?`)
+    .bind(limit)
+    .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function getNewsPublisherByIdD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  id: string
+): Promise<T | null> {
+  const row = await db
+    .prepare(`SELECT data_json FROM news_publishers WHERE id = ? LIMIT 1`)
+    .bind(id)
+    .first<{ data_json: string }>();
+  return row ? safeParseJson<T>(row.data_json) : null;
+}
+
+export async function getNewsPublishersByIdsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  ids: string[]
+): Promise<Array<T | null>> {
+  if (ids.length === 0) return [];
+  const results = await Promise.all(ids.map((id) => getNewsPublisherByIdD1<T>(db, id)));
+  return results;
+}
+
+export async function getNewsArticlesByIdsD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  ids: string[]
+): Promise<Array<T | null>> {
+  if (ids.length === 0) return [];
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  const byId = new Map<string, T>();
+  for (let i = 0; i < uniqueIds.length; i += 40) {
+    const chunk = uniqueIds.slice(i, i + 40);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const res = await db
+      .prepare(`SELECT id, data_json FROM news_articles WHERE id IN (${placeholders})`)
+      .bind(...chunk)
+      .all<{ id: string; data_json: string }>();
+    for (const row of res.results ?? []) {
+      const parsed = safeParseJson<T>(row.data_json);
+      if (parsed) byId.set(row.id, parsed);
+    }
+  }
+  return ids.map((id) => byId.get(id) ?? null);
+}
+
+export async function getNewsArticleByFingerprintD1<T extends { contentFingerprint?: string } = Record<string, unknown> & { contentFingerprint?: string }>(
+  db: D1DatabaseBinding,
+  publisherId: string,
+  fingerprint: string
+): Promise<T | null> {
+  const res = await db
+    .prepare(
+      `SELECT data_json FROM news_articles
+       WHERE publisher_id = ?
+       ORDER BY imported_at DESC
+       LIMIT 200`
+    )
+    .bind(publisherId)
+    .all<{ data_json: string }>();
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed && parsed.contentFingerprint === fingerprint) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+export async function insertNewsFetchLogD1(
+  db: D1DatabaseBinding,
+  logDoc: Record<string, unknown>
+): Promise<void> {
+  const id = String(logDoc.id ?? '').trim();
+  if (!id) throw new Error('news_fetch_logs.id is required');
+  await db
+    .prepare(
+      `INSERT INTO news_fetch_logs (id, source_id, publisher_id, ok, started_at, data_json)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         source_id = excluded.source_id,
+         publisher_id = excluded.publisher_id,
+         ok = excluded.ok,
+         started_at = excluded.started_at,
+         data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      logDoc.sourceId ? String(logDoc.sourceId) : null,
+      logDoc.publisherId ? String(logDoc.publisherId) : null,
+      logDoc.executionStatus === 'success' || logDoc.ok === true ? 1 : 0,
+      Number(logDoc.startedAt ?? Date.now()) || Date.now(),
+      JSON.stringify(logDoc)
+    )
+    .run();
+}
