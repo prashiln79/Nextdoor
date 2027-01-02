@@ -310,6 +310,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', created as unknown as Record<string, unknown>);
 
     await Promise.all([
       syncPublisherDimensionDocsFirestore({
@@ -527,6 +528,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', nextPublisher as unknown as Record<string, unknown>);
 
     await Promise.all([
       syncPublisherDimensionDocsFirestore({
@@ -625,6 +627,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', updated as unknown as Record<string, unknown>);
     this.invalidateCache('publishers');
     return updated;
   }
@@ -757,8 +760,7 @@ export class AdminNewsService {
         | Record<string, unknown>
         | undefined) ?? {};
 
-    batch.set(adminDoc(this.fb.db, 'publisherVerifications', id), verification);
-    batch.set(pubRef, {
+    const updatedPublisher = {
       ...publisher,
       verificationTracks: {
         ...existingTracks,
@@ -775,7 +777,9 @@ export class AdminNewsService {
           }
         : {}),
       updatedAt: now,
-    });
+    };
+    batch.set(adminDoc(this.fb.db, 'publisherVerifications', id), verification);
+    batch.set(pubRef, updatedPublisher);
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
       action: 'publisher_verification_recorded',
@@ -786,6 +790,8 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', updatedPublisher as unknown as Record<string, unknown>);
+    this.invalidateCache('publishers');
     return verification;
   }
 
@@ -864,6 +870,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', updated as unknown as Record<string, unknown>);
 
     await Promise.all([
       syncPublisherDimensionDocsFirestore({
@@ -900,22 +907,26 @@ export class AdminNewsService {
     }
     const pub = pubSnap.data() as Publisher;
     const now = Date.now();
-    const batch = writeBatch(this.fb.db);
-    batch.set(pubRef, {
+    const disconnectedPub = {
       ...pub,
       isActive: false,
       status: 'suspended',
       autoPublishEnabled: false,
       publishingMode: 'IMPORT_ONLY',
       updatedAt: now,
-    });
+    };
+    const disconnectedSources: Array<Record<string, unknown>> = [];
+    const batch = writeBatch(this.fb.db);
+    batch.set(pubRef, disconnectedPub);
     for (const sourceDoc of sourcesSnap.docs) {
-      batch.set(sourceDoc.ref, {
+      const nextSource = {
         ...(sourceDoc.data() as PublisherSource),
         isActive: false,
         autoSyncEnabled: false,
         updatedAt: now,
-      });
+      };
+      disconnectedSources.push(nextSource as unknown as Record<string, unknown>);
+      batch.set(sourceDoc.ref, nextSource);
     }
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
@@ -927,6 +938,10 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('publisher', disconnectedPub as unknown as Record<string, unknown>);
+    for (const src of disconnectedSources) {
+      await this.syncNewsToD1('source', src);
+    }
     this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
   }
@@ -969,6 +984,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.deleteNewsFromD1('publisher', publisherId);
     this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
   }
@@ -1134,14 +1150,15 @@ export class AdminNewsService {
       ? existingSourcesSnap.size
       : existingSourcesSnap.size + 1;
 
-    const batch = writeBatch(this.fb.db);
-    batch.set(adminDoc(this.fb.db, 'publisherSources', id), doc);
-    batch.set(pubRef, {
+    const updatedPub = {
       ...pub,
       connectedSourcesCount,
       rssFeedUrl: doc.isActive ? doc.feedUrl : pub.rssFeedUrl,
       updatedAt: now,
-    });
+    };
+    const batch = writeBatch(this.fb.db);
+    batch.set(adminDoc(this.fb.db, 'publisherSources', id), doc);
+    batch.set(pubRef, updatedPub);
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
       action: 'source_connected',
@@ -1152,6 +1169,10 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await Promise.all([
+      this.syncNewsToD1('source', doc as unknown as Record<string, unknown>),
+      this.syncNewsToD1('publisher', updatedPub as unknown as Record<string, unknown>),
+    ]);
     this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
     return doc;
@@ -1349,22 +1370,28 @@ export class AdminNewsService {
       ...(nextAdapter ? { adapterConfig: nextAdapter } : {}),
     };
 
+    const updatedNextPub = nextPubDoc
+      ? {
+          ...nextPubDoc,
+          connectedSourcesCount: nextSiblingCount,
+          ...(updated.isActive ? { rssFeedUrl: updated.feedUrl } : {}),
+          updatedAt: now,
+        }
+      : null;
+    const updatedPrevPub = prevPubDoc
+      ? {
+          ...prevPubDoc,
+          connectedSourcesCount: prevSiblingCount,
+          updatedAt: now,
+        }
+      : null;
     const batch = writeBatch(this.fb.db);
     batch.set(srcRef, updated);
-    if (nextPubDoc) {
-      batch.set(adminDoc(this.fb.db, 'publishers', nextPublisherId), {
-        ...nextPubDoc,
-        connectedSourcesCount: nextSiblingCount,
-        ...(updated.isActive ? { rssFeedUrl: updated.feedUrl } : {}),
-        updatedAt: now,
-      });
+    if (updatedNextPub) {
+      batch.set(adminDoc(this.fb.db, 'publishers', nextPublisherId), updatedNextPub);
     }
-    if (prevPubDoc) {
-      batch.set(adminDoc(this.fb.db, 'publishers', source.publisherId), {
-        ...prevPubDoc,
-        connectedSourcesCount: prevSiblingCount,
-        updatedAt: now,
-      });
+    if (updatedPrevPub) {
+      batch.set(adminDoc(this.fb.db, 'publishers', source.publisherId), updatedPrevPub);
     }
     addPublisherAuditLogToBatch(batch, this.fb.db, {
       staff,
@@ -1376,6 +1403,15 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await Promise.all([
+      this.syncNewsToD1('source', updated as unknown as Record<string, unknown>),
+      updatedNextPub
+        ? this.syncNewsToD1('publisher', updatedNextPub as unknown as Record<string, unknown>)
+        : Promise.resolve(),
+      updatedPrevPub
+        ? this.syncNewsToD1('publisher', updatedPrevPub as unknown as Record<string, unknown>)
+        : Promise.resolve(),
+    ]);
     this.invalidateCache('publishers', 'sources');
     this.sourcesChangedSubject.next();
     return updated;
@@ -1393,6 +1429,7 @@ export class AdminNewsService {
 
     // Delete the source document directly so audit log or publisher metadata rule quirks cannot roll back deletion.
     await deleteDoc(srcRef);
+    await this.deleteNewsFromD1('source', sourceId);
 
     try {
       const pubRef = adminDoc(this.fb.db, 'publishers', source.publisherId);
@@ -1415,6 +1452,14 @@ export class AdminNewsService {
           remainingSources.find((s) => s.isActive)?.feedUrl ?? remainingSources[0]?.feedUrl ?? null;
         const currentFeedExists =
           Boolean(pub.rssFeedUrl) && remainingSources.some((s) => s.feedUrl === pub.rssFeedUrl);
+        const updatedPub = {
+          ...pub,
+          connectedSourcesCount: remainingSources.length,
+          ...(pub.rssFeedUrl === source.feedUrl || !currentFeedExists
+            ? { rssFeedUrl: nextActiveFeed }
+            : {}),
+          updatedAt: now,
+        };
         await updateDoc(pubRef, {
           connectedSourcesCount: remainingSources.length,
           ...(pub.rssFeedUrl === source.feedUrl || !currentFeedExists
@@ -1422,6 +1467,7 @@ export class AdminNewsService {
             : {}),
           updatedAt: now,
         });
+        await this.syncNewsToD1('publisher', updatedPub as unknown as Record<string, unknown>);
       }
     } catch {
       // Non-blocking: source deletion is already committed; stale publisher metadata must not fail the action.
@@ -1562,19 +1608,30 @@ export class AdminNewsService {
 
     const newsRef = adminDoc(this.fb.db, 'news', article.id);
     const newsSnap = await getDoc(newsRef).catch(() => null);
+    let updatedNewsDoc: Record<string, unknown> | null = null;
     if (newsSnap?.exists()) {
-      await updateDoc(newsRef, {
+      const patch = {
         expiresAt,
         ...(shouldBeLive ? { status: 'published', isWithdrawn: false } : {}),
         updatedAt: now,
-      });
+      };
+      await updateDoc(newsRef, patch);
+      updatedNewsDoc = { id: article.id, ...(newsSnap.data() as Record<string, unknown>), ...patch };
     }
 
-    await updateDoc(adminDoc(this.fb.db, 'newsArticles', article.id), {
+    const articlePatch = {
       expiresAt,
       ...(shouldBeLive ? { publishingStatus: 'published', isWithdrawn: false } : {}),
       updatedAt: now,
+    };
+    await updateDoc(adminDoc(this.fb.db, 'newsArticles', article.id), articlePatch);
+    await this.syncNewsToD1('article', {
+      ...(article as unknown as Record<string, unknown>),
+      ...articlePatch,
     });
+    if (updatedNewsDoc) {
+      await this.syncNewsToD1('published', updatedNewsDoc, true);
+    }
 
     await this.adminData
       .writeAuditLog(
@@ -1940,6 +1997,14 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('article', updatedArticle as unknown as Record<string, unknown>);
+    if (updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn) {
+      await this.syncNewsToD1(
+        'published',
+        this.buildPublicNewsItemFromArticle(updatedArticle) as unknown as Record<string, unknown>,
+        true
+      );
+    }
     const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
     const isNowPublished =
       updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn;
@@ -2096,6 +2161,14 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('article', updatedArticle as unknown as Record<string, unknown>);
+    if (updatedArticle.publishingStatus === 'published' && !updatedArticle.isWithdrawn) {
+      await this.syncNewsToD1(
+        'published',
+        this.buildPublicNewsItemFromArticle(updatedArticle) as unknown as Record<string, unknown>,
+        true
+      );
+    }
 
     const wasPublished = existing.publishingStatus === 'published' && !existing.isWithdrawn;
     const isNowPublished =
@@ -2202,6 +2275,25 @@ export class AdminNewsService {
         createdAt: now,
       });
       await batch.commit();
+    }
+
+    const d1Failures: string[] = [];
+    for (let i = 0; i < deletedIds.length; i += 10) {
+      const chunk = deletedIds.slice(i, i + 10);
+      await Promise.all(
+        chunk.map(async (id) => {
+          try {
+            await this.deleteNewsFromD1('article', id);
+          } catch (err) {
+            d1Failures.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        })
+      );
+    }
+    if (d1Failures.length > 0) {
+      throw new Error(
+        `Deleted ${deletedIds.length} article(s) in Firestore, but Cloudflare D1 delete failed for ${d1Failures.length} item(s): ${d1Failures.slice(0, 5).join(', ')}`
+      );
     }
 
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
@@ -2623,6 +2715,7 @@ export class AdminNewsService {
       nowMs: now,
     });
     await batch.commit();
+    await this.syncNewsToD1('settings', updated as unknown as Record<string, unknown>);
     this.invalidateCache('publishingSettings');
     return updated;
   }
@@ -2751,5 +2844,29 @@ export class AdminNewsService {
     await updateDoc(adminDoc(this.fb.db, 'publisherNotifications', notificationId), {
       isRead: true,
     });
+    await this.syncNewsToD1('notification_read', { id: notificationId, readAt: Date.now() });
+  }
+
+  private async syncNewsToD1(
+    type: 'article' | 'published' | 'publisher' | 'source' | 'settings' | 'notification_read',
+    record: Record<string, unknown>,
+    rebuild = false
+  ): Promise<void> {
+    await this.fb.callWorker(
+      '/v1/admin/news/d1/upsert',
+      { type, record, rebuild },
+      'POST'
+    );
+  }
+
+  private async deleteNewsFromD1(
+    type: 'article' | 'publisher' | 'source',
+    id: string
+  ): Promise<void> {
+    await this.fb.callWorker(
+      `/v1/admin/news/d1/${type}/${encodeURIComponent(id)}`,
+      undefined,
+      'DELETE'
+    );
   }
 }

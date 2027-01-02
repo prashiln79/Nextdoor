@@ -32,6 +32,9 @@ import {
 } from './notifications';
 import {
   countAllNewsD1Tables,
+  deleteNewsArticleD1,
+  deletePublisherD1,
+  deleteSourceD1,
   getNewsArticleByIdD1,
   getNewsD1,
   listNewsArticlesD1,
@@ -41,6 +44,7 @@ import {
   listPublisherNotificationsD1,
   listPublishersD1,
   listSourcesD1,
+  markPublisherNotificationReadD1,
   upsertLocationAliasD1,
   upsertNewsArticleD1,
   upsertPublishedNewsD1,
@@ -1995,6 +1999,73 @@ export async function handleNewsAdminRoutes(params: {
     });
   }
 
+  if (request.method === 'POST' && pathname === '/v1/admin/news/d1/upsert') {
+    requireStaff(user);
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is not configured on this Worker.');
+    }
+    const body = await parseJson<{
+      type?: 'article' | 'published' | 'publisher' | 'source' | 'settings' | 'notification_read';
+      record?: Record<string, unknown>;
+      rebuild?: boolean;
+    }>(request);
+    const type = body?.type;
+    const record = body?.record;
+    if (!type || !record) {
+      throw new PolicyError(400, 'type and record are required.');
+    }
+    const id = String(record['id'] ?? '').trim();
+    if (type === 'settings') {
+      requireAdmin(user);
+      await upsertPublishingSettingsD1(d1, record);
+      invalidatePublishingSettingsCache(env.RATE_LIMIT_KV);
+    } else if (type === 'notification_read') {
+      if (!id) throw new PolicyError(400, 'record.id is required for notification_read.');
+      await markPublisherNotificationReadD1(d1, id, Number(record['readAt'] ?? Date.now()));
+    } else if (type === 'article') {
+      if (!id) throw new PolicyError(400, 'record.id is required.');
+      await upsertNewsArticleD1(d1, { ...record, id });
+    } else if (type === 'published') {
+      if (!id) throw new PolicyError(400, 'record.id is required.');
+      await upsertPublishedNewsD1(d1, { ...record, id });
+    } else if (type === 'publisher') {
+      if (!id) throw new PolicyError(400, 'record.id is required.');
+      await upsertPublisherD1(d1, { ...record, id });
+    } else if (type === 'source') {
+      if (!id) throw new PolicyError(400, 'record.id is required.');
+      await upsertSourceD1(d1, { ...record, id });
+    } else {
+      throw new PolicyError(400, `Unsupported news D1 upsert type: ${String(type)}`);
+    }
+    if (body.rebuild) {
+      await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
+    }
+    return respond(200, { ok: true, type, id: id || 'global' });
+  }
+
+  const newsD1DeleteMatch = /^\/v1\/admin\/news\/d1\/(article|publisher|source)\/([^/]+)$/.exec(
+    pathname
+  );
+  if (newsD1DeleteMatch && request.method === 'DELETE') {
+    requireStaff(user);
+    const d1 = getNewsD1(env);
+    if (!d1) {
+      throw new PolicyError(503, 'NEWS_DB D1 binding is not configured on this Worker.');
+    }
+    const type = newsD1DeleteMatch[1]!;
+    const targetId = decodeURIComponent(newsD1DeleteMatch[2]!);
+    if (type === 'publisher') {
+      requireAdmin(user);
+      await deletePublisherD1(d1, targetId);
+    } else if (type === 'source') {
+      await deleteSourceD1(d1, targetId);
+    } else {
+      await deleteNewsArticleD1(d1, targetId);
+    }
+    return respond(200, { ok: true, type, id: targetId, deleted: true });
+  }
+
   if (request.method === 'POST' && pathname === '/v1/admin/news/d1/backfill') {
     if (user.role !== 'admin') {
       throw new PolicyError(403, 'Admin access required to run D1 backfill.');
@@ -2639,6 +2710,10 @@ export async function handleNewsAdminRoutes(params: {
       publisherId: null,
       details: `pauseAllAutoPublishing=${updated.pauseAllAutoPublishing}, scheduledSync=${updated.scheduledSyncEnabled}`,
     }, session);
+    const d1Settings = getNewsD1(env);
+    if (d1Settings) {
+      await upsertPublishingSettingsD1(d1Settings, updated as unknown as Record<string, unknown>).catch(() => undefined);
+    }
 
     return respond(200, { settings: updated });
   }
@@ -2722,6 +2797,10 @@ export async function handleNewsAdminRoutes(params: {
     await firestorePatchDoc(saJson, 'publisherNotifications', body.notificationId, {
       isRead: true,
     });
+    const d1Notif = getNewsD1(env);
+    if (d1Notif) {
+      await markPublisherNotificationReadD1(d1Notif, body.notificationId).catch(() => undefined);
+    }
     return respond(200, { ok: true });
   }
 
