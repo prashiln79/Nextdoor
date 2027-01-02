@@ -683,7 +683,21 @@ export async function handleWorkerRequest(
   if (request.method === 'GET' && normalizedPathname === '/v1/news/published-snapshot') {
     const cached = await getPublishedNewsSnapshot(env);
     if (cached) {
+      const etag = `W/"news-${cached.generatedAt ?? 0}-${cached.count ?? cached.items?.length ?? 0}"`;
+      const ifNoneMatch = request.headers.get('If-None-Match');
+      if (ifNoneMatch && ifNoneMatch.split(',').map((s) => s.trim()).includes(etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ...corsHeaders,
+            ETag: etag,
+            'Cache-Control': 'public, max-age=120, s-maxage=300',
+            'X-Cache': 'R2-HIT',
+          },
+        });
+      }
       return jsonResponse(200, cached, corsHeaders, {
+        ETag: etag,
         'Cache-Control': 'public, max-age=120, s-maxage=300',
         'X-Cache': 'R2-HIT',
       });
@@ -697,7 +711,9 @@ export async function handleWorkerRequest(
     }
     try {
       const built = await rebuildPublishedNewsSnapshot(env, env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      const etag = `W/"news-${built.generatedAt ?? 0}-${built.count ?? built.items?.length ?? 0}"`;
       return jsonResponse(200, built, corsHeaders, {
+        ETag: etag,
         'Cache-Control': 'public, max-age=120, s-maxage=300',
         'X-Cache': 'R2-MISS-BUILT',
       });
