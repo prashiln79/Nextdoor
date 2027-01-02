@@ -571,3 +571,45 @@ export async function insertNewsFetchLogD1(
     )
     .run();
 }
+
+export async function deleteNewsArticleD1(
+  db: D1DatabaseBinding,
+  articleId: string
+): Promise<void> {
+  await db.prepare(`DELETE FROM news_articles WHERE id = ?`).bind(articleId).run();
+}
+
+export async function deletePublisherD1(
+  db: D1DatabaseBinding,
+  publisherId: string
+): Promise<void> {
+  await db.prepare(`DELETE FROM news_sources WHERE publisher_id = ?`).bind(publisherId).run();
+  await db.prepare(`DELETE FROM news_publishers WHERE id = ?`).bind(publisherId).run();
+}
+
+export async function deleteSourceD1(
+  db: D1DatabaseBinding,
+  sourceId: string
+): Promise<void> {
+  await db.prepare(`DELETE FROM news_sources WHERE id = ?`).bind(sourceId).run();
+}
+
+export async function markPublisherNotificationReadD1(
+  db: D1DatabaseBinding,
+  notificationId: string,
+  readAt = Date.now()
+): Promise<void> {
+  const existing = await db
+    .prepare(`SELECT data_json FROM publisher_notifications WHERE id = ? LIMIT 1`)
+    .bind(notificationId)
+    .first<{ data_json: string }>();
+  if (!existing) return;
+  const parsed = safeParseJson<Record<string, unknown>>(existing.data_json) ?? { id: notificationId };
+  const next = { ...parsed, isRead: true, readAt };
+  await db
+    .prepare(
+      `UPDATE publisher_notifications SET is_read = 1, data_json = ? WHERE id = ?`
+    )
+    .bind(JSON.stringify(next), notificationId)
+    .run();
+}
