@@ -43,3 +43,6 @@ worker/dist/
 *.log
 config.bat
 mobile/.env
+push-server/.env
+push-server/dist/
+push-server/data/

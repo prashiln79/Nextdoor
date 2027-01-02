@@ -122,6 +122,10 @@ export interface WorkerEnv {
   // Optional Cloudflare Queue binding for bulk notification fan-out
   NOTIFICATION_QUEUE?: QueueBinding;
 
+  // Dedicated Mac mini push server handoff (zero-cost outbound polling over HMAC)
+  NOTIFICATION_DISPATCH_MODE?: 'inline' | 'queue' | 'mac_mini';
+  NOTIFICATION_SERVER_SECRET?: string;
+
   // Optional Cloudflare D1 database for News & Sync (5M reads/day, 100K writes/day free)
   NEWS_DB?: D1DatabaseBinding;
 }
