@@ -33,6 +33,8 @@ import {
 import {
   countAllNewsD1Tables,
   getNewsD1,
+  getNewsPublisherByIdD1,
+  getNewsSourceByIdD1,
   listNewsArticlesD1,
   listPublishedNewsD1,
   upsertNewsArticleD1,
@@ -1410,15 +1412,36 @@ export async function handleNewsAdminRoutes(params: {
   if (request.method === 'POST' && sourceSyncMatch) {
     requireAdmin(user);
     const sourceId = decodeURIComponent(sourceSyncMatch[1]!);
-    const source = await session.getDoc<PublisherSourceRecord>('publisherSources', sourceId);
+    const d1 = getNewsD1(env);
+
+    let source = d1 ? await getNewsSourceByIdD1<PublisherSourceRecord>(d1, sourceId) : null;
+    if (!source || !source.id) {
+      source = await session.getDoc<PublisherSourceRecord>('publisherSources', sourceId);
+      if (source && source.id && d1) {
+        await upsertSourceD1(d1, source as unknown as Record<string, unknown>);
+      }
+    }
     if (!source || !source.id) throw new PolicyError(404, 'Publisher source not found.');
     if (!isSyncableNewsOrAlertSource(source)) {
       throw new PolicyError(400, 'This source is registered for non-news content and cannot be imported into the news feed.');
     }
-    const pub = await session.getDoc<PublisherRecord>('publishers', source.publisherId);
+
+    let pub = d1 ? await getNewsPublisherByIdD1<PublisherRecord>(d1, source.publisherId) : null;
+    if (!pub || !pub.id) {
+      pub = await session.getDoc<PublisherRecord>('publishers', source.publisherId);
+      if (pub && pub.id && d1) {
+        await upsertPublisherD1(d1, pub as unknown as Record<string, unknown>);
+      }
+    }
     if (!pub || !pub.id) throw new PolicyError(404, 'Parent publisher not found.');
 
-    const settings = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
+    const settings = d1
+      ? await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session }).catch(() => ({
+          ...DEFAULT_PUBLISHING_SETTINGS,
+          updatedAt: Date.now(),
+        }))
+      : await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
+
     const summary = await syncPublisherSource({
       saJson,
       publisher: pub,
@@ -1429,7 +1452,11 @@ export async function handleNewsAdminRoutes(params: {
       userAgent: env.NEWS_BOT_USER_AGENT,
       session,
       kv: env.RATE_LIMIT_KV,
+      d1,
     });
+    if (summary.errors.length === 0 || summary.imported > 0) {
+      await refreshNewsSnapshotsBestEffort(env, saJson, 'both');
+    }
     return respond(200, summary);
   }
 
@@ -2404,6 +2431,7 @@ export async function handleNewsAdminRoutes(params: {
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') {
     requireAdmin(user);
+    const d1 = getNewsD1(env);
     const result = await runScheduledNewsSyncCycle({
       saJson,
       triggeredBy: user.uid,
@@ -2411,6 +2439,7 @@ export async function handleNewsAdminRoutes(params: {
       userAgent: env.NEWS_BOT_USER_AGENT,
       maxSources: 10,
       kv: env.RATE_LIMIT_KV,
+      d1,
       requestId: session.metrics.requestId,
     });
     if (result.totalPublished > 0) {
