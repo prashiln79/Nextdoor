@@ -2271,13 +2271,24 @@ export async function handleNewsAdminRoutes(params: {
       throw new PolicyError(400, 'articleIds[] and action (approve_publish | reject) are required.');
     }
 
+    const d1 = getNewsD1(env);
     const existingList = await Promise.all(
-      ids.map((id) => firestoreGetDoc<NewsArticleRecord>(saJson, 'newsArticles', id))
+      ids.map(async (id) => {
+        const fsDoc = await firestoreGetDoc<NewsArticleRecord>(saJson, 'newsArticles', id);
+        if (fsDoc && fsDoc.id) return fsDoc;
+        if (d1) {
+          const d1Doc = await getNewsArticleByIdD1(d1, id).catch(() => null);
+          if (d1Doc && d1Doc['id']) return d1Doc as unknown as NewsArticleRecord;
+        }
+        return null;
+      })
     );
 
     const now = Date.now();
     const updated: NewsArticleRecord[] = [];
     const docsToCommit: Array<{ collectionPath: string; docId: string; data: object }> = [];
+    const d1ArticleDocs: Array<Record<string, unknown>> = [];
+    const d1PublishedDocs: Array<Record<string, unknown>> = [];
     const pubDeltas = new Map<string, { publishedDelta: number }>();
 
     for (const existing of existingList) {
@@ -2311,32 +2322,44 @@ export async function handleNewsAdminRoutes(params: {
       }
 
       updated.push(nextDoc);
+      d1ArticleDocs.push(nextDoc as unknown as Record<string, unknown>);
       docsToCommit.push({
         collectionPath: 'newsArticles',
         docId: nextDoc.id,
         data: nextDoc,
       });
       if (action === 'approve_publish') {
+        const pubItem = buildPublicNewsItemFromArticle(nextDoc);
+        d1PublishedDocs.push(pubItem as unknown as Record<string, unknown>);
         docsToCommit.push({
           collectionPath: 'news',
           docId: nextDoc.id,
-          data: buildPublicNewsItemFromArticle(nextDoc),
+          data: pubItem,
         });
       } else if (existing.publishingStatus === 'published') {
+        const removedItem = {
+          ...buildPublicNewsItemFromArticle(nextDoc),
+          status: 'removed',
+          updatedAt: now,
+        };
+        d1PublishedDocs.push(removedItem as unknown as Record<string, unknown>);
         docsToCommit.push({
           collectionPath: 'news',
           docId: nextDoc.id,
-          data: {
-            ...buildPublicNewsItemFromArticle(nextDoc),
-            status: 'removed',
-            updatedAt: now,
-          },
+          data: removedItem,
         });
       }
     }
 
     for (let i = 0; i < docsToCommit.length; i += 20) {
       await firestoreBatchSetDocs(saJson, docsToCommit.slice(i, i + 20));
+    }
+
+    if (d1) {
+      await Promise.all([
+        ...d1ArticleDocs.map((doc) => upsertNewsArticleD1(d1, doc).catch(() => undefined)),
+        ...d1PublishedDocs.map((doc) => upsertPublishedNewsD1(d1, doc).catch(() => undefined)),
+      ]);
     }
 
     if (pubDeltas.size > 0) {
