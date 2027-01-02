@@ -1815,6 +1815,77 @@ export async function syncPublisherSource(params: {
   }
 }
 
+export interface SourceSyncPriority {
+  source: PublisherSourceRecord;
+  isOverdue: boolean;
+  overdueMs: number;
+  neverSynced: boolean;
+  hasRecentFailures: boolean;
+  waitedSince: number;
+}
+
+/**
+ * Deterministically ranks eligible sources for scheduled/bulk sync:
+ * 1. Overdue for their configured sync frequency (most overdue first)
+ * 2. Never successfully synced
+ * 3. Recent failures (after backoff expires)
+ * 4. Longest wait since last attempted sync
+ */
+export function rankSourcesForSync(
+  sources: ReadonlyArray<PublisherSourceRecord>,
+  now: number,
+  triggerType: 'cron' | 'bulk_sync'
+): SourceSyncPriority[] {
+  const ranked: SourceSyncPriority[] = [];
+  for (const source of sources) {
+    if (!source.isActive || !source.autoSyncEnabled) continue;
+    if (!isSyncableNewsOrAlertSource(source)) continue;
+    if (triggerType === 'cron') {
+      if (source.backoffUntil && now < source.backoffUntil) continue;
+      if (source.nextSyncAt && now < source.nextSyncAt) continue;
+    }
+    const freqMs = Math.max(15, Number(source.syncFrequencyMinutes ?? 1440)) * 60_000;
+    const neverSynced = !(typeof source.lastSuccessfulSyncAt === 'number' && source.lastSuccessfulSyncAt > 0);
+    const dueAt =
+      typeof source.nextSyncAt === 'number' && source.nextSyncAt > 0
+        ? source.nextSyncAt
+        : !neverSynced
+          ? Number(source.lastSuccessfulSyncAt) + freqMs
+          : typeof source.createdAt === 'number' && source.createdAt > 0
+            ? source.createdAt
+            : typeof source.lastAttemptedSyncAt === 'number' && source.lastAttemptedSyncAt > 0
+              ? source.lastAttemptedSyncAt
+              : now - freqMs;
+    const overdueMs = Math.max(0, now - dueAt);
+    ranked.push({
+      source,
+      isOverdue: overdueMs > 0 || neverSynced,
+      overdueMs,
+      neverSynced,
+      hasRecentFailures: Number(source.consecutiveFailures ?? 0) > 0,
+      waitedSince: source.lastAttemptedSyncAt ?? 0,
+    });
+  }
+
+  ranked.sort((a, b) => {
+    if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+    if (a.isOverdue && b.isOverdue && a.overdueMs !== b.overdueMs) {
+      return b.overdueMs - a.overdueMs;
+    }
+    if (a.neverSynced !== b.neverSynced) return a.neverSynced ? -1 : 1;
+    if (a.hasRecentFailures !== b.hasRecentFailures) return a.hasRecentFailures ? -1 : 1;
+    if (a.hasRecentFailures && b.hasRecentFailures) {
+      const failDiff =
+        Number(b.source.consecutiveFailures ?? 0) - Number(a.source.consecutiveFailures ?? 0);
+      if (failDiff !== 0) return failDiff;
+    }
+    if (a.waitedSince !== b.waitedSince) return a.waitedSince - b.waitedSince;
+    return a.source.id.localeCompare(b.source.id);
+  });
+
+  return ranked;
+}
+
 export async function runScheduledNewsSyncCycle(params: {
   saJson: string;
   triggeredBy: string;
@@ -1868,20 +1939,9 @@ export async function runScheduledNewsSyncCycle(params: {
   const cronWork = clampCronWork(params.maxSources ?? 3, params.maxArticlesPerSource ?? 10);
   const maxSources = cronWork.maxSources;
 
-  const orderedSources = [...sources].sort(
-    (a, b) => (a.lastAttemptedSyncAt ?? 0) - (b.lastAttemptedSyncAt ?? 0)
-  );
-  const candidateSources: PublisherSourceRecord[] = [];
-  for (const source of orderedSources) {
-    if (candidateSources.length >= maxSources) break;
-    if (!source.isActive || !source.autoSyncEnabled) continue;
-    if (!isSyncableNewsOrAlertSource(source)) continue;
-    if (params.triggerType === 'cron') {
-      if (source.backoffUntil && now < source.backoffUntil) continue;
-      if (source.nextSyncAt && now < source.nextSyncAt) continue;
-    }
-    candidateSources.push(source);
-  }
+  const candidateSources = rankSourcesForSync(sources, now, params.triggerType)
+    .slice(0, maxSources)
+    .map((entry) => entry.source);
 
   if (candidateSources.length === 0) {
     return {
