@@ -1005,10 +1005,25 @@ export class AdminDataService {
     if (news.id.startsWith('cms_')) {
       const cmsId = news.id.slice(4);
       const nextWorkflow = nextStatus === 'removed' ? 'archived' : 'published';
-      await updateDoc(adminDoc(this.fb.db, 'cmsContent', cmsId), {
+      const cmsRef = adminDoc(this.fb.db, 'cmsContent', cmsId);
+      await updateDoc(cmsRef, {
         workflowState: nextWorkflow,
         updatedAt: now,
-      }).catch(() => undefined);
+      }).catch((err) => {
+        console.warn('[d1-sync] cmsContent Firestore update failed:', cmsId, err);
+      });
+      try {
+        const freshCms = await getDoc(cmsRef);
+        if (freshCms.exists()) {
+          await this.fb.callWorker(
+            '/v1/admin/phase5/d1/upsert',
+            { type: 'cms_content', record: { id: cmsId, ...freshCms.data() }, rebuild: false },
+            'POST'
+          );
+        }
+      } catch (err) {
+        console.warn('[d1-sync] cmsContent D1 sync failed after news status update:', cmsId, err);
+      }
       await updateDoc(adminDoc(this.fb.db, 'posts', news.id), {
         moderationStatus: nextStatus === 'removed' ? 'hidden' : 'active',
         updatedAt: now,
@@ -1923,14 +1938,31 @@ export class AdminDataService {
           console.warn('[d1-sync] news snapshot rebuild failed after removal:', params.report.targetId, err);
         }
       } else if (params.report.targetType === 'marketplaceListing') {
-        await updateDoc(adminDoc(this.fb.db, 'marketplaceListings', params.report.targetId), {
+        const mktRef = adminDoc(this.fb.db, 'marketplaceListings', params.report.targetId);
+        await updateDoc(mktRef, {
           status: 'removed',
           updatedAt: now,
         }).catch(ignoreNotFound);
         try {
-          await this.fb.callWorker('/v1/admin/phase5/snapshots/rebuild', {}, 'POST');
+          const freshMkt = await getDoc(mktRef);
+          if (freshMkt.exists()) {
+            await this.fb.callWorker(
+              '/v1/admin/phase5/d1/upsert',
+              { type: 'marketplace', record: { id: params.report.targetId, ...freshMkt.data() }, rebuild: true },
+              'POST'
+            );
+          } else {
+            await this.fb.callWorker(
+              `/v1/admin/phase5/d1/marketplace/${encodeURIComponent(params.report.targetId)}`,
+              undefined,
+              'DELETE'
+            );
+          }
         } catch (err) {
-          console.warn('[d1-sync] marketplace snapshot rebuild failed after removal:', params.report.targetId, err);
+          console.warn('[d1-sync] moderated marketplace sync failed:', params.report.targetId, err);
+          throw new Error(
+            `Listing removed in Firestore, but Cloudflare D1 sync failed for marketplace/${params.report.targetId}: ${err instanceof Error ? err.message : String(err)}`
+          );
         }
       } else if (params.report.targetType === 'business') {
         const bizRef = adminDoc(this.fb.db, 'businesses', params.report.targetId);

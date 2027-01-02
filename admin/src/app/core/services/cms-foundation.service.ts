@@ -848,16 +848,20 @@ export class CmsFoundationService {
       )
     );
     const batch = writeBatch(this.fb.db);
+    const seededEvents: Record<string, unknown>[] = [];
+    const seededOccurrences: Record<string, unknown>[] = [];
     GOA_ANNUAL_FESTIVALS_SEED.forEach((evt, idx) => {
-      batch.set(adminDoc(this.fb.db, 'cmsEvents', evt.id), {
+      const eventRecord: Record<string, unknown> = {
         ...evt,
         localityIds: [...evt.localityIds],
         createdBy: staff.uid,
         updatedAt: now,
-      });
+      };
+      batch.set(adminDoc(this.fb.db, 'cmsEvents', evt.id), eventRecord);
+      seededEvents.push(eventRecord);
       if (!existingOccSnaps[idx]?.exists()) {
         const occId = `${evt.id}_${year}`;
-        batch.set(adminDoc(this.fb.db, 'cmsEventOccurrences', occId), {
+        const occRecord: Record<string, unknown> = {
           id: occId,
           eventId: evt.id,
           eventName: evt.name,
@@ -867,7 +871,9 @@ export class CmsFoundationService {
           confirmationStatus: evt.defaultConfirmationStatus,
           startDateIso: `${year}-${String(evt.typicalMonth).padStart(2, '0')}-01`,
           updatedAt: now,
-        });
+        };
+        batch.set(adminDoc(this.fb.db, 'cmsEventOccurrences', occId), occRecord);
+        seededOccurrences.push(occRecord);
       }
     });
     addCmsAuditLogToBatch(batch, this.fb.db, {
@@ -880,6 +886,20 @@ export class CmsFoundationService {
       nowMs: now,
     });
     await batch.commit();
+    const syncResult = await runPhase5BulkSync(
+      (path, body, method) => this.fb.callWorker(path, body, method),
+      [
+        { type: 'cms_event', records: seededEvents },
+        { type: 'cms_occurrence', records: seededOccurrences },
+      ],
+      { rebuildSnapshot: 'events' }
+    );
+    if (hasPhase5PartialSyncFailure(syncResult)) {
+      throw formatPhase5PartialSyncError(
+        syncResult,
+        `Goa festivals seed (${seededEvents.length} event(s), ${seededOccurrences.length} occurrence(s))`
+      );
+    }
     return { seeded: GOA_ANNUAL_FESTIVALS_SEED.length };
   }
 
