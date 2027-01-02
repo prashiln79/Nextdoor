@@ -692,14 +692,14 @@ export async function handleWorkerRequest(
           headers: {
             ...corsHeaders,
             ETag: etag,
-            'Cache-Control': 'public, max-age=120, s-maxage=300',
+            'Cache-Control': 'public, max-age=30, s-maxage=60',
             'X-Cache': 'R2-HIT',
           },
         });
       }
       return jsonResponse(200, cached, corsHeaders, {
         ETag: etag,
-        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        'Cache-Control': 'public, max-age=30, s-maxage=60',
         'X-Cache': 'R2-HIT',
       });
     }
@@ -715,7 +715,7 @@ export async function handleWorkerRequest(
       const etag = `W/"news-${built.generatedAt ?? 0}-${built.count ?? built.items?.length ?? 0}"`;
       return jsonResponse(200, built, corsHeaders, {
         ETag: etag,
-        'Cache-Control': 'public, max-age=120, s-maxage=300',
+        'Cache-Control': 'public, max-age=30, s-maxage=60',
         'X-Cache': 'R2-MISS-BUILT',
       });
     } catch (err) {

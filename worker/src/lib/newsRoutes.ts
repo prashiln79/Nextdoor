@@ -1437,6 +1437,14 @@ export async function handleNewsAdminRoutes(params: {
       kv: env.RATE_LIMIT_KV,
       db: getNewsD1(env),
     });
+    if (summary.published > 0 || summary.queued > 0) {
+      await refreshNewsSnapshotsBestEffort(
+        env,
+        env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        summary.published > 0 ? 'both' : 'queue',
+        { force: true }
+      );
+    }
     return respond(200, summary);
   }
 
