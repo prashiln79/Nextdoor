@@ -35,8 +35,10 @@ import {
   getNewsD1,
   listNewsArticlesD1,
   listPublishedNewsD1,
+  upsertLocationAliasD1,
   upsertNewsArticleD1,
   upsertPublishedNewsD1,
+  upsertPublishingSettingsD1,
   upsertPublisherD1,
   upsertSourceD1,
 } from './newsD1Repository';
@@ -1870,65 +1872,227 @@ export async function handleNewsAdminRoutes(params: {
     if (!d1) {
       throw new PolicyError(503, 'NEWS_DB D1 binding is not configured on this Worker.');
     }
-    const [publishers, sources, articles, published] = await Promise.all([
-      firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 500),
-      firestoreListCollection<Record<string, unknown>>(saJson, 'publisherSources', 300),
-      firestoreListCollection<Record<string, unknown>>(saJson, 'newsArticles', 500),
-      firestoreListCollection<Record<string, unknown>>(saJson, 'news', 500),
-    ]);
-    const errors: Array<{ collection: string; id: string; error: string }> = [];
-    let syncedPublishers = 0;
-    let syncedSources = 0;
-    let syncedArticles = 0;
-    let syncedPublished = 0;
+    const url = new URL(request.url);
+    const only = (url.searchParams.get('only') ?? 'all').trim().toLowerCase();
+    const shouldRun = (key: string) => only === 'all' || only === key;
+    const now = Date.now();
+    const BATCH_SIZE = 50;
 
-    for (const p of publishers) {
-      try {
-        await upsertPublisherD1(d1, p);
-        syncedPublishers += 1;
-      } catch (err) {
-        errors.push({ collection: 'publishers', id: String(p['id'] ?? ''), error: String(err) });
+    const runBatched = async (
+      stmts: ReturnType<typeof d1.prepare>[],
+      collection: string,
+      errors: Array<{ collection: string; id: string; error: string }>
+    ): Promise<number> => {
+      let okCount = 0;
+      for (let i = 0; i < stmts.length; i += BATCH_SIZE) {
+        const chunk = stmts.slice(i, i + BATCH_SIZE);
+        try {
+          await d1.batch(chunk);
+          okCount += chunk.length;
+        } catch (err) {
+          errors.push({ collection, id: `batch_${i}`, error: String(err) });
+        }
       }
-    }
-    for (const s of sources) {
+      return okCount;
+    };
+
+    const [publishers, sources, articles, published, locationAliases, publishingSettings] = await Promise.all([
+      shouldRun('publishers') ? firestoreListCollection<Record<string, unknown>>(saJson, 'publishers', 500) : Promise.resolve([]),
+      shouldRun('sources') ? firestoreListCollection<Record<string, unknown>>(saJson, 'publisherSources', 300) : Promise.resolve([]),
+      shouldRun('articles') ? firestoreListCollection<Record<string, unknown>>(saJson, 'newsArticles', 500) : Promise.resolve([]),
+      shouldRun('published') ? firestoreListCollection<Record<string, unknown>>(saJson, 'news', 500) : Promise.resolve([]),
+      shouldRun('aliases') ? firestoreListCollection<Record<string, unknown>>(saJson, 'cmsLocationAliases', 300) : Promise.resolve([]),
+      shouldRun('settings') ? firestoreGetDoc<Record<string, unknown>>(saJson, 'newsPublishingSettings', 'global') : Promise.resolve(null),
+    ]);
+
+    const errors: Array<{ collection: string; id: string; error: string }> = [];
+
+    const pubStmts = publishers
+      .filter((p) => String(p['id'] ?? '').trim())
+      .map((p) => {
+        const id = String(p['id']).trim();
+        return d1
+          .prepare(
+            `INSERT INTO news_publishers (id, name, status, is_verified, updated_at, data_json)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name, status = excluded.status, is_verified = excluded.is_verified,
+               updated_at = excluded.updated_at, data_json = excluded.data_json`
+          )
+          .bind(
+            id,
+            String(p['name'] ?? id).trim(),
+            String(p['status'] ?? 'active'),
+            p['isVerified'] ? 1 : 0,
+            Number(p['updatedAt'] ?? now) || now,
+            JSON.stringify(p)
+          );
+      });
+
+    const srcStmts = sources
+      .filter((s) => String(s['id'] ?? '').trim())
+      .map((s) => {
+        const id = String(s['id']).trim();
+        return d1
+          .prepare(
+            `INSERT INTO news_sources (
+               id, publisher_id, source_type, feed_url, auto_sync_enabled,
+               status, last_synced_at, next_sync_at, updated_at, data_json
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               publisher_id = excluded.publisher_id, source_type = excluded.source_type,
+               feed_url = excluded.feed_url, auto_sync_enabled = excluded.auto_sync_enabled,
+               status = excluded.status, last_synced_at = excluded.last_synced_at,
+               next_sync_at = excluded.next_sync_at, updated_at = excluded.updated_at,
+               data_json = excluded.data_json`
+          )
+          .bind(
+            id,
+            String(s['publisherId'] ?? '').trim(),
+            String(s['sourceType'] ?? 'rss'),
+            String(s['feedUrl'] ?? '').trim(),
+            s['autoSyncEnabled'] === false ? 0 : 1,
+            String(s['status'] ?? 'active'),
+            typeof s['lastSyncedAt'] === 'number' ? s['lastSyncedAt'] : null,
+            typeof s['nextSyncAt'] === 'number' ? s['nextSyncAt'] : null,
+            Number(s['updatedAt'] ?? now) || now,
+            JSON.stringify(s)
+          );
+      });
+
+    const artStmts = articles
+      .filter((a) => String(a['id'] ?? '').trim())
+      .map((doc) => {
+        const id = String(doc['id']).trim();
+        return d1
+          .prepare(
+            `INSERT INTO news_articles (
+               id, publisher_id, source_id, canonical_url_hash, canonical_url,
+               publishing_status, category_id, is_withdrawn, is_breaking,
+               original_published_at, imported_at, published_at, expires_at,
+               updated_at, data_json
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               publisher_id = excluded.publisher_id, source_id = excluded.source_id,
+               canonical_url_hash = excluded.canonical_url_hash, canonical_url = excluded.canonical_url,
+               publishing_status = excluded.publishing_status, category_id = excluded.category_id,
+               is_withdrawn = excluded.is_withdrawn, is_breaking = excluded.is_breaking,
+               original_published_at = excluded.original_published_at, imported_at = excluded.imported_at,
+               published_at = excluded.published_at, expires_at = excluded.expires_at,
+               updated_at = excluded.updated_at, data_json = excluded.data_json`
+          )
+          .bind(
+            id,
+            String(doc['publisherId'] ?? 'unknown'),
+            doc['sourceId'] ? String(doc['sourceId']) : null,
+            doc['canonicalUrlHash'] ? String(doc['canonicalUrlHash']) : null,
+            doc['canonicalUrl'] ? String(doc['canonicalUrl']) : null,
+            String(doc['publishingStatus'] ?? 'queued'),
+            String(doc['categoryId'] ?? 'goa_news'),
+            doc['isWithdrawn'] === true ? 1 : 0,
+            doc['isBreaking'] === true ? 1 : 0,
+            Number(doc['originalPublishedAt'] ?? doc['importedAt'] ?? now),
+            Number(doc['importedAt'] ?? now),
+            typeof doc['publishedAt'] === 'number' ? doc['publishedAt'] : null,
+            typeof doc['expiresAt'] === 'number' ? doc['expiresAt'] : null,
+            Number(doc['updatedAt'] ?? now),
+            JSON.stringify(doc)
+          );
+      });
+
+    const pubNewsStmts = published
+      .filter((n) => String(n['id'] ?? '').trim())
+      .map((doc) => {
+        const id = String(doc['id']).trim();
+        return d1
+          .prepare(
+            `INSERT INTO news_published (
+               id, status, category, locality_id, publisher_id, source_name,
+               canonical_url, source_published_at, ingested_at, expires_at,
+               is_withdrawn, is_breaking, updated_at, data_json
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               status = excluded.status, category = excluded.category,
+               locality_id = excluded.locality_id, publisher_id = excluded.publisher_id,
+               source_name = excluded.source_name, canonical_url = excluded.canonical_url,
+               source_published_at = excluded.source_published_at, ingested_at = excluded.ingested_at,
+               expires_at = excluded.expires_at, is_withdrawn = excluded.is_withdrawn,
+               is_breaking = excluded.is_breaking, updated_at = excluded.updated_at,
+               data_json = excluded.data_json`
+          )
+          .bind(
+            id,
+            String(doc['status'] ?? 'published'),
+            String(doc['category'] ?? 'goa_news'),
+            String(doc['localityId'] ?? 'loc_in_ga'),
+            doc['publisherId'] ? String(doc['publisherId']) : null,
+            doc['sourceName'] ? String(doc['sourceName']) : null,
+            doc['canonicalUrl'] ? String(doc['canonicalUrl']) : doc['sourceUrl'] ? String(doc['sourceUrl']) : null,
+            Number(doc['sourcePublishedAt'] ?? doc['ingestedAt'] ?? now),
+            Number(doc['ingestedAt'] ?? now),
+            typeof doc['expiresAt'] === 'number' ? doc['expiresAt'] : null,
+            doc['isWithdrawn'] === true ? 1 : 0,
+            doc['isBreaking'] === true ? 1 : 0,
+            Number(doc['updatedAt'] ?? now),
+            JSON.stringify(doc)
+          );
+      });
+
+    const aliasStmts = locationAliases
+      .filter((a) => String(a['id'] ?? '').trim())
+      .map((doc) => {
+        const id = String(doc['id']).trim();
+        return d1
+          .prepare(
+            `INSERT INTO cms_location_aliases (id, alias, locality_id, updated_at, data_json)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               alias = excluded.alias, locality_id = excluded.locality_id,
+               updated_at = excluded.updated_at, data_json = excluded.data_json`
+          )
+          .bind(
+            id,
+            String(doc['alias'] ?? doc['name'] ?? id).trim().toLowerCase(),
+            String(doc['localityId'] ?? doc['canonicalLocalityId'] ?? 'loc_in_ga'),
+            Number(doc['updatedAt'] ?? now),
+            JSON.stringify(doc)
+          );
+      });
+
+    const syncedPublishers = pubStmts.length ? await runBatched(pubStmts, 'publishers', errors) : 0;
+    const syncedSources = srcStmts.length ? await runBatched(srcStmts, 'publisherSources', errors) : 0;
+    const syncedArticles = artStmts.length ? await runBatched(artStmts, 'newsArticles', errors) : 0;
+    const syncedPublished = pubNewsStmts.length ? await runBatched(pubNewsStmts, 'news', errors) : 0;
+    const syncedAliases = aliasStmts.length ? await runBatched(aliasStmts, 'cmsLocationAliases', errors) : 0;
+    let syncedSettings = 0;
+    if (publishingSettings && publishingSettings['id']) {
       try {
-        await upsertSourceD1(d1, s);
-        syncedSources += 1;
+        await upsertPublishingSettingsD1(d1, publishingSettings);
+        syncedSettings = 1;
       } catch (err) {
-        errors.push({ collection: 'publisherSources', id: String(s['id'] ?? ''), error: String(err) });
-      }
-    }
-    for (const a of articles) {
-      try {
-        await upsertNewsArticleD1(d1, a);
-        syncedArticles += 1;
-      } catch (err) {
-        errors.push({ collection: 'newsArticles', id: String(a['id'] ?? ''), error: String(err) });
-      }
-    }
-    for (const n of published) {
-      try {
-        await upsertPublishedNewsD1(d1, n);
-        syncedPublished += 1;
-      } catch (err) {
-        errors.push({ collection: 'news', id: String(n['id'] ?? ''), error: String(err) });
+        errors.push({ collection: 'newsPublishingSettings', id: 'global', error: String(err) });
       }
     }
 
     const counts = await countAllNewsD1Tables(d1);
     return respond(200, {
       ok: errors.length === 0,
+      only,
       sourceCounts: {
         publishers: publishers.length,
         sources: sources.length,
         articles: articles.length,
         published: published.length,
+        locationAliases: locationAliases.length,
+        publishingSettings: publishingSettings && publishingSettings['id'] ? 1 : 0,
       },
       synced: {
         publishers: syncedPublishers,
         sources: syncedSources,
         articles: syncedArticles,
         published: syncedPublished,
+        locationAliases: syncedAliases,
+        publishingSettings: syncedSettings,
       },
       d1Counts: counts,
       errors: errors.slice(0, 25),
