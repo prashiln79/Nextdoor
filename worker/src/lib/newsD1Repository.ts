@@ -389,3 +389,63 @@ export async function upsertPublishingSettingsD1(
     .bind(Number(doc.updatedAt ?? now), JSON.stringify(doc))
     .run();
 }
+
+export async function listSourcesD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  maxItems = 300
+): Promise<T[]> {
+  const limitVal = Math.min(Math.max(1, maxItems), 500);
+  const res = await db
+    .prepare(`SELECT data_json FROM news_sources ORDER BY updated_at DESC LIMIT ?`)
+    .bind(limitVal)
+    .all<{ data_json: string }>();
+  const out: T[] = [];
+  for (const row of res.results ?? []) {
+    const parsed = safeParseJson<T>(row.data_json);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export async function batchGetPublishersD1<T = Record<string, unknown>>(
+  db: D1DatabaseBinding,
+  ids: readonly string[]
+): Promise<Array<T | null>> {
+  if (ids.length === 0) return [];
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      const row = await db
+        .prepare(`SELECT data_json FROM news_publishers WHERE id = ? LIMIT 1`)
+        .bind(id)
+        .first<{ data_json: string }>();
+      return row?.data_json ? safeParseJson<T>(row.data_json) : null;
+    })
+  );
+  return results;
+}
+
+export async function insertNewsFetchLogD1(
+  db: D1DatabaseBinding,
+  log: Record<string, unknown>
+): Promise<void> {
+  const id = String(log.id ?? '').trim();
+  if (!id) throw new Error('news_fetch_logs.id is required');
+  await db
+    .prepare(
+      `INSERT INTO news_fetch_logs (
+         id, source_id, publisher_id, ok, started_at, data_json
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         ok = excluded.ok,
+         data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      log.sourceId ? String(log.sourceId) : null,
+      log.publisherId ? String(log.publisherId) : null,
+      log.status === 'failed' ? 0 : 1,
+      Number(log.startedAt ?? log.completedAt ?? Date.now()),
+      JSON.stringify(log)
+    )
+    .run();
+}

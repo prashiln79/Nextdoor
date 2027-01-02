@@ -1418,7 +1418,11 @@ export async function handleNewsAdminRoutes(params: {
     const pub = await session.getDoc<PublisherRecord>('publishers', source.publisherId);
     if (!pub || !pub.id) throw new PolicyError(404, 'Parent publisher not found.');
 
-    const settings = await getPublishingSettings(saJson, { kv: env.RATE_LIMIT_KV, session });
+    const settings = await getPublishingSettings(saJson, {
+      kv: env.RATE_LIMIT_KV,
+      session,
+      db: getNewsD1(env),
+    });
     const summary = await syncPublisherSource({
       saJson,
       publisher: pub,
@@ -1429,6 +1433,7 @@ export async function handleNewsAdminRoutes(params: {
       userAgent: env.NEWS_BOT_USER_AGENT,
       session,
       kv: env.RATE_LIMIT_KV,
+      db: getNewsD1(env),
     });
     return respond(200, summary);
   }
@@ -2412,6 +2417,7 @@ export async function handleNewsAdminRoutes(params: {
       maxSources: 10,
       kv: env.RATE_LIMIT_KV,
       requestId: session.metrics.requestId,
+      db: getNewsD1(env),
     });
     if (result.totalPublished > 0) {
       const recipients = await findActiveLocalityRecipients(saJson, ['loc_in_ga']).catch(

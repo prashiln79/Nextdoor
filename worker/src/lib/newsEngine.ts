@@ -2,10 +2,17 @@ export const DEFAULT_NEWS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 import type { D1DatabaseBinding, KVNamespaceBinding } from '../types/env';
 import {
+  batchGetPublishersD1,
   getPublishingSettingsD1,
+  insertNewsFetchLogD1,
   insertPublisherAuditLogD1,
   insertPublisherNotificationD1,
   listLocationAliasesD1,
+  listSourcesD1,
+  upsertNewsArticleD1,
+  upsertPublishedNewsD1,
+  upsertPublisherD1,
+  upsertSourceD1,
 } from './newsD1Repository';
 import {
   FirestoreQuotaError,
@@ -1015,6 +1022,7 @@ export async function syncPublisherSource(params: {
   locationAliases?: readonly LocationAliasHint[];
   session?: FirestoreRequestSession;
   kv?: KVNamespaceBinding;
+  db?: D1DatabaseBinding | null;
   skipLock?: boolean;
 }): Promise<{
   logId: string;
@@ -1181,7 +1189,7 @@ export async function syncPublisherSource(params: {
           ),
           params.locationAliases
             ? Promise.resolve(params.locationAliases)
-            : getLocationAliasesCached(params.saJson, { kv: params.kv, session }),
+            : getLocationAliasesCached(params.saJson, { kv: params.kv, session, db: params.db }),
         ]);
 
         const matchedById = new Map<string, NewsArticleRecord>();
@@ -1436,6 +1444,21 @@ export async function syncPublisherSource(params: {
         for (let offset = 0; offset < pendingBatchWrites.length; offset += 20) {
           await session.batchSetDocs(pendingBatchWrites.slice(offset, offset + 20));
         }
+
+        // Mirror newly synced articles & published news items into D1 when available
+        if (params.db && pendingBatchWrites.length > 0) {
+          for (const write of pendingBatchWrites) {
+            try {
+              if (write.collectionPath === 'newsArticles') {
+                await upsertNewsArticleD1(params.db, write.data as Record<string, unknown>);
+              } else if (write.collectionPath === 'news') {
+                await upsertPublishedNewsD1(params.db, write.data as Record<string, unknown>);
+              }
+            } catch (err) {
+              console.warn('[newsEngine] D1 article mirror failed:', err instanceof Error ? err.message : err);
+            }
+          }
+        }
       }
     }
   } catch (err) {
@@ -1519,6 +1542,13 @@ export async function syncPublisherSource(params: {
       lastCheckpointAt: updatedSource.lastCheckpointAt,
       updatedAt: nowEnd,
     });
+    if (params.db) {
+      try {
+        await upsertSourceD1(params.db, updatedSource as unknown as Record<string, unknown>);
+      } catch (err) {
+        console.warn('[newsEngine] D1 source mirror failed:', err instanceof Error ? err.message : err);
+      }
+    }
 
     const reliability = evaluatePublisherReliability({
       publisher: params.publisher,
@@ -1550,38 +1580,56 @@ export async function syncPublisherSource(params: {
       publisherPatch.publishingMode = 'REVIEW_REQUIRED';
     }
     await session.patchDoc('publishers', params.publisher.id, publisherPatch);
+    if (params.db) {
+      try {
+        await upsertPublisherD1(params.db, {
+          ...params.publisher,
+          ...publisherPatch,
+        } as unknown as Record<string, unknown>);
+      } catch (err) {
+        console.warn('[newsEngine] D1 publisher mirror failed:', err instanceof Error ? err.message : err);
+      }
+    }
 
     const executionStatus =
       !fetchSucceeded ? 'failed' : errors.length > 0 ? 'partial' : 'success';
 
     const logId = `implog_${nowEnd}_${Math.random().toString(36).slice(2, 7)}`;
     const preFinalizeSummary = session.summary(nowEnd);
+    const jobPayload = {
+      id: jobId,
+      requestId: session.metrics.requestId,
+      publisherId: params.publisher.id,
+      sourceId: params.source.id,
+      triggerType: params.triggerType,
+      triggeredBy: params.triggeredBy,
+      status: executionStatus,
+      startedAt,
+      completedAt: nowEnd,
+      articlesDiscovered: discovered,
+      articlesImported: imported,
+      articlesPublished: published,
+      articlesQueuedForReview: queued,
+      duplicatesSkipped: duplicates,
+      errorCount: errors.length,
+      firestoreReads: preFinalizeSummary.reads,
+      firestoreWrites: preFinalizeSummary.writes + 2,
+      cacheHits: preFinalizeSummary.cacheHits,
+      cacheMisses: preFinalizeSummary.cacheMisses,
+    };
+    if (params.db) {
+      try {
+        await insertNewsFetchLogD1(params.db, jobPayload);
+      } catch (err) {
+        console.warn('[newsEngine] D1 news_fetch_logs mirror failed:', err instanceof Error ? err.message : err);
+      }
+    }
 
     await session.batchSetDocs([
       {
         collectionPath: 'newsImportJobs',
         docId: jobId,
-        data: {
-          id: jobId,
-          requestId: session.metrics.requestId,
-          publisherId: params.publisher.id,
-          sourceId: params.source.id,
-          triggerType: params.triggerType,
-          triggeredBy: params.triggeredBy,
-          status: executionStatus,
-          startedAt,
-          completedAt: nowEnd,
-          articlesDiscovered: discovered,
-          articlesImported: imported,
-          articlesPublished: published,
-          articlesQueuedForReview: queued,
-          duplicatesSkipped: duplicates,
-          errorCount: errors.length,
-          firestoreReads: preFinalizeSummary.reads,
-          firestoreWrites: preFinalizeSummary.writes + 2,
-          cacheHits: preFinalizeSummary.cacheHits,
-          cacheMisses: preFinalizeSummary.cacheMisses,
-        },
+        data: jobPayload,
       },
       {
         collectionPath: 'newsImportLogs',
@@ -1629,7 +1677,8 @@ export async function syncPublisherSource(params: {
           title: `Source sync failed: ${params.publisher.name}`,
           message: errors[0] || `Failed to fetch ${params.source.feedUrl}`,
         },
-        session
+        session,
+        params.db
       );
     }
     if (reliability.shouldPauseAutoPublish && reliability.pauseReason) {
@@ -1644,7 +1693,8 @@ export async function syncPublisherSource(params: {
           title: `Auto-publish paused for ${params.publisher.name}`,
           message: reliability.pauseReason,
         },
-        session
+        session,
+        params.db
       );
       await recordPublisherAuditLog(
         params.saJson,
@@ -1657,7 +1707,8 @@ export async function syncPublisherSource(params: {
           publisherId: params.publisher.id,
           details: reliability.pauseReason,
         },
-        session
+        session,
+        params.db
       );
     }
 
@@ -1687,7 +1738,8 @@ export async function syncPublisherSource(params: {
           title: `${queued} imported article(s) queued for review`,
           message: `${params.publisher.name} added ${queued} article(s) to the Import Queue (${queueReason}).`,
         },
-        session
+        session,
+        params.db
       );
     }
 
@@ -1771,6 +1823,7 @@ export async function runScheduledNewsSyncCycle(params: {
   maxSources?: number;
   maxArticlesPerSource?: number;
   kv?: KVNamespaceBinding;
+  db?: D1DatabaseBinding | null;
   requestId?: string;
 }): Promise<{
   skippedReason?: string;
@@ -1783,7 +1836,11 @@ export async function runScheduledNewsSyncCycle(params: {
   const session = new FirestoreRequestSession(params.saJson, {
     requestId: params.requestId,
   });
-  const settings = await getPublishingSettings(params.saJson, { kv: params.kv, session });
+  const settings = await getPublishingSettings(params.saJson, {
+    kv: params.kv,
+    session,
+    db: params.db,
+  });
   if (params.triggerType === 'cron' && !settings.scheduledSyncEnabled) {
     return {
       skippedReason: 'scheduledSyncEnabled is false',
@@ -1795,8 +1852,18 @@ export async function runScheduledNewsSyncCycle(params: {
     };
   }
 
-  // Only list publisherSources first — avoid loading all 200 publishers or 200 aliases if 0 sources are due!
-  const sources = await session.listCollection<PublisherSourceRecord>('publisherSources', 300);
+  // Prefer D1 news_sources when available; fall back to Firestore publisherSources if empty
+  let sources: PublisherSourceRecord[] = [];
+  if (params.db) {
+    try {
+      sources = await listSourcesD1<PublisherSourceRecord>(params.db, 300);
+    } catch (err) {
+      console.warn('[newsEngine] D1 news_sources read failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+    }
+  }
+  if (sources.length === 0) {
+    sources = await session.listCollection<PublisherSourceRecord>('publisherSources', 300);
+  }
   const now = Date.now();
   const cronWork = clampCronWork(params.maxSources ?? 3, params.maxArticlesPerSource ?? 10);
   const maxSources = cronWork.maxSources;
@@ -1827,16 +1894,40 @@ export async function runScheduledNewsSyncCycle(params: {
   }
 
   const uniquePublisherIds = Array.from(new Set(candidateSources.map((s) => s.publisherId)));
-  const [fetchedPublishers, locationAliases] = await Promise.all([
-    session.batchGetDocs<PublisherRecord>('publishers', uniquePublisherIds),
-    getLocationAliasesCached(params.saJson, { kv: params.kv, session }),
-  ]);
+  const locationAliases = await getLocationAliasesCached(params.saJson, {
+    kv: params.kv,
+    session,
+    db: params.db,
+  });
 
   const pubById = new Map<string, PublisherRecord>();
-  for (let i = 0; i < uniquePublisherIds.length; i += 1) {
-    const pub = fetchedPublishers[i];
-    if (pub && pub.id) {
-      pubById.set(uniquePublisherIds[i]!, pub);
+  let missingPublisherIds = uniquePublisherIds;
+  if (params.db && uniquePublisherIds.length > 0) {
+    try {
+      const d1Pubs = await batchGetPublishersD1<PublisherRecord>(params.db, uniquePublisherIds);
+      missingPublisherIds = [];
+      for (let i = 0; i < uniquePublisherIds.length; i += 1) {
+        const pub = d1Pubs[i];
+        if (pub && pub.id) {
+          pubById.set(uniquePublisherIds[i]!, pub);
+        } else {
+          missingPublisherIds.push(uniquePublisherIds[i]!);
+        }
+      }
+    } catch (err) {
+      console.warn('[newsEngine] D1 news_publishers batchGet failed, falling back to Firestore:', err instanceof Error ? err.message : err);
+    }
+  }
+  if (missingPublisherIds.length > 0) {
+    const fetchedPublishers = await session.batchGetDocs<PublisherRecord>(
+      'publishers',
+      missingPublisherIds
+    );
+    for (let i = 0; i < missingPublisherIds.length; i += 1) {
+      const pub = fetchedPublishers[i];
+      if (pub && pub.id) {
+        pubById.set(missingPublisherIds[i]!, pub);
+      }
     }
   }
 
@@ -1869,6 +1960,7 @@ export async function runScheduledNewsSyncCycle(params: {
         locationAliases,
         session,
         kv: params.kv,
+        db: params.db,
       });
       sourcesSynced += 1;
       totalPublished += res.published;
