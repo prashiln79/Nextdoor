@@ -364,6 +364,32 @@ export async function listLocationAliasesD1<T = Record<string, unknown>>(
   return out;
 }
 
+export async function upsertLocationAliasD1(
+  db: D1DatabaseBinding,
+  doc: Record<string, unknown>
+): Promise<void> {
+  const id = String(doc.id ?? '').trim();
+  if (!id) throw new Error('cms_location_aliases.id is required');
+  await db
+    .prepare(
+      `INSERT INTO cms_location_aliases (id, alias, locality_id, updated_at, data_json)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         alias = excluded.alias,
+         locality_id = excluded.locality_id,
+         updated_at = excluded.updated_at,
+         data_json = excluded.data_json`
+    )
+    .bind(
+      id,
+      String(doc.alias ?? doc.name ?? id).trim().toLowerCase(),
+      String(doc.localityId ?? doc.canonicalLocalityId ?? 'loc_in_ga'),
+      Number(doc.updatedAt ?? Date.now()),
+      JSON.stringify(doc)
+    )
+    .run();
+}
+
 export async function getPublishingSettingsD1<T = Record<string, unknown>>(
   db: D1DatabaseBinding
 ): Promise<T | null> {
