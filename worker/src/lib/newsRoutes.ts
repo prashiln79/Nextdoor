@@ -32,6 +32,7 @@ import {
 } from './notifications';
 import {
   countAllNewsD1Tables,
+  getNewsArticleByIdD1,
   getNewsD1,
   listNewsArticlesD1,
   listNewsFetchLogsD1,
@@ -222,11 +223,20 @@ async function applySingleArticleDecision(params: {
   note?: string;
   duplicateOfArticleId?: string;
 }): Promise<NewsArticleRecord> {
-  const existing = await firestoreGetDoc<NewsArticleRecord>(
+  let existing = await firestoreGetDoc<NewsArticleRecord>(
     params.saJson,
     'newsArticles',
     params.articleId
   );
+  if (!existing || !existing.id) {
+    const d1Lookup = params.env ? getNewsD1(params.env) : null;
+    if (d1Lookup) {
+      const fromD1 = await getNewsArticleByIdD1(d1Lookup, params.articleId).catch(() => null);
+      if (fromD1 && fromD1['id']) {
+        existing = fromD1 as unknown as NewsArticleRecord;
+      }
+    }
+  }
   if (!existing || !existing.id) {
     throw new PolicyError(404, `Article "${params.articleId}" not found.`);
   }
