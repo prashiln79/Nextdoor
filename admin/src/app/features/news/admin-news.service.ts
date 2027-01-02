@@ -2391,6 +2391,8 @@ export class AdminNewsService {
 
     const now = Date.now();
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    const d1ArticlesToSync: Array<Record<string, unknown>> = [];
+    const d1PublishedToSync: Array<Record<string, unknown>> = [];
     const updatedArticleIds = new Set<string>();
     const samples: Array<{ id: string; title: string; localityNames: string[] }> = [];
     let updatedArticles = 0;
@@ -2492,6 +2494,7 @@ export class AdminNewsService {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'newsArticles', article.id), updatedArticle)
         );
+        d1ArticlesToSync.push(updatedArticle as unknown as Record<string, unknown>);
         updatedArticles += 1;
         if (samples.length < 15) {
           samples.push({
@@ -2516,6 +2519,7 @@ export class AdminNewsService {
         ops.push((batch) =>
           batch.set(adminDoc(this.fb.db, 'news', article.id), publicNews)
         );
+        d1PublishedToSync.push(publicNews as unknown as Record<string, unknown>);
         updatedArticleIds.add(article.id);
         updatedPublicNews += 1;
       }
@@ -2581,6 +2585,7 @@ export class AdminNewsService {
         updatedAt: now,
       };
       ops.push((batch) => batch.set(adminDoc(this.fb.db, 'news', pubItem.id), updatedPub));
+      d1PublishedToSync.push(updatedPub as unknown as Record<string, unknown>);
       updatedPublicNews += 1;
       if (samples.length < 15) {
         samples.push({
@@ -2610,6 +2615,51 @@ export class AdminNewsService {
           op(batch);
         }
         await batch.commit();
+      }
+
+      const d1Failures: string[] = [];
+      for (let i = 0; i < d1ArticlesToSync.length; i += 10) {
+        const chunk = d1ArticlesToSync.slice(i, i + 10);
+        await Promise.all(
+          chunk.map(async (rec) => {
+            try {
+              await this.syncNewsToD1('article', rec, false);
+            } catch (err) {
+              d1Failures.push(
+                `article/${String(rec['id'] ?? '?')}: ${err instanceof Error ? err.message : String(err)}`
+              );
+            }
+          })
+        );
+      }
+      for (let i = 0; i < d1PublishedToSync.length; i += 10) {
+        const chunk = d1PublishedToSync.slice(i, i + 10);
+        await Promise.all(
+          chunk.map(async (rec) => {
+            try {
+              await this.syncNewsToD1('published', rec, false);
+            } catch (err) {
+              d1Failures.push(
+                `published/${String(rec['id'] ?? '?')}: ${err instanceof Error ? err.message : String(err)}`
+              );
+            }
+          })
+        );
+      }
+      if (d1PublishedToSync.length > 0) {
+        try {
+          await this.fb.callWorker('/v1/admin/news/snapshots/rebuild', {}, 'POST');
+        } catch (err) {
+          d1Failures.push(
+            `snapshot_rebuild: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+      this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
+      if (d1Failures.length > 0) {
+        throw new Error(
+          `Updated ${updatedArticles} article(s) and ${updatedPublicNews} public news item(s) in Firestore, but Cloudflare D1/snapshot sync failed for ${d1Failures.length} item(s): ${d1Failures.slice(0, 5).join(', ')}. Safe retry: POST /v1/admin/news/d1/backfill`
+        );
       }
     }
 
