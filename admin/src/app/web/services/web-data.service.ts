@@ -477,214 +477,25 @@ export class WebDataService {
       }
     }
 
-    await this.auth.ensureSignedInOrGuest();
-    if (cursorObj && cursorObj.queuedItems.length >= pageSize) {
+    if (cursorObj && cursorObj.queuedItems.length > 0) {
       const items = cursorObj.queuedItems.slice(0, pageSize);
       const remaining = cursorObj.queuedItems.slice(pageSize);
-      const hasMore = remaining.length > 0 || cursorObj.firestoreCursor !== null;
+      const hasMore = remaining.length > 0;
       return {
         items,
         cursor: hasMore
-          ? { firestoreCursor: cursorObj.firestoreCursor, queuedItems: remaining }
+          ? { firestoreCursor: null, queuedItems: remaining }
           : null,
         hasMore,
       };
     }
 
-    const ref = adminCollection(this.firebase.db, 'news');
-    const fetchLimit = Math.max(pageSize * 3, 150);
-    const activeNode = seedById.get(localityId);
-    const activeAncestors = new Set<string>(activeNode?.ancestors ?? []);
-    const localityNeedle = (activeNode?.name ?? '')
-      .toLowerCase()
-      .replace(/\btown\b|\btaluka\b/g, '')
-      .trim();
-
-    let combinedPool = [...(cursorObj?.queuedItems ?? [])];
-    const seenIds = new Set(combinedPool.map((item) => item.id));
-    let nextFirestoreCursor = cursorObj?.firestoreCursor ?? null;
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      let docs: QueryDocumentSnapshot<DocumentData>[] = [];
-      let hasMoreRemote = false;
-
-      try {
-        const constraints = [
-          where('status', 'in', ['published', 'corrected']),
-          orderBy('sourcePublishedAt', 'desc'),
-          ...(nextFirestoreCursor ? [startAfter(nextFirestoreCursor)] : []),
-          limit(fetchLimit),
-        ];
-        const snap = await getDocs(query(ref, ...constraints));
-        docs = snap.docs;
-        hasMoreRemote = docs.length >= fetchLimit;
-      } catch {
-        const fallback = await getDocs(
-          query(ref, orderBy('sourcePublishedAt', 'desc'), limit(200))
-        );
-        docs = fallback.docs;
-        hasMoreRemote = false;
-      }
-
-      if (!cursorObj && attempt === 0) {
-        try {
-          const recentlyPublishedSnap = await getDocs(
-            query(ref, orderBy('createdAt', 'desc'), limit(40))
-          );
-          if (recentlyPublishedSnap.docs.length > 0) {
-            const existingDocIds = new Set(docs.map((d) => d.id));
-            docs = [
-              ...docs,
-              ...recentlyPublishedSnap.docs.filter((d) => !existingDocIds.has(d.id)),
-            ];
-          }
-        } catch {
-          // Ignore optional supplementary recency fetch errors
-        }
-      }
-
-      const now = Date.now();
-      const baseItems = docs
-        .map((d) => {
-          const raw = d.data() as Omit<WebNewsItem, 'id'>;
-          return {
-            id: d.id,
-            ...raw,
-            headline: sanitizeNewsDisplayText(raw.headline),
-            excerpt: sanitizeNewsDisplayText(raw.excerpt),
-          };
-        })
-        .filter((item) => {
-          if (seenIds.has(item.id)) return false;
-          if (item.isWithdrawn) return false;
-          if (isExpiredTimestamp(item.expiresAt, now)) return false;
-          if (item.status !== 'published' && item.status !== 'corrected') return false;
-          const lbl = String(item.categoryLabel ?? '').trim().toLowerCase().replace(/_/g, ' ');
-          if (
-            lbl === 'local guide' ||
-            lbl === 'guide' ||
-            lbl === 'editorial original' ||
-            lbl === 'community update' ||
-            lbl === 'event'
-          ) {
-            return false;
-          }
-          if (params.category && params.category !== 'all') {
-            if (params.category === 'local_news') {
-              return (
-                item.category === 'local_news' ||
-                (Boolean(item.localityId) && item.localityId !== 'loc_in_ga')
-              );
-            }
-            if (item.category !== params.category) return false;
-          }
-          return true;
-        });
-
-      let batchItems = baseItems;
-      let interleavedBatch: WebNewsItem[];
-      if (localityId !== 'loc_in_ga') {
-        const canonicalLocId = resolveCanonicalLocalityId(localityId);
-        const canonicalAncs = Array.from(activeAncestors).map((id) =>
-          resolveCanonicalLocalityId(id)
-        );
-        const districtId =
-          canonicalAncs.find(
-            (id) => id.includes('_ng') || id.includes('_sg') || id.includes('_kv')
-          ) ?? null;
-        const talukaId =
-          canonicalAncs[3] && canonicalAncs[3] !== canonicalLocId
-            ? canonicalAncs[3]
-            : null;
-
-        const exactAndChild: WebNewsItem[] = [];
-        const sameTaluka: WebNewsItem[] = [];
-        const sameDistrict: WebNewsItem[] = [];
-        const statewideInterest: WebNewsItem[] = [];
-
-        for (const item of baseItems) {
-          const itemLocId = resolveCanonicalLocalityId(item.localityId ?? '');
-          const itemAncs = (item.localityAncestors ?? []).map((id) =>
-            resolveCanonicalLocalityId(id)
-          );
-          const isExact =
-            itemLocId === canonicalLocId ||
-            item.localityId === localityId ||
-            itemLocId.startsWith(`${canonicalLocId}_`) ||
-            itemAncs.includes(canonicalLocId);
-          let matchesText = false;
-          if (!isExact && localityNeedle && localityNeedle.length >= 3) {
-            const text = `${item.headline ?? ''} ${item.excerpt ?? ''} ${item.localitySnapshot?.name ?? ''}`.toLowerCase();
-            matchesText = text.includes(localityNeedle);
-          }
-
-          if (isExact || matchesText) {
-            exactAndChild.push(item);
-          } else if (
-            talukaId &&
-            (itemLocId === talukaId || itemAncs.includes(talukaId))
-          ) {
-            sameTaluka.push(item);
-          } else if (
-            districtId &&
-            (itemLocId === districtId || itemAncs.includes(districtId))
-          ) {
-            sameDistrict.push(item);
-          } else if (
-            itemLocId === 'loc_in_ga' ||
-            params.category === 'local_news' ||
-            item.category === 'tourism' ||
-            item.category === 'goa_news'
-          ) {
-            statewideInterest.push(item);
-          }
-        }
-
-        const hasLocal =
-          exactAndChild.length > 0 || sameTaluka.length > 0 || sameDistrict.length > 0;
-        if (hasLocal) {
-          interleavedBatch = [
-            ...interleaveWebNewsByPublisher(exactAndChild),
-            ...interleaveWebNewsByPublisher(sameTaluka),
-            ...interleaveWebNewsByPublisher(sameDistrict),
-            ...interleaveWebNewsByPublisher(statewideInterest),
-          ];
-        } else {
-          interleavedBatch = interleaveWebNewsByPublisher(batchItems);
-        }
-      } else {
-        interleavedBatch = interleaveWebNewsByPublisher(batchItems);
-      }
-
-      for (const item of interleavedBatch) {
-        if (!seenIds.has(item.id)) {
-          seenIds.add(item.id);
-          combinedPool.push(item);
-        }
-      }
-
-      nextFirestoreCursor = hasMoreRemote && docs.length > 0 ? docs[docs.length - 1] : null;
-      if (combinedPool.length >= pageSize || !nextFirestoreCursor) {
-        break;
-      }
-    }
-
-    const items = combinedPool.slice(0, pageSize);
-    const remaining = combinedPool.slice(pageSize);
-    const hasMore = remaining.length > 0 || nextFirestoreCursor !== null;
-
-    if (!cursorObj) {
-      this.store.dispatch(
-        WebCacheActions.cacheNewsFeed({ scopeKey, items, fetchedAt: Date.now() })
-      );
-    }
-
+    // R2/D1-only feed path (Firestore fallback removed after production D1 sync verification)
+    const fallbackCached = untracked(() => this.cacheState().newsByScope[scopeKey]);
     return {
-      items,
-      cursor: hasMore
-        ? { firestoreCursor: nextFirestoreCursor, queuedItems: remaining }
-        : null,
-      hasMore,
+      items: fallbackCached?.items ?? [],
+      cursor: null,
+      hasMore: false,
     };
   }
 
