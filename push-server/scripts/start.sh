@@ -8,5 +8,5 @@ npm run build
 set -a
 [ -f .env ] && source .env
 set +a
-pm2 start ecosystem.config.js --update-env
+pm2 start ecosystem.config.cjs --update-env
 pm2 save
