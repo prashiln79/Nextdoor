@@ -2146,18 +2146,25 @@ export class AdminNewsService {
   ): Promise<{ count: number; articles: NewsArticle[] }> {
     const uniqueIds = Array.from(new Set(articleIds.map((id) => id.trim()).filter(Boolean)));
     if (uniqueIds.length === 0) return { count: 0, articles: [] };
-    const res = await this.fb.callWorker<{ count: number; articles: NewsArticle[] }>(
-      '/v1/admin/news/articles/bulk-decision',
-      {
-        articleIds: uniqueIds,
-        action,
-        ...(note?.trim() ? { note: note.trim() } : {}),
-      },
-      'POST'
-    );
+    const updatedArticles: NewsArticle[] = [];
+    for (let i = 0; i < uniqueIds.length; i += 20) {
+      const chunk = uniqueIds.slice(i, i + 20);
+      const res = await this.fb.callWorker<{ count: number; articles: NewsArticle[] }>(
+        '/v1/admin/news/articles/bulk-decision',
+        {
+          articleIds: chunk,
+          action,
+          ...(note?.trim() ? { note: note.trim() } : {}),
+        },
+        'POST'
+      );
+      if (Array.isArray(res.articles)) {
+        updatedArticles.push(...res.articles);
+      }
+    }
     this.invalidateCache('publishers');
     this.store?.dispatch(WebCacheActions.invalidateFeedCaches());
-    return { count: res.count ?? 0, articles: Array.isArray(res.articles) ? res.articles : [] };
+    return { count: updatedArticles.length, articles: updatedArticles };
   }
 
   /**
