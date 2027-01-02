@@ -39,6 +39,13 @@ import {
   EVENTS_SNAPSHOT_R2_KEY,
   MARKETPLACE_SNAPSHOT_R2_KEY,
   countPhase5D1,
+  deleteCmsContentD1,
+  deleteCmsEventD1,
+  deleteMarketplaceListingD1,
+  listCmsContentAdminD1,
+  listCmsEventsAdminD1,
+  listCmsOccurrencesAdminD1,
+  listMarketplaceListingsAdminD1,
   rebuildEventsSnapshotR2,
   rebuildMarketplaceSnapshotR2,
   rebuildPhase5SnapshotsR2,
@@ -836,7 +843,115 @@ export async function handleWorkerRequest(
         const counts = await countPhase5D1(d1);
         return jsonResponse(200, { bound: true, counts }, corsHeaders);
       }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/phase5/d1/cms-content') {
+        const u = new URL(request.url);
+        const maxItems = Math.min(500, Math.max(1, Number(u.searchParams.get('limit') ?? 500)));
+        const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0));
+        const workflowState = (u.searchParams.get('workflowState') ?? '').trim() || null;
+        const contentType = (u.searchParams.get('contentType') ?? '').trim() || null;
+        const items = await listCmsContentAdminD1(d1, { maxItems, offset, workflowState, contentType });
+        return jsonResponse(200, {
+          source: 'd1',
+          count: items.length,
+          limit: maxItems,
+          offset,
+          hasMore: items.length === maxItems,
+          items,
+        }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/phase5/d1/events') {
+        const u = new URL(request.url);
+        const maxItems = Math.min(500, Math.max(1, Number(u.searchParams.get('limit') ?? 500)));
+        const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0));
+        const status = (u.searchParams.get('status') ?? '').trim() || null;
+        const [series, occurrences] = await Promise.all([
+          listCmsEventsAdminD1(d1, { maxItems, offset, status }),
+          listCmsOccurrencesAdminD1(d1, { maxItems, offset }),
+        ]);
+        return jsonResponse(200, {
+          source: 'd1',
+          count: series.length,
+          occurrencesCount: occurrences.length,
+          limit: maxItems,
+          offset,
+          hasMore: series.length === maxItems,
+          series,
+          occurrences,
+        }, corsHeaders);
+      }
+      if (request.method === 'GET' && normalizedPathname === '/v1/admin/phase5/d1/marketplace') {
+        const u = new URL(request.url);
+        const maxItems = Math.min(500, Math.max(1, Number(u.searchParams.get('limit') ?? 500)));
+        const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0));
+        const status = (u.searchParams.get('status') ?? '').trim() || null;
+        const category = (u.searchParams.get('category') ?? '').trim() || null;
+        const items = await listMarketplaceListingsAdminD1(d1, { maxItems, offset, status, category });
+        return jsonResponse(200, {
+          source: 'd1',
+          count: items.length,
+          limit: maxItems,
+          offset,
+          hasMore: items.length === maxItems,
+          items,
+        }, corsHeaders);
+      }
+      if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase5/d1/upsert') {
+        const body = (await request.json().catch(() => null)) as {
+          type?: string;
+          record?: Record<string, unknown>;
+          rebuild?: boolean;
+        } | null;
+        const type = body?.type ?? '';
+        const record = body?.record;
+        const id = String(record?.id ?? '').trim();
+        if (!record || !id) {
+          return jsonResponse(400, { error: 'record with non-empty id is required.' }, corsHeaders);
+        }
+        let snapshot: unknown = null;
+        if (type === 'cms_content') {
+          await upsertCmsContentD1(d1, record);
+        } else if (type === 'cms_event') {
+          await upsertCmsEventD1(d1, record);
+          if (body?.rebuild) snapshot = await rebuildEventsSnapshotR2(env, d1);
+        } else if (type === 'cms_occurrence') {
+          await upsertCmsOccurrenceD1(d1, record);
+          if (body?.rebuild) snapshot = await rebuildEventsSnapshotR2(env, d1);
+        } else if (type === 'marketplace') {
+          await upsertMarketplaceListingD1(d1, record);
+          if (body?.rebuild) snapshot = await rebuildMarketplaceSnapshotR2(env, d1);
+        } else {
+          return jsonResponse(400, { error: `Unsupported phase5 type: ${type}` }, corsHeaders);
+        }
+        return jsonResponse(200, { ok: true, type, id, snapshot }, corsHeaders);
+      }
+      const p5DeleteMatch = /^\/v1\/admin\/phase5\/d1\/(cms_content|cms_event|marketplace)\/([^/]+)$/.exec(
+        normalizedPathname
+      );
+      if (p5DeleteMatch && request.method === 'DELETE') {
+        const type = p5DeleteMatch[1]!;
+        const targetId = decodeURIComponent(p5DeleteMatch[2]!);
+        let snapshot: unknown = null;
+        if (type === 'cms_content') {
+          await deleteCmsContentD1(d1, targetId);
+        } else if (type === 'cms_event') {
+          await deleteCmsEventD1(d1, targetId);
+          snapshot = await rebuildEventsSnapshotR2(env, d1);
+        } else if (type === 'marketplace') {
+          await deleteMarketplaceListingD1(d1, targetId);
+          snapshot = await rebuildMarketplaceSnapshotR2(env, d1);
+        }
+        return jsonResponse(200, { ok: true, type, id: targetId, deleted: true, snapshot }, corsHeaders);
+      }
       if (request.method === 'POST' && normalizedPathname === '/v1/admin/phase5/snapshots/rebuild') {
+        const body = (await request.json().catch(() => null)) as { target?: string } | null;
+        if (body?.target === 'events') {
+          const events = await rebuildEventsSnapshotR2(env, d1);
+          return jsonResponse(200, { ok: true, snapshots: { events } }, corsHeaders);
+        }
+        if (body?.target === 'marketplace') {
+          const marketplace = await rebuildMarketplaceSnapshotR2(env, d1);
+          return jsonResponse(200, { ok: true, snapshots: { marketplace } }, corsHeaders);
+        }
         const snapshots = await rebuildPhase5SnapshotsR2(env, d1);
         return jsonResponse(200, { ok: true, snapshots }, corsHeaders);
       }

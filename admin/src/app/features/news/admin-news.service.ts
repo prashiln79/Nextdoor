@@ -179,6 +179,20 @@ export class AdminNewsService {
       60_000,
       async () => {
         await requireStaffContext(this.fb);
+        try {
+          const res = await this.fb.callWorker<{ source: string; count: number; items: Publisher[] }>(
+            '/v1/admin/news/d1/publishers?limit=500',
+            undefined,
+            'GET'
+          );
+          if (Array.isArray(res?.items) && res.items.length > 0) {
+            return res.items.sort(
+              (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0)
+            );
+          }
+        } catch (err) {
+          console.warn('[d1-read] fetchPublishers D1 read failed, falling back to Firestore:', err);
+        }
         const snap = await getDocs(
           query(adminCollection(this.fb.db, 'publishers'), orderBy('updatedAt', 'desc'), limit(500))
         ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publishers'), limit(500))));
@@ -988,6 +1002,18 @@ export class AdminNewsService {
       60_000,
       async () => {
         await requireStaffContext(this.fb);
+        try {
+          const res = await this.fb.callWorker<{ source: string; count: number; items: PublisherSource[] }>(
+            '/v1/admin/news/d1/sources?limit=500',
+            undefined,
+            'GET'
+          );
+          if (Array.isArray(res?.items) && res.items.length > 0) {
+            return res.items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+          }
+        } catch (err) {
+          console.warn('[d1-read] fetchSources D1 read failed, falling back to Firestore:', err);
+        }
         const snap = await getDocs(
           query(adminCollection(this.fb.db, 'publisherSources'), orderBy('updatedAt', 'desc'), limit(500))
         ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherSources'), limit(500))));
@@ -1562,8 +1588,39 @@ export class AdminNewsService {
       .catch(() => undefined);
   }
 
+  private async fetchAllD1NewsPages<T>(path: string, maxTotal = 1000): Promise<T[]> {
+    const pageSize = 500;
+    const all: T[] = [];
+    let offset = 0;
+    while (all.length < maxTotal) {
+      const sep = path.includes('?') ? '&' : '?';
+      const res = await this.fb.callWorker<{
+        source: string;
+        count: number;
+        hasMore?: boolean;
+        items: T[];
+      }>(`${path}${sep}limit=${pageSize}&offset=${offset}`, undefined, 'GET');
+      if (!Array.isArray(res?.items) || res.items.length === 0) break;
+      all.push(...res.items);
+      if (!res.hasMore && res.items.length < pageSize) break;
+      offset += res.items.length;
+    }
+    return all.slice(0, maxTotal);
+  }
+
   async fetchArticles(maxItems = 600): Promise<NewsArticle[]> {
     await requireStaffContext(this.fb);
+    try {
+      const items = await this.fetchAllD1NewsPages<NewsArticle>(
+        '/v1/admin/news/d1/articles',
+        maxItems
+      );
+      if (items.length > 0) {
+        return items.sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchArticles D1 read failed, falling back to Firestore:', err);
+    }
     const snap = await getDocs(
       query(adminCollection(this.fb.db, 'newsArticles'), orderBy('importedAt', 'desc'), limit(maxItems))
     ).catch(() => getDocs(query(adminCollection(this.fb.db, 'newsArticles'), limit(maxItems))));
@@ -1578,10 +1635,35 @@ export class AdminNewsService {
    */
   async fetchQueueArticles(maxPerStatus = 250): Promise<NewsArticle[]> {
     await requireStaffContext(this.fb);
-    const col = adminCollection(this.fb.db, 'newsArticles');
     const statuses = ['queued', 'imported_draft', 'rejected', 'duplicate', 'archived'] as const;
+    // Read all pages from D1 first so Editorial Queue always matches Admin Overview's D1 counts (0 Firestore reads)
+    try {
+      const byId = new Map<string, NewsArticle>();
+      const pages = await Promise.all(
+        statuses.map((status) =>
+          this.fb.callWorker<{ source: string; count: number; items: NewsArticle[] }>(
+            `/v1/admin/news/d1/articles?status=${status}&limit=${Math.min(500, maxPerStatus)}`,
+            undefined,
+            'GET'
+          )
+        )
+      );
+      for (const res of pages) {
+        for (const item of res?.items ?? []) {
+          if (item?.id) byId.set(item.id, item);
+        }
+      }
+      if (byId.size > 0) {
+        return [...byId.values()].sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchQueueArticles D1 read failed, falling back to Firestore:', err);
+    }
+
+    const col = adminCollection(this.fb.db, 'newsArticles');
+    const statusList = ['queued', 'imported_draft', 'rejected', 'duplicate', 'archived'] as const;
     const snaps = await Promise.all(
-      statuses.map((status) =>
+      statusList.map((status) =>
         getDocs(query(col, where('publishingStatus', '==', status), limit(maxPerStatus)))
       )
     );
@@ -2890,6 +2972,32 @@ export class AdminNewsService {
     notifications: PublisherAdminNotification[];
   }> {
     await requireStaffContext(this.fb);
+    const sortDesc = <T extends { createdAt?: number; startedAt?: number }>(rows: T[]): T[] =>
+      rows.sort(
+        (a, b) => Number(b.createdAt ?? b.startedAt ?? 0) - Number(a.createdAt ?? a.startedAt ?? 0)
+      );
+
+    try {
+      const [fetchLogsRes, auditRes, notifRes] = await Promise.all([
+        this.fb.callWorker<{ items: NewsImportJob[] }>('/v1/admin/news/d1/fetch-logs?limit=120', undefined, 'GET'),
+        this.fb.callWorker<{ items: PublisherAuditLog[] }>('/v1/admin/news/d1/audit-logs?limit=120', undefined, 'GET'),
+        this.fb.callWorker<{ items: PublisherAdminNotification[] }>('/v1/admin/news/d1/notifications?limit=80', undefined, 'GET'),
+      ]);
+      const d1Jobs = fetchLogsRes?.items ?? [];
+      const d1Audit = auditRes?.items ?? [];
+      const d1Notifs = notifRes?.items ?? [];
+      if (d1Jobs.length > 0 || d1Audit.length > 0 || d1Notifs.length > 0) {
+        return {
+          logs: [],
+          jobs: sortDesc(d1Jobs),
+          auditLogs: sortDesc(d1Audit),
+          notifications: sortDesc(d1Notifs),
+        };
+      }
+    } catch (err) {
+      console.warn('[d1-read] fetchLogsAndAlerts D1 read failed, falling back to Firestore:', err);
+    }
+
     const [lSnap, jSnap, aSnap, nSnap] = await Promise.all([
       getDocs(
         query(adminCollection(this.fb.db, 'newsImportLogs'), orderBy('startedAt', 'desc'), limit(120))
@@ -2904,10 +3012,6 @@ export class AdminNewsService {
         query(adminCollection(this.fb.db, 'publisherNotifications'), orderBy('createdAt', 'desc'), limit(80))
       ).catch(() => getDocs(query(adminCollection(this.fb.db, 'publisherNotifications'), limit(80))).catch(() => null)),
     ]);
-    const sortDesc = <T extends { createdAt?: number; startedAt?: number }>(rows: T[]): T[] =>
-      rows.sort(
-        (a, b) => Number(b.createdAt ?? b.startedAt ?? 0) - Number(a.createdAt ?? a.startedAt ?? 0)
-      );
     return {
       logs: sortDesc(lSnap ? lSnap.docs.map((d) => d.data() as NewsImportLog) : []),
       jobs: sortDesc(jSnap ? jSnap.docs.map((d) => d.data() as NewsImportJob) : []),
