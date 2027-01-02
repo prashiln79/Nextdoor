@@ -76,6 +76,7 @@ import {
   updateGroupMemberStatusMobile,
   updateGroupMobile,
   type GroupMemberRecord,
+  type GroupReportReason,
 } from '../services/exploreService';
 import { computeDisplayMemberCount } from '../services/groupsHelpers';
 
@@ -89,13 +90,14 @@ const GROUP_CATEGORIES = [
   'culture',
 ] as const;
 
-const REPORT_REASONS = [
-  'Spam or scams',
-  'Harassment or hate speech',
-  'Misleading information',
-  'Inappropriate content',
-  'Other',
-] as const;
+const REPORT_REASONS: ReadonlyArray<{ value: GroupReportReason; label: string }> = [
+  { value: 'spam', label: 'Spam or scams' },
+  { value: 'harassment', label: 'Harassment' },
+  { value: 'hate_speech', label: 'Hate speech' },
+  { value: 'misinformation', label: 'Misleading info' },
+  { value: 'inappropriate_media', label: 'Inappropriate content' },
+  { value: 'other', label: 'Other' },
+];
 
 type DetailTab = 'posts' | 'members' | 'requests';
 type DetailRoute = RouteProp<RootStackParamList, 'GroupDetail'>;
@@ -148,7 +150,7 @@ export function GroupDetailScreen(): React.JSX.Element {
 
   // Report modal state
   const [reportOpen, setReportOpen] = useState(false);
-  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportReason, setReportReason] = useState<GroupReportReason>('spam');
   const [reportDetails, setReportDetails] = useState('');
   const [reporting, setReporting] = useState(false);
   const [reportSubmitted, setReportSubmitted] = useState(false);
@@ -1307,10 +1309,10 @@ export function GroupDetailScreen(): React.JSX.Element {
                   <View style={styles.tabsRow}>
                     {REPORT_REASONS.map((r) => (
                       <CategoryChip
-                        key={r}
-                        label={r}
-                        selected={reportReason === r}
-                        onPress={() => setReportReason(r)}
+                        key={r.value}
+                        label={r.label}
+                        selected={reportReason === r.value}
+                        onPress={() => setReportReason(r.value)}
                       />
                     ))}
                   </View>

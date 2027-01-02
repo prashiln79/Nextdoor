@@ -459,30 +459,50 @@ export async function createGroupTextPostMobile(params: {
     createdAt: now,
     updatedAt: now,
   };
-  await setDoc(postRef, post);
+  // Include optional/nullable CMS keys required by isValidPost() `hasAll` in firestore-security.rules
+  await setDoc(postRef, {
+    ...post,
+    externalLinks: [],
+    workflowState: null,
+    scheduledAt: null,
+    publisherIdentity: null,
+  });
   return post;
 }
+
+export type GroupReportReason =
+  | 'spam'
+  | 'harassment'
+  | 'misinformation'
+  | 'hate_speech'
+  | 'privacy_violation'
+  | 'inappropriate_media'
+  | 'scam_or_fraud'
+  | 'other';
 
 export async function reportGroupMobile(params: {
   groupId: string;
   reporterId: string;
-  reason: string;
+  reason: GroupReportReason;
   details?: string;
 }): Promise<void> {
   const db = getFirebaseDb();
-  const reportRef = doc(appCollection(db, 'reports'));
+  const reportRef = doc(appCollection(db, 'contentReports'));
   const now = Date.now();
+  // Exact schema required by isValidContentReport() in firestore-security.rules
   await setDoc(reportRef, {
     id: reportRef.id,
     reporterId: params.reporterId,
     targetType: 'group',
     targetId: params.groupId,
-    targetPath: `groups/${params.groupId}`,
+    targetPath: `nextdoor/data/groups/${params.groupId}`,
     reason: params.reason,
-    details: (params.details ?? '').trim().slice(0, 500),
+    details: (params.details ?? '').trim().slice(0, 1000),
     status: 'pending',
+    reviewedBy: null,
+    resolutionNote: null,
     createdAt: now,
-    updatedAt: now,
+    resolvedAt: null,
   });
 }
 
