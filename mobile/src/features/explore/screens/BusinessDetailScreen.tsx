@@ -3,6 +3,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -977,7 +978,10 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 backgroundColor: colors.surface,
                 paddingHorizontal: spacing.lg,
                 paddingTop: spacing.sm,
-                paddingBottom: Math.max(insets.bottom, spacing.md),
+                paddingBottom:
+                  Platform.OS === 'android'
+                    ? Math.max(insets.bottom, 24) + spacing.md
+                    : Math.max(insets.bottom, spacing.md) + spacing.xs,
               },
             ]}
           >
@@ -1076,7 +1080,10 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 backgroundColor: colors.surface,
                 paddingHorizontal: spacing.lg,
                 paddingTop: spacing.sm,
-                paddingBottom: Math.max(insets.bottom, spacing.md),
+                paddingBottom:
+                  Platform.OS === 'android'
+                    ? Math.max(insets.bottom, 24) + spacing.md
+                    : Math.max(insets.bottom, spacing.md) + spacing.xs,
               },
             ]}
           >
@@ -1157,7 +1164,10 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 backgroundColor: colors.surface,
                 paddingHorizontal: spacing.lg,
                 paddingTop: spacing.sm,
-                paddingBottom: Math.max(insets.bottom, spacing.md),
+                paddingBottom:
+                  Platform.OS === 'android'
+                    ? Math.max(insets.bottom, 24) + spacing.md
+                    : Math.max(insets.bottom, spacing.md) + spacing.xs,
               },
             ]}
           >
@@ -1246,7 +1256,10 @@ export function BusinessDetailScreen(): React.JSX.Element {
                 backgroundColor: colors.surface,
                 paddingHorizontal: spacing.lg,
                 paddingTop: spacing.sm,
-                paddingBottom: Math.max(insets.bottom, spacing.md),
+                paddingBottom:
+                  Platform.OS === 'android'
+                    ? Math.max(insets.bottom, 24) + spacing.md
+                    : Math.max(insets.bottom, spacing.md) + spacing.xs,
               },
             ]}
           >

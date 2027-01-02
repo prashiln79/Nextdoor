@@ -7,6 +7,7 @@ import {
   orderBy,
   query,
   setDoc,
+  updateDoc,
   where,
 } from '../../../config/firestoreClient';
 import { getFirebaseDb } from '../../../config/firebase';
@@ -18,9 +19,15 @@ import {
   type Group,
   type LocalitySnapshot,
   type MarketplaceListing,
+  type MediaAttachment,
+  type Post,
+  type UserBadges,
   type UserPublic,
 } from '../../../shared';
+import type { PickedImageAsset } from '../../../services/mediaService';
+import { uploadPostImages } from '../../feed/services/postService';
 import { mapCmsOccurrenceToEventItem, matchesLocalityScope } from './exploreHelpers';
+import { callCommunityWorker } from '../../../services/r2MediaClient';
 import { fetchAllActiveBusinesses } from './businessesService';
 export { mapCmsOccurrenceToEventItem, matchesLocalityScope };
 
@@ -62,12 +69,74 @@ export async function fetchNeighboursInLocality(
   }
 }
 
+export type GroupMembershipStatus = 'creator' | 'active' | 'pending' | 'none';
+
+export interface GroupDiscoveryItem extends Group {
+  membershipStatus: GroupMembershipStatus;
+}
+
+export interface GroupMemberRecord {
+  userId: string;
+  role: 'member' | 'group_admin' | string;
+  status: string;
+  joinedAt: number;
+}
+
+export async function discoverGroupsViaWorker(
+  localityId: string,
+  ancestors: readonly string[],
+  currentUserId?: string | null
+): Promise<GroupDiscoveryItem[]> {
+  try {
+    const queryLoc = encodeURIComponent(localityId || 'loc_in_ga');
+    const res = await callCommunityWorker<{ items?: Array<Record<string, unknown>> }>(
+      `/v1/community/groups/discover?localityId=${queryLoc}`,
+      undefined,
+      'GET'
+    );
+    if (Array.isArray(res?.items)) {
+      return res.items.map((raw) => ({
+        id: String(raw.id ?? ''),
+        name: String(raw.name ?? ''),
+        description: String(raw.description ?? ''),
+        coverUrl: (raw.coverUrl as string | null | undefined) ?? null,
+        localityId: String(raw.localityId ?? 'loc_in_ga'),
+        localityAncestors: Array.isArray(raw.localityAncestors)
+          ? (raw.localityAncestors as string[])
+          : [String(raw.localityId ?? 'loc_in_ga')],
+        localitySnapshot: (raw.localitySnapshot as LocalitySnapshot) ?? {
+          id: String(raw.localityId ?? 'loc_in_ga'),
+          name: 'Goa',
+          level: 'state',
+        },
+        visibility: raw.visibility === 'private' ? 'private' : 'public',
+        category: String(raw.category ?? 'community'),
+        memberCount: Math.max(Number(raw.memberCount ?? 1), 1),
+        status: 'active',
+        createdBy: raw.createdBy ? String(raw.createdBy) : '',
+        createdAt: Number(raw.createdAt ?? 0),
+        updatedAt: Number(raw.updatedAt ?? raw.createdAt ?? 0),
+        membershipStatus: (raw.membershipStatus as GroupMembershipStatus) ?? 'none',
+      }));
+    }
+  } catch {
+    // Graceful fallback while Worker endpoint rolls out or device is offline
+  }
+  const fallback = await fetchGroupsForLocality(localityId, ancestors, currentUserId);
+  return fallback.map((g) => ({
+    ...g,
+    membershipStatus:
+      currentUserId && g.createdBy === currentUserId ? 'creator' : 'none',
+  }));
+}
+
 export async function fetchGroupsForLocality(
   localityId: string,
-  ancestors: readonly string[]
+  ancestors: readonly string[],
+  currentUserId?: string | null
 ): Promise<Group[]> {
   const db = getFirebaseDb();
-  const snap = await getDocs(
+  const publicPromise = getDocs(
     query(
       appCollection(db, 'groups'),
       where('status', '==', 'active'),
@@ -79,15 +148,89 @@ export async function fetchGroupsForLocality(
       query(appCollection(db, 'groups'), where('visibility', '==', 'public'), limit(40))
     )
   );
-  const all = snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as Omit<Group, 'id'>) }))
-    .filter((g) => g.status === 'active' && g.visibility === 'public');
+
+  // Also load the signed-in user's own created groups (including private ones).
+  // Security rules strictly allow createdBy == request.auth.uid; other users' private groups are never queried or exposed.
+  const ownPromise = currentUserId
+    ? getDocs(
+        query(
+          appCollection(db, 'groups'),
+          where('createdBy', '==', currentUserId),
+          limit(40)
+        )
+      ).catch(() => null)
+    : Promise.resolve(null);
+
+  const [publicSnap, ownSnap] = await Promise.all([publicPromise, ownPromise]);
+
+  const byId = new Map<string, Group>();
+  for (const d of publicSnap.docs) {
+    const g = { id: d.id, ...(d.data() as Omit<Group, 'id'>) };
+    if (g.status === 'active' && g.visibility === 'public') {
+      byId.set(g.id, g);
+    }
+  }
+  if (ownSnap) {
+    for (const d of ownSnap.docs) {
+      const g = { id: d.id, ...(d.data() as Omit<Group, 'id'>) };
+      if (g.status === 'active' && g.createdBy === currentUserId) {
+        byId.set(g.id, g);
+      }
+    }
+  }
+
+  const all = Array.from(byId.values());
   const local = all.filter((g) =>
     matchesLocalityScope(g.localityId, g.localityAncestors, localityId, ancestors)
   );
-  return (local.length > 0 ? local : all).sort(
-    (a, b) => (b.memberCount ?? 0) - (a.memberCount ?? 0)
-  );
+  // Always include the user's own private groups even if they switch locality filter
+  const merged =
+    local.length > 0
+      ? [
+          ...local,
+          ...all.filter(
+            (g) =>
+              g.createdBy === currentUserId &&
+              g.visibility === 'private' &&
+              !local.some((l) => l.id === g.id)
+          ),
+        ]
+      : all;
+
+  return merged.sort((a, b) => (b.memberCount ?? 0) - (a.memberCount ?? 0));
+}
+
+export async function fetchGroupByIdMobile(groupId: string): Promise<Group | null> {
+  const db = getFirebaseDb();
+  const snap = await getDoc(appDoc(db, 'groups', groupId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...(snap.data() as Omit<Group, 'id'>) };
+}
+
+export async function fetchGroupMembersMobile(
+  groupId: string
+): Promise<GroupMemberRecord[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(appCollection(db, 'groups', groupId, 'members'), limit(100))
+  ).catch(() => null);
+  if (!snap) return [];
+  return snap.docs
+    .map((d) => {
+      const raw = d.data() as Partial<GroupMemberRecord>;
+      return {
+        userId: String(raw.userId ?? d.id),
+        role: String(raw.role ?? 'member'),
+        status: String(raw.status ?? 'active'),
+        joinedAt: Number(raw.joinedAt ?? 0),
+      };
+    })
+    .filter((m) => m.status === 'active')
+    .sort((a, b) => {
+      if (a.role === 'group_admin' && b.role !== 'group_admin') return -1;
+      if (b.role === 'group_admin' && a.role !== 'group_admin') return 1;
+      return a.joinedAt - b.joinedAt;
+    });
 }
 
 export async function isGroupMemberMobile(
@@ -100,19 +243,247 @@ export async function isGroupMemberMobile(
   return Boolean(snap?.exists());
 }
 
-export async function joinGroupMobile(groupId: string, userId: string): Promise<void> {
+/**
+ * Join or request access to a group via the trusted Worker API.
+ * - Public group: activates membership immediately and returns authoritative `memberCount`.
+ * - Private group: creates a `pending` request without incrementing `memberCount`.
+ * Never trusts a client-supplied UID (Worker uses verified Firebase ID token).
+ */
+export async function joinGroupMobile(
+  groupId: string,
+  _userId: string
+): Promise<{ changed: boolean; status: 'active' | 'pending'; memberCount: number }> {
+  const res = await callCommunityWorker<{
+    ok: boolean;
+    status: 'active' | 'pending';
+    changed: boolean;
+    memberCount: number;
+  }>(`/v1/community/groups/${encodeURIComponent(groupId)}/join`, {}, 'POST');
+  return {
+    changed: Boolean(res.changed),
+    status: res.status === 'pending' ? 'pending' : 'active',
+    memberCount: Math.max(Number(res.memberCount ?? 1), 1),
+  };
+}
+
+/**
+ * Leave a group or cancel a pending private membership request via the trusted Worker API.
+ * Returns authoritative `memberCount`.
+ */
+export async function leaveGroupMobile(
+  groupId: string,
+  _userId: string
+): Promise<{ changed: boolean; memberCount: number }> {
+  const res = await callCommunityWorker<{
+    ok: boolean;
+    changed: boolean;
+    memberCount: number;
+  }>(`/v1/community/groups/${encodeURIComponent(groupId)}/leave`, {}, 'POST');
+  return {
+    changed: Boolean(res.changed),
+    memberCount: Math.max(Number(res.memberCount ?? 1), 1),
+  };
+}
+
+export async function decideGroupMemberMobile(
+  groupId: string,
+  memberUserId: string,
+  action: 'approve' | 'reject' | 'remove'
+): Promise<{ memberCount: number }> {
+  const res = await callCommunityWorker<{
+    ok: boolean;
+    action: string;
+    memberCount: number;
+  }>(
+    `/v1/community/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberUserId)}/decision`,
+    { action },
+    'POST'
+  );
+  return {
+    memberCount: Math.max(Number(res.memberCount ?? 1), 1),
+  };
+}
+
+/**
+ * Updates only fields permitted for the group creator under Firestore rules
+ * (`name`, `description`, `category`, `visibility`, `updatedAt`).
+ * Keeps `id`, `createdBy`, `createdAt`, `status`, and `memberCount` immutable.
+ */
+export async function updateGroupMobile(
+  groupId: string,
+  patch: {
+    name: string;
+    description: string;
+    category: string;
+    visibility: 'public' | 'private';
+  }
+): Promise<{ updatedAt: number }> {
   const db = getFirebaseDb();
-  await setDoc(appDoc(db, 'groups', groupId, 'members', userId), {
-    userId,
-    role: 'member',
-    status: 'active',
-    joinedAt: Date.now(),
+  const updatedAt = Date.now();
+  await updateDoc(appDoc(db, 'groups', groupId), {
+    name: patch.name.trim(),
+    description: patch.description.trim(),
+    category: patch.category.trim() || 'community',
+    visibility: patch.visibility,
+    updatedAt,
+  });
+  return { updatedAt };
+}
+
+/**
+ * Fetches pending membership requests for a group (readable by group admin / moderator).
+ */
+export async function fetchPendingGroupMembersMobile(
+  groupId: string
+): Promise<GroupMemberRecord[]> {
+  const db = getFirebaseDb();
+  const snap = await getDocs(
+    query(appCollection(db, 'groups', groupId, 'members'), limit(100))
+  ).catch(() => null);
+  if (!snap) return [];
+  return snap.docs
+    .map((d) => {
+      const raw = d.data() as Partial<GroupMemberRecord>;
+      return {
+        userId: String(raw.userId ?? d.id),
+        role: String(raw.role ?? 'member'),
+        status: String(raw.status ?? 'active'),
+        joinedAt: Number(raw.joinedAt ?? 0),
+      };
+    })
+    .filter((m) => m.status === 'pending')
+    .sort((a, b) => a.joinedAt - b.joinedAt);
+}
+
+export async function updateGroupMemberStatusMobile(
+  groupId: string,
+  memberUserId: string,
+  status: 'active' | 'rejected'
+): Promise<{ memberCount: number }> {
+  return decideGroupMemberMobile(
+    groupId,
+    memberUserId,
+    status === 'active' ? 'approve' : 'reject'
+  );
+}
+
+export async function removeGroupMemberMobile(
+  groupId: string,
+  memberUserId: string
+): Promise<{ memberCount: number }> {
+  return decideGroupMemberMobile(groupId, memberUserId, 'remove');
+}
+
+export async function updateGroupMemberRoleMobile(
+  groupId: string,
+  memberUserId: string,
+  role: 'member' | 'group_admin'
+): Promise<void> {
+  const db = getFirebaseDb();
+  await updateDoc(appDoc(db, 'groups', groupId, 'members', memberUserId), {
+    role,
   });
 }
 
-export async function leaveGroupMobile(groupId: string, userId: string): Promise<void> {
+export async function fetchGroupPostsMobile(
+  groupId: string,
+  maxCount = 20
+): Promise<Post[]> {
   const db = getFirebaseDb();
-  await deleteDoc(appDoc(db, 'groups', groupId, 'members', userId));
+  const snap = await getDocs(
+    query(
+      appCollection(db, 'posts'),
+      where('groupId', '==', groupId),
+      where('moderationStatus', '==', 'active'),
+      orderBy('createdAt', 'desc'),
+      limit(maxCount)
+    )
+  ).catch(() =>
+    getDocs(
+      query(appCollection(db, 'posts'), where('groupId', '==', groupId), limit(maxCount))
+    )
+  );
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<Post, 'id'>) }))
+    .filter((p) => p.moderationStatus === 'active')
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+}
+
+export async function createGroupTextPostMobile(params: {
+  group: Group;
+  author: UserPublic;
+  tokenBadges?: UserBadges | null;
+  body: string;
+  localImages?: readonly PickedImageAsset[];
+}): Promise<Post> {
+  const db = getFirebaseDb();
+  const postRef = doc(appCollection(db, 'posts'));
+  const now = Date.now();
+  const trimmed = params.body.trim();
+  const uploadedMedia: MediaAttachment[] =
+    params.localImages && params.localImages.length > 0
+      ? await uploadPostImages(params.author.id, postRef.id, params.localImages)
+      : [];
+  const post: Post = {
+    id: postRef.id,
+    authorId: params.author.id,
+    authorSnapshot: {
+      displayName: params.author.displayName || 'Neighbour',
+      avatarUrl: params.author.avatarUrl ?? null,
+      badges: {
+        verifiedResident: Boolean(params.tokenBadges?.verifiedResident),
+        verifiedLocalityId: params.tokenBadges?.verifiedLocalityId ?? null,
+        verifiedPublisher: Boolean(params.tokenBadges?.verifiedPublisher),
+        verifiedBusiness: Boolean(params.tokenBadges?.verifiedBusiness),
+      },
+    },
+    type: uploadedMedia.length > 0 ? 'photo' : 'text',
+    body: trimmed,
+    media: uploadedMedia,
+    localityId: params.group.localityId,
+    localityAncestors: params.group.localityAncestors ?? [params.group.localityId],
+    localitySnapshot: params.group.localitySnapshot,
+    visibility: 'group',
+    groupId: params.group.id,
+    groupVisibility: params.group.visibility,
+    categoryTag: params.group.category || 'community',
+    engagement: {
+      likeCount: 0,
+      commentCount: 0,
+      bookmarkCount: 0,
+      shareCount: 0,
+    },
+    moderationStatus: 'active',
+    isEdited: false,
+    editedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(postRef, post);
+  return post;
+}
+
+export async function reportGroupMobile(params: {
+  groupId: string;
+  reporterId: string;
+  reason: string;
+  details?: string;
+}): Promise<void> {
+  const db = getFirebaseDb();
+  const reportRef = doc(appCollection(db, 'reports'));
+  const now = Date.now();
+  await setDoc(reportRef, {
+    id: reportRef.id,
+    reporterId: params.reporterId,
+    targetType: 'group',
+    targetId: params.groupId,
+    targetPath: `groups/${params.groupId}`,
+    reason: params.reason,
+    details: (params.details ?? '').trim().slice(0, 500),
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
 export async function deleteGroupMobile(groupId: string): Promise<void> {

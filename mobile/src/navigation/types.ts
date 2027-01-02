@@ -1,5 +1,5 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
-import type { Locality, LocalitySnapshot, PostType, RestrictedActionKind } from "../shared";
+import type { Group, Locality, LocalitySnapshot, PostType, RestrictedActionKind } from "../shared";
 import type { AccountConflictInfo } from '../features/auth/services/accountUpgradeHelpers';
 
 export type AuthStackParamList = {
@@ -57,6 +57,7 @@ export type RootStackParamList = {
   ReportAppIssue: undefined;
   PrivacyPolicy: undefined;
   Groups: undefined;
+  GroupDetail: { groupId: string; initialGroup?: Group };
   Events: undefined;
   Businesses: undefined;
   PublicAgencies: undefined;

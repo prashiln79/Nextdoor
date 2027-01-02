@@ -136,7 +136,7 @@ async function sendBestEffortPostNotification(params: {
   }
 }
 
-async function uploadPostImages(
+export async function uploadPostImages(
   uid: string,
   postId: string,
   assets: readonly PickedImageAsset[],

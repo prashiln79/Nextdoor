@@ -59,6 +59,7 @@ import {
   handleOwnerMutationRoutes,
   reconcileDirtySnapshots,
 } from './lib/ownerMutationRoutes';
+import { handleGroupRoutes } from './lib/groupRoutes';
 import {
   dispatchNotificationToRecipients,
   findActiveLocalityRecipients,
@@ -1080,6 +1081,16 @@ export async function handleWorkerRequest(
     }
 
     if (normalizedPathname.startsWith('/v1/community/')) {
+      if (env.FIREBASE_SERVICE_ACCOUNT_JSON && normalizedPathname.startsWith('/v1/community/groups/')) {
+        const groupHandled = await handleGroupRoutes({
+          request,
+          saJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
+          user,
+          pathname: normalizedPathname,
+          respond: (status, body) => jsonResponse(status, body, corsHeaders),
+        });
+        if (groupHandled) return groupHandled;
+      }
       const ownerD1 = getNewsD1(env);
       if (ownerD1) {
         const ownerHandled = await handleOwnerMutationRoutes({
