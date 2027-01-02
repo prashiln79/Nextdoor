@@ -368,12 +368,18 @@ async function applySingleArticleDecision(params: {
     await firestoreBatchSetDocs(params.saJson, docs);
     const d1 = params.env ? getNewsD1(params.env) : null;
     if (d1) {
-      await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch(() => undefined);
+      await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch((err) => {
+        console.warn('[d1-sync] news_articles upsert failed in applySingleArticleDecision:', updated.id, err instanceof Error ? err.message : err);
+        throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_articles/${updated.id}: ${err instanceof Error ? err.message : String(err)}`);
+      });
       if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
         await upsertPublishedNewsD1(
           d1,
           buildPublicNewsItemFromArticle(updated) as unknown as Record<string, unknown>
-        ).catch(() => undefined);
+        ).catch((err) => {
+          console.warn('[d1-sync] news_published upsert failed in applySingleArticleDecision:', updated.id, err instanceof Error ? err.message : err);
+          throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_published/${updated.id}: ${err instanceof Error ? err.message : String(err)}`);
+        });
       }
     }
     return updated;
@@ -382,14 +388,20 @@ async function applySingleArticleDecision(params: {
   await firestoreSetDoc(params.saJson, 'newsArticles', updated.id, updated);
   const d1 = params.env ? getNewsD1(params.env) : null;
   if (d1) {
-    await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch(() => undefined);
+    await upsertNewsArticleD1(d1, updated as unknown as Record<string, unknown>).catch((err) => {
+      console.warn('[d1-sync] news_articles upsert failed in applySingleArticleDecision:', updated.id, err instanceof Error ? err.message : err);
+      throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_articles/${updated.id}: ${err instanceof Error ? err.message : String(err)}`);
+    });
   }
 
   if (updated.publishingStatus === 'published' && !updated.isWithdrawn) {
     const publicNews = buildPublicNewsItemFromArticle(updated);
     await firestoreSetDoc(params.saJson, 'news', updated.id, publicNews);
     if (d1) {
-      await upsertPublishedNewsD1(d1, publicNews as unknown as Record<string, unknown>).catch(() => undefined);
+      await upsertPublishedNewsD1(d1, publicNews as unknown as Record<string, unknown>).catch((err) => {
+        console.warn('[d1-sync] news_published upsert failed in applySingleArticleDecision:', updated.id, err instanceof Error ? err.message : err);
+        throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_published/${updated.id}: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
   } else if (
     params.action === 'unpublish' ||
@@ -409,7 +421,10 @@ async function applySingleArticleDecision(params: {
         status: 'removed',
         isWithdrawn: updated.isWithdrawn,
         updatedAt: now,
-      } as unknown as Record<string, unknown>).catch(() => undefined);
+      } as unknown as Record<string, unknown>).catch((err) => {
+        console.warn('[d1-sync] news_published removal failed in applySingleArticleDecision:', updated.id, err instanceof Error ? err.message : err);
+        throw new PolicyError(502, `Removed in Firestore, but Cloudflare D1 sync failed for news_published/${updated.id}: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
     await firestorePatchDoc(
       params.saJson,
@@ -1812,13 +1827,19 @@ export async function handleNewsAdminRoutes(params: {
     await firestoreSetDoc(saJson, 'newsArticles', articleId, articleDoc);
     const d1Import = getNewsD1(env);
     if (d1Import) {
-      await upsertNewsArticleD1(d1Import, articleDoc as unknown as Record<string, unknown>).catch(() => undefined);
+      await upsertNewsArticleD1(d1Import, articleDoc as unknown as Record<string, unknown>).catch((err) => {
+        console.warn('[d1-sync] news_articles upsert failed in manual-url:', articleId, err instanceof Error ? err.message : err);
+        throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_articles/${articleId}: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
     if (articleDoc.publishingStatus === 'published') {
       const publicDoc = buildPublicNewsItemFromArticle(articleDoc, pub.type);
       await firestoreSetDoc(saJson, 'news', articleId, publicDoc);
       if (d1Import) {
-        await upsertPublishedNewsD1(d1Import, publicDoc as unknown as Record<string, unknown>).catch(() => undefined);
+        await upsertPublishedNewsD1(d1Import, publicDoc as unknown as Record<string, unknown>).catch((err) => {
+          console.warn('[d1-sync] news_published upsert failed in manual-url:', articleId, err instanceof Error ? err.message : err);
+          throw new PolicyError(502, `Saved in Firestore, but Cloudflare D1 sync failed for news_published/${articleId}: ${err instanceof Error ? err.message : String(err)}`);
+        });
       }
     }
 
@@ -2426,10 +2447,23 @@ export async function handleNewsAdminRoutes(params: {
       await firestoreBatchSetDocs(saJson, docsToCommit.slice(i, i + 20));
     }
 
+    const d1Warnings: string[] = [];
     if (d1) {
       await Promise.all([
-        ...d1ArticleDocs.map((doc) => upsertNewsArticleD1(d1, doc).catch(() => undefined)),
-        ...d1PublishedDocs.map((doc) => upsertPublishedNewsD1(d1, doc).catch(() => undefined)),
+        ...d1ArticleDocs.map((doc) =>
+          upsertNewsArticleD1(d1, doc).catch((err) => {
+            const msg = `news_articles/${String(doc['id'] ?? '?')}: ${err instanceof Error ? err.message : String(err)}`;
+            console.warn('[d1-sync] bulk-decision failed:', msg);
+            d1Warnings.push(msg);
+          })
+        ),
+        ...d1PublishedDocs.map((doc) =>
+          upsertPublishedNewsD1(d1, doc).catch((err) => {
+            const msg = `news_published/${String(doc['id'] ?? '?')}: ${err instanceof Error ? err.message : String(err)}`;
+            console.warn('[d1-sync] bulk-decision failed:', msg);
+            d1Warnings.push(msg);
+          })
+        ),
       ]);
     }
 
@@ -2521,7 +2555,16 @@ export async function handleNewsAdminRoutes(params: {
     }
 
     await refreshNewsSnapshotsBestEffort(env, env.FIREBASE_SERVICE_ACCOUNT_JSON, 'both');
-    return respond(200, { count: updated.length, articles: updated });
+    if (d1Warnings.length > 0) {
+      return respond(502, {
+        error: `Updated ${updated.length} article(s) in Firestore, but Cloudflare D1 sync failed for ${d1Warnings.length} record(s): ${d1Warnings.slice(0, 5).join(', ')}. Retry safely via POST /v1/admin/news/d1/backfill`,
+        count: updated.length,
+        articles: updated,
+        d1Synced: false,
+        d1Warnings,
+      });
+    }
+    return respond(200, { count: updated.length, articles: updated, d1Synced: true });
   }
 
   const artDecisionMatch = /^\/v1\/admin\/news\/articles\/([^/]+)\/decision$/.exec(pathname);
@@ -2711,11 +2754,19 @@ export async function handleNewsAdminRoutes(params: {
       details: `pauseAllAutoPublishing=${updated.pauseAllAutoPublishing}, scheduledSync=${updated.scheduledSyncEnabled}`,
     }, session);
     const d1Settings = getNewsD1(env);
+    let d1SettingsSynced = true;
     if (d1Settings) {
-      await upsertPublishingSettingsD1(d1Settings, updated as unknown as Record<string, unknown>).catch(() => undefined);
+      try {
+        await upsertPublishingSettingsD1(d1Settings, updated as unknown as Record<string, unknown>);
+      } catch (err) {
+        d1SettingsSynced = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[d1-sync] news_publishing_settings upsert failed:', msg);
+        throw new PolicyError(502, `Settings saved in Firestore, but Cloudflare D1 sync failed: ${msg}`);
+      }
     }
 
-    return respond(200, { settings: updated });
+    return respond(200, { settings: updated, d1Synced: d1SettingsSynced });
   }
 
   if (request.method === 'GET' && pathname === '/v1/admin/news/categories') {
@@ -2798,10 +2849,18 @@ export async function handleNewsAdminRoutes(params: {
       isRead: true,
     });
     const d1Notif = getNewsD1(env);
+    let d1NotifSynced = true;
     if (d1Notif) {
-      await markPublisherNotificationReadD1(d1Notif, body.notificationId).catch(() => undefined);
+      try {
+        await markPublisherNotificationReadD1(d1Notif, body.notificationId);
+      } catch (err) {
+        d1NotifSynced = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[d1-sync] publisher_notifications mark read failed:', body.notificationId, msg);
+        throw new PolicyError(502, `Notification marked read in Firestore, but Cloudflare D1 sync failed: ${msg}`);
+      }
     }
-    return respond(200, { ok: true });
+    return respond(200, { ok: true, d1Synced: d1NotifSynced });
   }
 
   if (request.method === 'POST' && pathname === '/v1/admin/news/sync-due') {
