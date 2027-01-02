@@ -1249,6 +1249,7 @@ export default {
       maxArticlesPerSource: boundedConfig(env.CRON_MAX_ARTICLES_PER_SOURCE, 10, 1, 15),
       kv: env.RATE_LIMIT_KV,
       requestId: cronSession.metrics.requestId,
+      db: getNewsD1(env),
     }).then(async (res) => {
       if (res.totalPublished > 0 && env.FIREBASE_SERVICE_ACCOUNT_JSON) {
         const recipients = await findActiveLocalityRecipients(
